@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -28,7 +29,7 @@ use super::{
     ClientCapability, ConnectionQuality, ParticipantInner, ParticipantKind, ParticipantKindDetail,
     ParticipantState, TrackKind,
 };
-use crate::{prelude::*, rtc_engine::RtcEngine, track::TrackError};
+use crate::{e2ee::manager::ReceiverCryptor, prelude::*, rtc_engine::RtcEngine, track::TrackError};
 
 const ADD_TRACK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -159,6 +160,7 @@ impl RemoteParticipant {
         sid: TrackSid,
         media_track: MediaStreamTrack,
         transceiver: RtpTransceiver,
+        cryptor: Option<ReceiverCryptor>,
     ) {
         let wait_publication = {
             let participant = self.clone();
@@ -193,7 +195,8 @@ impl RemoteParticipant {
                         );
                         RemoteTrack::Audio(audio_track)
                     } else {
-                        unreachable!();
+                        log::error!("track {sid:?} was published as audio and is not");
+                        return;
                     }
                 }
                 TrackKind::Video => {
@@ -205,12 +208,14 @@ impl RemoteParticipant {
                         );
                         RemoteTrack::Video(video_track)
                     } else {
-                        unreachable!()
+                        log::error!("track {sid:?} was published as video and is not");
+                        return;
                     }
                 }
             };
 
             track.set_transceiver(Some(transceiver));
+            track.set_cryptor(cryptor);
 
             //track.set_muted(remote_publication.is_muted());
             track.update_info(proto::TrackInfo {
@@ -280,7 +285,7 @@ impl RemoteParticipant {
 
         let mut valid_tracks = HashSet::<TrackSid>::new();
         for track in info.tracks {
-            let track_sid = track.sid.clone().try_into().unwrap();
+            let Some(track_sid) = crate::room::publication::sid_of(&track) else { continue };
             if let Some(publication) = self.get_track_publication(&track_sid) {
                 publication.update_info(track.clone());
             } else {

@@ -10,8 +10,7 @@ use gpui::{
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry::{self, SettingKind};
-use owncord_client::types::DeviceKind;
-use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 use crate::SettingsActions;
 use crate::pages;
@@ -75,45 +74,6 @@ fn short_name(key: &'static str) -> &'static str {
 }
 
 impl SettingsWindow {
-    pub(crate) fn device_picker(
-        &self,
-        kind: DeviceKind,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let me = cx.entity().downgrade();
-        let id = match kind {
-            DeviceKind::AudioInput => "settings-input-device",
-            DeviceKind::AudioOutput => "settings-output-device",
-            DeviceKind::Camera => "settings-camera-device",
-        };
-        let mut items = vec![MenuItem::new(Text::new(Key::SettingsDeviceDefault), {
-            let me = me.clone();
-            move |_, cx| {
-                me.update(cx, |s, cx| s.pick_device(kind, "", cx)).ok();
-            }
-        })];
-        for d in self.devices.iter().filter(|d| d.kind == kind) {
-            let (me, device) = (me.clone(), d.id.0.to_string());
-            items.push(MenuItem::user(
-                UserText::new(d.name.to_string()),
-                move |_, cx| {
-                    me.update(cx, |s, cx| s.pick_device(kind, &device, cx)).ok();
-                },
-            ));
-        }
-        div()
-            .debug_selector(move || id.into())
-            .max_w(px(320.))
-            .child(
-                Button::user(
-                    id,
-                    ButtonKind::Secondary,
-                    UserText::new(self.device_label(kind, cx)),
-                )
-                .with_menu(items),
-            )
-    }
-
     /// Sets the on/off setting `key`.
     pub fn set_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
         self.actions.store().set(key, SettingValue::Bool(on)).ok();
@@ -189,6 +149,7 @@ impl SettingsWindow {
         });
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(Theme::of(cx).space.s3)
             .child(self.slider(registry::ZOOM, Key::SettingPercent, under_thumb, cx))

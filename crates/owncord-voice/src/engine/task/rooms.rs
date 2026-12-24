@@ -6,9 +6,13 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use owncord_crypto::KeySlot;
-use owncord_voice_api::{DisconnectReason, E2eeFailure, EngineState, VoiceError, VoiceOwner};
+use owncord_voice_api::{
+    DisconnectReason, E2eeFailure, EngineState, ShareRights, VoiceError, VoiceOutputKind,
+    VoiceOwner,
+};
 use tokio::time::Instant;
 
+use super::call::{Place, place};
 use super::{Done, EngineTask, Live, LiveAudio, LiveRoom, LiveStats, Media, now, retry_delay};
 use crate::e2ee::Input;
 use crate::room::{JoinFailed, Joined, Rights, RoomRequest, RoomSignal};
@@ -46,17 +50,18 @@ pub(crate) const RESTORE_WAIT: Duration = Duration::from_secs(10);
 
 impl EngineTask {
     /// Starts a join when the call is secured, has no room, and every older
-    /// room is closed. Media never flows before the room key is in place
-    /// (fail closed).
+    /// room of its channel is closed. Media never flows before the room key is
+    /// in place (fail closed).
     pub(super) fn join_if_due(&mut self) {
-        if self.closing > 0 || self.stop.is_cancelled() {
+        if self.stop.is_cancelled() {
             return;
         }
         let ready = self.connector.clients_ready();
         let Some(call) = self.call.as_mut() else {
             return;
         };
-        if !call.secured || !matches!(call.media, Media::Idle) {
+        let place = place(&call.owner);
+        if !call.secured || !matches!(call.media, Media::Idle) || self.closing.contains(&place) {
             return;
         }
         let keys = call.slot_keys();
@@ -75,6 +80,7 @@ impl EngineTask {
             self.work.spawn(async move {
                 Done::Joined {
                     id,
+                    place,
                     result: Err(JoinFailed),
                 }
             });
@@ -100,19 +106,26 @@ impl EngineTask {
                     events: joined.events,
                     rights: joined.rights,
                 });
-            Done::Joined { id, result }
+            Done::Joined { id, place, result }
         });
     }
 
-    pub(super) fn close_room(&mut self, room: LiveRoom) {
+    pub(super) fn close_room(&mut self, place: Place, room: LiveRoom) {
         if !room.is_open() {
             return;
         }
-        self.closing += 1;
+        self.closing.push(place);
         self.work.spawn(async move {
             let _ = AssertUnwindSafe(room.close()).catch_unwind().await;
-            Done::Closed
+            Done::Closed(place)
         });
+    }
+
+    /// One room fewer is closing in `place`.
+    fn closed(&mut self, place: Place) {
+        if let Some(at) = self.closing.iter().position(|p| *p == place) {
+            self.closing.swap_remove(at);
+        }
     }
 
     /// Ends the current call: machine first (keys wiped), then its room is
@@ -130,13 +143,13 @@ impl EngineTask {
             } => {
                 audio.release(&*self.audio);
                 self.video.release(*video);
-                self.close_room(room);
+                self.close_room(place(&call.owner), room);
             }
             Media::Joining { cancel, .. } => {
                 // Counted until the join returns; cancelled, it returns at
                 // once (after the room it may have made is closed).
                 cancel.cancel();
-                self.closing += 1;
+                self.closing.push(place(&call.owner));
             }
             Media::Idle | Media::Backoff(_) => {}
         }
@@ -146,8 +159,8 @@ impl EngineTask {
 
     pub(super) async fn done(&mut self, done: Done) {
         match done {
-            Done::Closed => {
-                self.closing = self.closing.saturating_sub(1);
+            Done::Closed(place) => {
+                self.closed(place);
                 self.join_if_due();
             }
             Done::Published { id, result } => self.published(id, result).await,
@@ -157,16 +170,24 @@ impl EngineTask {
             Done::SharePublished { id, sound, result } => self.share_published(id, sound, result),
             Done::ShareWithdrawn { id, sound } => self.share_withdrawn(id, sound),
             Done::Counted { id, counters } => self.counted(id, counters).await,
-            Done::Joined { id, result } => {
+            Done::StreamRead {
+                id,
+                source,
+                counters,
+            } => self.stream_read(id, source, counters),
+            Done::Joined { id, place, result } => {
+                // It runs no more: a call that ends now waits for no join.
                 let current = self
                     .call
-                    .as_ref()
-                    .is_some_and(|c| matches!(c.media, Media::Joining { id: j, .. } if j == id));
+                    .as_mut()
+                    .filter(|c| matches!(c.media, Media::Joining { id: j, .. } if j == id))
+                    .map(|c| c.media = Media::Idle)
+                    .is_some();
                 if !current {
                     // A join of an ended call: close what it made.
-                    self.closing = self.closing.saturating_sub(1);
+                    self.closed(place);
                     match result {
-                        Ok(live) => self.close_room(live.room),
+                        Ok(live) => self.close_room(place, live.room),
                         Err(JoinFailed) => self.join_if_due(),
                     }
                     return;
@@ -196,6 +217,9 @@ impl EngineTask {
             }
         }
         room.send_with(call.send);
+        if !call.secured {
+            room.hold(true);
+        }
         call.media = Media::Live {
             id,
             room,
@@ -233,9 +257,16 @@ impl EngineTask {
         if self.is_live_room(id)
             && let Some(call) = self.call.as_mut()
         {
-            call.camera_allowed = rights.camera;
-            call.screen_allowed = rights.screen;
-            call.sounds_allowed = rights.shared_sound;
+            let now = ShareRights {
+                camera: rights.camera,
+                screen: rights.screen,
+                sound: rights.shared_sound,
+            };
+            let changed = std::mem::replace(&mut call.rights, now) != now;
+            let owner = call.owner;
+            if changed {
+                self.emit(owner, VoiceOutputKind::ShareRights(now)).await;
+            }
             self.mic_permission(id, rights.microphone).await;
         }
     }
@@ -376,9 +407,10 @@ impl EngineTask {
                 call.failures = 0;
                 call.lost_at = None;
             }
+            let place = place(&call.owner);
             audio.release(&*self.audio);
             self.video.release(*video);
-            self.close_room(room);
+            self.close_room(place, room);
         }
         self.tell_sounds(Vec::new()).await;
         self.join_failed().await;

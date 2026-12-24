@@ -1,0 +1,10 @@
+id: ignored-session
+valid:
+  - "impl ChatActions for Fake { fn leave(&self, session: SessionId) { here(session); } }"
+  - "trait ChatActions { fn leave(&self, _session: SessionId) {} }"
+  - "impl Fake { fn leave(&self, _: SessionId) {} }"
+  - "impl ChatActions for Fake { fn leave(&self, session: SessionId, _: ChannelId) { here(session); } }"
+invalid:
+  - "impl ChatActions for Fake { fn leave(&self, _: SessionId) {} }"
+  - "impl ChatActions for Fake { fn leave(&self, _session: SessionId, cx: &mut App) {} }"
+  - "impl owncord_client::MediaFetch for Fake { fn fetch(&self, _: types::SessionId) {} }"

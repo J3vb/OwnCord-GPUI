@@ -22,6 +22,8 @@ keys! {
     SettingsSearchClear = "Clear search";
     /// The colour field's button: "Mix a colour".
     ColorMix = "Mix a colour";
+    /// Under a colour field that holds something else.
+    ColorWrong = "Six digits, such as #ff7a45";
     /// "Hue".
     ColorHue = "Hue";
     /// "Saturation".
@@ -73,7 +75,7 @@ keys! {
     /// Appearance settings.
     AccessTextSize = "Text size";
     /// Appearance settings.
-    AccessTextSizeDesc = "Set in Appearance";
+    AccessTextSizeDesc = "Change it in Settings > Appearance";
     /// Appearance settings.
     SettingPixels = "{value} px";
     /// Accessibility settings.
@@ -90,49 +92,48 @@ keys! {
     ImagesLinkPreview = "Link preview";
     /// Text & images settings.
     ImagesLinkPreviewDesc =
-        "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your computer does not contact the site";
+        "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your PC does not contact the site.";
     /// Text & images settings.
-    ImagesEmbeds = "Show embeds";
+    ImagesEmbeds = "Show video cards";
     /// Text & images settings.
     ImagesEmbedsDesc = "Shows a video card for YouTube links";
     /// Text & images settings.
-    ImagesInline = "Inline attachment preview";
+    ImagesInline = "Show linked pictures";
     /// Text & images settings.
     ImagesInlineDesc = "Shows linked pictures and GIFs in the chat";
     /// Text & images settings.
     ImagesAnimate = "Animate GIFs";
     /// Text & images settings.
     ImagesAnimateDesc =
-        "Plays GIFs and stickers while they are on screen. When off, they play while you point at them";
+        "Plays GIFs and stickers while they are on screen. When off, they play while you point at them.";
     /// Text & images settings.
     ImagesAnimateEmoji = "Animate emoji";
     /// Text & images settings.
     ImagesAnimateEmojiDesc =
-        "Plays a server's animated emoji. When off, they show their first frame";
+        "Plays a server's animated emoji. When off, they show their first frame.";
     /// Text & images settings.
     ImagesSendGifs = "Send GIFs right away";
     /// Text & images settings.
     ImagesSendGifsDesc =
-        "Sends a GIF as soon as you pick it. When off, it waits in the message box so you can add text";
+        "Sends a GIF as soon as you pick it. When off, it waits in the message box so you can add text.";
     /// Text & images settings: the heading over the button switches.
     ImagesChatBar = "Chat bar buttons";
     /// Text & images settings.
     ImagesEmojiButton = "Show emoji button";
     /// Text & images settings.
-    ImagesStickerButton = "Show Sticker in the + menu";
+    ImagesStickerButton = "Show stickers in the + menu";
     /// Text & images settings.
     ImagesGifButton = "Show GIF button";
     /// Text & images settings.
     ImagesGifButtonDesc = "Ctrl+G still opens the picker";
     /// Text & images settings.
-    ImagesPollButton = "Show Poll in the + menu";
+    ImagesPollButton = "Show polls in the + menu";
     /// Text & images settings.
     ImagesVoiceButton = "Show voice message button";
     /// Text & images settings.
     ImagesReset = "Reset external content consent";
     /// Text & images settings.
-    ImagesResetDesc =
-        "Asks again before your computer loads link previews and pictures from other sites";
+    ImagesResetDesc = "Asks again before your PC loads link previews and pictures from other sites";
     /// Text & images settings.
     ImagesResetButton = "Reset";
     /// Text & images settings.
@@ -145,6 +146,17 @@ keys! {
     TrustedSitesEmpty = "No trusted sites yet. You can add one when a link asks before it opens.";
     /// Text & images settings: beside a trusted site.
     TrustedSitesRemove = "Remove";
+    /// Privacy & safety settings: the servers whose certificate the user
+    /// trusts.
+    TrustedServers = "Trusted servers";
+    /// Beside a server the user removed.
+    TrustedServerGone = "No longer in your list";
+    /// The button beside each.
+    TrustedServerForget = "Forget";
+    /// Asks before that.
+    TrustedServerTitle = "Forget this certificate?";
+    /// Under it.
+    TrustedServerBody = "The app asks you again whether you trust the certificate of {address}: at once if you are connected, or else the next time. Do this only when you are not sure you accepted the right one.";
     /// Accessibility settings.
     AccessReduceMotion = "Reduce motion";
     /// Accessibility settings.
@@ -180,7 +192,7 @@ keys! {
     /// Accessibility settings.
     AccessRoleColoursDesc = "Shows names in the colour of their role";
     /// Accessibility settings.
-    SettingPercent = "{value} %";
+    SettingPercent = "{value}%";
     /// "Settings".
     Settings = "Settings";
     /// "User" (settings breadcrumb).
@@ -348,7 +360,7 @@ keys! {
     /// Unread badge switch.
     SettingsUnreadBadge = "Unread badge";
     /// Its description.
-    SettingsUnreadBadgeDesc = "The unread count on the taskbar button";
+    SettingsUnreadBadgeDesc = "The unread count on the taskbar button and the tray icon";
     /// Flash taskbar switch.
     SettingsFlashTaskbar = "Flash taskbar";
     /// Its description.
@@ -362,8 +374,6 @@ keys! {
     SettingsSoundsHeading = "Sounds";
     /// The app sounds' volume.
     SettingsSoundVolume = "App sounds volume";
-    /// "{percent}%".
-    SettingsPercent = "{percent}%";
     /// Which set of sounds plays.
     SettingsSoundStyle = "Sound style";
     /// The musical set.
@@ -408,8 +418,8 @@ keys! {
     ThemeGunmetal = "Gunmetal";
     /// "Light".
     ThemeLight = "Light";
-    /// "Match my computer".
-    ThemeSystem = "Match my computer";
+    /// "Match my PC".
+    ThemeSystem = "Match my PC";
     /// "Input device".
     SettingsInputDevice = "Input device";
     /// "Output device".
@@ -420,6 +430,8 @@ keys! {
     SettingsOutputVolume = "Output volume";
     /// The OS default device.
     SettingsDeviceDefault = "System default";
+    /// A saved device whose name is not known.
+    SettingsDevicePicked = "Your device";
     /// A saved device that is not plugged in ({name}).
     SettingsDeviceMissing = "{name} (not connected)";
     /// Advanced section.
@@ -427,16 +439,17 @@ keys! {
     /// Row label.
     DeveloperMode = "Developer mode";
     /// What Developer mode adds.
-    DeveloperModeDesc = "Add Copy Message ID to right-click menus";
+    DeveloperModeDesc =
+        "Adds Copy message ID, Copy user ID and Copy channel ID to right-click menus";
     /// Row label.
     LaunchAtLogin = "Launch on login";
     /// What Launch on login does.
-    LaunchAtLoginDesc = "Start OwnCord automatically when you sign in to your computer";
+    LaunchAtLoginDesc = "Start OwnCord automatically when you sign in to your PC";
     /// In its place when the change did not work.
-    LaunchAtLoginFailed = "Could not change launch on login. Your system refused the change.";
+    LaunchAtLoginFailed = "Couldn't change launch on login. Your system refused the change.";
     /// Row label.
-    StartMinimized = "Start minimized";
-    /// What Start minimized does.
+    StartMinimized = "Start minimised";
+    /// What Start minimised does.
     StartMinimizedDesc = "When OwnCord starts at login, keep the window hidden in the tray";
     /// Row label.
     CloseToTray = "Close to tray";
@@ -449,7 +462,7 @@ keys! {
     ClearImages = "Clear image cache";
     /// What Clear image cache does.
     ClearImagesDesc =
-        "Remove cached images and link previews. They will be re-downloaded as needed.";
+        "Remove cached images, link previews and opened videos. They will be re-downloaded as needed.";
     /// Row label.
     ClearLogs = "Clear log files";
     /// What Clear log files does.
@@ -458,11 +471,11 @@ keys! {
     ClearAll = "Clear all cache & restart";
     /// What Clear all cache & restart does.
     ClearAllDesc =
-        "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept.";
+        "Remove cached images, opened videos and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, push to talk, notification levels, muted channels, volumes per person and the choice about updates are kept.";
     /// The button of Clear all cache & restart.
     CacheClearRestart = "Clear & restart";
     /// That button after the first click.
-    CacheClearConfirm = "Are you sure? Click again";
+    CacheClearConfirm = "Click again to confirm";
     /// The clear button.
     CacheClear = "Clear";
     /// The clear button while it runs.
@@ -470,5 +483,5 @@ keys! {
     /// The clear button after it worked.
     CacheCleared = "Cleared!";
     /// The clear button after a file could not be removed.
-    CacheClearFailed = "Failed";
+    CacheClearFailed = "Couldn't clear. Try again.";
 }

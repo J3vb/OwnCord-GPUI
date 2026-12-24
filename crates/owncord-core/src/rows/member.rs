@@ -29,7 +29,7 @@ pub struct MemberRow {
     /// Every role held, top role first; the tail in server order (sort it
     /// by role position when needed, protocol.md "member_update").
     pub role_ids: Arc<[RoleId]>,
-    /// Lower-case name of the top role, as the server sends it.
+    /// Lower-case name of the top role.
     pub top_role: Arc<str>,
     /// About Me text, `None` when unset.
     pub about: Option<Arc<str>>,

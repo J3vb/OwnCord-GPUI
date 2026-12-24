@@ -116,6 +116,12 @@ impl NotifyLevels {
         self.choices.mutes(server, now_unix_ms())
     }
 
+    /// Drops every choice for `server`, which the user removed.
+    pub fn forget_server(&mut self, server: &str, cx: &mut Context<Self>) {
+        self.choices.forget_server(server);
+        cx.notify();
+    }
+
     /// Drops the mutes that ended.
     pub fn end_mutes(&mut self, cx: &mut Context<Self>) {
         if self.choices.end_mutes(now_unix_ms()) {

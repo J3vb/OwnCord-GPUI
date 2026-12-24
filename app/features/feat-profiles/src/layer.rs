@@ -4,26 +4,29 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EntityId, FocusHandle,
     IntoElement, ParentElement as _, Pixels, Render, Styled as _, Subscription, WeakEntity, Window,
     div,
 };
 use owncord_client::PrivacyError;
 use owncord_services::{HidePanel, People, Person};
 use owncord_ui::{
-    ButtonKind, ConfirmDialog, Key, MenuItem, OverlayHost, Text, Toast, ToastKind, UserText,
+    ButtonKind, ConfirmDialog, Key, MenuItem, OverlayHost, Question, Text, Toast, ToastKind,
+    UserText,
 };
 use owncord_viewmodel::{ConnectionBadge, Member, SettingsTab, ViewModels};
 
 use crate::card::{ProfileCard, Shape};
 use crate::note::{NoteField, NoteSaved};
-use crate::{ProfileActions, menu};
+use crate::{ProfileActions, home, menu};
 
 /// The profile beside a direct message.
 struct Panel {
     card: Entity<ProfileCard>,
     person: Person,
     window: AnyWindowHandle,
+    /// Names the time it is on screen without a break.
+    showing: EntityId,
 }
 
 struct Open {
@@ -41,7 +44,7 @@ pub struct Profiles {
     open: Option<Open>,
     panel: Option<Panel>,
     /// The window it is drawn in: a new main window starts without a card.
-    window: Option<AnyWindowHandle>,
+    pub(crate) window: Option<AnyWindowHandle>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -50,10 +53,7 @@ pub(crate) struct Opener(pub(super) WeakEntity<Profiles>);
 
 impl People for Opener {
     fn open(&self, person: Person, beside: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        drop(
-            self.0
-                .update(cx, |p, cx| p.open(person, beside, window, cx)),
-        );
+        home::open(&self.0, person, beside, window, cx);
     }
 
     fn panel(
@@ -85,11 +85,15 @@ pub(crate) fn is_me(models: &ViewModels, person: Person, cx: &App) -> bool {
     models.servers.read(cx).user(person.session) == Some(person.user)
 }
 
+/// Whether the server of `person` is connected.
+pub(crate) fn connected(models: &ViewModels, person: Person, cx: &App) -> bool {
+    (models.servers.read(cx).entry(person.session))
+        .is_some_and(|e| e.badge == ConnectionBadge::Connected)
+}
+
 /// Why `person` cannot be messaged or called now.
 pub(crate) fn talk_off(models: &ViewModels, person: Person, cx: &App) -> Option<Key> {
-    let connected = (models.servers.read(cx).entry(person.session))
-        .is_some_and(|e| e.badge == ConnectionBadge::Connected);
-    if !connected {
+    if !connected(models, person, cx) {
         Some(Key::PersonOffline)
     } else if (models.blocks.read(cx)).is_blocked(person.session, person.user) {
         Some(Key::PersonBlockedReason)
@@ -155,7 +159,8 @@ impl Profiles {
     }
 
     /// The profile of `person` as a panel, made once and kept until another
-    /// person or another window asks.
+    /// person or another window asks. Asked for in every frame that shows it:
+    /// after a break its note is read again.
     fn panel(
         &mut self,
         person: Person,
@@ -164,9 +169,14 @@ impl Profiles {
         cx: &mut Context<Self>,
     ) -> Option<AnyView> {
         let here = window.window_handle();
-        if let Some(p) = &self.panel
+        // The window drops this in the first frame that does not ask for it.
+        let showing = (window.use_keyed_state("docked-profile", cx, |_, _| ())).entity_id();
+        if let Some(p) = &mut self.panel
             && (p.person, p.window) == (person, here)
         {
+            if std::mem::replace(&mut p.showing, showing) != showing {
+                (p.card).update(cx, |c, cx| c.read_note_again(window, cx));
+            }
             return Some(p.card.clone().into());
         }
         if let Some(old) = self.panel.take() {
@@ -179,6 +189,7 @@ impl Profiles {
             card,
             person,
             window: here,
+            showing,
         });
         Some(view)
     }
@@ -302,20 +313,26 @@ impl Profiles {
             set_blocked(&*actions, person, false, name, cx);
             return;
         }
-        let words = |key: Key| Text::new(key).arg("name", name.clone());
-        let (title, body) = (words(Key::PersonBlockTitle), words(Key::PersonBlockBody));
         ConfirmDialog::ask(
             &self.overlay,
             "block-person",
-            title,
-            vec![body],
-            Text::new(Key::PersonBlock),
+            block_question(&name),
             ButtonKind::Danger,
             move |_, cx| set_blocked(&*actions, person, true, name.clone(), cx),
             window,
             cx,
         );
     }
+}
+
+/// Whether to block `name`.
+fn block_question(name: &gpui::SharedString) -> Question {
+    let words = |key| Text::new(key).arg("name", name.clone());
+    Question::new(
+        words(Key::PersonBlockTitle),
+        words(Key::PersonBlockBody),
+        Key::PersonBlock,
+    )
 }
 
 /// Blocks or unblocks and tells how it went.
@@ -345,6 +362,9 @@ fn set_blocked(
                 Err(PrivacyError::RateLimited) => {
                     Toast::new(ToastKind::Error, Text::new(Key::ErrorRateLimited))
                 }
+                Err(PrivacyError::Unconfirmed) => {
+                    Toast::new(ToastKind::Error, Text::new(Key::AccountUnconfirmed))
+                }
                 Err(_) => Toast::new(ToastKind::Error, Text::new(failed)),
             };
             toast.show(cx);
@@ -367,5 +387,18 @@ impl Render for Profiles {
             .inset_0()
             .children(self.open.as_ref().map(|o| o.card.clone()))
             .child(self.overlay.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_names_who() {
+        let of = |key| Text::new(key).arg("name", "Kai");
+        let (title, body) = (of(Key::PersonBlockTitle), of(Key::PersonBlockBody));
+        let question = Question::new(title, body, Key::PersonBlock);
+        assert_eq!(block_question(&"Kai".into()), question);
     }
 }

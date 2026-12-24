@@ -154,7 +154,7 @@ fn a_listed_thread_that_is_gone_does_not_open(cx: &mut TestAppContext) {
     click(&mut vcx, "thread-row-51");
     assert_eq!(*sent.thread_reads.borrow(), [ch(51)]);
     assert_eq!(thread_shown(&shell, &mut vcx), None);
-    assert_eq!(toast_texts(&mut vcx), ["This thread no longer exists"]);
+    assert_eq!(toast_texts(&mut vcx), ["This thread no longer exists."]);
 }
 
 /// Pins and threads take turns, and their buttons still fit a small window.

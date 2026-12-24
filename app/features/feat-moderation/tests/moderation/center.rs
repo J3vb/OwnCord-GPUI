@@ -10,9 +10,11 @@ use gpui::{
     TestAppContext, VisualTestContext, Window, div, px, size,
 };
 use owncord_client::moderation::ModerationError;
-use owncord_client::types::{DeltaGroup, DeltaKind, ModerationChanges, Rev};
+use owncord_client::types::{
+    DeltaGroup, DeltaKind, MemberRow, ModerationChanges, Rev, RoleId, RoleRow,
+};
 use owncord_ui::OverlayHost;
-use owncord_viewmodel::{ViewModels, fixtures};
+use owncord_viewmodel::{Right, ViewModels, fixtures};
 
 use super::common::{Fake, FakeModeration, ME, TestWindow, appeal, init, report, session, user};
 
@@ -108,6 +110,28 @@ impl Screen {
         self.center.update(&mut self.vcx, |_, cx| cx.notify());
     }
 
+    /// The user holds these roles now: 1 may invite, 2 may moderate.
+    fn holds(&mut self, held: &[i64]) {
+        let role = |n, right: Right| {
+            let mut r = RoleRow::new(RoleId::new(n).unwrap(), "role", n);
+            r.permissions = right.bits();
+            Arc::new(r)
+        };
+        let (invite, moderate) = (Right::MANAGE_INVITES, Right::MODERATE_MEMBERS);
+        let mut me = MemberRow::new(user(ME), "fox");
+        me.role_ids = held.iter().map(|n| RoleId::new(*n).unwrap()).collect();
+        let kinds = vec![
+            DeltaKind::RolesChanged {
+                roles: Arc::from([role(1, invite), role(2, moderate)]),
+            },
+            DeltaKind::MemberChanged { row: Arc::new(me) },
+        ];
+        self.models.update(&mut self.vcx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(1), Rev(70), kinds), cx);
+        });
+        self.vcx.run_until_parked();
+    }
+
     /// The queues moved on the server.
     fn moved(&mut self, reports: u64, appeals: u64) {
         let kind = DeltaKind::ModerationChanged {
@@ -176,8 +200,8 @@ fn a_note_and_the_outcome_are_checked_before_they_are_sent(cx: &mut TestAppConte
     assert_eq!(s.api.calls()[0], "close b NoAction");
 }
 
-/// What was typed for one report never goes to another; a refused change
-/// keeps it.
+/// What was typed for one report never goes to another, and is there when it
+/// is opened again; a refused change keeps it.
 #[gpui::test]
 fn a_draft_belongs_to_its_report(cx: &mut TestAppContext) {
     let mut s = screen(cx);
@@ -194,11 +218,17 @@ fn a_draft_belongs_to_its_report(cx: &mut TestAppContext) {
 
     s.click("mod-note");
     s.vcx.simulate_input("other");
+    let mine = r#"{"state":"assigned","assignee_id":2}"#;
+    s.api.put(report("a", mine));
     s.open("mod-row-a");
-    s.open("mod-row-b");
     s.click("mod-note-add");
     assert!(s.shows("mod-note-error"));
     assert!(s.api.calls().is_empty());
+    s.open("mod-row-b");
+    s.click("mod-note-add");
+    assert_eq!(s.api.calls()[0], "note b other");
+    s.click("mod-note-add");
+    assert!(s.shows("mod-note-error"), "it was sent");
 }
 
 #[gpui::test]
@@ -344,6 +374,21 @@ fn without_the_right_nothing_stays_on_the_screen(cx: &mut TestAppContext) {
     assert!(s.shows("mod-denied") && !s.shows("mod-row-b"));
 }
 
+/// The role that lets the user moderate is taken away under an open report.
+/// Edge case: a member row whose roles are still to come says nothing yet.
+#[gpui::test]
+fn the_center_closes_when_the_right_is_taken_away(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.holds(&[1, 2]);
+    s.open("mod-row-b");
+    assert!(s.shows("mod-title"));
+    s.holds(&[9]);
+    assert!(s.shows("mod-title"), "a role that is still to come");
+    s.holds(&[1]);
+    assert!(!s.shows("mod-title") && !s.shows("mod-close"));
+    assert!(s.page.read_with(&s.vcx, |p, _| p.center().is_none()));
+}
+
 #[gpui::test]
 fn closing_the_center_drops_what_it_read(cx: &mut TestAppContext) {
     let mut s = screen(cx);
@@ -408,3 +453,5 @@ fn a_long_list_builds_the_rows_in_view(cx: &mut TestAppContext) {
     }
     assert!(s.shows(row(160)) && !s.shows(row(199)));
 }
+
+mod unsent;

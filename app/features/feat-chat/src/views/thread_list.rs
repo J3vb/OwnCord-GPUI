@@ -15,8 +15,9 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, ChannelKind, JumpLanding, SessionId, ThreadRow};
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::streamer;
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{Button, ButtonKind, Key, RowHandle, Text, Theme, UserText, relative_text};
+use owncord_ui::{Button, ButtonKind, Key, RowHandle, Text, Theme, relative_text};
 use owncord_viewmodel::thread_pages::{PagesFoot, ThreadPages};
 use owncord_viewmodel::{Popout, now_unix, parse_rfc3339};
 
@@ -174,13 +175,14 @@ pub(crate) fn threads_popout(
         }
         held.keys.end(None);
         let (me, count) = (cx.weak_entity(), shown.len());
-        Body::in_view(drawn.element(move |ix, _, cx| {
+        let rows = drawn.element(move |ix, _, cx| {
             let line = shown.get(ix).cloned();
             let line = line.and_then(|line| draw_in(&me, ix, line, cx));
             let line = line.unwrap_or_else(|| div().into_any_element());
             let edge = Theme::of(cx).space.s2;
             spaced(ix, ix + 1 == count, edge, line, cx).into_any_element()
-        }))
+        });
+        Body::in_view(rows, &drawn.list())
     } else {
         held.keys.begin();
         let place = |id, cx: &App| held.keys.row(row_name(id), cx);
@@ -329,7 +331,7 @@ fn row(thread: &ThreadRow, place: RowHandle, cx: &Context<ServerShell>) -> AnyEl
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c.header_primary)
-                .child(UserText::new(thread.name.to_string()).0),
+                .child(streamer::line(&thread.name, cx).0),
         )
         .child(
             div()

@@ -15,8 +15,8 @@ fn saved(key: &str, name: &str) -> SavedServer {
         username: String::new(),
         last_connected: None,
         accounts: Vec::new(),
-        unremoved: Vec::new(),
         remembered: None,
+        session_only: false,
         auto_login: false,
         external_content: None,
         own_name: String::new(),
@@ -173,6 +173,36 @@ fn the_server_header_keeps_its_icon_beside_a_long_name(cx: &mut TestAppContext) 
     assert!(header.contains(&icon.origin) && header.contains(&icon.bottom_right()));
     let chevron = bounds(&mut vcx, "server-menu-chevron");
     assert!(chevron.right() <= header.right() && chevron.left() >= online.right());
+}
+
+/// A server that goes by its address: its tab, the header over its channels
+/// and what a menu says of it are covered while streaming.
+#[gpui::test]
+fn streamer_mode_covers_a_server_named_by_its_address(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    sent.saved_servers
+        .borrow_mut()
+        .push(saved("club.example", ""));
+    let said = |vcx: &mut VisualTestContext| {
+        let items = vcx.update(|_, cx| ServerShell::add_menu(&shell, cx));
+        let label = items[0].label().to_owned();
+        (vcx.debug_bounds("server-name-cover").is_some(), label)
+    };
+    assert_eq!(said(&mut vcx), (false, "club.example".to_owned()));
+    vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    vcx.run_until_parked();
+    assert_eq!(said(&mut vcx), (true, "••••••••".to_owned()));
+
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            let key = s.active().unwrap().key.to_string();
+            s.rename(&key, "Friends");
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(!said(&mut vcx).0);
 }
 
 /// A right click on a tab acts on that tab's server, shown or not; Log out

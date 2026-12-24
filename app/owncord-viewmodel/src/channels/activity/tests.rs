@@ -191,6 +191,7 @@ fn dm_counters_count_toward_the_direct_button_not_the_server_tab() {
         let c = a.counts(s1, |_| Quiet {
             muted,
             nothing: true,
+            voice: false,
         });
         (c.dm_unread, c.dm_mentions, c.direct)
     };
@@ -238,8 +239,8 @@ fn a_followed_thread_adds_its_mentions_by_its_parents_level() {
     ));
     assert_eq!(totals(&a, s1), (false, 2));
     let nothing = |c| Quiet {
-        muted: false,
         nothing: c == ch(1),
+        ..Quiet::default()
     };
     assert_eq!(a.counts(s1, nothing).mentions, 0);
     assert!(a.apply(&delta(1, threads(true))));

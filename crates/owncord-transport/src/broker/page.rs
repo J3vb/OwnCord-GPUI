@@ -65,6 +65,18 @@ pub(super) fn reduce_page(fetched: &Fetched) -> Result<PreviewData, Failure> {
     })
 }
 
+/// Reads `body` as a page of another site, for the target in `fuzz/`.
+#[cfg(fuzzing)]
+#[expect(clippy::expect_used, reason = "only in the fuzz target")]
+pub fn fuzz_page(content_type: &str, body: &[u8]) {
+    let url = reqwest::Url::parse("https://example.org/a/");
+    let _ = reduce_page(&Fetched {
+        body: body.to_vec(),
+        content_type: content_type.to_owned(),
+        url: url.expect("a valid address"),
+    });
+}
+
 /// The title of an oEmbed document (a JSON object with `type` and
 /// `version`).
 pub(super) fn parse_oembed(body: &[u8]) -> Option<PreviewData> {

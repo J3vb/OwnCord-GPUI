@@ -88,6 +88,20 @@ fn the_search_finds_by_any_name(cx: &mut TestAppContext) {
     assert_eq!(recent(&mut r).len(), 3);
 }
 
+/// While streaming, an invite as the last message does not name its server.
+#[gpui::test]
+fn an_invite_as_last_message_hides_its_server_while_streaming(cx: &mut TestAppContext) {
+    let invite = "owncord://invite/abc?host=chat.example.org";
+    let rows = vec![fixtures::dm(DM, "ann", 2, invite)];
+    let mut r = open_rows(cx, size(px(1280.), px(720.)), rows);
+    r.click("direct-button");
+    let line =
+        |r: &mut Rig| (r.shell).read_with(&r.vcx, |s, cx| s.dock().read(cx).chat_previews(cx));
+    assert_eq!(line(&mut r), ["Join chat.example.org"]);
+    r.vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    assert_eq!(line(&mut r), ["Join with an invite link"]);
+}
+
 /// Pinned conversations come first in the order they were pinned; the menu
 /// asks the server and the list moves with its answer only.
 #[gpui::test]
@@ -96,7 +110,7 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     let menu = r.dm_menu(DM);
     assert_eq!(
         labels(&menu),
-        ["Mute Conversation", "Close DM"],
+        ["Mute conversation", "Close DM"],
         "a server without pins"
     );
 
@@ -104,10 +118,10 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     let menu = r.dm_menu(DM + 1);
     assert_eq!(
         labels(&menu),
-        ["Pin Conversation", "Mute Conversation", "Close DM"]
+        ["Pin conversation", "Mute conversation", "Close DM"]
     );
     r.sent.11.set(Some(ActionOutcome::Done));
-    r.pick(&menu, "Pin Conversation");
+    r.pick(&menu, "Pin conversation");
     assert_eq!(*r.sent.10.borrow(), [(ch(DM + 1), true)]);
     assert_eq!(chats(&mut r).0, Vec::<String>::new(), "not before the list");
     assert!(r.toasts().is_empty());
@@ -125,7 +139,7 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     r.click("direct-row-0");
     assert_eq!(r.open_dm(), Some(ch(DM + 1)));
     let menu = r.dm_menu(DM + 1);
-    r.pick(&menu, "Unpin Conversation");
+    r.pick(&menu, "Unpin conversation");
     assert_eq!(r.sent.10.borrow().last(), Some(&(ch(DM + 1), false)));
 }
 
@@ -136,7 +150,7 @@ fn a_muted_chat_is_dimmed_but_for_a_mention(cx: &mut TestAppContext) {
     let mut r = open_panel(cx);
     apply(&mut r, 50, vec![support(), pins(&[])]);
     let menu = r.dm_menu(DM);
-    let mute = menu.iter().find(|i| i.label() == "Mute Conversation");
+    let mute = menu.iter().find(|i| i.label() == "Mute conversation");
     let forever = mute.unwrap().items().last().unwrap().clone();
     r.vcx.update(|window, cx| forever.activate(window, cx));
     r.vcx.run_until_parked();
@@ -154,9 +168,9 @@ fn a_muted_chat_is_dimmed_but_for_a_mention(cx: &mut TestAppContext) {
     assert_eq!(
         labels(&menu),
         [
-            "Mark As Read",
-            "Pin Conversation",
-            "Unmute Conversation",
+            "Mark as read",
+            "Pin conversation",
+            "Unmute conversation",
             "Close DM"
         ]
     );
@@ -172,7 +186,7 @@ fn a_pin_that_failed_says_so(cx: &mut TestAppContext) {
     let mut try_pin = |outcome| {
         r.sent.11.set(outcome);
         let menu = r.dm_menu(DM);
-        r.pick(&menu, "Pin Conversation");
+        r.pick(&menu, "Pin conversation");
         assert_eq!(chats(&mut r).0, ["Trip"]);
         r.toasts().pop()
     };
@@ -182,11 +196,11 @@ fn a_pin_that_failed_says_so(cx: &mut TestAppContext) {
     );
     assert_eq!(
         try_pin(Some(ActionOutcome::Unconfirmed)).as_deref(),
-        Some("Could not pin that conversation")
+        Some("Couldn't pin the conversation. Try again.")
     );
     assert_eq!(
         try_pin(None).as_deref(),
-        Some("Could not pin that conversation")
+        Some("Couldn't pin the conversation. Try again.")
     );
 }
 
@@ -225,6 +239,16 @@ fn a_row_shows_plain_words_and_its_marks(cx: &mut TestAppContext) {
     );
     assert!(r.drawn("direct-row-activity-0"));
     assert!(!r.drawn("direct-row-activity-1"), "fox is in the group too");
+
+    // During their call the row says so, as the tab does.
+    r.vcx
+        .update(|_, cx| fixtures::set_voice(&r.models, session(), DM, &[2], cx));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("dm-call-mark-100") && !r.drawn("direct-row-activity-0"));
+    r.vcx
+        .update(|_, cx| fixtures::set_voice(&r.models, session(), DM, &[], cx));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("direct-row-activity-0"));
 }
 
 /// The x closes a 1:1 at once and asks before it leaves a group, unless

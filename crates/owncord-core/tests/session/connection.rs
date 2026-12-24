@@ -118,7 +118,7 @@ async fn a_cseq_gap_resumes_from_the_applied_watermark() {
     let a = h.server.post(1, 2, "a");
     h.window(1, &[a]).await;
     let watermark = h.server.seq();
-    h.server.script(|s| s.skip_cseq = true);
+    h.server.lose_frame(TOKEN);
     let b = h.server.post(1, 2, "b");
     h.until("gap resume", Duration::from_secs(60), |h| {
         h.auths().len() >= 2
@@ -298,6 +298,26 @@ async fn an_unreadable_ready_on_a_resync_keeps_the_last_seq() {
         h.ids(1).last() == Some(&b)
     })
     .await;
+    h.finish().await;
+}
+
+/// The server sends `ready` once a connection, right after `auth_ok`. A
+/// later one changes nothing on that connection: a new one starts afresh.
+#[tokio::test(start_paused = true)]
+async fn a_second_ready_starts_a_new_connection() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let ready = json!({"capabilities": {}, "channels": []});
+    h.server.broadcast_wrong("ready", ready);
+    h.until("a new connection", Duration::from_secs(60), |h| {
+        h.auths().len() == 2
+    })
+    .await;
+    assert_eq!(h.auths()[1]["payload"]["full_state"], true);
+    h.connected().await;
+    // The channels it did not list are still there.
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
     h.finish().await;
 }
 

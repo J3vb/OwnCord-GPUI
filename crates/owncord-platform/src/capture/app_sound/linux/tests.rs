@@ -1,12 +1,12 @@
 //! The capture against a sound server that is a thread of the test.
 
-use std::ffi::CString;
+use std::ffi::CStr;
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
-use pulseaudio::protocol::{self, ClientInfo, PulseError, SinkInfo};
+use pulseaudio::protocol::{self, ClientInfo, PulseError};
 
 use super::super::{AppId, BLOCK, Block, RATE};
 use super::select::tests::{client, stream};
@@ -30,7 +30,6 @@ enum Seen {
 }
 
 struct Scene {
-    output: &'static str,
     /// Its output, its number, its client and the tone it plays.
     streams: Vec<(u32, u32, u32, f32)>,
     clients: Vec<ClientInfo>,
@@ -43,6 +42,8 @@ struct Scene {
     closed: bool,
     /// It tells nobody what plays.
     secret: bool,
+    /// The source it links the next recordings to.
+    source: Option<&'static CStr>,
 }
 
 type Shared = Arc<Mutex<Scene>>;
@@ -51,7 +52,6 @@ type Shared = Arc<Mutex<Scene>>;
 fn scene(streams: &[(u32, u32, u32, f32)]) -> Shared {
     let ours = format!("cpal-pulseaudio-{}", std::process::id());
     Arc::new(Mutex::new(Scene {
-        output: "main",
         streams: streams.to_vec(),
         clients: vec![
             client(1, "firefox", &[(c"application.process.id", "4000001")]),
@@ -63,6 +63,7 @@ fn scene(streams: &[(u32, u32, u32, f32)]) -> Shared {
         connections: Vec::new(),
         closed: false,
         secret: false,
+        source: Some(c"main.monitor"),
     }))
 }
 
@@ -87,25 +88,8 @@ fn answer(
             let reply = SetClientNameReply { client_id: 1 };
             protocol::write_reply_message(socket, number, &reply, v)
         }
-        Command::GetServerInfo if scene.secret => {
+        Command::GetSinkInputInfoList if scene.secret => {
             protocol::write_error(socket, number, &PulseError::AccessDenied)
-        }
-        Command::GetServerInfo => {
-            let reply = ServerInfo {
-                default_sink_name: Some(CString::new(scene.output).unwrap()),
-                ..ServerInfo::default()
-            };
-            protocol::write_reply_message(socket, number, &reply, v)
-        }
-        Command::GetSinkInfoList => {
-            let outputs: SinkInfoList = [(1, c"main"), (2, c"other")]
-                .into_iter()
-                .map(|(index, name)| SinkInfo {
-                    name: name.to_owned(),
-                    ..SinkInfo::new_dummy(index)
-                })
-                .collect();
-            protocol::write_reply_message(socket, number, &outputs, v)
         }
         Command::GetSinkInputInfoList => {
             let streams = scene.streams.iter();
@@ -131,6 +115,7 @@ fn answer(
                 stream_index: channel,
                 sample_spec: params.sample_spec,
                 channel_map: params.channel_map,
+                sink_name: scene.source.map(CStr::to_owned),
                 ..CreateRecordStreamReply::default()
             };
             protocol::write_reply_message(socket, number, &reply, v)
@@ -289,7 +274,7 @@ fn mpv() -> Target {
 
 #[test]
 fn the_others_are_recorded_and_added_up() {
-    // This app's own stream, and one on another output, are not.
+    // Also on another output; this app's own stream is not.
     let scene = scene(&[
         (1, 10, 2, 1000.0),
         (1, 11, 1, 400.0),
@@ -299,11 +284,12 @@ fn the_others_are_recorded_and_added_up() {
     let mut run = start(&scene, Target::Everything);
     until("both play", || {
         let last = run.last(20);
-        last.len() == 20 * BLOCK && [400.0, 600.0].iter().all(|hz| loudness(&last, *hz) > 500.0)
+        let all = [400.0, 600.0, 2000.0];
+        last.len() == 20 * BLOCK && all.iter().all(|hz| loudness(&last, *hz) > 500.0)
     });
-    assert_eq!(seen(&scene), [Seen::Record(11), Seen::Record(12)]);
-    let last = run.last(20);
-    assert!(loudness(&last, 1000.0) < 50.0 && loudness(&last, 2000.0) < 50.0);
+    let all = [Seen::Record(11), Seen::Record(12), Seen::Record(13)];
+    assert_eq!(seen(&scene), all);
+    assert!(loudness(&run.last(20), 1000.0) < 50.0);
     assert_eq!(run.end(), Ok(()));
     until("the connection is closed", || at(&scene).closed);
 }
@@ -347,14 +333,13 @@ fn an_app_that_is_not_there_ends_the_capture() {
 }
 
 #[test]
-fn another_default_output_moves_the_recording() {
-    let scene = scene(&[(1, 11, 1, 400.0), (2, 12, 3, 600.0)]);
+fn a_stream_that_moves_to_another_output_is_recorded_on() {
+    let scene = scene(&[(1, 11, 1, 400.0)]);
     let _run = start(&scene, Target::Everything);
     until("the first", || !seen(&scene).is_empty());
-    at(&scene).output = "other";
-    until("the other", || seen(&scene).len() == 3);
-    let want = [Seen::Record(11), Seen::GiveUp(1), Seen::Record(12)];
-    assert_eq!(seen(&scene), want);
+    at(&scene).streams[0].0 = 2;
+    pause(150);
+    assert_eq!(seen(&scene), [Seen::Record(11)]);
 }
 
 #[test]
@@ -365,6 +350,22 @@ fn a_recording_the_server_ends_is_started_again() {
     at(&scene).kill = Some(1);
     until("the second", || seen(&scene).len() == 2);
     assert_eq!(seen(&scene), [Seen::Record(11); 2]);
+}
+
+/// Edge case: the stream ended before the recording was linked, and the server
+/// took the default microphone in its place.
+#[test]
+fn a_recording_that_got_the_microphone_is_given_up() {
+    let scene = scene(&[(1, 11, 1, 400.0)]);
+    at(&scene).source = Some(c"alsa_input.usb-mic");
+    let run = start(&scene, Target::Everything);
+    until("it is given up twice", || seen(&scene).len() >= 4);
+    let first = seen(&scene)[..2].to_vec();
+    assert_eq!(first, [Seen::Record(11), Seen::GiveUp(1)]);
+    assert!(at(&run.blocks).iter().flatten().all(|s| *s == 0));
+    // The next try is linked to what the stream plays into.
+    at(&scene).source = Some(c"main.monitor");
+    until("sound", || run.last(3).iter().any(|s| *s != 0));
 }
 
 #[test]

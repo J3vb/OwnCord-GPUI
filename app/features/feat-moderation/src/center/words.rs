@@ -2,15 +2,18 @@
 //! [`owncord_ui::moderation_words`].
 
 use gpui::{App, Entity, SharedString};
+use owncord_client::downloads::shown_file_name;
 use owncord_client::moderation::{
-    Act, ActionKind, AppealFilter, Decision, ModerationError, ReportFilter, VoiceHalf,
+    Act, ActionKind, AppealFilter, Decision, EvidenceFile, ModerationError, ReportFilter, VoiceHalf,
 };
 use owncord_client::types::{SessionId, UserId};
+use owncord_ui::components::label_text;
 use owncord_ui::{Key, Text, UserText, time_text};
-use owncord_viewmodel::{ViewModels, server_time_label};
+use owncord_viewmodel::{ViewModels, files, server_time_label};
 
 use crate::center::appeals::AppealWrite;
 use crate::center::reports::ReportWrite;
+use crate::parts::both_names;
 
 /// What an overturn does to an action.
 pub fn overturn_key(kind: ActionKind) -> Option<Key> {
@@ -140,11 +143,7 @@ impl Names<'_> {
             return Text::new(Key::ModErasedAccount).resolve();
         };
         match self.known(user, cx) {
-            Some((name, username)) if name != username => Text::new(Key::ModBothNames)
-                .arg("name", UserText::new(name).0)
-                .arg("username", UserText::new(username).0)
-                .resolve(),
-            Some((name, _)) => UserText::new(name).0,
+            Some((name, username)) => both_names(&name, &username),
             None => listed.map_or_else(unknown, listed_name),
         }
     }
@@ -172,10 +171,42 @@ pub fn listed_name(name: &str) -> SharedString {
     if name.is_empty() {
         unknown()
     } else {
-        UserText::new(name.to_owned()).0
+        label_text(name)
     }
+}
+
+/// The name of a reported file, without what could hide its ending.
+pub(crate) fn file_name(name: &str) -> SharedString {
+    UserText::new(shown_file_name(name)).0
+}
+
+/// What the line about a file of the evidence says: its name, type and size.
+pub(crate) fn file_line(f: &EvidenceFile) -> SharedString {
+    let kind = if f.mime.is_empty() { "?" } else { &f.mime };
+    Text::new(Key::ModEvidenceFile)
+        .arg("name", file_name(&f.filename))
+        .arg("type", label_text(kind))
+        .arg("size", files::size_text(f.size))
+        .resolve()
 }
 
 fn unknown() -> SharedString {
     Text::new(Key::ModUnknownAccount).resolve()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name reads as it is written, with the ending it has.
+    #[test]
+    fn a_file_of_the_evidence_is_named_without_direction_marks() {
+        let line = file_line(&EvidenceFile {
+            filename: "photo\u{202e}gnp.exe".into(),
+            mime: "image/png\u{202e}".into(),
+            size: 2048,
+        });
+        assert!(line.contains("photognp.exe") && line.contains("image/png"));
+        assert!(!line.contains('\u{202e}'), "{line:?}");
+    }
 }

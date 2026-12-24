@@ -9,6 +9,7 @@ use owncord_client::member_actions::{Ban, BannedMember, MemberApi, Purge};
 use owncord_client::moderation::{Answer, ModerationError, VoiceHalf};
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{ChannelId, RoleId, SessionId, UserId};
+use owncord_viewmodel::fixtures;
 
 use super::{Delay, One};
 
@@ -104,13 +105,15 @@ impl MemberApi for FakeMembers {
 }
 
 impl StandingActions for One<FakeMembers> {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+    fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        fixtures::here(session);
         None
     }
 }
 
 impl MemberActions for One<FakeMembers> {
-    fn members(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
+    fn members(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
+        fixtures::here(session);
         Some(self.0.clone()? as Arc<dyn MemberApi>)
     }
 }

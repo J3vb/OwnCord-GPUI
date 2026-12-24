@@ -1,69 +1,93 @@
 //! Many pinned messages: the cards in view are built, the others are not.
 
-use std::rc::Rc;
-use std::sync::Arc;
-
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement as _, List, ParentElement as _, Pixels,
+    AnyElement, App, Context, FontWeight, IntoElement as _, ParentElement as _, Pixels,
     Styled as _, div,
 };
-use owncord_client::types::{MessageId, MessageRow};
+use owncord_client::types::MessageId;
 use owncord_ui::{Key, Text, Theme, VirtualRows};
 
-use super::super::popout::spaced;
+use super::super::popout::{Body, spaced};
 use super::super::shell::ServerShell;
-use super::card;
+use super::blocked::Shown;
+use super::{Slot, blocked, card};
 
 /// A card with the gap below it is higher than this: it holds a picture of
 /// 24 px and its own edge.
 pub(super) const LEAST_CARD: f32 = 56.;
 
-/// What makes a line of the cards the same one: the message, `None` for the
-/// title, and whether it has the space of an end around it.
+/// What makes a line of the cards the same one: what it holds, and whether
+/// it has the space of an end around it.
 #[derive(PartialEq, Eq, Hash)]
 pub(in super::super) struct PinLine {
-    message: Option<MessageId>,
+    holds: Holds,
     ends: (bool, bool),
 }
 
-/// The lines of `rows`, under the title when they have it.
-pub(super) fn lines(rows: &[Arc<MessageRow>], titled: bool) -> Vec<PinLine> {
-    let title = titled.then_some(None);
-    let messages: Vec<_> = (title.into_iter())
-        .chain(rows.iter().map(|r| r.server_id()))
-        .collect();
-    let last = messages.len().saturating_sub(1);
-    (messages.into_iter().enumerate())
-        .map(|(ix, message)| PinLine {
-            message,
-            ends: (ix == 0, ix == last),
-        })
-        .collect()
+#[derive(PartialEq, Eq, Hash)]
+enum Holds {
+    Title,
+    Message(Option<MessageId>),
+    /// That messages of blocked people are left out.
+    LeftOut,
 }
 
-/// The [`lines`] of `rows`, each built while it is in view, with `edge`
-/// around them.
+/// The lines above the cards.
+fn above(slot: Slot) -> usize {
+    usize::from(slot == Slot::Thread)
+}
+
+impl Shown {
+    /// The lines of the list: a title over a thread's.
+    pub(super) fn lines(&self, slot: Slot) -> Vec<PinLine> {
+        let messages = self.rows.iter().map(|r| Holds::Message(r.server_id()));
+        let mut holds: Vec<_> = (0..above(slot)).map(|_| Holds::Title).collect();
+        holds.extend(messages);
+        holds.extend((self.left_out > 0).then_some(Holds::LeftOut));
+        let last = holds.len().saturating_sub(1);
+        (holds.into_iter().enumerate())
+            .map(|(ix, holds)| PinLine {
+                holds,
+                ends: (ix == 0, ix == last),
+            })
+            .collect()
+    }
+}
+
+/// The [`Shown::lines`] of `shown`, which are those of the list in `slot`,
+/// each built while it is in view, with `edge` around them.
 pub(super) fn cards_in_view(
     drawn: &VirtualRows<PinLine>,
-    rows: Rc<[Arc<MessageRow>]>,
-    titled: bool,
+    slot: Slot,
+    shown: Shown,
     edge: Pixels,
     cx: &Context<ServerShell>,
-) -> List {
+) -> Body {
     let me = cx.weak_entity();
-    let before = usize::from(titled);
-    drawn.element(move |line, window, cx| {
+    let above = above(slot);
+    let count = above + shown.rows.len() + usize::from(shown.left_out > 0);
+    let list = drawn.element(move |line, window, cx| {
         let scale = window.scale_factor();
-        let row = match line.checked_sub(before) {
+        let row = match line.checked_sub(above) {
             None => Some(thread_pins_title(cx)),
-            Some(ix) => rows
-                .get(ix)
-                .and_then(|row| me.update(cx, |s, cx| card(s, row, ix, scale, cx)).ok()),
+            Some(ix) => {
+                let build = |s: &mut ServerShell, cx: &mut Context<ServerShell>| {
+                    let Some(row) = shown.rows.get(ix) else {
+                        return blocked::line(slot, shown.left_out, cx);
+                    };
+                    let list = match slot {
+                        Slot::Channel => &s.pins,
+                        Slot::Thread => &s.thread_pins,
+                    };
+                    Some(card(s, list.as_ref()?, row, ix, scale, cx))
+                };
+                me.update(cx, build).ok().flatten()
+            }
         };
-        let last = line + 1 == rows.len() + before;
         let row = row.unwrap_or_else(|| div().into_any_element());
-        spaced(line, last, edge, row, cx).into_any_element()
-    })
+        spaced(line, line + 1 == count, edge, row, cx).into_any_element()
+    });
+    Body::in_view(list, &drawn.list())
 }
 
 pub(super) fn thread_pins_title(cx: &App) -> AnyElement {

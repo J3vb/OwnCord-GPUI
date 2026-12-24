@@ -14,6 +14,10 @@ use crate::rows::{
     PresenceRow, RoleRow, ServerPolicies, StickerRow, UnreadRow,
 };
 
+mod counts;
+
+pub use counts::RosterCounts;
+
 /// A per-session state revision. Strictly increasing within a session: one
 /// step per source event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -45,6 +49,13 @@ pub enum HistoryEdge {
     /// Nothing exists past this end (the channel's first message, or the
     /// live tail).
     End,
+}
+
+impl HistoryEdge {
+    /// The end past which a page says there are `more` rows.
+    pub(crate) fn past(more: bool) -> Self {
+        if more { Self::More } else { Self::End }
+    }
 }
 
 /// How a jump to a message ended.
@@ -214,10 +225,8 @@ pub enum DeltaKind {
     VoiceRosterChanged {
         /// Every voice participant, by user id.
         roster: Arc<[VoiceStateRow]>,
-        /// How often the server sent the roster again as a whole: when it
-        /// moved, the difference to the roster before is no live join or
-        /// leave.
-        resyncs: u64,
+        /// What came to it.
+        counts: RosterCounts,
     },
     /// The DM call state: what rings here, the user's own ring and the call
     /// they are in. Last write wins.

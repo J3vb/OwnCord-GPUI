@@ -1,14 +1,12 @@
 //! The held call: its panel, its grid, its window, whose music is heard, the
 //! ringing of direct-message calls, and mute and deafen.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::App;
 use owncord_client::types::{
-    CallStatus, CameraState, ChannelId, ChannelKind, SessionId, SoundShareState, UserId,
-    voice_chat_on,
+    CallStatus, CameraState, ChannelId, SessionId, SoundShareState, UserId, voice_chat_on,
 };
 
 use super::{ViewModels, ended};
@@ -19,48 +17,24 @@ use crate::call::grid::{CallPerson, CallViewChoices};
 use crate::call::room_info::{RoomInfo, room_info};
 
 impl ViewModels {
-    /// Keeps `session`'s voice channel names and AFK channels for the panel.
-    pub(super) fn set_channel_names(&mut self, session: SessionId, cx: &mut App) {
-        let Some(tree) = self.tree_of(session, cx) else {
-            return;
-        };
-        let names: HashMap<ChannelId, Arc<str>> = tree
-            .groups()
-            .iter()
-            .flat_map(|g| g.channels.iter())
-            .filter(|c| c.kind == ChannelKind::Voice)
-            .map(|c| (c.id, Arc::clone(&c.name)))
-            .collect();
-        let afk = tree
-            .groups()
-            .iter()
-            .flat_map(|g| g.channels.iter())
-            .filter(|c| c.kind == ChannelKind::Voice && c.voice.afk)
-            .map(|c| c.id)
-            .collect();
-        self.voice.update(cx, |v, cx| {
-            if v.set_channel_names(session, names) | v.set_afk_channels(session, afk) {
-                cx.notify();
-            }
-        });
-    }
-
     /// Takes a moderator's mute or deafen of the user, and who else is in
     /// the call, from the call's session roster.
     pub(super) fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
         let place = self.voice.read(cx).view().place;
-        let (me, (others, resyncs), sharing) = place
+        let (me, others, sharing, videos) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
                 let roster = self.roster(session)?;
-                Some((me, roster.others(channel, me), roster.sharing(channel)))
+                let (sharing, videos) = (roster.sharing(channel), roster.videos(channel));
+                Some((me, roster.others(channel, me), sharing, videos))
             })
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
             if v.set_moderation(moderation)
-                | v.set_others(others, resyncs)
+                | v.set_others(others)
                 | v.set_sharing(sharing, me)
+                | v.set_videos(videos)
             {
                 cx.notify();
             }
@@ -150,6 +124,7 @@ impl ViewModels {
             let me = self.me(session, cx);
             let speaking = voice.speaking(session);
             let playing = self.playing(session, cx);
+            let blocks = self.blocks.read(cx);
             let (controls, moderation) = (voice.controls(), voice.moderation());
             let members = self.members_of(session, cx);
             let roster = self.roster(session);
@@ -177,6 +152,7 @@ impl ViewModels {
                         camera: if own { own_camera } else { r.camera },
                         live: r.screenshare,
                         music: playing.contains(&r.user_id),
+                        blocked: blocks.is_blocked(session, r.user_id),
                     }
                 })
                 .collect()
@@ -197,6 +173,7 @@ impl ViewModels {
             self.follow_call(was, place, cx);
         }
         self.refresh_chat_shown(cx);
+        self.show_next(cx);
     }
 
     /// Whether the main pane shows a chat now: always, but beside a call

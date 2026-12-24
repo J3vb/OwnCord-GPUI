@@ -26,13 +26,16 @@ struct SessionActivity {
     counts: Revision,
 }
 
-/// What the user's choices keep out of the badges for one conversation.
+/// What stays out of the badges for one conversation.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Quiet {
     /// Muted: only mentions count.
     pub muted: bool,
     /// Its level is "nothing": a channel's mentions do not count either.
     pub nothing: bool,
+    /// A voice channel: its row draws only the mentions in its chat, so the
+    /// server's dot, which has no row to lead to, leaves the rest out.
+    pub voice: bool,
 }
 
 /// One session's unread state, as its badges show it.
@@ -88,8 +91,8 @@ impl Activity {
     }
 
     /// The unread state of `session` as its badges show it. `quiet` says
-    /// what the user's choices keep out of them; it is asked only for
-    /// conversations with something unread.
+    /// what stays out of them; it is asked only for conversations with
+    /// something unread.
     pub fn counts(&self, session: SessionId, quiet: impl Fn(ChannelId) -> Quiet) -> UnreadCounts {
         let mut out = UnreadCounts::default();
         let Some(s) = self.sessions.get(&session) else {
@@ -119,7 +122,7 @@ impl Activity {
                 out.dm_mentions = out.dm_mentions.saturating_add(row.mentions);
                 out.direct = out.direct.saturating_add(waiting);
             } else {
-                out.unread |= row.unread > 0 && !quiet.muted;
+                out.unread |= row.unread > 0 && !quiet.muted && !quiet.voice;
                 if !quiet.nothing {
                     out.mentions = out.mentions.saturating_add(row.mentions);
                 }

@@ -3,22 +3,22 @@
 keys! {
     /// "Direct".
     Direct = "Direct";
-    /// "Failed to create DM".
-    DmCreateFailed = "Failed to create DM";
+    /// "Couldn't create the DM. Try again.".
+    DmCreateFailed = "Couldn't create the DM. Try again.";
     /// "You can't message this user right now."
     DmRefused = "You can't message this user right now.";
-    /// "You no longer have access to this channel, or it was deleted"
-    ChatChannelGone = "You no longer have access to this channel, or it was deleted";
-    /// "This conversation was closed"
-    DmClosedElsewhere = "This conversation was closed";
-    /// "You're no longer in this group conversation"
-    DmGroupLeft = "You're no longer in this group conversation";
-    /// "Mark As Read" (a DM's menu).
-    DmMarkRead = "Mark As Read";
-    /// "Mute Conversation"
-    DmMute = "Mute Conversation";
-    /// "Unmute Conversation"
-    DmUnmute = "Unmute Conversation";
+    /// "You no longer have access to this channel, or it was deleted."
+    ChatChannelGone = "You no longer have access to this channel, or it was deleted.";
+    /// "This conversation was closed."
+    DmClosedElsewhere = "This conversation was closed.";
+    /// "You're no longer in this group conversation."
+    DmGroupLeft = "You're no longer in this group conversation.";
+    /// "Mark as read" (a DM's menu).
+    DmMarkRead = "Mark as read";
+    /// "Mute conversation"
+    DmMute = "Mute conversation";
+    /// "Unmute conversation"
+    DmUnmute = "Unmute conversation";
     /// The notice above the composer of a DM whose request may wait.
     DmWaiting = "Waiting for {name} to accept your message request.";
     /// Its second line.
@@ -48,24 +48,22 @@ keys! {
     DmRecent = "Recent";
     /// The tooltip of the mark on a conversation that has a tab.
     DmHasTab = "Has a tab";
-    /// The x on a group's row.
-    DmLeaveShort = "Leave group";
     /// The DM menu's entry that pins a conversation.
-    DmPin = "Pin Conversation";
+    DmPin = "Pin conversation";
     /// The DM menu's entry that unpins it.
-    DmUnpin = "Unpin Conversation";
+    DmUnpin = "Unpin conversation";
     /// A pin the server did not take.
-    DmPinFailed = "Could not pin that conversation";
+    DmPinFailed = "Couldn't pin the conversation. Try again.";
     /// An unpin the server did not take.
-    DmUnpinFailed = "Could not unpin that conversation";
+    DmUnpinFailed = "Couldn't unpin the conversation. It is still pinned. Try again.";
     /// The pin list is full.
     DmPinFull = "You can't pin more conversations. Unpin one first.";
     /// The Direct panel's list heading.
-    DmChats = "Chats";
+    DmChats = "DMs";
     /// The preview of a DM nobody wrote in.
     DmNoMessages = "No messages yet";
     /// The tooltip of a DM tab's x.
-    DmCloseTab = "Close chat";
+    DmCloseTab = "Close tab";
     /// The popup button that moves a DM to the main pane.
     DmOpenMain = "Open in the main chat";
     /// The popup button that folds it to its tab.
@@ -73,7 +71,7 @@ keys! {
     /// The "+N" menu entry that closes every hidden tab.
     DmCloseThese = "Close these tabs";
     /// The tooltip of the "+N" button.
-    DmHiddenTabs = "More chats";
+    DmHiddenTabs = "More tabs";
     /// What an empty DM shows.
     DmStart = "This is the start of your conversation with {name}.";
     /// A DM's last line is under a minute old.
@@ -112,6 +110,8 @@ keys! {
     GroupYou = "You";
     /// A group row's person nobody knows: "Unknown user".
     GroupUnknownUser = "Unknown user";
+    /// A group without a name that everyone else left.
+    GroupEmptyName = "Empty group";
     /// "{author} added {target} to the group".
     GroupAdd = "{author} added {target} to the group";
     /// "{author} removed {target} from the group".
@@ -128,12 +128,12 @@ keys! {
     GroupIconRemoved = "{author} removed the group icon";
     /// Above a group's messages, "{n} members: {names}".
     DmHeadingMembers = "{n} members: {names}";
-    /// The member panel's accessible name: "Group members".
-    GroupPanelLabel = "Group members";
+    /// The same for a group with only the user in it.
+    DmHeadingMember = "1 member: {names}";
     /// The member panel's heading, "Members: {count}".
     GroupMembersHeading = "Members: {count}";
-    /// The member panel's "Add People" button.
-    GroupAddPeople = "Add People";
+    /// The member panel's "Add people" button.
+    GroupAddPeople = "Add people";
     /// The viewer's row in the member panel, "{name} (you)".
     GroupSelf = "{name} (you)";
     /// The crown's tooltip, "Group owner".
@@ -141,9 +141,9 @@ keys! {
     /// The tooltip of a member's "…" button, "Actions for {name}".
     GroupMoreActions = "Actions for {name}";
     /// The owner's menu entry that removes a member.
-    GroupRemoveMember = "Remove From Group";
+    GroupRemoveMember = "Remove from group";
     /// The owner's menu entry that hands the group on.
-    GroupMakeOwner = "Make Group Owner";
+    GroupMakeOwner = "Make group owner";
     /// The remove dialog's title, "Remove {name} from the group?".
     GroupRemoveTitle = "Remove {name} from the group?";
     /// The remove dialog's text.
@@ -157,33 +157,33 @@ keys! {
     GroupOwnerBody =
         "{name} will be able to remove people and hand the group on. You will no longer be the owner.";
     /// The hand-on dialog's confirm button.
-    GroupOwnerConfirm = "Make Owner";
+    GroupOwnerConfirm = "Make group owner";
     /// A full group refused an add.
-    GroupErrFull = "This group is full";
+    GroupErrFull = "This group is full.";
     /// An add the server refused.
-    GroupErrCantAdd = "You can't add that person";
+    GroupErrCantAdd = "You can't add that person.";
     /// An add of someone the server does not know.
-    GroupErrCantAddMissing = "That person can't be added";
+    GroupErrCantAddMissing = "That person can't be added.";
     /// A remove or hand-on the server refused.
-    GroupErrNotOwner = "Only the group owner can do that";
+    GroupErrNotOwner = "Only the group owner can do that.";
     /// A remove or hand-on of someone no longer in the group.
-    GroupErrNotInGroup = "That person isn't in this group anymore";
+    GroupErrNotInGroup = "That person isn't in this group any more.";
     /// A change refused because the viewer is timed out.
-    GroupErrTimedOut = "You're timed out and can't change this group right now";
+    GroupErrTimedOut = "You're timed out and can't change this group right now.";
     /// Any other failed group change.
     GroupErrGeneric = "Something went wrong. Try again.";
     /// The DM menu's entry for a group's picture.
-    DmChangeIcon = "Change Group Icon";
+    DmChangeIcon = "Change group icon";
     /// The DM menu's entry that takes a group's picture away.
-    DmRemoveIcon = "Remove Group Icon";
-    /// The DM menu's "Rename Group" and the rename dialog's title.
-    DmRenameGroup = "Rename Group";
+    DmRemoveIcon = "Remove group icon";
+    /// The DM menu's "Rename group" and the rename dialog's title.
+    DmRenameGroup = "Rename group";
     /// The rename dialog's line under its title.
     DmRenameHint = "Leave it empty to go back to listing the members.";
     /// The rename field's placeholder.
     DmGroupNamePlaceholder = "Group name";
     /// The rename dialog's line when the server did not take the name.
-    DmRenameFailed = "Failed to rename group";
+    DmRenameFailed = "Couldn't rename the group. It keeps its old name. Try again.";
     /// The rename dialog's save button.
     DmRenameSave = "Save";
     /// The hint under a one-line field, "Up to {max} characters, on one line.".
@@ -191,7 +191,7 @@ keys! {
     /// A group name over the limit.
     LimitGroupNameTooLong = "Group name must be at most {max} characters.";
     /// The DM menu's entry that leaves a group.
-    DmLeaveGroup = "Leave Group";
+    DmLeaveGroup = "Leave group";
     /// The DM menu's entry that closes a 1:1 DM.
     DmCloseDm = "Close DM";
     /// The leave dialog's title.
@@ -202,9 +202,9 @@ keys! {
     DmLeaveBodyRejoin =
         "You leave {name}. You won't be able to rejoin unless someone adds you back.";
     /// The notice when leaving or closing was refused.
-    DmLeaveFailed = "Could not leave that conversation";
+    DmLeaveFailed = "Couldn't leave the conversation. You are still in it. Try again.";
     /// The member picker's title when adding to a group.
-    PickerAddTitle = "Add People";
+    PickerAddTitle = "Add people";
     /// The member picker's line, "Select up to {max} more people to add to this group".
     PickerAddHint = "Select up to {max} more people to add to this group";
     /// The member picker's add button.
@@ -218,20 +218,23 @@ keys! {
     /// The Direct panel's "+" button (tooltip): "New DM".
     DmNew = "New DM";
     /// The new message picker's title.
-    PickerTitle = "New Direct Message";
+    PickerTitle = "New DM";
     /// The new message picker's line, "Select one member for a DM, or up to {max} for a group".
     PickerGroupHint = "Select one member for a DM, or up to {max} for a group";
     /// The new message picker's group name field, shown with two picks.
     PickerGroupNamePlaceholder = "Group name (optional)";
     /// The new message picker's button with one pick.
     PickerCreate = "Create DM";
-    /// The new message picker's button with two or more picks, "Create Group DM ({count})".
-    PickerCreateGroup = "Create Group DM ({count})";
+    /// The new message picker's button with two or more picks, "Create group DM ({count})".
+    PickerCreateGroup = "Create group DM ({count})";
     /// A group the server would not create for these people.
     DmGroupRefused =
         "One of these people can't be added right now. A pending message request can cause this.";
     /// Any other failure to create a group.
-    DmCreateGroupFailed = "Failed to create group DM";
+    DmCreateGroupFailed = "Couldn't create the group DM. Try again.";
+    /// No answer: the group may be there.
+    DmCreateGroupUnconfirmed =
+        "The server did not confirm. Check your direct messages before you try again.";
     /// The Direct panel's "Requests" tab (UI-12, D-136).
     DmRequestsTab = "Requests";
     /// The Requests tab's first line.
@@ -243,8 +246,7 @@ keys! {
     /// The Requests tab before the list was read.
     RequestsLoading = "Loading message requests…";
     /// The Requests tab when the list could not be read.
-    RequestsUnavailable =
-        "Message requests couldn't be loaded. Try again, or they load again when you reconnect.";
+    RequestsUnavailable = "Couldn't load message requests. They load again when you reconnect.";
     /// Reads the requests again.
     RequestsRetry = "Retry";
     /// The Requests tab while the server is away.

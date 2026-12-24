@@ -48,10 +48,10 @@ pub use search::suggest as search_suggest;
 pub use servers::invites;
 
 pub use call::chimes::VoiceSounds;
-pub use call::controls::{Moderation, OwnMic, SelfVoice, Talk, VoiceControl};
+pub use call::controls::{Moderation, SelfVoice, Talk, VoiceControl};
 pub use call::dm_calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use call::grid::{CallGrid, CallPerson, CallViewChoices, StreamEnded};
-pub use call::held::{PasswordProblem, VoiceCall};
+pub use call::held::{CallExtra, IdentityAsk, JoinBy, OwnMic, PasswordProblem, VoiceCall, WhyOff};
 pub use call::identity::{KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use call::link::CallLink;
 pub use call::panel::{
@@ -72,10 +72,11 @@ pub use conversation::blocked_runs::Fold;
 pub use conversation::composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use conversation::emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
 pub use conversation::pins::PinChanges;
+pub use conversation::places::{Anchor, Places};
 pub use conversation::visit::{OpenAt, UnreadBar, Visit};
 pub use conversation::window::{JumpTo, ListChange, MessageWindow, WindowRow};
 pub use device_label::{DeviceLabel, device_label};
-pub use direct::messages::{DirectMessages, DmEntry, title_of};
+pub use direct::messages::{DirectMessages, DmEntry};
 pub use direct::requests::DmRequests;
 pub use direct::view::DirectTab;
 pub use forums::pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
@@ -83,16 +84,19 @@ pub use forums::settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forums::view::{ForumChoices, ForumLayout};
 pub use media::layout::{Mosaic, Tile, is_picture};
 pub use models::{Audience, ENDED_COVER, ViewModels, start_pump};
-pub use navigator::{ComeBack, GonePlace, Navigator, OnConnect, Popout, Route, RouteKind};
-pub use people::blocks::Blocks;
+pub use navigator::{
+    ComeBack, GonePlace, Navigator, OnConnect, OnScreen, Popout, Route, RouteKind,
+};
+pub use people::blocks::{Blocks, ShownAgain};
 pub use people::groups::{GroupEntry, GroupKind, MemberGroup};
 pub use people::members::{Member, MemberList};
 pub use people::moderation::ModerationSignals;
 pub use people::rights::{Right, Rights};
 pub use revision::Revision;
 pub use search::{
-    FilterChip, HitGroup, Preview, SearchResults, SearchStatus, SearchTicket, filter_chips,
-    hit_preview, hit_time, is_searchable, plain_line, remove_filter,
+    FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SearchResults, SearchStatus, SearchTicket,
+    StandIns, filter_chips, hit_preview, hit_time, is_searchable, one_plain_line, plain_line,
+    remove_filter,
 };
 pub use servers::layout::{FoldedRow, Layout};
 pub use servers::list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd};
@@ -102,6 +106,7 @@ pub use servers::tab_order::{
 };
 pub use time::formats::{ClockCycle, DateOrder, TimeFormats};
 pub use time::server::{parse_server_time, server_date, server_time_label};
+pub use time::told::told_times;
 pub use time::{
     DayLabel, RelUnit, TimeLabel, local_time, log_time, now_unix, now_unix_ms, parse_rfc3339,
     relative, today, until_tomorrow,
@@ -115,4 +120,4 @@ pub use call::channel::{
 /// Local date and time of a row, as the view models compute it.
 pub use jiff::civil::{Date, DateTime};
 /// Re-exported so the app reads time zones without naming `jiff`.
-pub use jiff::tz::TimeZone;
+pub use jiff::tz::{TimeZone, reset_system_time_zone_cache};

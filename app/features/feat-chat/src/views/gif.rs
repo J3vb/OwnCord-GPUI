@@ -19,7 +19,7 @@ use gpui::{
 };
 use owncord_client::images::ImageKey;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text, Theme, over_picture, over_picture_button};
 
 use owncord_services::Pictures;
 
@@ -293,7 +293,6 @@ impl GifPlayer {
 /// selectors.
 pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<AnyElement> {
     let t = *Theme::of(cx);
-    let c = t.colors;
     let p = player.read(cx);
     let (seen, waiting) = (Rc::clone(&p.seen), player.downgrade());
     let mut out = vec![
@@ -323,7 +322,7 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
         let moving = p.active && matches!(p.state, State::Playing(_));
         let mark = format!("{name}-{}", if moving { "moving" } else { "still" });
         out.push(
-            div()
+            over_picture(div(), cx)
                 .debug_selector(move || mark)
                 .absolute()
                 .top(px(8.))
@@ -331,8 +330,6 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
                 .px(px(5.))
                 .py(px(1.))
                 .rounded(t.radius.sm)
-                .bg(c.bg_overlay)
-                .text_color(c.text_normal)
                 .text_size(t.text.xs)
                 .font_weight(FontWeight::BOLD)
                 .child(Text::new(Key::GifMark).resolve())
@@ -356,18 +353,15 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
     };
     let selector = format!("{name}-{}", if playing { "pause" } else { "play" });
     let toggled = player.clone();
-    let button = div()
-        .id(ElementId::Name(selector.clone().into()))
+    let id = ElementId::Name(selector.clone().into());
+    let button = over_picture_button(div().id(id), cx)
         .debug_selector(move || selector)
         .size(side)
         .rounded_full()
         .flex()
         .items_center()
         .justify_center()
-        .bg(c.bg_overlay)
-        .text_color(c.text_normal)
         .cursor_pointer()
-        .hover(|s| s.bg(c.bg_active))
         .tooltip(tooltip(Text::new(label).resolve()))
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
@@ -411,18 +405,20 @@ mod tests {
     impl MediaFetch for Silent {
         fn fetch(
             &self,
-            _: SessionId,
+            session: SessionId,
             _: String,
             _: u64,
         ) -> BoxFuture<'_, Result<MediaReply, TransportError>> {
+            assert_eq!(session, SessionId::new(1).unwrap());
             Box::pin(std::future::pending())
         }
 
         fn external(
             &self,
-            _: SessionId,
+            session: SessionId,
             _: Arc<str>,
         ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, ExternalFailure>> {
+            assert_eq!(session, SessionId::new(1).unwrap());
             Box::pin(std::future::pending())
         }
     }

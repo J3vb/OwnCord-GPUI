@@ -82,7 +82,10 @@ impl NoteToast for SignInNote {
                 Text::new(Key::RecoveryCodesLeft).arg("count", n.to_string())
             }
             Self::PasswordNotSaved => Text::new(Key::PasswordNotSaved),
+            Self::SessionNotKept => Text::new(Key::SessionNotKept),
             Self::NoKeychain => Text::new(Key::NoKeychain),
+            Self::UnsentSetAside => Text::new(Key::UnsentSetAside),
+            Self::UnsentNotRead => Text::new(Key::UnsentNotRead),
             Self::LogOutNotRemoved => Text::new(Key::LogOutNotRemoved),
             Self::LogOutNotTold => Text::new(Key::LogOutNotTold),
             Self::ServerNotCleared => Text::new(Key::ServerNotCleared),
@@ -140,7 +143,8 @@ pub enum SavedFileNotice {
     /// The voice peer pins could not be read: voice calls are off this
     /// run (sign-in is not).
     VoicePinsUnreadable(SharedString),
-    /// The settings could not be read: defaults this run, nothing saved.
+    /// The settings could not be read: muted, no game shared and defaults
+    /// for the rest this run, nothing saved.
     SettingsUnreadable(SharedString),
     /// A file from a newer version: read, but not saved this run.
     Newer(SharedString),
@@ -151,6 +155,20 @@ impl SavedFileNotice {
     #[must_use]
     pub fn blocks_sign_in(&self) -> bool {
         matches!(self, Self::PinsUnreadable(_) | Self::FolderUnusable(_))
+    }
+
+    /// What the notice says.
+    #[must_use]
+    pub fn text(&self) -> Text {
+        let (key, path) = match self {
+            Self::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
+            Self::FolderUnusable(p) => (Key::SavedFolderUnusable, p),
+            Self::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
+            Self::VoicePinsUnreadable(p) => (Key::SavedVoicePinsUnreadable, p),
+            Self::SettingsUnreadable(p) => (Key::SavedSettingsUnreadable, p),
+            Self::Newer(p) => (Key::SavedFileNewer, p),
+        };
+        Text::new(key).arg("path", path.clone())
     }
 }
 
@@ -232,6 +250,9 @@ pub trait ConnectBackend: 'static {
     fn letting_go(&self) -> Box<dyn FnOnce(&mut App)> {
         Box::new(|_| {})
     }
+    /// Closes `session`, which ended for good, as another sign-in to its
+    /// server starts; the server and what is kept for it stay.
+    fn close_ended(&self, _session: SessionId, _cx: &mut App) {}
     /// The saved servers, in list order (UI-01).
     fn saved_servers(&self) -> Vec<SavedServer>;
     /// Removes a saved server from the list and its accounts' keychain
@@ -266,9 +287,9 @@ pub trait ConnectBackend: 'static {
         address: &str,
         cx: &mut App,
     ) -> Result<String, ProfileError>;
-    /// Turns Auto connect on or off for a saved server; returns whether it
-    /// is on now (it needs a remembered password).
-    fn set_auto_login(&self, key: &str, on: bool) -> bool;
+    /// Turns Auto connect on or off for a saved server; answers whether it
+    /// is on now. It needs a kept sign-in, or one that runs now.
+    fn set_auto_login(&self, key: &str, on: bool, cx: &mut App) -> Task<bool>;
     /// The saved servers to sign in to at launch, in list order.
     fn launch_servers(&self) -> Vec<String> {
         Vec::new()

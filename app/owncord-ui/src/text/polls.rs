@@ -52,21 +52,19 @@ keys! {
     /// The confirm dialog's text.
     PollEndBody = "Voting closes now and everyone sees the final results.";
     /// The poll was deleted, or its channel cannot be read any more.
-    PollGone = "This poll is no longer available";
+    PollGone = "This poll is no longer available.";
     /// Too late to vote.
-    PollHasEnded = "This poll has ended";
+    PollHasEnded = "This poll has ended.";
     /// Voting too fast.
     PollRateLimited = "Too many votes in a row. Wait a moment.";
     /// No permission.
-    PollForbidden = "You can't do that here";
+    PollForbidden = "You can't do that here.";
     /// The viewer is timed out.
-    PollTimedOut = "You're timed out";
-    /// Never sent.
-    PollOffline = "Not connected";
+    PollTimedOut = "You're timed out.";
     /// No answer came.
     PollUnconfirmed = "Not confirmed. Check the poll and try again.";
     /// Any other refusal.
-    PollFailed = "Couldn't update the poll";
+    PollFailed = "Couldn't update the poll. Try again.";
 
     /// The dialog's title, and its row in the "+" menu.
     PollCreateTitle = "Create a poll";
@@ -103,21 +101,21 @@ keys! {
     /// Posts it again after no answer came.
     PollRetry = "Retry";
     /// The question is over the limit.
-    PollLongQuestion = "The question is too long";
+    PollLongQuestion = "The question is too long.";
     /// An answer is over the limit.
-    PollLongAnswer = "An answer is too long";
+    PollLongAnswer = "An answer is too long.";
     /// A text the server refuses.
-    PollControl = "Line breaks and control characters aren't allowed";
+    PollControl = "Line breaks and control characters aren't allowed.";
     /// The server did not take the poll as it is.
     PollRefused = "The server refused this poll. Check the question and answers.";
     /// No permission to post.
-    PollPostForbidden = "You can't post a poll here";
+    PollPostForbidden = "You can't post a poll here.";
     /// Five polls in ten minutes.
     PollPostRateLimited = "You've posted too many polls. Try again in a few minutes.";
     /// The channel's slow mode.
-    PollPostSlowMode = "Slow mode is on in this channel";
+    PollPostSlowMode = "Slow mode is on in this channel.";
     /// No answer came; the same poll is never posted twice.
     PollPostUnconfirmed = "Posting wasn't confirmed. Retrying is safe.";
     /// Any other refusal.
-    PollPostFailed = "Couldn't post the poll";
+    PollPostFailed = "Couldn't post the poll. Try again.";
 }

@@ -153,9 +153,13 @@ fn a_full_best_match_page_with_no_cursor_is_too_broad() {
     assert!(!r.too_broad(), "a short page is all there is");
 }
 
+fn preview(content: &str, terms: &[String]) -> Preview {
+    hit_preview(&plain_line(content, "Spoiler".into()), terms)
+}
+
 #[test]
 fn a_preview_marks_the_words_in_plain_text() {
-    let p = hit_preview("The **lobby** link", &["lobby".to_owned()], "Spoiler");
+    let p = preview("The **lobby** link", &["lobby".to_owned()]);
     assert_eq!(p.text, "The lobby link");
     assert_eq!(p.hits.len(), 1);
     assert_eq!((p.hits[0].start, p.hits[0].end), (4, 9));
@@ -164,21 +168,44 @@ fn a_preview_marks_the_words_in_plain_text() {
 #[test]
 fn a_spoiler_stays_hidden_in_a_preview() {
     let terms = ["lobby".to_owned()];
-    let p = hit_preview("a ||the **lobby** code|| b ||x|| lobby", &terms, "Spoiler");
+    let p = preview("a ||the **lobby** code|| b ||x|| lobby", &terms);
     assert_eq!(p.text, "a Spoiler b Spoiler lobby");
     assert_eq!(p.hits.len(), 1, "no mark inside");
-    assert_eq!(hit_preview("||lobby||", &terms, "Spoiler").text, "Spoiler");
+    assert_eq!(preview("||lobby||", &terms).text, "Spoiler");
+}
+
+#[test]
+fn an_invite_reads_as_the_words_that_stand_for_it() {
+    let text = "at owncord://invite/ab?host=chat.example ||x owncord://invite/cd|| **now**";
+    let words = StandIns {
+        spoiler: "Spoiler",
+        invite: Some("Join"),
+    };
+    assert_eq!(plain_line(text, words), "at Join Spoiler now");
+    let shown = "at owncord://invite/ab?host=chat.example Spoiler now";
+    assert_eq!(plain_line(text, "Spoiler".into()), shown);
+    let two = "owncord://invite/ab owncord://invite/cd";
+    assert_eq!(plain_line(two, words), "Join Join");
 }
 
 #[test]
 fn line_breaks_in_a_preview_become_spaces() {
-    let p = hit_preview(
-        "one\ntwo\r\nlobby\u{2028}end",
-        &["lobby".to_owned()],
-        "Spoiler",
-    );
+    let p = preview("one\ntwo\r\nlobby\u{2028}end", &["lobby".to_owned()]);
     assert_eq!(p.text, "one two  lobby end");
     assert_eq!((p.hits[0].start, p.hits[0].end), (9, 14));
+}
+
+#[test]
+fn a_heading_and_a_list_do_not_run_into_what_follows() {
+    let text = "# Release plan\n**Bold** and _more_\n- one\n- ||two||\nend";
+    assert_eq!(
+        plain_line(text, "Spoiler".into()),
+        "Release plan Bold and more one Spoiler end"
+    );
+    assert_eq!(
+        plain_lines("# Plan\nToday", "".into()).lines().next(),
+        Some("Plan")
+    );
 }
 
 #[test]

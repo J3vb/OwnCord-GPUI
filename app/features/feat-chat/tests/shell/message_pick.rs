@@ -52,6 +52,7 @@ fn the_keys_act_on_the_picked_message(cx: &mut TestAppContext) {
     let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
     press(&mut vcx, "shift-tab enter");
     assert!(vcx.debug_bounds("menu-key-R").is_some(), "the menu is open");
+    assert!(vcx.debug_bounds("menu-key-E").is_some());
     assert!(picked(&shell, &mut vcx).is_some());
     press(&mut vcx, "escape");
     assert!(vcx.debug_bounds("menu-key-R").is_none());
@@ -134,7 +135,32 @@ fn a_reader_further_up_picks_what_shows(cx: &mut TestAppContext) {
     assert!((2..40).contains(&at), "{at}");
 }
 
-/// The arrows go from message to message, over the ones folded away.
+/// P unpins a message that was pinned since it was picked.
+#[gpui::test]
+fn a_key_acts_on_the_message_as_it_is_now(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, MessageAction};
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    threads::moderate(&models, &mut vcx, 2, true);
+    press(&mut vcx, "shift-tab p");
+    let last = |sent: &Rc<Sent>| sent.actions.borrow().last().map(|a| a.2.clone());
+    assert_eq!(last(&sent), Some(MessageAction::Pin { pinned: true }));
+
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[11]).clone();
+    row.pinned = true;
+    let window = WindowKey(ch(fixtures::GENERAL));
+    let row = Arc::new(row);
+    apply(
+        &models,
+        &mut vcx,
+        3,
+        DeltaKind::MessageReplaced { window, row },
+    );
+    press(&mut vcx, "p");
+    assert_eq!(last(&sent), Some(MessageAction::Pin { pinned: false }));
+}
+
+/// The arrows go from message to message, and take the ones folded away as
+/// the one line they are.
 #[gpui::test]
 fn the_arrows_step_over_folded_messages(cx: &mut TestAppContext) {
     use owncord_client::types::{DeltaKind, UserId};
@@ -143,7 +169,7 @@ fn the_arrows_step_over_folded_messages(cx: &mut TestAppContext) {
     let users = [UserId::new(5).unwrap()].into();
     apply(&models, &mut vcx, 2, DeltaKind::BlocksChanged { users });
     press(&mut vcx, "shift-tab up");
-    for (key, message) in [("up", 8), ("up", 7), ("down down", 11), ("end", ROWS)] {
+    for (key, message) in [("up", 9), ("up", 8), ("down down", 11), ("end", ROWS)] {
         press(&mut vcx, key);
         assert_eq!(picked(&shell, &mut vcx), Some(message), "{key}");
     }

@@ -27,12 +27,9 @@ use owncord_client::types::{
 use crate::conversation::blocked_runs::Folds;
 use crate::time::parse_ms;
 
+mod changes;
 mod deltas;
 mod grouping;
-
-use grouping::{groups_with, new_day};
-
-mod changes;
 
 /// Rows closer than this (and by the same author) form one group.
 const GROUP_THRESHOLD_MS: i64 = 7 * 60 * 1000;
@@ -236,13 +233,10 @@ impl MessageWindow {
 
     fn entry(&self, row: Arc<MessageRow>) -> WindowRow {
         let ms = parse_ms(&row.timestamp);
-        let local_time = ms
-            .and_then(|m| Timestamp::from_millisecond(m).ok())
-            .map(|t| self.tz.to_datetime(t));
         WindowRow {
             blocked: self.folds.takes(&row),
             row,
-            local_time,
+            local_time: local(ms, &self.tz),
             starts_group: true,
             starts_day: true,
             starts_run: false,
@@ -254,32 +248,13 @@ impl MessageWindow {
         self.rows.iter().rposition(|r| r.row.key == *key)
     }
 
-    /// Recomputes `starts_group` and `starts_day` for row `i`; records a
-    /// one-row change when either flipped on a row that was not already part
-    /// of a recorded change.
-    fn regroup(&mut self, i: usize, record: bool) {
-        let (day, starts) = match (
-            i.checked_sub(1).and_then(|p| self.rows.get(p)),
-            self.rows.get(i),
-        ) {
-            (Some(prev), Some(row)) => {
-                let day = new_day(prev, row);
-                (day, day || !groups_with(prev, row))
-            }
-            (None, Some(row)) => (row.local_time.is_some(), true),
-            _ => return,
-        };
-        let run = self.opens_run(i, day);
-        if let Some(r) = self.rows.get_mut(i)
-            && (r.starts_group != starts || r.starts_day != day || r.starts_run != run)
-        {
-            r.starts_group = starts;
-            r.starts_day = day;
-            r.starts_run = run;
-            if record {
-                self.changes.push(ListChange::Changed { range: i..i + 1 });
-            }
+    /// Places every row on its day in `tz`.
+    pub(crate) fn set_tz(&mut self, tz: &TimeZone) {
+        self.tz = tz.clone();
+        for row in &mut self.rows {
+            row.local_time = local(row.ms, tz);
         }
+        self.regroup_all();
     }
 
     /// Recomputes the presentation data of every row, all in place.
@@ -318,7 +293,7 @@ impl MessageWindow {
                 range: i..end,
                 count: 0,
             });
-            self.regroup(i, true);
+            self.regroup_below(i);
             changed = true;
         }
         changed
@@ -342,7 +317,18 @@ impl MessageWindow {
         }
         self.regroup(i, false);
         self.changes.push(ListChange::Changed { range: i..i + 1 });
-        self.regroup(i + 1, true);
+        self.regroup_below(i + 1);
+    }
+
+    /// Also notes one that is not loaded: a thread's first message, a reply
+    /// being written and the Media window ask for it.
+    fn removed(&mut self, key: &MessageKey) -> bool {
+        let noted = matches!(key, MessageKey::Server(id) if self.deleted.insert(*id));
+        let shown = self.position(key);
+        if let Some(i) = shown {
+            self.remove_at(i);
+        }
+        noted || shown.is_some()
     }
 
     fn remove_at(&mut self, i: usize) {
@@ -351,7 +337,7 @@ impl MessageWindow {
             range: i..i + 1,
             count: 0,
         });
-        self.regroup(i, true);
+        self.regroup_below(i);
     }
 
     /// An echo became `row`. A message history already brought in is not
@@ -388,12 +374,18 @@ impl MessageWindow {
                     count: 1,
                 });
                 self.regroup(after, false);
-                self.regroup(after + 1, true);
+                self.regroup_below(after + 1);
             }
             _ => self.replace_at(echo, Arc::clone(row)),
         }
         true
     }
+}
+
+/// `ms` as the clocks in `tz` show it.
+fn local(ms: Option<i64>, tz: &TimeZone) -> Option<DateTime> {
+    let at = Timestamp::from_millisecond(ms?).ok()?;
+    Some(tz.to_datetime(at))
 }
 
 #[cfg(test)]

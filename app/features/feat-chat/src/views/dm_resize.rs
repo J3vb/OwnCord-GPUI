@@ -5,6 +5,8 @@
 //! The popup is anchored at its bottom-right corner, so the top edge grows
 //! its height, the left edge its width, and the top-left corner both.
 
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, Context, DispatchPhase, InteractiveElement as _, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
@@ -209,22 +211,23 @@ impl DirectDock {
 
     /// The size the popup is drawn at: the one being dragged, else the
     /// one chosen on this server, else the default, held to the room.
-    pub(super) fn popup_size_now(&self, cx: &gpui::App) -> PopupSize {
+    pub(super) fn popup_size_now(&self, cx: &App) -> PopupSize {
         let chosen = self
             .live_size
             .or_else(|| {
-                self.models
-                    .read(cx)
-                    .navigator
-                    .read(cx)
-                    .dm_popup_size()
-                    .map(|(w, h)| PopupSize {
-                        w: w as f32,
-                        h: h as f32,
-                    })
+                let m = self.models.read(cx);
+                let (w, h) = m.layout.read(cx).dm_popup(&self.server(cx)?)?;
+                let (w, h) = (w as f32, h as f32);
+                Some(PopupSize { w, h })
             })
             .unwrap_or(DEFAULT);
         clamp_size(chosen, self.popup_max)
+    }
+
+    /// The key of the server shown.
+    fn server(&self, cx: &App) -> Option<Arc<str>> {
+        let m = self.models.read(cx);
+        m.server_key(m.navigator.read(cx).session()?, cx).cloned()
     }
 
     fn commit_size(&mut self, size: Option<PopupSize>, cx: &mut Context<Self>) {
@@ -233,7 +236,10 @@ impl DirectDock {
         let size = size
             .filter(|s| *s != DEFAULT)
             .map(|s| (s.w.round() as u32, s.h.round() as u32));
-        self.nav_update(cx, |n| n.set_dm_popup_size(size));
+        if let Some(server) = self.server(cx) {
+            let layout = self.models.read(cx).layout.clone();
+            layout.update(cx, |l, _| l.set_dm_popup(&server, size));
+        }
         cx.notify();
     }
 

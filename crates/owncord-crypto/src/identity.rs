@@ -135,7 +135,7 @@ impl IdentityPublicKey {
     pub fn safety_number(&self) -> SafetyNumber {
         let hash = digest(&SHA256, &self.raw);
         let mut out = String::with_capacity(39);
-        for (i, pair) in hash.as_ref()[..16].chunks(2).enumerate() {
+        for (i, pair) in hash.as_ref().chunks(2).take(8).enumerate() {
             if i > 0 {
                 out.push(' ');
             }

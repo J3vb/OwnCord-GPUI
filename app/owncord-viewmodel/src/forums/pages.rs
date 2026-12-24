@@ -8,6 +8,7 @@
 //! The order and the paging are those of J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/forums/{ForumView,forumModel}.ts`.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use owncord_client::types::{
@@ -45,15 +46,20 @@ pub enum ForumFoot {
 /// How far one half of the list (open or archived) reaches.
 #[derive(Debug, Clone, Default)]
 struct Reach {
-    /// The last post read so far.
+    /// The lowest rank at the end of a page so far.
     last: Option<PostRank>,
+    /// The posts its pages named. The server puts one that was reopened, or
+    /// lost its last reply, higher than its rank says.
+    listed: HashSet<ChannelId>,
     /// It was read to its end.
     whole: bool,
 }
 
 impl Reach {
-    fn covers(&self, rank: &PostRank) -> bool {
-        self.whole || self.last.as_ref().is_some_and(|last| rank >= last)
+    fn covers(&self, rank: &PostRank, id: ChannelId) -> bool {
+        self.whole
+            || self.last.as_ref().is_some_and(|last| rank >= last)
+            || self.listed.contains(&id)
     }
 }
 
@@ -210,15 +216,15 @@ impl ForumPages {
             self.archived = Reach::default();
         }
         let more = page.has_more && !page.next_before.is_empty();
-        let last = (page.threads.iter())
-            .map(|t| PostRank::of(&ThreadRow::from_wire(t, None), self.sort))
-            .min();
+        let last =
+            (page.threads.last()).map(|t| PostRank::of(&ThreadRow::from_wire(t, None), self.sort));
         let reach = if archived {
             &mut self.archived
         } else {
             &mut self.open
         };
-        reach.last = last.or(reach.last.take());
+        reach.last = last.into_iter().chain(reach.last.take()).min();
+        reach.listed.extend(page.threads.iter().map(|t| t.id));
         reach.whole = !more;
         self.next = if more {
             Some(self.query(archived, Some(page.next_before.clone())))
@@ -250,7 +256,7 @@ impl ForumPages {
                 } else {
                     &self.open
                 };
-                reach.covers(rank)
+                reach.covers(rank, t.id)
             })
             .collect();
         ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0));

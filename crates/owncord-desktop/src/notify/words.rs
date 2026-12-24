@@ -2,8 +2,6 @@
 
 use std::sync::Arc;
 
-use owncord_proto::UserId;
-
 use owncord_text::{RichText, RunKind, sanitize_plain};
 
 use super::{
@@ -40,6 +38,10 @@ pub struct NoticeWords {
     pub streamer_title: String,
     /// The body in streamer mode.
     pub streamer_body: String,
+    /// The body of a call's notice in streamer mode.
+    pub streamer_call: String,
+    /// The same for a call that was missed.
+    pub streamer_missed_call: String,
     /// "{name} (BOT)": a webhook's byline, marked as the message row marks it.
     pub webhook_tagged: String,
     /// "Webhook", the byline of a webhook whose name is empty.
@@ -67,6 +69,8 @@ impl Default for NoticeWords {
             attachment_other: "sent {count} attachments".into(),
             streamer_title: "OwnCord".into(),
             streamer_body: "New message".into(),
+            streamer_call: "Incoming call".into(),
+            streamer_missed_call: "Missed call".into(),
             webhook_tagged: "{name} (BOT)".into(),
             webhook_unknown: "Webhook".into(),
             calling: "{name} is calling you".into(),
@@ -217,23 +221,29 @@ impl NoticeWords {
 
     /// Builds the notice of a call in the DM of `target`, treated as
     /// [`Self::notice`] treats a message's: `name` rings, or rang when it
-    /// was `missed`.
+    /// was `missed`. In streamer mode it names nobody and no server.
     pub fn call(
         &self,
         name: &str,
         missed: bool,
         server_label: Option<&str>,
+        streamer: bool,
         target: NoticeTarget,
     ) -> Notice {
-        let template = if missed {
-            &self.missed_call
+        let (template, streamer_body) = if missed {
+            (&self.missed_call, &self.streamer_missed_call)
         } else {
-            &self.calling
+            (&self.calling, &self.streamer_call)
         };
-        let title = fill(template, &[("name", &clean(name))]);
-        let title = match server_label {
-            Some(server) => format!("{title} \u{b7} {}", clean(server)),
-            None => title,
+        let (title, body) = if streamer {
+            (self.streamer_title.clone(), streamer_body)
+        } else {
+            let title = fill(template, &[("name", &clean(name))]);
+            let title = match server_label {
+                Some(server) => format!("{title} \u{b7} {}", clean(server)),
+                None => title,
+            };
+            (title, &self.voice_call)
         };
         Notice {
             tag: NoticeTag {
@@ -243,22 +253,19 @@ impl NoticeWords {
             },
             target,
             title: cut(&title, MAX_TITLE_CHARS),
-            body: self.voice_call.clone(),
+            body: body.clone(),
         }
     }
 }
 
 /// The visible words of a message for a notice: each spoiler is its label
-/// (once per spoiler), a user mention is `@name` (the run text when the
-/// name is unknown), blocks are joined by a space and whitespace is
+/// (once per spoiler), a mention or a time is what `token` says (the run
+/// text without an answer), blocks are joined by a space and whitespace is
 /// collapsed.
 pub fn plain_body(
     rich: &RichText,
     spoiler_label: &str,
-    user_name: &dyn Fn(UserId) -> Option<String>,
+    token: &dyn Fn(&RunKind) -> Option<String>,
 ) -> String {
-    rich.one_line(spoiler_label, |run| match &run.kind {
-        RunKind::UserMention(Some(id)) => user_name(*id).map(|n| format!("@{n}")),
-        _ => None,
-    })
+    rich.one_line(spoiler_label, |run| token(&run.kind))
 }

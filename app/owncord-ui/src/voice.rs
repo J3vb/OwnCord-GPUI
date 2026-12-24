@@ -2,7 +2,7 @@
 //! state line.
 
 use gpui::{App, Hsla};
-use owncord_viewmodel::{CallFailure, OwnMic, PanelPhase, VoiceCall};
+use owncord_viewmodel::{CallExtra, CallFailure, OwnMic, PanelPhase, VoiceCall, WhyOff};
 
 use crate::kit::IconName;
 use crate::text::Key;
@@ -15,7 +15,7 @@ pub struct VoiceButton {
     pub icon: IconName,
     /// The tooltip.
     pub label: Key,
-    /// Under a moderator's mute or deafen, which the user cannot lift.
+    /// Something the user cannot lift holds it, as a moderator's mute.
     pub disabled: bool,
 }
 
@@ -29,9 +29,9 @@ pub struct VoiceButtons {
 }
 
 /// The buttons for `voice`, as the current client's user bar: a
-/// moderator's mute or deafen and the AFK channel show the button off and
-/// disabled, and say why; a microphone that waits for the push-to-talk key
-/// says that.
+/// moderator's mute or deafen, the AFK channel, a missing right and a missing
+/// microphone show the button off and disabled, and say why; a microphone
+/// that waits for the push-to-talk key says that.
 pub fn voice_buttons(voice: &VoiceCall) -> VoiceButtons {
     let (controls, moderation, own) = (voice.controls(), voice.moderation(), voice.own_mic());
     let mic = VoiceButton {
@@ -43,6 +43,8 @@ pub fn voice_buttons(voice: &VoiceCall) -> VoiceButtons {
         label: match own {
             OwnMic::MutedByModerator => Key::MutedByModerator,
             OwnMic::AfkLocked => Key::MicAfkLocked,
+            OwnMic::NotAllowed => Key::MicNotAllowed,
+            OwnMic::NoMicrophone => Key::MicListenOnly,
             OwnMic::Muted => Key::Unmute,
             OwnMic::WaitsForKey => Key::MicWaitsForKey,
             OwnMic::Open => Key::Mute,
@@ -69,6 +71,23 @@ pub fn voice_buttons(voice: &VoiceCall) -> VoiceButtons {
         }
     };
     VoiceButtons { mic, deafen }
+}
+
+/// What the button for `what` says: what a press does, or why it is `off`.
+pub fn extra_text(what: CallExtra, on: bool, off: Option<WhyOff>) -> Key {
+    match (off, what) {
+        (Some(WhyOff::Joining), _) => Key::VoiceConnecting,
+        (Some(WhyOff::NotAllowed), CallExtra::Camera) => Key::CameraNotAllowed,
+        (Some(WhyOff::NotAllowed), CallExtra::Screen) => Key::ShareNotAllowed,
+        (Some(WhyOff::NotAllowed), CallExtra::Music) => Key::MusicNotAllowed,
+        (Some(WhyOff::VideoLimit), _) => Key::CameraLimit,
+        (None, CallExtra::Camera) if on => Key::CallCameraOff,
+        (None, CallExtra::Camera) => Key::CallCameraOn,
+        (None, CallExtra::Screen) if on => Key::ShareButtonOn,
+        (None, CallExtra::Screen) => Key::ShareButton,
+        (None, CallExtra::Music) if on => Key::MusicStop,
+        (None, CallExtra::Music) => Key::MusicShare,
+    }
 }
 
 /// The state line's text and colour for `phase`.
@@ -104,7 +123,7 @@ pub fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
     match tone {
         PhaseTone::Neutral => c.text_muted,
         PhaseTone::Pending => c.text_warning,
-        PhaseTone::Good => c.green,
+        PhaseTone::Good => c.text_positive,
         PhaseTone::Bad => c.text_danger,
     }
 }

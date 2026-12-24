@@ -10,8 +10,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use owncord_client::types::{
     CategoryId, CategoryRow, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, MemberRow,
-    NotificationLevel, PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId, UserStatus, VoiceRoom,
-    VoiceRules, VoiceStateRow, WindowKey,
+    NotificationLevel, PresenceRow, Rev, RoleId, RoleRow, RosterCounts, SessionId, UserId,
+    UserStatus, VoiceRoom, VoiceRules, VoiceStateRow, WindowKey,
 };
 
 use crate::models::ViewModels;
@@ -19,6 +19,7 @@ use crate::models::ViewModels;
 mod call;
 mod chat;
 mod direct;
+mod here;
 mod load;
 mod people;
 mod search;
@@ -31,6 +32,7 @@ pub use call::{
 };
 pub use chat::{messages, messages_with, set_typing, set_unread};
 pub use direct::{dm, group, group_row, request, set_dms, set_inbox, set_requests};
+pub use here::{here, shows};
 pub use load::load;
 pub use people::{crowd, set_blocks};
 pub use search::{search_hit, search_page};
@@ -131,7 +133,7 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
     });
     kinds.push(DeltaKind::VoiceRosterChanged {
         roster: (1..=3).map(|n| voice_state(LOUNGE, n)).collect(),
-        resyncs: 0,
+        counts: RosterCounts::default(),
     });
     kinds.push(DeltaKind::WindowSnapshot {
         window: WindowKey(id(GENERAL, ChannelId::new)),
@@ -232,7 +234,7 @@ pub fn set_rooms(models: &Entity<ViewModels>, session: SessionId, seconds: i64, 
                 voice_state(LOUNGE, 1),
                 voice_state(11, 5),
             ]),
-            resyncs: 0,
+            counts: RosterCounts::default(),
         },
         DeltaKind::VoiceRoomsChanged {
             rooms: Arc::from([

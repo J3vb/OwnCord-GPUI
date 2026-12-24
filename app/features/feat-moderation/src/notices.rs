@@ -272,11 +272,14 @@ impl Render for Notices {
         let several = servers.iter().filter(|e| e.session.is_some()).count() > 1;
         let mut alarms = Vec::new();
         let mut warnings = Vec::new();
-        for (session, server) in (servers.iter()).filter_map(|e| Some((e.session?, &e.name))) {
+        for (session, e) in (servers.iter()).filter_map(|e| Some((e.session?, e))) {
             let Some(own) = self.own.get(&session) else {
                 continue;
             };
-            let name = several.then(|| UserText::new(server.to_string()).0);
+            let name = several.then(|| {
+                let name = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
+                UserText::new(name).0
+            });
             let changes = signals.changes(session);
             if let Some(alarm) = changes.alarm.filter(|_| changes.alarms > own.dismissed) {
                 alarms.push((session, name.clone(), (changes.alarms, alarm), own.lock));

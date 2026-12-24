@@ -9,7 +9,8 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 //!
-//! Entry points: [`parse`] (message markup to [`RichText`]), the [`link`]
+//! Entry points: [`parse`] (message markup to [`RichText`]; [`parse_cut`] for
+//! the start of a message that was cut), the [`link`]
 //! policy, the deep-link grammar ([`deep_link`]) and the plain-text
 //! sanitiser ([`sanitize_plain`]).
 
@@ -32,13 +33,13 @@ pub mod shortcodes;
 pub mod slash;
 pub mod username_input;
 
-pub use markup::{MAX_INBOUND_UNITS, parse, try_parse};
+pub use markup::{MAX_INBOUND_UNITS, parse, parse_cut, replace_invites, try_parse};
 pub use rich::{
     Block, BlockKind, HeadingLevel, Link, LinkForm, ListMarker, MAX_BLOCKS, MAX_LIST_LEVEL,
     MAX_QUOTE_DEPTH, MAX_RUNS, RichText, RichTextError, RichTextParts, Run, RunKind, Style,
     TextRange, TimestampStyle,
 };
 pub use sanitize::{
-    ELLIPSIS, FSI, PDI, PlainTextLimits, is_bidi_control, is_blank, is_zero_width, isolate,
-    sanitize_plain,
+    ELLIPSIS, FSI, PDI, PlainTextLimits, is_bidi_control, is_blank, is_direction_control,
+    is_stacking_mark, is_zero_width, isolate, sanitize_plain,
 };

@@ -42,23 +42,6 @@ fn heading(key: Key, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// In place of a code that must not be seen now.
-fn covered(cx: &App) -> impl IntoElement + use<> {
-    let t = Theme::of(cx);
-    // As wide as the box, or it would stay one line.
-    let line = div().w_full().child(text(Key::AddPhoneCovered));
-    note(line, cx)
-        .debug_selector(|| "add-phone-covered".into())
-        .flex_none()
-        .size(px(CODE))
-        .p(t.space.s4)
-        .rounded(t.radius.md)
-        .bg(t.colors.bg_tertiary)
-        .flex()
-        .items_center()
-        .text_center()
-}
-
 fn device_line(seen: &PhoneSeen, cx: &App) -> AnyElement {
     let device = match device_label(&seen.device) {
         // Only the app on a phone scans codes.
@@ -128,7 +111,7 @@ impl AddPhoneForm {
         let left = Text::new(Key::AddPhoneLeft).arg("left", qr::time_left(left));
         // Somebody may be looking along, or the screen is shared.
         let card = if streamer::on(cx) || !window.is_window_active() {
-            covered(cx).into_any_element()
+            qr::covered(Key::AddPhoneCovered, px(CODE), cx).into_any_element()
         } else {
             qr::card(Some(code), px(CODE), cx).into_any_element()
         };

@@ -34,7 +34,7 @@ fn who(n: i64) -> Person {
     }
 }
 
-fn right_click(c: &mut Call, name: &'static str) {
+pub(super) fn right_click(c: &mut Call, name: &'static str) {
     let at = c.center(name);
     c.vcx
         .simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
@@ -63,7 +63,8 @@ fn people_in_a_call_open_their_profile(cx: &mut TestAppContext) {
     c.vcx.run_until_parked();
 
     right_click(&mut c, "tile-camera-2");
-    c.vcx.simulate_keystrokes("down enter");
+    // Under the mute of their voice.
+    c.vcx.simulate_keystrokes("down down enter");
     c.vcx.run_until_parked();
     assert_eq!(opened.cards.borrow_mut().pop().unwrap().0, who(2));
 }

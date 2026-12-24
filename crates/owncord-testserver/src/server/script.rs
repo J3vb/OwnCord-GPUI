@@ -18,9 +18,6 @@ pub struct Script {
     pub cut_after_frames: Option<usize>,
     /// Answer the next resume with a full `ready` instead of a replay.
     pub force_full: bool,
-    /// Skip one `cseq` value on the next sequenced frame, as the server does
-    /// after losing a frame; the next resume then gets the full `ready`.
-    pub skip_cseq: bool,
     /// Do not answer `chat_send` with `chat_send_ok` (broadcast still goes).
     pub drop_send_ok: bool,
     /// Store the next `chat_send` and cut its connection before anything
@@ -33,6 +30,9 @@ pub struct Script {
     pub voice_replayed_last: bool,
     /// Refuse every `chat_send` with this error code (nothing is stored).
     pub refuse_sends: Option<&'static str>,
+    /// Refuse every `presence_update` that sets a custom status with this
+    /// error code.
+    pub refuse_status: Option<&'static str>,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
     pub refuse_epoch: bool,
     /// Answer the next resume from the buffer even when it asks for
@@ -43,6 +43,8 @@ pub struct Script {
     pub auth_ok_patch: Option<Value>,
     /// Replace these keys of the next `ready`s, one entry each.
     pub ready_patches: VecDeque<Value>,
+    /// Hold each `ready` until `FakeServer::release_ready`.
+    pub hold_ready: bool,
     /// The patches above are wrong on purpose: patched frames go out without
     /// the check against the real server's shapes.
     pub patches_are_wrong: bool,
@@ -59,12 +61,18 @@ pub struct Script {
     pub refuse_joins: Vec<(i64, &'static str)>,
     /// Voice channels with a password: a `voice_join` needs it.
     pub voice_passwords: Vec<(i64, &'static str)>,
+    /// The next `voice_join` is taken, and the connection drops before the
+    /// client hears of it: the call is waiting for that device's next one, as
+    /// the server keeps a call over a short drop.
+    pub cut_at_join: bool,
     /// Swallow `voice_join` entirely (no seat, no answer).
     pub swallow_joins: bool,
     /// End a call without the `voice_leave` broadcast, as if it is late.
     pub silent_leaves: bool,
     /// Refuse a `call_ring` in these DMs with this error code.
     pub refuse_rings: Vec<(i64, &'static str)>,
+    /// Refuse every `presence_update` with this error code.
+    pub refuse_presence: Option<&'static str>,
     /// Refuse every voice moderation command with this error code.
     pub refuse_moderation: Option<&'static str>,
     /// The person to move is reconnecting: they are taken out of voice and

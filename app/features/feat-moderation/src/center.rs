@@ -2,7 +2,8 @@
 //! list on the left and the open item on the right.
 //!
 //! One view is one visit to one server: it holds the only copy of what it
-//! reads, so closing it drops every report, note and name.
+//! reads, so closing it drops every report, note and name. What the user
+//! typed and did not send waits in [`owncord_viewmodel::ComposerDrafts`].
 
 mod acts;
 mod appeal_view;
@@ -10,11 +11,12 @@ pub mod appeals;
 mod evidence;
 mod history;
 mod list;
+mod notes;
 pub(crate) mod page;
 pub mod queue;
 mod report_view;
 pub mod reports;
-mod words;
+pub(crate) mod words;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -75,7 +77,8 @@ pub struct ModerationCenter {
     /// Read when the tab is opened the first time.
     pub(crate) appeals: Option<Entity<Queue<Appeals>>>,
     seen: ModerationChanges,
-    /// The unsent note of the open report, and how it will be closed.
+    /// The unsent note of the open report, kept as it is typed, and how it
+    /// will be closed.
     pub(crate) note: ComposerEditor,
     pub(crate) outcome: Option<Outcome>,
     /// The unsent decision of the open appeal.
@@ -131,12 +134,17 @@ impl ModerationCenter {
             cx.observe(&queues, |this, _, cx| this.queues_moved(cx)),
         ];
         subscriptions.extend(Self::follow_queue(&reports, window, cx));
-        for field in [&note, &decision_note] {
-            subscriptions.push(field.subscribe(window, cx, |this: &mut Self, ev, _, cx| {
-                if matches!(ev, ComposerEvent::Changed) && this.missing.take().is_some() {
-                    cx.notify();
-                }
-            }));
+        for (tab, field) in [(Tab::Reports, &note), (Tab::Appeals, &decision_note)] {
+            subscriptions.push(
+                field.subscribe(window, cx, move |this: &mut Self, ev, _, cx| {
+                    if matches!(ev, ComposerEvent::Changed) {
+                        this.keep_note(tab, cx);
+                        if this.missing.take().is_some() {
+                            cx.notify();
+                        }
+                    }
+                }),
+            );
         }
         let seen = queues.read(cx).changes(session);
         let stops = |n| (0..n).map(|_| cx.focus_handle().tab_stop(true)).collect();
@@ -163,8 +171,8 @@ impl ModerationCenter {
         }
     }
 
-    /// Draws again with `queue` and clears what was typed for an item that
-    /// is not open any more.
+    /// Draws again with `queue`, and shows with each item what was typed for
+    /// it.
     fn follow_queue<S: Drafts>(
         queue: &Entity<Queue<S>>,
         window: &Window,
@@ -173,7 +181,7 @@ impl ModerationCenter {
         [
             cx.observe(queue, |_, _, cx| cx.notify()),
             cx.subscribe_in(queue, window, |this, _, event, window, cx| match event {
-                QueueEvent::Moved => S::forget(this, window, cx),
+                QueueEvent::Moved => S::moved(this, window, cx),
                 QueueEvent::Done(write) => S::sent(this, write, window, cx),
                 QueueEvent::Denied => this.denied(cx),
             }),
@@ -186,6 +194,8 @@ impl ModerationCenter {
         if let Some(appeals) = &self.appeals {
             appeals.update(cx, |q, cx| q.deny(cx));
         }
+        let drafts = self.models.read(cx).drafts.clone();
+        drafts.update(cx, |d, _| d.drop_notes(self.session));
         cx.notify();
     }
 

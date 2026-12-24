@@ -38,14 +38,18 @@ impl QrSignIn {
     }
 
     fn code(&self, cx: &App) -> [AnyElement; 4] {
-        let code = match &self.shows {
-            Shows::Code { qr, .. } => Some(qr),
-            _ => None,
+        let card = match &self.shows {
+            // Who scans it knows the server, and may approve this PC as theirs.
+            Shows::Code { .. } if streamer::on(cx) => {
+                qr::covered(Key::QrSignInCovered, px(CODE), cx).into_any_element()
+            }
+            Shows::Code { qr, .. } => qr::card(Some(qr), px(CODE), cx).into_any_element(),
+            _ => qr::card(None, px(CODE), cx).into_any_element(),
         };
         [
             heading(Key::QrSignInTitle, cx).into_any_element(),
             qr::steps(Key::QrSignInSteps, cx).into_any_element(),
-            qr::card(code, px(CODE), cx).into_any_element(),
+            card,
             self.under_code(cx),
         ]
     }
@@ -88,14 +92,18 @@ impl Render for QrSignIn {
             .text_center()
             .children(parts)
             .child(
-                div().w_full().mt(t.space.s2).child(
-                    Button::new("qr-sign-in-back", ButtonKind::Secondary, Text::new(back))
-                        .large()
-                        .full_width()
-                        .on_click(move |window, cx| {
-                            screen.update(cx, |v, cx| v.cancel_sign_in(window, cx)).ok();
-                        }),
-                ),
+                div()
+                    .debug_selector(|| "qr-sign-in-back-place".into())
+                    .w_full()
+                    .mt(t.space.s2)
+                    .child(
+                        Button::new("qr-sign-in-back", ButtonKind::Secondary, Text::new(back))
+                            .large()
+                            .full_width()
+                            .on_click(move |window, cx| {
+                                screen.update(cx, |v, cx| v.cancel_sign_in(window, cx)).ok();
+                            }),
+                    ),
             )
     }
 }

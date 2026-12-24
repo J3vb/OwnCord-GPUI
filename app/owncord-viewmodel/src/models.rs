@@ -24,6 +24,7 @@ use crate::channels::tree::ChannelTree;
 use crate::conversation::composer_draft::ComposerDrafts;
 use crate::conversation::emoji_catalog::RecentEmoji;
 use crate::conversation::pins::PinChanges;
+use crate::conversation::places::Places;
 use crate::conversation::threads::ThreadList;
 use crate::conversation::window::MessageWindow;
 use crate::direct::messages::DirectMessages;
@@ -40,15 +41,19 @@ use crate::time::formats::TimeFormats;
 mod apply;
 mod audience;
 mod call;
+mod channels_of_calls;
 mod ended;
 mod levels;
+mod own_name;
 mod participants;
 mod people;
 mod policies;
 mod pump;
 mod servers;
+mod show_person;
 mod shown;
 mod windows;
+mod zone;
 
 pub use audience::Audience;
 pub use ended::ENDED_COVER;
@@ -91,6 +96,8 @@ pub struct ViewModels {
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
     pub drafts: Entity<ComposerDrafts>,
+    /// Where the reader left each conversation (no observers).
+    pub places: Entity<Places>,
     /// The call and the user's own mute and deafen (voice panel, user bar).
     pub voice: Entity<VoiceCall>,
     /// DM calls: what rings, the user's own ring, by session.
@@ -168,8 +175,8 @@ impl std::fmt::Debug for ViewModels {
 }
 
 impl ViewModels {
-    /// Creates the entities. Times are shown in `tz` (read once at start,
-    /// off the frame path).
+    /// Creates the entities. Times are shown in `tz` until
+    /// [`Self::set_tz`].
     pub fn new(cx: &mut Context<Self>, tz: TimeZone, on_ended: OnSessionEnded) -> Self {
         let navigator = cx.new(|_| Navigator::new());
         // Registered before any view's, so they find the session's own tree.
@@ -184,6 +191,7 @@ impl ViewModels {
             blocks: cx.new(|_| Blocks::new()),
             navigator,
             drafts: cx.new(|_| ComposerDrafts::new()),
+            places: cx.new(|_| Places::default()),
             voice: cx.new(|_| VoiceCall::new()),
             calls: cx.new(|_| DmCalls::new()),
             call_grid: cx.new(|_| CallGrid::new()),
@@ -213,6 +221,7 @@ impl ViewModels {
     /// because they came before the tab, and the DM tabs its server had.
     pub fn signed_in(&self, session: SessionId, cx: &mut App) {
         self.refresh_unread(session, cx);
+        self.follow_own_name(session, cx);
         let user = self.servers.read(cx).user(session);
         let Some((server, user)) = self.server_key(session, cx).zip(user) else {
             return;
@@ -315,11 +324,6 @@ impl ViewModels {
             m.regroup();
             cx.notify();
         });
-    }
-
-    /// The time zone message times are shown in.
-    pub fn tz(&self) -> &TimeZone {
-        &self.tz
     }
 
     fn is_ended(&self, s: SessionId) -> bool {

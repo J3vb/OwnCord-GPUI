@@ -11,7 +11,7 @@ keys! {
     /// The picker's title.
     ShareTitle = "Choose what to share";
     /// Who will see it.
-    ShareTo = "to {channel} \u{b7} {count} in the room";
+    ShareTo = "to {channel} \u{b7} {count} in call";
     /// A tab of the picker.
     ShareScreens = "Screens ({count})";
     /// A tab of the picker.
@@ -68,6 +68,8 @@ keys! {
     ShareWhatOthersSee = "What others see";
     /// On it until the first picture, and on the card until others get one.
     ShareStarting = "Starting\u{2026}";
+    /// On it while the shared window shows nothing: it is minimised.
+    ShareOpenWindow = "Open the window to start";
     /// Hides that picture.
     ShareHidePreview = "Hide preview";
     /// Brings it back.
@@ -78,28 +80,48 @@ keys! {
     ShareSoundStarting = "Sound starting\u{2026}";
     /// It does not.
     ShareSoundOff = "Sound off";
+    /// On the card: what goes out.
+    ShareSending = "Sending {height}p, {fps} fps, {rate}";
+    /// The same before why it is not more.
+    ShareSendingLess = "Sending {height}p, {fps} fps, {rate}.";
+    /// Why it is not more.
+    ShareLimitUpload = "Your upload is the limit.";
+    /// Why it is not more.
+    ShareLimitComputer = "Your PC can't keep up.";
+    /// Why it is not more.
+    ShareLimitServer = "The server allows no more than {rate}.";
+    /// In place of what goes out: it rests.
+    ShareUnwatched = "Nobody is watching";
     /// Switch on the card, where only the sound of everything can go along.
-    ShareAllSound = "Share this computer's sound";
+    ShareAllSound = "Share this PC's sound";
     /// Above the ways to share.
-    ShareModeHeading = "MODE";
+    ShareModeHeading = "Mode";
     /// Above the qualities.
-    ShareQualityHeading = "QUALITY";
+    ShareQualityHeading = "Quality";
     /// Picks another source.
     ShareChange = "Change";
     /// Ends it.
     ShareStop = "Stop sharing";
     /// Why no screen is shared.
-    ShareUnsupported = "Your system can't share a screen from OwnCord";
+    ShareUnsupported = "Your system can't share a screen from OwnCord.";
     /// Why no screen is shared.
-    ShareGone = "What you shared was closed";
+    ShareGone = "What you shared was closed.";
     /// Why no screen is shared.
-    ShareFailed = "Failed to start screen sharing";
+    ShareFailed = "Couldn't start screen sharing. Try again.";
+    /// The source picked in place of another does not work.
+    ShareKept = "Couldn't change what you're sharing.";
+    /// Why no screen is shared any more.
+    ShareStopped = "Your screen share stopped.";
     /// Why no screen is shared.
-    ShareNotAllowed = "You don't have permission to share your screen here";
+    ShareNotAllowed = "You don't have permission to share your screen here.";
     /// Why no screen is shared.
-    ShareNotSent = "Your screen could not be sent to the call";
+    ShareNotSent = "Couldn't send your screen to the call. Share it again.";
+    /// The server did not take the share: a timeout runs.
+    ShareTimedOut = "You're timed out and can't share your screen right now.";
+    /// The server did not take the share: the new-member wait runs.
+    ShareNewMember = "New members can't share their screen yet.";
     /// The server did not take the share.
-    ShareRefused = "The server did not start your screen share";
+    ShareRefused = "The server did not start your screen share.";
     /// The picture goes on without its sound.
     ShareSoundFailed = "Couldn't share this sound. The picture is still shared.";
     /// Settings section.
@@ -128,4 +150,8 @@ keys! {
     ShareSetCopy = "Also send a small copy";
     /// Its note.
     ShareSetCopyDesc = "People on a slow connection get that one. Costs your PC some extra work.";
+    /// Its row.
+    ShareSetRemember = "Remember muted streams";
+    /// Its note.
+    ShareSetRememberDesc = "A stream you muted stays muted next time";
 }

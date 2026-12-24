@@ -22,6 +22,38 @@ fn a_click_in_the_viewer_zooms_and_a_drag_does_not(cx: &mut TestAppContext) {
     assert_eq!(zoom(&mut vcx), Some(100));
 }
 
+/// A click beside the picture closes the viewer, also between the arrows and
+/// the edge. The end of a drag does not, nor the click that closes a menu,
+/// nor one on the bar.
+#[gpui::test]
+fn a_click_beside_the_picture_closes_the_viewer(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    let (_shell, mut vcx, _, _, _) = with_pictures(cx, "trip", &["p0", "p1"], 0);
+    click(&mut vcx, "picture-12-0");
+    assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+    let picture = bounds(&mut vcx, "image-viewer-picture");
+    let stage = vcx.update(|w, _| w.viewport_size());
+    let beside = gpui::point(px(10.), stage.height / 2. - px(80.));
+    assert!(!picture.contains(&beside));
+
+    vcx.simulate_mouse_down(picture.center(), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(beside, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(beside, MouseButton::Left, Modifiers::none());
+    bounds(&mut vcx, "image-viewer-picture");
+
+    right_click(&mut vcx, "image-viewer-picture");
+    vcx.simulate_click(beside, Modifiers::none());
+    vcx.run_until_parked();
+    bounds(&mut vcx, "image-viewer-picture");
+    click(&mut vcx, "image-viewer-meta");
+    click(&mut vcx, "image-viewer-next");
+    assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+
+    vcx.simulate_click(beside, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("image-viewer").is_none());
+}
+
 /// Edge case (a): a picture marked as a spoiler is covered and not loaded
 /// until its cover is clicked. The viewer leaves it out among the others,
 /// and shows it alone when opened on it.
@@ -39,6 +71,24 @@ fn a_spoiler_picture_is_covered_and_opens_alone(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("picture-spoiler-12-1").is_none());
     click(&mut vcx, "picture-12-1");
     assert_eq!(viewer(&shell, &mut vcx), Some((0, 1)));
+}
+
+/// Edge case: a moderator removes the picture the reader uncovered. The next
+/// one takes its place and keeps its own cover.
+#[gpui::test]
+fn a_removed_picture_leaves_the_next_one_covered(cx: &mut TestAppContext) {
+    let ids = ["SPOILER_p0", "SPOILER_p1"];
+    let (_, mut vcx, models, _, row) = with_pictures(cx, "trip", &ids, 0);
+    click(&mut vcx, "picture-spoiler-12-0");
+    assert!(vcx.debug_bounds("picture-spoiler-12-0").is_none());
+    let mut row = (*row).clone();
+    row.attachments = row.attachments.iter().skip(1).cloned().collect();
+    let kind = owncord_client::types::DeltaKind::MessageReplaced {
+        window: WindowKey(ch(fixtures::GENERAL)),
+        row: Arc::new(row),
+    };
+    apply(&models, &mut vcx, 10, kind);
+    assert!(vcx.debug_bounds("picture-spoiler-12-0").is_some());
 }
 
 /// A right click on a picture opens the picture's menu, in the message and

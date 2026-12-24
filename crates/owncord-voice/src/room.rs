@@ -2,10 +2,12 @@
 //! state handling runs in tests without a LiveKit server (section 12).
 
 mod livekit;
+mod newest;
 mod receive_sound;
 mod receive_video;
 mod stats;
 mod stereo;
+mod stream_stats;
 mod url;
 mod video_track;
 
@@ -29,6 +31,9 @@ pub(crate) use self::livekit::LiveKitConnector;
 pub(crate) use self::receive_sound::WantedSounds;
 pub(crate) use self::receive_video::{FrameStream, VideoSignal, WantedVideo};
 pub(crate) use self::stats::{RoomCounters, StatsMeter};
+pub(crate) use self::stream_stats::{Allowed, StreamCounters, StreamMeter};
+#[cfg(test)]
+pub(crate) use self::stream_stats::{Layer, Sending};
 pub(crate) use self::url::signal_url;
 pub(crate) use self::video_track::VideoSpec;
 
@@ -46,8 +51,8 @@ pub(crate) type PcmStream = Pin<Box<dyn Stream<Item = Vec<i16>> + Send + 'static
 pub(crate) struct RemoteAudio {
     /// The track's id in the room.
     pub(crate) sid: Arc<str>,
-    /// Its participant's user, when the identity names one.
-    pub(crate) user: Option<UserId>,
+    /// Its participant's user: nobody else is played.
+    pub(crate) user: UserId,
     pub(crate) sound: Sound,
     /// Its decoded audio; ends when the track does.
     pub(crate) pcm: PcmStream,
@@ -143,6 +148,8 @@ pub(crate) trait LocalVideo: Send + Sync + 'static {
     /// Sends it as `spec` from now on, which fits what it was published with
     /// ([`VideoSpec::fits`]). Whether that worked.
     fn follow(&self, spec: &VideoSpec) -> bool;
+    /// How it goes now; `None` when that could not be read. Bounded in time.
+    fn counters(&self) -> BoxFuture<Option<StreamCounters>>;
     /// Whether the room still holds its publication (see
     /// [`LocalMic::is_published`]).
     fn is_published(&self) -> bool;
@@ -252,6 +259,10 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// later.
     fn send_with(&self, slot: KeySlot);
 
+    /// Sends none of this client's media while `hold` is set, also of tracks
+    /// published later. The publications stay.
+    fn hold(&self, hold: bool);
+
     /// Publishes a microphone track, sent with `bitrate` bit/s when the
     /// server gave one. The future sets the send key slot on
     /// the track's new sender right after the publish returns and checks
@@ -290,6 +301,10 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// The room's traffic counters now; `None` when they could not be read.
     /// Bounded in time.
     fn counters(&self) -> BoxFuture<Option<RoomCounters>>;
+
+    /// How a camera or screen goes that this client receives; `None` when
+    /// that could not be read. Bounded in time.
+    fn video_counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>>;
 
     /// Leaves the room and ends its tasks. Bounded in time. The room stays
     /// with its owner meanwhile, so a close that is dropped half-way can be

@@ -19,6 +19,7 @@ use crate::screen::{
 /// What the owner of a capture and the test both see of it.
 struct Life {
     shape: Mutex<Shape>,
+    cursor: Mutex<bool>,
     silent: Arc<Mutex<Duration>>,
 }
 
@@ -42,6 +43,10 @@ impl RunningScreen for Running {
         *self.0.shape.lock().unwrap() = shape;
     }
 
+    fn set_cursor(&self, cursor: bool) {
+        *self.0.cursor.lock().unwrap() = cursor;
+    }
+
     fn silent_for(&self) -> Duration {
         *self.0.silent.lock().unwrap()
     }
@@ -58,6 +63,7 @@ impl Screens for FakeScreens {
         }
         let life = Arc::new(Life {
             shape: Mutex::new(request.shape),
+            cursor: Mutex::new(request.cursor),
             silent: self.silent.clone(),
         });
         self.captures.lock().unwrap().push(Captured {
@@ -69,31 +75,41 @@ impl Screens for FakeScreens {
     }
 }
 
+fn grey(width: u32, height: u32, tell: impl FnOnce(Event<'_>)) {
+    let row = width as usize;
+    let grey = vec![128; row * height as usize];
+    tell(Event::Picture(Picture {
+        pixels: Pixels::Nv12 {
+            y: &grey,
+            uv: &grey,
+            stride: row,
+        },
+        size: Size { width, height },
+        at: std::time::Instant::now(),
+        repeat: false,
+    }));
+}
+
 impl FakeScreens {
     /// The capture started last tells this, as its thread would.
-    fn tell(&self, event: Event<'_>) {
+    pub(super) fn tell(&self, event: Event<'_>) {
         (self.captures.lock().unwrap().last_mut().unwrap().tell)(event);
     }
 
+    /// The capture with this number, from 0, gives a grey picture.
+    pub(super) fn picture_of(&self, capture: usize, width: u32, height: u32) {
+        let picture = |event: Event<'_>| (self.captures.lock().unwrap()[capture].tell)(event);
+        grey(width, height, picture);
+    }
+
     /// It gives a grey picture of this size.
-    fn picture(&self, width: u32, height: u32) {
-        let row = width as usize;
-        let grey = vec![128; row * height as usize];
-        self.tell(Event::Picture(Picture {
-            pixels: Pixels::Nv12 {
-                y: &grey,
-                uv: &grey,
-                stride: row,
-            },
-            size: Size { width, height },
-            at: std::time::Instant::now(),
-            repeat: false,
-        }));
+    pub(super) fn picture(&self, width: u32, height: u32) {
+        grey(width, height, |event| self.tell(event));
     }
 
     /// Every capture so far: its source, and the height it is asked in while
     /// it runs.
-    fn captures(&self) -> Vec<(SourceId, Option<u32>)> {
+    pub(super) fn captures(&self) -> Vec<(SourceId, Option<u32>)> {
         let captures = self.captures.lock().unwrap();
         let one = |c: &Captured| {
             let life = c.life.upgrade();
@@ -101,6 +117,13 @@ impl FakeScreens {
             (c.request.source, height)
         };
         captures.iter().map(one).collect()
+    }
+
+    /// Whether each capture that still runs shows the pointer.
+    pub(super) fn pointers(&self) -> Vec<bool> {
+        let captures = self.captures.lock().unwrap();
+        let running = captures.iter().filter_map(|c| c.life.upgrade());
+        running.map(|l| *l.cursor.lock().unwrap()).collect()
     }
 
     /// Pictures a second asked of the capture started last.
@@ -111,7 +134,7 @@ impl FakeScreens {
     }
 }
 
-const SHARE: ScreenShare = ScreenShare {
+pub(super) const SHARE: ScreenShare = ScreenShare {
     source: ScreenSource::Screen { monitor: 1 },
     quality: ShareQuality::High,
     mode: ShareMode::Detail,
@@ -135,12 +158,12 @@ const SPEC: VideoSpec = VideoSpec {
     copies: false,
 };
 
-fn share(h: &Harness, owner: VoiceOwner, share: Option<ScreenShare>) {
+pub(super) fn share(h: &Harness, owner: VoiceOwner, share: Option<ScreenShare>) {
     h.submit(VoiceDirective::ShareScreen { owner, share });
 }
 
 /// What the rooms were asked about own videos.
-fn asked(script: &Script) -> Vec<Log> {
+pub(super) fn asked(script: &Script) -> Vec<Log> {
     let about = |l: &Log| {
         matches!(
             l,
@@ -170,18 +193,18 @@ fn off(why: &str) -> [String; 2] {
     ]
 }
 
-async fn told(h: &mut Harness, owner: VoiceOwner) -> Vec<String> {
+pub(super) async fn told(h: &mut Harness, owner: VoiceOwner) -> Vec<String> {
     let mut out = h.outputs(owner).await;
     out.retain(|o| o.contains("ScreenShare"));
     out
 }
 
-fn sent(script: &Script, room: u64) -> usize {
+pub(super) fn sent(script: &Script, room: u64) -> usize {
     script.pictures.lock().unwrap().remove(&room).unwrap_or(0)
 }
 
 /// A call in which the first screen is shared.
-async fn on_air() -> (Harness, VoiceOwner) {
+pub(super) async fn on_air() -> (Harness, VoiceOwner) {
     let mut h = Harness::new();
     let a = owner(1);
     h.start(a, KeyRole::Holder);
@@ -195,7 +218,7 @@ async fn on_air() -> (Harness, VoiceOwner) {
     (h, a)
 }
 
-const FIRST: SourceId = SourceId::Screen { monitor: 1 };
+pub(super) const FIRST: SourceId = SourceId::Screen { monitor: 1 };
 
 #[tokio::test(start_paused = true)]
 async fn a_screen_is_sent_and_shown_to_the_user_until_it_is_stopped() {
@@ -519,7 +542,14 @@ async fn only_a_capture_that_stays_silent_is_given_up() {
     assert_eq!(after(&mut h, 3600, 2).await, [""; 0]);
     assert_eq!(after(&mut h, 0, 6).await, [""; 0]);
     let out = after(&mut h, 5, 5).await;
-    assert_eq!(out, ["error:ScreenShare(Failed)", "ScreenShare(Off)"]);
+    assert_eq!(out, off("Stopped"));
+
+    // One that never showed anything did not stop.
+    share(&h, a, Some(SHARE));
+    h.settle().await;
+    told(&mut h, a).await;
+    h.screens.tell(Event::Ended(ScreenProblem::Failed));
+    assert_eq!(told(&mut h, a).await, off("Failed"));
     h.engine.close().await;
 }
 
@@ -597,7 +627,7 @@ async fn a_screen_that_nobody_watches_rests() {
 }
 
 /// What the desktop asks about.
-fn desktop(ask: u32) -> ScreenShare {
+pub(super) fn desktop(ask: u32) -> ScreenShare {
     ScreenShare {
         source: ScreenSource::Desktop { ask },
         ..SHARE
@@ -608,7 +638,7 @@ const fn portal(ask: u32) -> SourceId {
     SourceId::Portal { ask }
 }
 
-fn sound(h: &Harness, owner: VoiceOwner) {
+pub(super) fn sound(h: &Harness, owner: VoiceOwner) {
     h.submit(VoiceDirective::ShareSound {
         owner,
         sound: SharedSound::Stream,

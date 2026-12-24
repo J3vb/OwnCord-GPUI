@@ -17,13 +17,13 @@ keys! {
     /// On its way.
     StandLoading = "Loading…";
     /// It did not come.
-    StandHistoryFailed = "Your moderation history couldn't be loaded.";
+    StandHistoryFailed = "Couldn't load your moderation history.";
     /// The appeals did not come.
-    StandAppealsFailed = "The details of your appeals couldn't be loaded.";
+    StandAppealsFailed = "Couldn't load the details of your appeals.";
     /// The reports did not come.
-    StandReportsFailed = "Your reports couldn't be loaded.";
+    StandReportsFailed = "Couldn't load your reports.";
     /// Asks again.
-    StandRetry = "Try again";
+    StandRetry = "Retry";
     /// No rows.
     StandHistoryNone = "Nothing to show.";
     /// A row's reason.
@@ -147,7 +147,7 @@ keys! {
     /// On its way.
     AlarmLocking = "Locking down…";
     /// It did not work.
-    AlarmLockFailed = "Lockdown wasn't turned on. Try again.";
+    AlarmLockFailed = "Couldn't turn on the lockdown. Try again.";
     /// The answer never came.
     AlarmLockUnconfirmed = "Couldn't confirm the lockdown. It may be on already.";
     /// Opens the server's page with its members.
@@ -173,13 +173,14 @@ keys! {
     /// Sends it.
     ReportSend = "Send report";
     /// It arrived.
-    ReportSent = "Report sent. You can follow it in Settings, Privacy & safety.";
+    ReportSent = "Report sent. You can follow it in Settings > Privacy & safety.";
     /// No reason picked.
     ReportNoReason = "Choose a reason.";
     /// The details are too long.
     ReportTooLong = "Details can be at most {max} characters.";
     /// There is one already.
-    ReportTwice = "You already have an open report about this. You can follow it in Settings, Privacy & safety.";
+    ReportTwice =
+        "You already have an open report about this. You can follow it in Settings > Privacy & safety.";
     /// Too many.
     ReportLimit = "You've sent too many reports. Try again in a few minutes.";
     /// It is gone.
@@ -187,7 +188,8 @@ keys! {
     /// Refused.
     ReportInvalid = "The server refused this report. Check the details and try again.";
     /// It may have arrived.
-    ReportUnconfirmed = "The connection dropped, so your report may have been sent. Check My reports in Settings, Privacy & safety before you try again.";
+    ReportUnconfirmed =
+        "The connection dropped, so your report may have been sent. Check My reports in Settings > Privacy & safety before you try again.";
     /// It did not work.
     ReportFailed = "Couldn't send the report. Check your connection and try again.";
 }

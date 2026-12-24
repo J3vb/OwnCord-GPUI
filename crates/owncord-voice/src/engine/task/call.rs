@@ -2,8 +2,10 @@
 //! what a finished background future brings back.
 
 use owncord_crypto::KeySlot;
+use owncord_proto::{ChannelId, SessionId};
 use owncord_voice_api::{
-    DeviceKind, DeviceReport, DeviceStatus, SharedSound, VideoSource, VoiceOwner, VoiceToken,
+    DeviceKind, DeviceReport, DeviceStatus, ShareRights, SharedSound, VideoSource, VoiceOwner,
+    VoiceToken,
 };
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -22,7 +24,7 @@ use super::{LiveAudio, LiveStats};
 use crate::e2ee::{E2eeMachine, FrameKey};
 use crate::room::{
     BoxFuture, JoinFailed, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed, Rights,
-    RoomCounters, RoomSignal, SlotKey, VideoSpec, WantedSounds, WantedVideo,
+    RoomCounters, RoomSignal, SlotKey, StreamCounters, VideoSpec, WantedSounds, WantedVideo,
 };
 
 pub(super) enum Media {
@@ -67,6 +69,12 @@ impl LiveRoom {
         }
     }
 
+    pub(super) fn hold(&self, hold: bool) {
+        if let Some(r) = &self.0 {
+            r.hold(hold);
+        }
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.0.is_some()
     }
@@ -108,6 +116,13 @@ impl LiveRoom {
         self.0.as_ref().map(|r| r.counters())
     }
 
+    pub(super) fn video_counters(
+        &self,
+        source: VideoSource,
+    ) -> Option<BoxFuture<Option<StreamCounters>>> {
+        self.0.as_ref().map(|r| r.video_counters(source))
+    }
+
     /// Closes the room; the room stays inside until the close has finished.
     pub(super) async fn close(mut self) {
         if let Some(room) = &self.0 {
@@ -122,6 +137,8 @@ impl Drop for LiveRoom {
         if let Some(room) = self.0.take()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
+            // detached: ends once the room said goodbye; without it the server times the
+            // user out.
             drop(runtime.spawn(room.close()));
             drop(room);
         }
@@ -145,16 +162,12 @@ pub(super) struct Call {
     pub(super) lost_at: Option<Instant>,
     /// The media server takes no microphone from this user now.
     pub(super) listen_only: bool,
-    /// It takes a camera.
-    pub(super) camera_allowed: bool,
-    /// It takes a screen.
-    pub(super) screen_allowed: bool,
+    /// What else it takes.
+    pub(super) rights: ShareRights,
     pub(super) video: CallVideo,
     pub(super) camera: CallCamera,
     pub(super) screen: CallScreen,
     pub(super) sounds: CallSounds,
-    /// It takes shared sounds.
-    pub(super) sounds_allowed: bool,
     pub(super) shares: CallShares,
     /// What the server wants the microphone sent with, in bit/s.
     pub(super) mic_bitrate: Option<u32>,
@@ -204,7 +217,7 @@ impl Call {
     /// This client's speaking ring now.
     pub(super) fn ring_state(&self) -> Option<bool> {
         self.verdict
-            .map(|v| v && !self.mic_muted() && !self.listen_only)
+            .map(|v| v && self.secured && !self.mic_muted() && !self.listen_only)
     }
 
     pub(super) fn slot_keys(&self) -> Vec<SlotKey> {
@@ -232,6 +245,7 @@ pub(super) struct Live {
 pub(super) enum Done {
     Joined {
         id: u64,
+        place: Place,
         result: Result<Live, JoinFailed>,
     },
     /// The microphone publish of room `id` ended.
@@ -270,5 +284,18 @@ pub(super) enum Done {
         id: u64,
         counters: Option<RoomCounters>,
     },
-    Closed,
+    /// A reading of a camera or screen in room `id` ended.
+    StreamRead {
+        id: u64,
+        source: VideoSource,
+        counters: Option<StreamCounters>,
+    },
+    Closed(Place),
+}
+
+/// The media server has one room for each channel.
+pub(super) type Place = (SessionId, ChannelId);
+
+pub(super) fn place(owner: &VoiceOwner) -> Place {
+    (owner.session_id, owner.channel)
 }

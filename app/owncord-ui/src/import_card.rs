@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::kit::{IconName, icon};
 use crate::theme::{avatar_color, avatar_initial};
-use crate::{Button, ButtonKind, Key, Text, Theme, UserText};
+use crate::{Button, ButtonKind, Key, Text, Theme, UserText, streamer};
 
 /// Rows listed before "+N more".
 pub const SHOWN_ROWS: usize = 5;
@@ -136,17 +136,18 @@ fn server_line(server: &ImportServer, mark: Option<(Key, Hsla)>, cx: &App) -> An
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(t.text.sm)
                         .text_color(c.header_primary)
-                        .child(UserText::new(server.name.clone()).0),
+                        .child(streamer::server_name(
+                            &server.key,
+                            UserText::new(server.name.clone()).0,
+                            cx,
+                        )),
                 )
                 .child(
                     div()
                         .truncate()
                         .text_size(t.text.xs)
                         .text_color(c.text_muted)
-                        .child(crate::streamer::cover(
-                            UserText::new(server.address.clone()).0,
-                            cx,
-                        )),
+                        .child(streamer::cover(UserText::new(server.address.clone()).0, cx)),
                 ),
         )
         .when_some(mark, |d, (key, colour)| {
@@ -203,7 +204,7 @@ pub fn offer(
     frame("import-card", c.accent, cx)
         .child(heading(
             IconName::Download,
-            c.accent,
+            c.accent_text,
             Text::new(Key::ImportTitle).resolve(),
             cx,
         ))
@@ -230,13 +231,13 @@ pub fn offer(
         })
         .child(note(
             IconName::ShieldCheck,
-            c.green,
+            c.text_positive,
             Key::ImportPinsCome,
             cx,
         ))
         .child(note(
             IconName::KeyRound,
-            c.yellow,
+            c.text_warning,
             Key::ImportNoPasswords,
             cx,
         ))
@@ -262,6 +263,22 @@ pub fn offer(
         .into_any_element()
 }
 
+/// "2 servers imported, 1 already here".
+fn done_title(imported: usize, already: usize) -> String {
+    let mut title = match imported {
+        0 => Text::new(Key::ImportDoneNone),
+        1 => Text::new(Key::ImportDoneImportedOne),
+        n => Text::new(Key::ImportDoneImported).arg("count", n.to_string()),
+    }
+    .resolve()
+    .to_string();
+    if already > 0 {
+        let here = Text::new(Key::ImportDoneAlready).arg("count", already.to_string());
+        title.push_str(&here.resolve());
+    }
+    title
+}
+
 /// The result: counts, each row's mark, the note and Done.
 pub fn done(
     done: &ImportDone,
@@ -271,32 +288,17 @@ pub fn done(
     let t = Theme::of(cx);
     let c = t.colors;
     let imported = done.count(ImportRowState::Imported);
-    let already = done.count(ImportRowState::AlreadyHere);
-    let mut title = if imported == 1 {
-        Text::new(Key::ImportDoneImportedOne).resolve().to_string()
-    } else {
-        Text::new(Key::ImportDoneImported)
-            .arg("count", imported.to_string())
-            .resolve()
-            .to_string()
-    };
-    if already > 0 {
-        title.push_str(
-            &Text::new(Key::ImportDoneAlready)
-                .arg("count", already.to_string())
-                .resolve(),
-        );
-    }
+    let title = done_title(imported, done.count(ImportRowState::AlreadyHere));
     frame("import-done", c.green, cx)
         .child(heading(
             IconName::CircleCheck,
-            c.green,
+            c.text_positive,
             SharedString::from(title),
             cx,
         ))
         .children(done.rows.iter().map(|(server, state)| {
             let mark = match state {
-                ImportRowState::Imported => (Key::ImportRowImported, c.green),
+                ImportRowState::Imported => (Key::ImportRowImported, c.text_positive),
                 ImportRowState::AlreadyHere => (Key::ImportRowAlready, c.text_muted),
                 ImportRowState::Skipped => (Key::ImportRowSkipped, c.text_warning),
             };
@@ -318,12 +320,14 @@ pub fn done(
                     .child(Text::new(Key::ImportDonePinsMissed).resolve()),
             )
         })
-        .child(
-            div()
-                .text_size(t.text.sm)
-                .text_color(c.text_muted)
-                .child(Text::new(Key::ImportDoneNote).resolve()),
-        )
+        .when(imported > 0, |card| {
+            card.child(
+                div()
+                    .text_size(t.text.sm)
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::ImportDoneNote).resolve()),
+            )
+        })
         .child(
             div().flex().justify_end().child(
                 Button::new(
@@ -352,4 +356,17 @@ pub fn link(open: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElem
         .child(Text::new(Key::ImportLink).resolve())
         .on_click(move |_, window, cx| open(window, cx))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::done_title;
+
+    #[test]
+    fn an_import_that_brings_nothing_says_so() {
+        assert_eq!(done_title(0, 3), "No servers imported, 3 already here");
+        assert_eq!(done_title(0, 0), "No servers imported");
+        assert_eq!(done_title(1, 0), "1 server imported");
+        assert_eq!(done_title(2, 1), "2 servers imported, 1 already here");
+    }
 }

@@ -83,6 +83,27 @@ pub enum ShareMode {
     Motion,
 }
 
+impl ShareMode {
+    /// The size a new share gets when this mode is picked while it had
+    /// `quality`: moving pictures keep it, but are not sent in the lowest.
+    #[must_use]
+    pub const fn quality(self, quality: ShareQuality) -> ShareQuality {
+        match (self, quality) {
+            (Self::Detail, _) | (_, ShareQuality::Low) => ShareQuality::High,
+            (Self::Motion, quality) => quality,
+        }
+    }
+
+    /// The pictures a second that go with it.
+    #[must_use]
+    pub const fn fps(self) -> u32 {
+        match self {
+            Self::Detail => 30,
+            Self::Motion => 60,
+        }
+    }
+}
+
 /// How large a shared screen is sent. It is never made larger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShareQuality {
@@ -123,6 +144,9 @@ pub enum ScreenShareState {
     /// Asked for; nobody gets it yet (the capture starts, or the call has no
     /// media connection).
     Starting,
+    /// The window shows nothing, as a minimised one does, so the others see
+    /// nothing of it: it waits for the user to open it.
+    NoPicture,
     /// It is sent.
     On,
 }
@@ -141,6 +165,8 @@ pub enum ScreenShareProblem {
     Declined,
     /// It could not be captured for another reason.
     Failed,
+    /// It was sent, and then its capture broke for good.
+    Stopped,
     /// It could not be sent to the call.
     NotSent,
 }

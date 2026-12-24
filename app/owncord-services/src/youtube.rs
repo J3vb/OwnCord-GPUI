@@ -162,7 +162,12 @@ impl YouTube {
                     away + CHECK
                 };
             }
-            cx.update(Self::close);
+            cx.update(|cx| {
+                // Not the one that took its place and opens now.
+                if Self::is_current(turn, cx) {
+                    Self::close(cx);
+                }
+            });
         });
         cx.global_mut::<Self>().current = Some(Current {
             key,

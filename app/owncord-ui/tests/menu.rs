@@ -109,6 +109,36 @@ fn the_menu_key_opens_the_menu(cx: &mut TestAppContext) {
     assert_eq!(picked.get(), 2);
 }
 
+/// Tab closes the menu and leaves the keyboard on the row it was opened from.
+/// It does not walk on behind the open menu.
+#[gpui::test]
+fn tab_closes_the_menu(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let picked = Rc::new(Cell::new(0));
+    let count = Rc::clone(&picked);
+    let (_, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), move |_, cx| {
+            cx.new(|_| Rows {
+                above: 60.,
+                picked: count,
+            })
+        });
+    vcx.run_until_parked();
+    for close in ["tab", "shift-tab"] {
+        picked.set(0);
+        vcx.simulate_keystrokes("tab tab menu");
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes(close);
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("down enter");
+        vcx.run_until_parked();
+        assert_eq!(picked.get(), 0, "{close}: the menu is closed");
+        vcx.simulate_keystrokes("menu down enter");
+        vcx.run_until_parked();
+        assert_eq!(picked.get(), 2, "{close}: still on the second row");
+    }
+}
+
 /// Its menu stays where it opened, for the row it was opened on, also when
 /// the other row now lies there.
 #[gpui::test]

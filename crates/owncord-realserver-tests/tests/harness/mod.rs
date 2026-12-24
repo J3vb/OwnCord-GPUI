@@ -5,6 +5,7 @@
 mod device;
 mod livekit;
 pub mod raw;
+mod settled;
 
 pub use device::Device;
 pub use livekit::LiveKit;
@@ -27,6 +28,7 @@ use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 /// The environment variable naming the server binary.
@@ -45,14 +47,21 @@ pub const PASSWORD: &str = "Real-Server-Pass-7!";
 /// How long a scenario waits for one condition.
 pub const WAIT: Duration = Duration::from_secs(60);
 
+/// How often a program is started again because something else took its port
+/// (G-901).
+const NEW_PORTS: usize = 3;
+
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
-/// Spawns `bin` in `dir` with stdout and stderr collected into a log.
-fn spawn_logged(
-    bin: &str,
-    args: &[&str],
-    dir: &std::path::Path,
-) -> (Child, Arc<Mutex<Vec<String>>>) {
+/// A program with its stdout and stderr collected into a log.
+struct Logged {
+    child: Child,
+    log: Arc<Mutex<Vec<String>>>,
+    readers: Vec<JoinHandle<()>>,
+}
+
+/// Spawns `bin` in `dir`.
+fn spawn_logged(bin: &str, args: &[&str], dir: &std::path::Path) -> Logged {
     let mut child = Command::new(bin)
         .args(args)
         .current_dir(dir)
@@ -63,19 +72,63 @@ fn spawn_logged(
         .spawn()
         .unwrap_or_else(|e| panic!("cannot start {bin}: {e}"));
     let log = Arc::new(Mutex::new(Vec::new()));
-    for out in [
+    let outs = [
         Box::new(child.stdout.take().unwrap()) as Box<dyn tokio::io::AsyncRead + Unpin + Send>,
         Box::new(child.stderr.take().unwrap()),
-    ] {
+    ];
+    let readers = outs.map(|out| {
         let log = Arc::clone(&log);
         tokio::spawn(async move {
             let mut lines = BufReader::new(out).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 log.lock().unwrap().push(line);
             }
-        });
+        })
+    });
+    Logged {
+        child,
+        log,
+        readers: readers.into(),
     }
-    (child, log)
+}
+
+impl Logged {
+    /// Waits until the log is `ready`: the program runs. `false` when a port
+    /// it was given is taken; whether it ended or still tries to get it, it is
+    /// to be started with others.
+    async fn runs(&mut self, what: &str, mut ready: impl FnMut(&[String]) -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let ended = self.child.try_wait().unwrap();
+            if ended.is_some() {
+                for reader in self.readers.drain(..) {
+                    reader.await.unwrap();
+                }
+            }
+            {
+                let log = self.log.lock().unwrap();
+                if log.iter().any(|l| l.contains("address already in use")) {
+                    return false;
+                }
+                if ended.is_none() && ready(&log) {
+                    return true;
+                }
+            }
+            if let Some(status) = ended {
+                panic!("{what} exited at start: {status}");
+            }
+            assert!(Instant::now() < end, "{what} did not start in 30 s");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Kills it; `what` names its log, which is shown when a test failed.
+    fn stop(&mut self, what: &str) {
+        let _ = self.child.start_kill();
+        if show_logs() {
+            dump(what, &self.log);
+        }
+    }
 }
 
 fn fresh_dir(kind: &str) -> PathBuf {
@@ -94,24 +147,20 @@ fn fresh_dir(kind: &str) -> PathBuf {
 
 /// One running server, killed and its directory removed on drop.
 pub struct Server {
-    child: Child,
+    process: Logged,
     dir: PathBuf,
     /// The HTTPS port on 127.0.0.1.
     pub port: u16,
     /// The certificate fingerprint the start-up banner printed.
     pub fingerprint: String,
     setup_token: String,
-    log: Arc<Mutex<Vec<String>>>,
     /// Dropped after the server (field order).
-    _livekit: Option<LiveKit>,
+    livekit: Option<LiveKit>,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
-        if show_logs() {
-            dump("server", &self.log);
-        }
+        self.process.stop("server");
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -168,61 +217,73 @@ impl Server {
     /// Starts the binary named by [`SERVER_BIN_ENV`] without voice and
     /// waits until it listens and printed its setup token.
     pub async fn start() -> Self {
-        Self::start_inner(None).await
+        Self::start_on(free_port(), None).await
     }
 
     /// As [`Server::start`], with a `livekit-server` of its own (the
     /// binary named by [`LIVEKIT_BIN_ENV`]) so voice joins are served.
     pub async fn start_with_voice() -> Self {
-        Self::start_inner(Some(LiveKit::start().await)).await
+        Self::start_on(free_port(), Some(LiveKit::start().await)).await
     }
 
-    async fn start_inner(livekit: Option<LiveKit>) -> Self {
+    /// Starts it on `port`, or on another when that is taken.
+    pub async fn start_on(port: u16, livekit: Option<LiveKit>) -> Self {
+        let mut server = Self::spawn(port, livekit);
+        for _ in 0..NEW_PORTS {
+            if server.runs().await {
+                return server;
+            }
+            let livekit = server.livekit.take();
+            server = Self::spawn(free_port(), livekit);
+        }
+        assert!(server.runs().await, "every port of the server was taken");
+        server
+    }
+
+    /// Waits until it listens and printed what the harness needs.
+    async fn runs(&mut self) -> bool {
+        let (fingerprint, token) = (&mut self.fingerprint, &mut self.setup_token);
+        let ready = |log: &[String]| {
+            for line in log {
+                if let Some(fp) = after(line, "Certificate") {
+                    *fingerprint = fp.to_ascii_lowercase();
+                }
+                if let Some(t) = after(line, "Setup token") {
+                    *token = t.to_owned();
+                }
+            }
+            let listening = log.iter().any(|l| l.contains("server starting"));
+            listening && !fingerprint.is_empty() && !token.is_empty()
+        };
+        self.process.runs("the server", ready).await
+    }
+
+    fn spawn(port: u16, livekit: Option<LiveKit>) -> Self {
         let bin = std::env::var(SERVER_BIN_ENV).unwrap_or_else(|_| {
             panic!("{SERVER_BIN_ENV} is not set: run scripts/realserver.sh test")
         });
         let dir = fresh_dir("server");
         std::fs::create_dir_all(dir.join("data")).unwrap();
-        let port = free_port();
         std::fs::write(
             dir.join("config.yaml"),
             config(port, livekit.as_ref().map(|l| l.port)),
         )
         .unwrap();
-        let (child, log) = spawn_logged(&bin, &[], &dir);
-        let mut server = Self {
-            child,
+        Self {
+            process: spawn_logged(&bin, &[], &dir),
             dir,
             port,
             fingerprint: String::new(),
             setup_token: String::new(),
-            log,
-            _livekit: livekit,
-        };
-        let end = Instant::now() + Duration::from_secs(30);
-        loop {
-            {
-                let log = server.log.lock().unwrap();
-                for line in log.iter() {
-                    if let Some(fp) = after(line, "Certificate") {
-                        server.fingerprint = fp.to_ascii_lowercase();
-                    }
-                    if let Some(t) = after(line, "Setup token") {
-                        server.setup_token = t.to_owned();
-                    }
-                }
-                let listening = log.iter().any(|l| l.contains("server starting"));
-                if listening && !server.fingerprint.is_empty() && !server.setup_token.is_empty() {
-                    break;
-                }
-            }
-            if let Ok(Some(status)) = server.child.try_wait() {
-                panic!("the server exited at start: {status}");
-            }
-            assert!(Instant::now() < end, "the server did not start in 30 s");
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            livekit,
         }
-        server
+    }
+
+    /// Asks the server to stop, which it announces to its clients first.
+    pub async fn terminate(&self) {
+        let pid = self.process.child.id().expect("it runs").to_string();
+        let sent = Command::new("kill").args(["-TERM", &pid]).status().await;
+        assert!(sent.unwrap().success());
     }
 
     /// A transport to `127.0.0.1:port` (the server, or a relay in front of

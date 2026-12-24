@@ -67,7 +67,7 @@ impl ViewModels {
             .host
             .as_ref()
             .and_then(server_key_for)
-            .and_then(|key| m.session_of(key.as_str(), cx));
+            .and_then(|key| m.signed_in_to(key.as_str(), cx));
         let navigator = m.navigator.clone();
         navigator.update(cx, |n, cx| {
             match session {

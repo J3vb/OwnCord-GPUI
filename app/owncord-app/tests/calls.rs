@@ -183,6 +183,28 @@ fn a_ringing_call_shows_until_it_ends(cx: &mut TestAppContext) {
     assert!(!r.shown("call-card") && !r.shown("direct-button-ringing"));
 }
 
+/// UI-62: the card names the server once there are two to tell apart.
+#[gpui::test]
+fn the_card_names_the_server_when_there_are_more(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.ring(1, DM, 30);
+    assert!(r.shown("call-card") && !r.shown("call-server"));
+    r.with(|m, cx| {
+        let servers = m.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in("club:8443", "Book club", sid(2));
+            cx.notify();
+        });
+    });
+    assert!(r.shown("call-server"));
+    let (card, line) = (
+        r.vcx.debug_bounds("call-card").unwrap(),
+        r.vcx.debug_bounds("call-server").unwrap(),
+    );
+    let accept = r.vcx.debug_bounds("call-card-accept").unwrap();
+    assert!(line.right() < card.right() && line.bottom() < accept.top());
+}
+
 /// Edge case: two servers ring at once. The newest call shows, and when it
 /// ends the other one, also when its server is not on screen.
 #[gpui::test]
@@ -335,7 +357,7 @@ fn the_dm_on_screen_answers_in_its_panel(cx: &mut TestAppContext) {
     r.nav(|n| {
         n.toggle_moderation();
     });
-    assert!(r.shown("call-card"), "so does the Moderation Center");
+    assert!(r.shown("call-card"), "so does the Moderation centre");
 }
 
 #[gpui::test]
@@ -474,6 +496,50 @@ fn a_short_window_shows_the_row(cx: &mut TestAppContext) {
     r.vcx.simulate_resize(size(px(1280.), px(420.)));
     r.vcx.run_until_parked();
     assert!(r.shown("call-row") && !r.shown("call-fold"));
+}
+
+/// More people than the panel has room for: the first ones are on top and
+/// the rest is a scroll away.
+#[gpui::test]
+fn many_people_in_the_panel_scroll(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    let others: Vec<i64> = (2..=40).collect();
+    r.with(|m, cx| {
+        let dms = vec![fixtures::group(DM + 2, "Many", Some(2), &others, "hi")];
+        fixtures::set_dms(m, sid(1), dms, cx);
+    });
+    r.show(DM + 2);
+    r.in_call(DM + 2, &others);
+    assert!(r.shown("call-stage"));
+    let mut at = |name| r.vcx.debug_bounds(name).unwrap();
+    let (stage, first) = (at("call-stage"), at("call-face-1"));
+    assert!(first.top() >= stage.top(), "{first:?} in {stage:?}");
+    assert!(at("call-face-40").top() > stage.bottom());
+    r.vcx.simulate_event(gpui::ScrollEvent {
+        position: stage.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    r.vcx.run_until_parked();
+    let last = r.vcx.debug_bounds("call-face-40").unwrap();
+    assert!(last.bottom() <= stage.bottom(), "{last:?} in {stage:?}");
+}
+
+/// The popup's one row has room for its words and every button, also with
+/// "Ring again".
+#[gpui::test]
+fn the_popup_fits_ring_again(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.nav(|n| {
+        n.open_dm_popup(ChannelId::new(DM + 1).unwrap());
+    });
+    r.in_call(DM + 1, &[2]);
+    let mut at = |name| r.vcx.debug_bounds(name).unwrap();
+    let (row, title) = (at("call-row"), at("call-row-title"));
+    assert!(title.size.width >= px(60.), "{title:?} in {row:?}");
+    assert!(at("call-leave").right() <= row.right());
+    r.click("call-ring-again");
+    assert_eq!(*r.chat.rings.borrow(), [(DM + 1, false)]);
 }
 
 /// The members of a group who are not in the call show too, and can be rung.

@@ -17,31 +17,35 @@ use owncord_client::channel_media::{
 use owncord_client::my_uploads::StorageUsage;
 use owncord_client::settings::registry;
 use owncord_client::types::{
-    CallAction, ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId,
-    MessageRow, MessageSticker, PeerVolume, PendingCert, PresenceChange, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey, UserId,
-    WindowKey,
+    CallAction, ChannelId, ClientMessageId, DmRequestId, JumpLanding, KeyChange, MessageAction,
+    MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert, PresenceChange, ReplyTo,
+    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey,
+    UserId, WindowKey,
 };
 use owncord_client::{
-    ClientError, ClientHandle, DmError, OutboxError, PeerSound, SavedServer, SendTicket,
-    SettingGroup,
+    ClientError, ClientHandle, DmError, PeerSound, SavedServer, SendTicket, SettingGroup,
 };
 use owncord_ui::{Key, Text, Toast, ToastKind};
-use owncord_viewmodel::{ViewModels, VoiceControl};
+use owncord_viewmodel::{JoinBy, ViewModels, VoiceControl};
 use tokio::sync::oneshot;
 use tracing::Level;
 
-use crate::actions::chat::ring::{action_error, join_error};
+use crate::actions::chat::ring::action_error;
 use crate::actions::connect::ClientConnect;
+
+pub(crate) use ring::join_error;
 
 /// The production chat actions: commands go to the client; Log out goes
 /// through the sign-in backend, which owns the saved sign-ins. The view
 /// models are where a DM that was opened shows its popup.
 #[derive(Clone)]
 pub struct ClientChat {
-    pub(crate) client: ClientHandle,
-    pub(crate) connect: ClientConnect,
-    pub(crate) models: WeakEntity<ViewModels>,
+    /// Where the actions go.
+    pub client: ClientHandle,
+    /// Signs in and out.
+    pub connect: ClientConnect,
+    /// What the screens show.
+    pub models: WeakEntity<ViewModels>,
 }
 
 /// The tab of `session`, which ends now, goes at once.
@@ -51,7 +55,7 @@ pub(crate) fn leave(models: &WeakEntity<ViewModels>, session: SessionId, cx: &mu
     }
 }
 
-fn failed(key: Key, cx: &mut App) {
+pub(crate) fn failed(key: Key, cx: &mut App) {
     Toast::new(ToastKind::Error, Text::new(key)).show(cx);
 }
 
@@ -61,6 +65,24 @@ fn not_queued(what: &str, error: ClientError, cx: &mut App) {
     tracing::warn!(error = %error, "{what} not queued");
     if error == ClientError::Busy {
         failed(Key::ComposerBusy, cx);
+    }
+}
+
+/// Reads `thread` alone.
+pub(crate) fn read_thread(
+    client: &ClientHandle,
+    session: SessionId,
+    thread: ChannelId,
+    cx: &App,
+) -> gpui::Task<JumpLanding> {
+    match client.load_thread(session, thread) {
+        Ok(answer) => cx
+            .background_executor()
+            .spawn(async move { answer.await.unwrap_or(JumpLanding::Failed) }),
+        Err(e) => {
+            tracing::warn!(error = %e, "thread not read");
+            gpui::Task::ready(JumpLanding::Failed)
+        }
     }
 }
 
@@ -150,10 +172,7 @@ fn answer(sent: Result<SendTicket, ClientError>, cx: &mut App) -> Result<SendAns
             Ok(Ok(_)) => Ok(()),
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "the outbox did not take the message");
-                Err(match e {
-                    OutboxError::Full => SendRejected::Full,
-                    _ => SendRejected::Refused,
-                })
+                Err(e.into())
             }
             Err(_) => Err(SendRejected::NoSession),
         }
@@ -375,16 +394,7 @@ impl ChatActions for ClientChat {
         thread: ChannelId,
         cx: &mut App,
     ) -> gpui::Task<owncord_client::types::JumpLanding> {
-        use owncord_client::types::JumpLanding;
-        let rx = match self.client.load_thread(session, thread) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "thread not read");
-                return gpui::Task::ready(JumpLanding::Failed);
-            }
-        };
-        cx.background_executor()
-            .spawn(async move { rx.await.unwrap_or(JumpLanding::Failed) })
+        read_thread(&self.client, session, thread, cx)
     }
 
     fn thread_action(
@@ -582,15 +592,17 @@ impl ChatActions for ClientChat {
 
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.client.join_voice(session, channel) {
-            tracing::warn!(error = %e, "voice join not sent");
-            failed(join_error(&e), cx);
+            self.join_not_sent(e, (session, channel), JoinBy::Channel, cx);
         }
+    }
+
+    fn keep_identity_key(&self, cx: &mut App) {
+        self.keep_key_and_join(cx);
     }
 
     fn answer_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.client.answer_dm_call(session, channel) {
-            tracing::warn!(error = %e, "call join not sent");
-            failed(join_error(&e), cx);
+            self.join_not_sent(e, (session, channel), JoinBy::Answer, cx);
         }
     }
 

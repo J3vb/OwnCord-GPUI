@@ -9,6 +9,7 @@ pub(super) enum Password {
     Fail,
     Refused,
     Busy,
+    WebPage,
 }
 
 #[derive(Clone)]
@@ -206,6 +207,7 @@ impl SignInSteps for FakeSteps {
                 ))),
                 Some(Password::Refused) => Err(owncord_client::test_support::refused_password()),
                 Some(Password::Busy) => Err(owncord_client::test_support::busy_server(20)),
+                Some(Password::WebPage) => Err(owncord_client::test_support::web_page()),
                 Some(Password::Fail) | None => Err(FlowError::Client(ClientError::Busy)),
             }
         })
@@ -310,9 +312,10 @@ impl SignInSteps for FakeSteps {
                     server: "chat.example:443".to_owned(),
                     user: UserId::new(7),
                     user_name: None,
-                    token_saved: false,
+                    token_saved: remembered,
                     last_channel: None,
                     drafts: Vec::new(),
+                    unsent_trouble: None,
                     waiting,
                 }),
                 Some(Connect::SignOutPending) => Err(Box::new(Retry {
@@ -327,14 +330,36 @@ impl SignInSteps for FakeSteps {
         })
     }
 
-    fn forget_token<'a>(&'a self, _key: &'a str, _user: UserId) -> StepFuture<'a, bool> {
+    fn drop_held(&self, _key: &str, _user: UserId) {}
+
+    fn keep_session<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+        let mut run_only = self.run_only.lock().unwrap();
+        let held = run_only
+            .iter()
+            .position(|t| *t == (key.to_owned(), user.get()));
+        Box::pin(std::future::ready(
+            held.map(|at| run_only.remove(at)).is_some(),
+        ))
+    }
+
+    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+        let account = (key.to_owned(), user.get());
+        self.kept.lock().unwrap().remove(&account);
         Box::pin(std::future::ready(true))
     }
 
-    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
-        let mut run_only = self.run_only.lock().unwrap();
-        run_only.push((key.to_owned(), user.get()));
-        Box::pin(std::future::ready(()))
+    fn remove_login<'a>(
+        &'a self,
+        key: &'a str,
+        user: UserId,
+        live: bool,
+    ) -> StepFuture<'a, Removed> {
+        let account = (key.to_owned(), user.get());
+        self.kept.lock().unwrap().remove(&account);
+        if live {
+            self.run_only.lock().unwrap().push(account);
+        }
+        Box::pin(std::future::ready(Removed::All))
     }
 
     fn end_run_sessions(&self) -> StepFuture<'_, ()> {
@@ -346,18 +371,19 @@ impl SignInSteps for FakeSteps {
         Box::pin(std::future::ready(()))
     }
 
-    fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-        let mut removed = self.removed.lock().unwrap();
-        removed.push((key.to_owned(), user.get()));
-        Box::pin(std::future::ready(true))
+    fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, Removed> {
+        let account = (key.to_owned(), user.get());
+        self.kept.lock().unwrap().remove(&account);
+        self.removed.lock().unwrap().push(account);
+        Box::pin(std::future::ready(Removed::All))
     }
 
-    fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool> {
+    fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, Removed> {
         self.forgotten
             .lock()
             .unwrap()
             .push((key.to_owned(), users.iter().map(|u| u.get()).collect()));
-        Box::pin(std::future::ready(true))
+        Box::pin(std::future::ready(Removed::All))
     }
 
     fn health<'a>(&'a self, _: &'a str) -> StepFuture<'a, (ServerHealth, Option<ServerInfo>)> {
@@ -401,14 +427,6 @@ impl SignInSteps for FakeSteps {
             (key.to_owned(), user.get()),
             password.expose_secret().to_owned(),
         );
-        Box::pin(std::future::ready(true))
-    }
-
-    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-        self.kept
-            .lock()
-            .unwrap()
-            .remove(&(key.to_owned(), user.get()));
         Box::pin(std::future::ready(true))
     }
 }

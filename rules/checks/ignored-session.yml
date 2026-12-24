@@ -1,0 +1,18 @@
+id: ignored-session
+language: rust
+severity: error
+message: This method does not look at which server it is asked for.
+note: >-
+  Ids start at 1 on every server, so what is meant for another one finds
+  something here too. A fake checks its session with `fixtures::here`, or on a
+  thread of the runtime against the test's own (docs/decisions/D-558.md).
+files: ["app/**"]
+rule:
+  kind: parameter
+  all:
+    - has: { field: pattern, regex: ^_ }
+    - has: { field: type, regex: (^|::)SessionId$ }
+  inside:
+    kind: impl_item
+    has: { field: trait, regex: . }
+    stopBy: end

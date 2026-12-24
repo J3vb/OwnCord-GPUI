@@ -6,6 +6,7 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use owncord_client::invites::Invite;
+use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::invites::InviteState;
 
@@ -90,7 +91,7 @@ impl Invites {
             });
             return div()
                 .h(px(MAX_HEIGHT))
-                .child(list.size_full())
+                .child(barred_list(list, &rows.list(), Bar::List))
                 .into_any_element();
         }
         let links = shown.iter().filter_map(|&at| all.get(at));
@@ -98,12 +99,12 @@ impl Invites {
             .id("invite-list")
             .max_h(px(MAX_HEIGHT))
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
             .children(
                 links
                     .enumerate()
                     .map(|(row, i)| self.row(i, row == 0, now, cx)),
             )
+            .with_bar_of(&self.scroll, Bar::List)
             .into_any_element()
     }
 }

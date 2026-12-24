@@ -80,6 +80,32 @@ fn live_changes_move_posts_without_a_read() {
     assert_eq!(shown(&p, &set), (vec![3, 1], vec![]));
 }
 
+/// The server lists a reopened post on top although its last reply is
+/// old: it shows at once, and stays when the next page lands.
+#[test]
+fn a_reopened_post_shows_with_its_page() {
+    let all = [
+        post(9, 1, false, &[]),
+        post(1, 30, false, &[]),
+        post(2, 20, false, &[]),
+    ];
+    let set = known(&all);
+    let mut p = ForumPages::new();
+    p.start();
+    p.land(Some(&page(&all[..2], "c")));
+    assert_eq!(shown(&p, &set).0, [1, 9]);
+    p.start();
+    p.land(Some(&page(&all[2..], "d")));
+    assert_eq!(shown(&p, &set).0, [1, 2, 9]);
+    // Last on its page, it takes nothing back that showed.
+    let mut p = ForumPages::new();
+    p.start();
+    p.land(Some(&page(&all[..1], "c")));
+    p.start();
+    p.land(Some(&page(&all[1..2], "d")));
+    assert_eq!(shown(&p, &set).0, [1, 2, 9]);
+}
+
 #[test]
 fn a_failed_page_waits_for_retry() {
     let mut p = ForumPages::new();

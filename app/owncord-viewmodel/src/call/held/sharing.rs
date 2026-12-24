@@ -1,13 +1,31 @@
-//! Who shares a screen in the call, and who watches the user's own.
+//! What the user shares in the call, who else shares a screen, and who watches
+//! the user's own.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use owncord_client::types::UserId;
+use owncord_client::types::{CallStatus, ScreenSource, SoundShareState, UserId};
 
 use super::VoiceCall;
 
 impl VoiceCall {
+    /// The source picked last, which does not work, and the one before it,
+    /// which is still shared.
+    pub fn share_kept(&self) -> Option<(ScreenSource, ScreenSource)> {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.share_kept,
+            _ => None,
+        }
+    }
+
+    /// The sound of the user's own shared screen.
+    pub fn share_sound(&self) -> SoundShareState {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.share_sound,
+            _ => SoundShareState::Off,
+        }
+    }
+
     /// Sets who shares a screen in the call's channel, where the user is
     /// `me`; returns whether it changed.
     pub fn set_sharing(&mut self, sharing: BTreeSet<UserId>, me: Option<UserId>) -> bool {

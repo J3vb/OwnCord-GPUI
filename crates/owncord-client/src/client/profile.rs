@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// A read changes nothing on the server: one without an answer just failed.
+fn refused(e: PrivacyError, read: bool) -> PrivacyError {
+    match e {
+        PrivacyError::Unconfirmed if read => PrivacyError::Failed,
+        e => e,
+    }
+}
+
 impl ClientHandle {
     /// Saves the signed-in user's display name, about text and banner
     /// colour in `session` over REST. A field left `None` stays as it is;
@@ -66,12 +74,13 @@ impl ClientHandle {
         user: UserId,
         text: Option<String>,
     ) -> Result<String, PrivacyError> {
+        let read = text.is_none();
         let rx = self
             .session_handle(session)?
             .note(user, text)
             .map_err(ClientError::from)?;
         match rx.await {
-            Ok(result) => Ok(result?),
+            Ok(result) => result.map_err(|e| refused(e.into(), read)),
             Err(_) => Err(PrivacyError::Client(ClientError::NoSession)),
         }
     }
@@ -82,12 +91,13 @@ impl ClientHandle {
         session: SessionId,
         call: PrivacyCall,
     ) -> Result<PrivacyReply, PrivacyError> {
+        let read = matches!(call, PrivacyCall::GetDmPrivacy | PrivacyCall::ListBlocks);
         let rx = self
             .session_handle(session)?
             .privacy(call)
             .map_err(ClientError::from)?;
         match rx.await {
-            Ok(result) => Ok(result?),
+            Ok(result) => result.map_err(|e| refused(e.into(), read)),
             Err(_) => Err(PrivacyError::Client(ClientError::NoSession)),
         }
     }

@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::Context;
 use owncord_client::clips::Playhead;
 
-use super::{ClipKey, ClipPlayer, Current, IDLE_CLOSE, Now, REST_AFTER};
+use super::{ClipKey, ClipPlayer, Current, IDLE_CLOSE, Now, REST_AFTER, place};
 
 /// How often a playing clip's card redraws.
 const TICK: Duration = Duration::from_millis(250);
@@ -47,7 +47,7 @@ impl ClipPlayer {
         waited: Duration,
         cx: &mut Context<Self>,
     ) -> Option<Duration> {
-        let Current { key, now, .. } = self.current.as_mut()?;
+        let Current { now, .. } = self.current.as_mut()?;
         let Now::Active {
             clip, head, stream, ..
         } = now
@@ -55,12 +55,7 @@ impl ClipPlayer {
             return None;
         };
         if stream.as_ref().is_some_and(|s| s.failed()) {
-            // Not `stop`: that would drop the task this runs in.
-            head.pause();
-            let key = key.clone();
-            self.current = None;
-            self.failed.insert(key, None);
-            cx.notify();
+            self.output_failed(cx);
             return None;
         }
         if head.is_playing() {
@@ -85,6 +80,25 @@ impl ClipPlayer {
         let (head, length) = (Arc::clone(head), clip.duration());
         *now = Now::Resting(Rest { head, length });
         None
+    }
+
+    /// The device of the playing clip failed. Not [`Self::stop`]: that would
+    /// drop the task this runs in.
+    fn output_failed(&mut self, cx: &mut Context<Self>) {
+        let Some(Current {
+            key,
+            now: Now::Active { head, .. },
+            ..
+        }) = self.current.take()
+        else {
+            return;
+        };
+        head.pause();
+        if let Some(mark) = self.marks.get_mut(&key) {
+            mark.at = place(&head);
+        }
+        self.failed.insert(key, None);
+        cx.notify();
     }
 
     /// Whether the sound of a clip is in memory (for tests and diagnostics).

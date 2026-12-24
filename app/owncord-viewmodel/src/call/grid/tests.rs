@@ -26,6 +26,7 @@ fn person(n: i64, camera: bool, live: bool) -> CallPerson {
         camera,
         live,
         music: false,
+        blocked: false,
     }
 }
 
@@ -152,6 +153,26 @@ fn cameras_wait_for_a_click_when_they_do_not_play_by_themselves() {
     assert!(g.plays(camera(2)) && !g.plays(camera(3)));
     g.play(camera(2), false);
     assert!(!g.plays(camera(2)));
+}
+
+/// Whom the user blocked shows no picture by itself; a click still does.
+#[test]
+fn a_blocked_persons_camera_waits_for_a_click() {
+    let mut g = grid();
+    assert!(g.plays(camera(2)) && g.plays(camera(3)));
+    let mut people = g.people().to_vec();
+    for p in &mut people {
+        p.blocked = p.user == uid(2);
+    }
+    g.set_people(place(10), people.clone());
+    assert!(!g.plays(camera(2)) && g.plays(camera(3)));
+    assert!(g.play(camera(2), true) && g.plays(camera(2)));
+    assert!(g.play(camera(2), false) && !g.plays(camera(2)));
+    // Unblocked, it plays unless the user stopped it.
+    assert!(g.play(camera(2), true));
+    people.iter_mut().for_each(|p| p.blocked = false);
+    g.set_people(place(10), people);
+    assert!(g.plays(camera(2)));
 }
 
 #[test]

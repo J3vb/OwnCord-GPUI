@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{App, SharedString};
 use owncord_client::types::{ChannelId, DmRow, SessionId, UserStatus, WindowKey};
-use owncord_ui::{Key, Text, one_line};
+use owncord_ui::{Key, RichText, Text, one_line, streamer};
 use owncord_viewmodel::{CallMark, DmEntry, Member, RelUnit, ViewModels, parse_rfc3339, relative};
 
 use super::rich::{ChatResolve, NameIndex};
@@ -23,6 +23,8 @@ pub(super) const GAP: f32 = 8.;
 pub(super) const MORE_W: f32 = 48.;
 /// The Direct button's width.
 pub(super) const DIRECT_W: f32 = 116.;
+/// Its width as an icon, where the user card leaves less than that.
+pub(super) const DIRECT_ICON_W: f32 = 48.;
 pub(super) const PANEL_W: f32 = 380.;
 pub(super) const PANEL_H: f32 = 420.;
 pub(super) const MORE_MENU_W: f32 = 300.;
@@ -140,7 +142,8 @@ pub(super) struct ChatLine {
     pub(crate) typing: bool,
     /// Its call.
     pub(crate) call: Option<CallMark>,
-    /// Unread plus mentions.
+    /// Its mentions when it has any (each is one of the unread messages too),
+    /// else its unread messages.
     pub(crate) count: u32,
     pub(crate) mentions: u32,
     pub(crate) muted: bool,
@@ -176,8 +179,33 @@ impl ChatLine {
 
 /// A stranger's held message as one plain line: it names nobody and hides
 /// its spoilers.
-pub(super) fn held_line(held: &owncord_client::types::RequestPreview) -> SharedString {
-    one_line(&held.content, &owncord_ui::NoResolve)
+pub(super) fn held_line(
+    m: &ViewModels,
+    held: &owncord_client::types::RequestPreview,
+    now: i64,
+    cx: &App,
+) -> SharedString {
+    plain_line(m, &held.content, &NameIndex::default(), now, cx)
+}
+
+/// `rich` as one plain line, with the names in `names`.
+fn plain_line(
+    m: &ViewModels,
+    rich: &RichText,
+    names: &NameIndex,
+    now: i64,
+    cx: &App,
+) -> SharedString {
+    let resolve = ChatResolve {
+        index: names,
+        tz: m.tz(),
+        times: m.times.read(cx),
+        now,
+        emoji: None,
+        streaming: owncord_ui::streamer::on(cx),
+        soonest: std::cell::Cell::default(),
+    };
+    one_line(rich, &resolve)
 }
 
 /// What `member` does now: the game, else the song.
@@ -267,15 +295,7 @@ pub(super) fn chat_line(
     } else if blocked_preview(m, session, &entry.row, cx) {
         Text::new(Key::BlockedMessage).resolve()
     } else {
-        let resolve = ChatResolve {
-            index: names,
-            tz: m.tz(),
-            times: m.times.read(cx),
-            now,
-            emoji: None,
-            soonest: std::cell::Cell::default(),
-        };
-        one_line(&entry.row.preview, &resolve)
+        plain_line(m, &entry.row.preview, names, now, cx)
     };
     let icon = Some(&entry.row.icon).filter(|i| group && !i.is_empty());
     let avatar = match (icon, member) {
@@ -296,7 +316,9 @@ pub(super) fn chat_line(
             })
             .flatten(),
         members: group.then(|| entry.row.peers.len() + 1),
-        activity: member.filter(|_| !group).and_then(activity_line),
+        activity: (member.filter(|_| !group))
+            .and_then(activity_line)
+            .map(|line| streamer::line(&line, cx).0),
         active: nav.open_dm() == Some(entry.id()) || nav.main_channel() == Some(entry.id()),
         tab: nav.dm_tabs().contains(&entry.id()),
         avatar_name,
@@ -305,7 +327,7 @@ pub(super) fn chat_line(
         preview,
         typing: !m.activity.read(cx).typing(session, entry.id()).is_empty(),
         call: m.dm_call(session, entry.id(), cx).mark(),
-        count: unread.saturating_add(mentions),
+        count: if mentions > 0 { mentions } else { unread },
         mentions,
         muted: m.muted(session, entry.id(), cx).is_some(),
         time: ago_text(&entry.row.last_at, now),

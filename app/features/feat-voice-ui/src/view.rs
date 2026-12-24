@@ -4,13 +4,16 @@
 pub mod call_view;
 pub(crate) mod dock;
 pub(crate) mod focus;
+mod full_layer;
 mod full_screen;
 pub(crate) mod mini;
 mod people;
+pub(crate) mod stream_info;
 pub mod surface;
 pub mod tile;
 mod tile_area;
 mod tile_menu;
+mod tile_volumes;
 pub mod top_bar;
 pub(crate) mod watching;
 mod zoom;

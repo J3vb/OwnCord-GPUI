@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui::{App, Entity, Subscription};
 use owncord_client::notify::Level;
 use owncord_client::notify_choices::{AdminLevels, Mute};
-use owncord_client::types::{ChannelId, ChannelRow, SessionId};
+use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, SessionId};
 
 use super::ViewModels;
 use crate::channels::activity::{Quiet, UnreadCounts};
@@ -72,11 +72,13 @@ impl ViewModels {
         self.calls.read(cx).of(session).is_some_and(|c| c.dnd)
     }
 
-    /// `session`'s unread state as the user's mutes and levels leave it.
+    /// `session`'s unread state as its rows and the user's mutes and levels
+    /// leave it.
     pub fn unread_counts(&self, session: SessionId, cx: &App) -> UnreadCounts {
         self.activity.read(cx).counts(session, |channel| Quiet {
             muted: self.muted(session, channel, cx).is_some(),
             nothing: self.notify_level(session, channel, cx) == Level::Nothing,
+            voice: (self.channel(session, channel)).is_some_and(|c| c.kind == ChannelKind::Voice),
         })
     }
 

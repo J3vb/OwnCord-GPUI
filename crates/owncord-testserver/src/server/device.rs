@@ -25,6 +25,7 @@ impl FakeServer {
                 cseq: 0,
                 call: None,
                 cut_after: None,
+                gap: false,
             },
         );
         drop(st);

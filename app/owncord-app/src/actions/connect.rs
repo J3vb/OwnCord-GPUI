@@ -8,6 +8,8 @@ mod faces;
 mod import;
 mod steps;
 
+mod notice;
+
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -21,7 +23,6 @@ use owncord_bridge::{ask, spawn_tokio};
 use owncord_client::account::AccountHooks;
 use owncord_client::flow::{SecretStore, SignInSteps, SignIns, StepResult};
 use owncord_client::import::ImportTarget;
-use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_icons::ServerIcons;
 use owncord_client::types::{FailureKind, PendingCert, SecretString, SessionId, UserId};
@@ -35,10 +36,12 @@ use owncord_viewmodel::ServerList;
 use crate::actions::connect::import::Import;
 use crate::actions::connect::steps::{backend_step, cert_prompt};
 
+use notice::notice;
+
 /// Runs `step` on the runtime and tells the user what it found about the
-/// server `name`.
+/// server `key`, shown as `name`.
 fn show_notes(
-    name: String,
+    (key, name): (String, String),
     step: impl Future<Output = Vec<SignInNote>> + Send + 'static,
     cx: &mut App,
 ) {
@@ -48,28 +51,13 @@ fn show_notes(
             return;
         };
         cx.update(|cx| {
+            let name = owncord_ui::streamer::server_text(&key, &name, cx);
             for note in notes {
                 note.toast(&name).show(cx);
             }
         });
     })
     .detach();
-}
-
-/// The sign-in screen's notice for a saved file that did not load.
-fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
-    let path = SharedString::from(p.path.display().to_string());
-    match (p.doc, p.issue) {
-        (SavedDoc::Folders, _) => SavedFileNotice::FolderUnusable(path),
-        (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
-        (SavedDoc::Pins, LoadIssue::Unreadable) => SavedFileNotice::PinsUnreadable(path),
-        (SavedDoc::Servers, LoadIssue::Unreadable) => SavedFileNotice::ServersUnreadable(path),
-        // Voice stays off this run (D-53); sign-in still works.
-        (SavedDoc::IdentityPins, LoadIssue::Unreadable) => {
-            SavedFileNotice::VoicePinsUnreadable(path)
-        }
-        (SavedDoc::Settings, LoadIssue::Unreadable) => SavedFileNotice::SettingsUnreadable(path),
-    }
 }
 
 /// The production backend.
@@ -96,7 +84,7 @@ impl ClientConnect {
     /// A backend over `client` and the saved stores of `persistence`; the
     /// keychain opens on first use.
     pub fn new(client: ClientHandle, persistence: &Persistence) -> Self {
-        let notices = persistence.problems().iter().map(notice).collect();
+        let notices = persistence.problems().iter().filter_map(notice).collect();
         let import = ImportTarget::new(persistence).with_settings(client.settings());
         let paths = persistence.disk().map(|(p, _)| p.clone());
         let sign_ins = SignIns::new(
@@ -156,10 +144,10 @@ impl ClientConnect {
     /// Logs out of `session` (UI-17); see [`SignIns::log_out`]. Returns
     /// whether the session ends now; `false` when it does already.
     pub fn log_out(&self, session: SessionId, cx: &mut App) -> bool {
-        let Some((name, end)) = self.sign_ins.log_out(session) else {
+        let Some((server, end)) = self.sign_ins.log_out(session) else {
             return false;
         };
-        show_notes(name, end, cx);
+        show_notes(server, end, cx);
         true
     }
 
@@ -168,7 +156,8 @@ impl ClientConnect {
         self.sign_ins.end_run_sessions().await;
     }
 
-    /// Removes what earlier log outs could not, once per start.
+    /// Removes what earlier log outs, removed servers and replaced accounts
+    /// left, at the start.
     pub fn retry_removals(&self, cx: &mut App) {
         if let Some(removals) = self.sign_ins.retry_removals() {
             spawn_tokio(cx, removals).detach();
@@ -213,10 +202,12 @@ impl ClientConnect {
     /// Clears what was kept for `server`, which left the saved list.
     fn clear_server(&self, server: SavedServer, cx: &mut App) {
         ServerPictures::remove(&server.key, cx);
+        crate::alerts::server_removed(&server.key, cx);
+        crate::follow::server_choices::removed(&server.key, &self.client, cx);
         if let Some(hash) = server.icon.clone() {
             self.drop_icon(&server.key, hash, cx);
         }
-        let name = server.shown_name().to_owned();
+        let name = (server.key.clone(), server.shown_name().to_owned());
         show_notes(name, self.sign_ins.forget_server(server), cx);
     }
 
@@ -391,6 +382,10 @@ impl ConnectBackend for ClientConnect {
         })
     }
 
+    fn close_ended(&self, session: SessionId, cx: &mut App) {
+        self.close_server(session, cx);
+    }
+
     fn saved_servers(&self) -> Vec<SavedServer> {
         self.profiles.list()
     }
@@ -429,8 +424,10 @@ impl ConnectBackend for ClientConnect {
         Ok(now)
     }
 
-    fn set_auto_login(&self, key: &str, on: bool) -> bool {
-        self.profiles.set_auto_login(key, on).unwrap_or(false)
+    fn set_auto_login(&self, key: &str, on: bool, cx: &mut App) -> gpui::Task<bool> {
+        let task = spawn_tokio(cx, self.sign_ins.set_auto_login(key, on));
+        cx.background_executor()
+            .spawn(async move { task.await.unwrap_or(false) })
     }
 
     fn launch_servers(&self) -> Vec<String> {

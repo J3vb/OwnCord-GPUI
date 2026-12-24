@@ -340,6 +340,7 @@ impl TransportError {
 /// Whether the system knows no way out of this device. Connecting a UDP
 /// socket only looks up the route; nothing is sent (the addresses are the
 /// documentation ranges of RFC 5737 and RFC 3849).
+#[expect(clippy::disallowed_methods, reason = "TLS-1: nothing is sent")]
 fn no_route() -> bool {
     let routed = |from: IpAddr, to: IpAddr| {
         UdpSocket::bind((from, 0)).is_ok_and(|socket| socket.connect((to, 9)).is_ok())
@@ -349,10 +350,12 @@ fn no_route() -> bool {
     !routed(v4.0.into(), v4.1.into()) && !routed(Ipv6Addr::UNSPECIFIED.into(), v6.into())
 }
 
-/// `Retry-After` in whole seconds (the server never sends a date).
-fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+/// `Retry-After` in whole seconds (the server never sends a date), at most an
+/// hour.
+pub(crate) fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     let secs = headers.get("retry-after")?.to_str().ok()?.trim();
-    secs.parse().ok().map(Duration::from_secs)
+    let secs: u64 = secs.parse().ok()?;
+    Some(Duration::from_secs(secs.min(3600)))
 }
 
 /// The next link: `io::Error::source` skips the wrapped error, so read it
@@ -486,6 +489,26 @@ mod tests {
             TransportError::from_io(&plain),
             TransportError::Io(io::ErrorKind::ConnectionReset)
         ));
+    }
+
+    /// A server does not make the app wait for longer than an hour.
+    #[test]
+    fn a_wait_is_an_hour_at_most() {
+        let wait = |text: &str| {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert("retry-after", text.parse().unwrap());
+            retry_after(&headers).map(|w| w.as_secs())
+        };
+        assert_eq!(wait(" 7 "), Some(7));
+        assert_eq!(wait("18446744073709551615"), Some(3600));
+        for no in [
+            "",
+            "-1",
+            "18446744073709551616",
+            "Wed, 21 Oct 2015 07:28:00 GMT",
+        ] {
+            assert_eq!(wait(no), None, "{no}");
+        }
     }
 
     /// Edge case: only a missing network of this device is "offline"; a

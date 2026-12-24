@@ -24,6 +24,7 @@ use owncord_client::moderation::{
 use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_ui::OverlayHost;
 use owncord_ui::toast::{self, Toasts};
+use owncord_viewmodel::fixtures;
 
 /// The user of the tests.
 pub const ME: i64 = 2;
@@ -38,6 +39,7 @@ pub fn session(id: u64) -> SessionId {
 
 /// Starts the UI; the calls run on the test's own executor.
 pub fn init(cx: &mut TestAppContext) {
+    fixtures::shows(session(1));
     owncord_ui::testing::init(cx);
     cx.update(Tokio::for_tests);
 }
@@ -379,11 +381,13 @@ impl ModerationApi for FakeModeration {
 pub struct Fake(pub Arc<FakeModeration>, pub Cell<ActRights>);
 
 impl ModerationActions for Fake {
-    fn api(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn ModerationApi>> {
+    fn api(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn ModerationApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0) as Arc<dyn ModerationApi>)
     }
 
-    fn rights(&self, _: SessionId, _: &App) -> ActRights {
+    fn rights(&self, session: SessionId, _: &App) -> ActRights {
+        fixtures::here(session);
         self.1.get()
     }
 }

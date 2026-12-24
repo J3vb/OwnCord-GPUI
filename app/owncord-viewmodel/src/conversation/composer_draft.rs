@@ -47,11 +47,11 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// Whether there is nothing to keep: no GIF, and no more than
+    /// Whether there is nothing to keep: no reply, no GIF, and no more than
     /// whitespace.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.gif.is_none() && self.text.trim().is_empty()
+        self.reply.is_none() && self.gif.is_none() && self.text.trim().is_empty()
     }
 }
 
@@ -97,11 +97,14 @@ pub struct ComposerDrafts {
     /// Sessions that ended (ids are never reused): text parked for them
     /// after the end, by a view that has not caught up yet, is dropped.
     ended: HashSet<SessionId>,
-    /// Channels that were removed, for the same reason.
+    /// Channels that were removed, for the same reason, until they are back.
     removed: HashSet<DraftKey>,
     /// Half-typed edits of sent messages: the text each was typed over and
     /// what it was changed to.
     edits: HashMap<(SessionId, MessageId), (String, String)>,
+    /// Half-written moderation notes, by the report or appeal. They are not
+    /// kept across restarts (D-320).
+    notes: HashMap<(SessionId, String), String>,
 }
 
 impl ComposerDrafts {
@@ -155,12 +158,44 @@ impl ComposerDrafts {
         self.edits.remove(&(session, message));
     }
 
+    /// Keeps `text`, typed for the report or appeal `item`; an empty one
+    /// forgets it.
+    pub fn keep_note(&mut self, session: SessionId, item: &str, text: String) {
+        let key = (session, item.to_owned());
+        if text.trim().is_empty() || self.ended.contains(&session) {
+            self.notes.remove(&key);
+        } else {
+            self.notes.insert(key, text);
+        }
+    }
+
+    /// What was typed for `item` and not sent, empty when there is nothing.
+    pub fn note(&self, session: SessionId, item: &str) -> &str {
+        let key = (session, item.to_owned());
+        self.notes.get(&key).map_or("", String::as_str)
+    }
+
+    /// The server has `text`, sent for `item`: it is forgotten, unless
+    /// something else was typed since.
+    pub fn note_sent(&mut self, session: SessionId, item: &str, text: &str) {
+        if self.note(session, item) == text {
+            self.keep_note(session, item, String::new());
+        }
+    }
+
+    /// Forgets the notes of `session`: the user may not moderate there any
+    /// more.
+    pub fn drop_notes(&mut self, session: SessionId) {
+        self.notes.retain(|(s, _), _| *s != session);
+    }
+
     /// Drops every draft of `session` (its sign-in ended). Returns whether
     /// any was dropped.
     pub fn session_ended(&mut self, session: SessionId) -> bool {
         self.ended.insert(session);
         self.removed.retain(|k| k.session != session);
         self.edits.retain(|(s, _), _| *s != session);
+        self.drop_notes(session);
         let before = self.drafts.len();
         self.drafts.retain(|k, _| k.session != session);
         self.drafts.len() != before
@@ -171,6 +206,14 @@ impl ComposerDrafts {
         let key = DraftKey { session, channel };
         self.removed.insert(key);
         self.drafts.remove(&key).is_some()
+    }
+
+    /// `session`'s channels or DMs were listed again: a removed one that
+    /// `listed` has is back (a DM opened again, a channel shown again) and
+    /// keeps its drafts from now on.
+    pub fn channels_listed(&mut self, session: SessionId, listed: impl Fn(ChannelId) -> bool) {
+        self.removed
+            .retain(|k| k.session != session || !listed(k.channel));
     }
 
     /// How many conversations have a draft.
@@ -231,9 +274,15 @@ mod tests {
         };
         d.set(key(1, 10), only_gif.clone());
         assert_eq!(d.take(key(1, 10)), only_gif);
-        let nothing = Draft {
+        let only_reply = Draft {
             gif: None,
             ..only_gif
+        };
+        d.set(key(1, 10), only_reply.clone());
+        assert_eq!(d.take(key(1, 10)), only_reply);
+        let nothing = Draft {
+            reply: None,
+            ..only_reply
         };
         d.set(key(1, 10), nothing);
         assert_eq!(d.take(key(1, 10)), Draft::default());
@@ -266,6 +315,42 @@ mod tests {
         d.set(key(1, 10), "a".to_owned().into());
         assert!(d.channel_removed(SessionId::new(1).unwrap(), ChannelId::new(10).unwrap()));
         assert!(!d.channel_removed(SessionId::new(1).unwrap(), ChannelId::new(10).unwrap()));
+    }
+
+    // Edge case: a view that has not heard of the sign-out yet.
+    #[test]
+    fn notes_wait_for_their_report_and_go_with_their_sign_in() {
+        let (one, two) = (SessionId::new(1).unwrap(), SessionId::new(2).unwrap());
+        let mut d = ComposerDrafts::new();
+        d.keep_note(one, "a", "seen before".into());
+        d.keep_note(two, "a", "other".into());
+        assert_eq!((d.note(one, "a"), d.note(one, "b")), ("seen before", ""));
+        d.keep_note(one, "a", " ".into());
+        assert_eq!(d.note(one, "a"), "");
+        d.session_ended(two);
+        d.keep_note(two, "a", "late".into());
+        assert_eq!(d.note(two, "a"), "");
+        assert!(d.is_empty(), "no composer has a draft");
+    }
+
+    // Edge case: a closed DM is opened again under the same id.
+    #[test]
+    fn a_channel_that_is_back_keeps_its_drafts_again() {
+        let (one, two) = (SessionId::new(1).unwrap(), SessionId::new(2).unwrap());
+        let mut d = ComposerDrafts::new();
+        for k in [key(1, 10), key(1, 11), key(2, 10)] {
+            d.channel_removed(k.session, k.channel);
+        }
+        d.channels_listed(one, |c| c == key(1, 10).channel);
+        for k in [key(1, 10), key(1, 11), key(2, 10)] {
+            d.set(k, "again".to_owned().into());
+        }
+        assert_eq!(d.get(key(1, 10)), "again");
+        assert_eq!(d.get(key(1, 11)), "", "still removed");
+        assert_eq!(d.get(key(2, 10)), "", "another server's channel");
+        d.channels_listed(two, |_| true);
+        d.set(key(2, 10), "there".to_owned().into());
+        assert_eq!(d.len(), 2);
     }
 
     // Edge case: the composer parks its text after the router already

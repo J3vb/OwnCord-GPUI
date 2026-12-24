@@ -84,10 +84,11 @@ struct Fetch(Arc<Files>);
 impl ClipFetch for Fetch {
     fn fetch_clip(
         &self,
-        _: SessionId,
+        session: SessionId,
         id: String,
         _: u64,
     ) -> BoxFuture<'static, Result<MediaReply, TransportError>> {
+        assert_eq!(session, self::session());
         let files = Arc::clone(&self.0);
         files.started.fetch_add(1, Ordering::SeqCst);
         let mut guard = Abandon(Arc::clone(&files), false);
@@ -536,5 +537,22 @@ fn a_voice_message_left_for_another_clip_keeps_its_place(cx: &mut TestAppContext
     assert!((left.at - 0.4).abs() < 0.01);
     assert_eq!(left.speed, Speed::Faster);
     assert_eq!(out.starts.load(Ordering::SeqCst), 2, "v once, then a");
+    stop(cx);
+}
+
+/// Edge case: no output is left while a voice message plays. The next play
+/// starts from where it was.
+#[gpui::test]
+fn a_voice_message_whose_output_fails_keeps_its_place(cx: &mut TestAppContext) {
+    let (_files, out) = start(cx);
+    cx.update(|cx| Clips::toggle(session(), &voice("v"), None, cx));
+    assert!(matches!(settled(cx, "v"), ClipView::Active { .. }));
+    cx.update(|cx| Clips::seek_voice(session(), "v", 0.4, cx));
+    out.fail.store(true, Ordering::SeqCst);
+    cx.executor().advance_clock(Duration::from_millis(250));
+    cx.run_until_parked();
+    let left = cx.update(|cx| Clips::voice(session(), "v", cx));
+    assert!(matches!(left.state, ClipView::Failed));
+    assert!((left.at - 0.4).abs() < 0.01, "{}", left.at);
     stop(cx);
 }

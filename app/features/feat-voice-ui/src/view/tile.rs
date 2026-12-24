@@ -18,6 +18,7 @@ use super::call_view::CallView;
 use super::surface::Surface;
 use super::tile_menu::menu_of;
 use super::watching::ended_cover;
+use crate::share::waits_for;
 
 /// A tile's id for elements and tests: "camera-3", "screen-3", "person-3".
 pub(crate) fn tile_id(key: TileKey) -> SharedString {
@@ -45,7 +46,7 @@ pub(super) fn name_plate(
     person: Option<&CallPerson>,
     (screen, live): (bool, bool),
     cx: &App,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
     let (muted, deafened) = person.map_or((false, false), |p| (p.muted, p.deafened));
     let glyph = match (screen, deafened, muted) {
         (true, ..) | (_, false, false) => None,
@@ -102,8 +103,15 @@ pub(crate) fn tile_line(text: SharedString, cx: &App) -> gpui::Div {
 }
 
 impl CallView {
-    /// The tile `key`, filling its parent; a `low` one has little room.
-    pub(crate) fn tile(&self, key: TileKey, low: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The tile `key`, filling its parent; a `low` one has little room, and
+    /// `bar` is over the picture.
+    pub(crate) fn tile(
+        &self,
+        key: TileKey,
+        low: bool,
+        bar: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let source = match key {
@@ -128,7 +136,8 @@ impl CallView {
             None if grid.popped(source) => self.popped(source, low, cx),
             None => self.poster(source, person.as_ref(), low, cx),
         };
-        let shown = self.controls_shown(key) && !ended;
+        let info = (self.surface(source)).is_some_and(|s| s.read(cx).info_open(cx));
+        let shown = (info || self.controls_shown(key)) && !ended;
         let controls = shown.then(|| {
             div()
                 .absolute()
@@ -183,12 +192,15 @@ impl CallView {
                 this.click_tile(source, ev.click_count(), window, cx);
             }))
             .child(content)
-            // Over the whole screen the name goes with the buttons.
+            // Over the whole screen the name goes with the buttons, and
+            // leaves the middle to those of the call.
             .when(!full || self.controls_shown(key), |d| {
-                d.child(name_plate(person.as_ref(), (screen, live), cx))
+                let name = name_plate(person.as_ref(), (screen, live), cx);
+                d.child(name.when(full, |n| n.max_w(gpui::relative(0.25))))
             })
             .children(controls)
-            .children(volume.flatten());
+            .children(volume.flatten())
+            .children(bar);
         context_menu(tile, move |cx| menu_of(&me, source, cx)).into_any_element()
     }
 
@@ -204,15 +216,13 @@ impl CallView {
         let s = surface.read(cx);
         let line = match s.state() {
             VideoState::Refused => Some(Text::new(Key::CallRefused).resolve()),
-            _ if s.has_picture() => None,
-            _ if grid.own(source) => {
-                let key = if source.kind == VideoKind::Screen {
-                    Key::ShareStarting
-                } else {
-                    Key::CallCameraStarting
-                };
-                Some(Text::new(key).resolve())
+            _ if source.kind == VideoKind::Screen && grid.own(source) => {
+                let state = self.models.read(cx).voice.read(cx).screen();
+                let waits = waits_for(state, s.has_picture());
+                waits.map(|key| Text::new(key).resolve())
             }
+            _ if s.has_picture() => None,
+            _ if grid.own(source) => Some(Text::new(Key::CallCameraStarting).resolve()),
             _ => Some(SharedString::default()),
         };
         div()
@@ -340,15 +350,19 @@ impl CallView {
             .into_any_element()
     }
 
-    /// The buttons at the top right: stop, pin, full screen and more.
+    /// The buttons at the top right: stop, pin, full screen and more; over
+    /// the whole screen the way back.
     fn tile_buttons(&self, source: VideoSource, cx: &mut Context<Self>) -> AnyElement {
         let grid = self.grid(cx);
         let (own, plays, pinned) = (grid.own(source), grid.plays(source), grid.pinned(source));
         let popped = grid.popped(source);
-        let full = self.full_screen().is_some();
         let key = TileKey::Video(source);
         let mut buttons: Vec<AnyElement> = Vec::new();
-        if plays && !own && !full {
+        if self.full_screen().is_some() {
+            buttons.push(self.exit_full_screen(source, cx));
+            return self.button_row(key, buttons, cx);
+        }
+        if plays && !own {
             let label = match source.kind {
                 VideoKind::Screen => Key::CallStopWatching,
                 _ => Key::CallStopCamera,
@@ -364,17 +378,15 @@ impl CallView {
                 },
             ));
         }
-        if !full {
-            let (glyph, label) = if pinned {
-                (IconName::PinOff, Key::CallUnpin)
-            } else {
-                (IconName::Pin, Key::CallPin)
-            };
-            buttons.push(self.tile_button("pin", glyph, label, cx, move |v, _, cx| {
-                v.with_grid(cx, |g| g.toggle_pin(source));
-            }));
-        }
-        if !full && !popped {
+        let (glyph, label) = if pinned {
+            (IconName::PinOff, Key::CallUnpin)
+        } else {
+            (IconName::Pin, Key::CallPin)
+        };
+        buttons.push(self.tile_button("pin", glyph, label, cx, move |v, _, cx| {
+            v.with_grid(cx, |g| g.toggle_pin(source));
+        }));
+        if !popped {
             buttons.push(self.tile_button(
                 "pop-out",
                 IconName::PictureInPicture2,
@@ -387,36 +399,41 @@ impl CallView {
             ));
         }
         if plays && !popped {
-            let (glyph, label) = if full {
-                (IconName::Minimize, Key::CallExitFullScreen)
-            } else {
-                (IconName::Maximize, Key::CallFullScreen)
-            };
+            let (glyph, label) = (IconName::Maximize, Key::CallFullScreen);
             buttons.push(
                 self.tile_button("full", glyph, label, cx, move |v, window, cx| {
                     v.toggle_full_screen(source, window, cx);
                 }),
             );
         }
-        if !full {
-            let (items, opened) = (cx.entity().downgrade(), cx.entity().downgrade());
-            buttons.push(
-                dark(cx)
-                    .debug_selector(|| "tile-more".into())
-                    .child(
-                        Button::icon("tile-more", IconName::Ellipsis, Text::new(Key::ActionMore))
-                            .small()
-                            .with_menu_at(
-                                MenuSide::BelowEnd,
-                                move |cx| menu_of(&items, source, cx),
-                                move |open, _, cx| {
-                                    opened.update(cx, |v, cx| v.menu_open(key, open, cx)).ok();
-                                },
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
+        let (items, opened) = (cx.entity().downgrade(), cx.entity().downgrade());
+        buttons.push(
+            dark(cx)
+                .debug_selector(|| "tile-more".into())
+                .child(
+                    Button::icon("tile-more", IconName::Ellipsis, Text::new(Key::ActionMore))
+                        .small()
+                        .on_dark(cx)
+                        .with_menu_at(
+                            MenuSide::BelowEnd,
+                            move |cx| menu_of(&items, source, cx),
+                            move |open, _, cx| {
+                                opened.update(cx, |v, cx| v.menu_open(key, open, cx)).ok();
+                            },
+                        ),
+                )
+                .into_any_element(),
+        );
+        self.button_row(key, buttons, cx)
+    }
+
+    /// The row the buttons of the tile `key` are in.
+    fn button_row(
+        &self,
+        key: TileKey,
+        buttons: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .debug_selector(|| "tile-buttons".into())
             // A press on a button is not one on the tile.
@@ -445,6 +462,7 @@ impl CallView {
             .child(
                 Button::icon(id, glyph, Text::new(label))
                     .small()
+                    .on_dark(cx)
                     .on_click(move |window, cx| {
                         me.update(cx, |v, cx| f(v, window, cx)).ok();
                     }),

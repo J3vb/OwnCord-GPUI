@@ -75,6 +75,7 @@ impl MicStream for MessageStream {
             RecordingState::Opening => MicState::Opening,
             RecordingState::Open => MicState::Open,
             RecordingState::Missing => MicState::Failed(MicFault::Missing),
+            RecordingState::Refused => MicState::Failed(MicFault::Refused),
             RecordingState::Failed => MicState::Failed(MicFault::NotOpened),
             RecordingState::Lost => MicState::Failed(MicFault::Lost),
         }

@@ -1,6 +1,8 @@
 //! Sign-in through the client, over faked sign-in steps: the shared setup
 //! here, the tests by subject beside it.
 
+mod launch;
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -15,10 +17,10 @@ use owncord_client::{Client, ClientTimings};
 use owncord_testserver::pending_cert;
 use owncord_voice::UnavailableEngine;
 
-use owncord_client::flow::{KeepChoice, StepFuture};
+use owncord_client::flow::{KeepChoice, Removed, StepFuture};
 use owncord_client::types::ServerInfo;
 use owncord_client::{
-    ClientError, ClientHandle, Connected, FlowError, RegisterStep, Retry, SavedPassword,
+    ClientError, ClientHandle, Connected, FlowError, Parts, RegisterStep, Retry, SavedPassword,
     ServerHealth, SignInFlow, SignInStep, SignedIn, Target, TotpChallenge,
 };
 
@@ -26,7 +28,6 @@ use super::*;
 
 mod certificates;
 mod fake_steps;
-mod launch;
 mod passwords;
 mod servers;
 mod sessions;
@@ -34,37 +35,10 @@ mod sign_in;
 
 use fake_steps::*;
 
-type StepResult = Result<BackendStep, StepFailure>;
+mod auto_connect;
+mod web_page;
 
-/// Every saved file that did not load is named on the sign-in screen:
-/// unreadable voice peer pins with a notice that leaves sign-in on.
-#[test]
-fn every_unreadable_saved_file_has_a_notice() {
-    use owncord_client::persistence::LoadProblem;
-    let at = |doc, issue| {
-        notice(&LoadProblem {
-            doc,
-            issue,
-            path: std::path::PathBuf::from("/data/f.json"),
-        })
-    };
-    let path = SharedString::from("/data/f.json");
-    let voice = at(SavedDoc::IdentityPins, LoadIssue::Unreadable);
-    assert_eq!(voice, SavedFileNotice::VoicePinsUnreadable(path.clone()));
-    assert!(!voice.blocks_sign_in());
-    assert_eq!(
-        at(SavedDoc::Pins, LoadIssue::Unreadable),
-        SavedFileNotice::PinsUnreadable(path.clone())
-    );
-    assert_eq!(
-        at(SavedDoc::Servers, LoadIssue::Unreadable),
-        SavedFileNotice::ServersUnreadable(path.clone())
-    );
-    assert_eq!(
-        at(SavedDoc::IdentityPins, LoadIssue::Newer),
-        SavedFileNotice::Newer(path)
-    );
-}
+type StepResult = Result<BackendStep, StepFailure>;
 
 type Release = tokio::sync::oneshot::Receiver<()>;
 
@@ -75,6 +49,10 @@ struct Setup {
 }
 
 fn setup(cx: &mut TestAppContext, steps: Arc<FakeSteps>) -> Setup {
+    setup_with(cx, steps, owncord_client::test_support::saved_profiles())
+}
+
+fn setup_with(cx: &mut TestAppContext, steps: Arc<FakeSteps>, profiles: ProfileStore) -> Setup {
     // Real runtime threads wake test tasks: allowed once parking is.
     cx.executor().allow_parking();
     let slot = RuntimeSlot::build().unwrap();
@@ -85,7 +63,7 @@ fn setup(cx: &mut TestAppContext, steps: Arc<FakeSteps>) -> Setup {
         Client::start(engine, outputs, ClientTimings::default(), || {}).unwrap()
     };
     cx.update(|cx| Tokio::init(cx, slot));
-    let profiles = Arc::new(ProfileStore::new(None));
+    let profiles = Arc::new(profiles);
     let backend = ClientConnect::with_steps(client.handle(), steps.clone() as _, profiles);
     Setup {
         backend,

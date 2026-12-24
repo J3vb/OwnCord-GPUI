@@ -11,6 +11,8 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
 //! notes: `docs/architecture-notes/session.md`.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 pub mod account;
 pub mod admin_panel;
 pub mod alert_queue;
@@ -37,10 +39,12 @@ pub mod import;
 pub mod invites;
 pub mod last_run;
 pub mod layout;
+pub mod leftovers;
 pub mod logs;
 pub mod member_actions;
 pub mod moderation;
 pub mod my_uploads;
+mod network;
 pub mod notify;
 pub mod notify_choices;
 pub mod peer_volumes;
@@ -90,6 +94,7 @@ pub use flow::{
     StepResult, Target, connect_then_remember, profile_key,
 };
 pub use layout::{LayoutFile, LayoutSink};
+pub use leftovers::{Leftover, Parts};
 pub use notify_choices::NotifyChoices;
 pub use owncord_core::{DmPrivacy, MAX_NOTE_CHARS, OutboxError, ProfileChanges, SendTicket};
 pub use owncord_persist::AppPaths;
@@ -102,18 +107,17 @@ pub use profiles::{
 };
 pub use servers::{ServerMap, register_voice_signalling};
 pub use settings::{
-    GroupValues, NetworkSettings, SettingError, SettingGroup, SettingValue, SettingsSink,
-    SettingsStore,
+    GroupValues, SettingError, SettingGroup, SettingValue, SettingsSink, SettingsStore,
 };
 pub use signin::{
     KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn,
     TotpChallenge, check_kept_session, recover, register, sign_in,
 };
 pub use trusted_sites::TrustedSites;
-pub use unsent::SavedDraft;
+pub use unsent::{SavedDraft, UnsentTrouble};
 pub use voice::{
     CallMedia, CallStatus, JOIN_ANSWER_WAIT, LOST_SETTLE, OwnershipMap, REFRESH_EVERY, REFRESH_GAP,
-    VoiceCounters, VoiceNotice, VoiceOrchestrator,
+    REJOIN_WITHIN, VoiceCounters, VoiceNotice, VoiceOrchestrator,
 };
 pub use voice_identity::{
     IdentityError, LoadedIdentity, PeerPinImport, PeerPinStore, PinCounters, PinImportRefused,

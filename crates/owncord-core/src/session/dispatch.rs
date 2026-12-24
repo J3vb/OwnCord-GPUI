@@ -1,9 +1,9 @@
 //! What a frame from the server does.
 
 use super::{
-    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
-    new_request_id, server_frames, write,
+    AttemptCtx, AttemptEnd, ConnectionState, DropCause, Inbound, JOIN_REFUSAL_CODES, Live, Phase,
+    RestartPlan, Task, VoiceSignal, bump, calls, decode, new_request_id, role_frames,
+    server_frames, write,
 };
 use crate::delta::WindowKey;
 use crate::error::TerminalReason;
@@ -15,15 +15,16 @@ use owncord_proto::payloads::{
     ActivityEntry, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDeleted, ChatEdited, ChatForwardOk, ChatMessage, ChatPinned, ChatSendOk,
     DmChannelClose, DmChannelOpen, ErrorFrame, ForumPostCreateOk, MemberBan, MemberJoin,
-    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
-    PollCreateOk, PollEndOk, PollUpdate, PollVoteOk, Presence, PresenceBatch, ReactionUpdate,
-    ReadState, Ready, ReplaySource, RolesUpdate, ServerRestart, ThreadChanged, ThreadCreateOk,
-    ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate,
-    VoiceConfig, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft, VoiceMoved,
-    VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceWatching,
+    MemberTimeouts, MentionCount, MessageLinkPreviews, PollCreateOk, PollEndOk, PollUpdate,
+    PollVoteOk, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
+    ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted, ThreadFollowOk,
+    ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate, VoiceConfig, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeaking,
+    VoiceStateFrame, VoiceTokenFrame, VoiceWatching,
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -57,12 +58,19 @@ impl Task {
         live: &Live,
         ctx: &mut AttemptCtx,
     ) -> Option<AttemptEnd> {
+        if matches!(msg, Inbound::Activity | Inbound::Text(..)) {
+            self.note_heard(ctx);
+        }
         match msg {
             Inbound::Activity => None,
-            Inbound::Closed | Inbound::Failed => Some(AttemptEnd::Dropped {
-                healthy: healthy(ctx),
-            }),
-            Inbound::Text(text, _queued) => self.on_frame(&text, live, ctx),
+            Inbound::Lost(cause) => {
+                ctx.lost = Some(cause);
+                Some(AttemptEnd::dropped(cause, ctx))
+            }
+            Inbound::Text(text, _queued) => {
+                let read = AssertUnwindSafe(|| self.on_frame(&text, live, ctx));
+                catch_unwind(read).unwrap_or_else(|_| Some(self.frame_panicked(ctx)))
+            }
         }
     }
 
@@ -73,12 +81,7 @@ impl Task {
         ctx: &mut AttemptCtx,
     ) -> Option<AttemptEnd> {
         let Ok(env) = Envelope::parse(text) else {
-            // Unreadable: it may have been sequenced. Ask for full state.
-            if matches!(ctx.phase, Phase::Connected(_)) {
-                bump(&self.counters.decode_failures);
-                self.full_state_owed = true;
-                self.arm_gap(ctx);
-            }
+            self.on_formless(ctx);
             return None;
         };
         if ctx.phase == Phase::AwaitingAuth {
@@ -90,7 +93,7 @@ impl Task {
                 // asking for full state makes that explicit.
                 bump(&self.counters.cseq_gaps);
                 self.full_state_owed = true;
-                self.arm_gap(ctx);
+                self.arm_gap(ctx, DropCause::Gap);
             }
             let late = late_voice_frame(&env, seq, ctx);
             if self.seq.check(seq) == SeqVerdict::Duplicate && !late {
@@ -105,8 +108,8 @@ impl Task {
         self.dispatch(&env, live, ctx)
     }
 
-    pub(super) fn arm_gap(&mut self, ctx: &mut AttemptCtx) {
-        if ctx.gap_at.is_some() {
+    pub(super) fn arm_gap(&mut self, ctx: &mut AttemptCtx, why: DropCause) {
+        if ctx.gap.is_some() {
             return;
         }
         let now = Instant::now();
@@ -118,7 +121,8 @@ impl Task {
         }
         self.gap_streak = self.gap_streak.saturating_add(1);
         self.last_gap = Some(now);
-        ctx.gap_at = Some(now + gap_delay(&mut self.rng, self.gap_streak, self.cfg.gap_delay_unit));
+        let wait = gap_delay(&mut self.rng, self.gap_streak, self.cfg.gap_delay_unit);
+        ctx.gap = Some((now + wait, why));
     }
 
     pub(super) fn on_pre_auth(
@@ -133,13 +137,14 @@ impl Task {
                     self.on_auth_ok(&ok, live, ctx);
                     None
                 }
-                Err(_) => {
+                Err(e) => {
+                    tracing::warn!(error = %e, "the answer to the sign-in could not be read");
                     bump(&self.counters.decode_failures);
                     // The server answered and took the account: the sign-in
                     // did not time out.
                     self.first_auth = None;
                     self.full_state_owed = true;
-                    Some(AttemptEnd::Unreadable)
+                    Some(AttemptEnd::Unreadable { healthy: None })
                 }
             },
             Some(ServerMsgType::AuthError) => {
@@ -288,30 +293,12 @@ impl Task {
         self.flush_game(live);
     }
 
-    /// Tells the orchestrator when somebody watches or hears something else.
-    pub(super) fn signal_watching(&mut self) {
-        let watching = self.domain.voice_watching();
-        if watching != self.watching {
-            self.watching = Arc::clone(&watching);
-            self.voice(VoiceSignal::Watching(watching));
-        }
-    }
-
-    /// Tells the orchestrator when the server's video limit changed.
-    pub(super) fn signal_video_cap(&mut self) {
-        let cap = self.domain.server().policies().max_video_bitrate;
-        if cap != self.video_cap {
-            self.video_cap = cap;
-            self.voice(VoiceSignal::VideoCap(cap));
-        }
-    }
-
-    pub(super) fn signal_resumed(&mut self) {
-        if let Some(me) = self.domain.me().map(|m| m.id) {
-            let after_restart = std::mem::take(&mut self.restart_recovery);
-            self.domain.forget_voice_watching();
-            self.signal_watching();
-            self.voice(VoiceSignal::Resumed { me, after_restart });
+    /// A whole `ready` is taken in: no full state is owed any more.
+    fn ready_read(&mut self, live: &Live) {
+        self.seq.settle();
+        self.full_state_owed = false;
+        if std::mem::take(&mut self.unreadable) {
+            self.set_connected(live);
         }
     }
 
@@ -340,6 +327,18 @@ impl Task {
         }
     }
 
+    /// The server sends a `ready` once, right after an `auth_ok` without a
+    /// replay. Another one is not read: the next connection starts from a
+    /// `ready` of its own.
+    fn refuses_ready(&mut self, kind: ServerMsgType, ctx: &AttemptCtx) -> bool {
+        let refused = kind == ServerMsgType::Ready && !ctx.expect_ready && !ctx.source_unknown;
+        if refused {
+            bump(&self.counters.decode_failures);
+            self.full_state_owed = true;
+        }
+        refused
+    }
+
     pub(super) fn dispatch(
         &mut self,
         env: &Envelope<'_>,
@@ -350,17 +349,15 @@ impl Task {
             bump(&self.counters.unknown_types);
             return None;
         };
+        if self.refuses_ready(kind, ctx) {
+            return Some(AttemptEnd::unreadable(ctx));
+        }
         let next = self.rev.next();
         let decoded = match kind {
             ServerMsgType::Ready => decode(env).map(|r: Ready| {
                 if std::mem::take(&mut ctx.source_unknown) {
                     self.seq.new_epoch();
                     ctx.expect_ready = true;
-                }
-                self.seq.settle();
-                self.full_state_owed = false;
-                if std::mem::take(&mut self.unreadable) {
-                    self.set_connected(live);
                 }
                 self.counters
                     .decode_failures
@@ -371,10 +368,11 @@ impl Task {
                         .map(|now| t.saturating_sub(now))
                 });
                 if let Some(offset) = offset {
+                    self.clock_measured(ctx);
                     self.replay.server_offset(offset);
                 }
                 let fills = self.domain.voice_identity_fills();
-                let d = self.domain.apply_ready_all(
+                let mut d = self.domain.apply_ready_all(
                     &r.channels,
                     r.capabilities,
                     &r.voice_states,
@@ -388,7 +386,6 @@ impl Task {
                     }),
                     Some(&r.dm_channels),
                 );
-                let mut d = d;
                 let wait_until = r
                     .new_member_wait_until
                     .as_deref()
@@ -407,6 +404,7 @@ impl Task {
                 d.extend(server.apply_games_supported(r.capabilities.game_activity));
                 d.extend(server.apply_pins_supported(r.capabilities.sidebar_pins));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
+                d.extend(self.catch_screen_up(next));
                 self.emit(d);
                 if !std::mem::replace(&mut self.clock_known, true) {
                     self.remint_outbox();
@@ -436,9 +434,10 @@ impl Task {
                 if let Some(me) = self.domain.me().map(|m| m.id) {
                     self.voice(VoiceSignal::Ready {
                         me,
-                        roster: r.voice_states.to_vec(),
+                        roster: self.domain.voice_roster(),
                         after_restart: self.restart_recovery,
                         complete: r.voice_states.skipped() == 0,
+                        away: self.away(),
                     });
                 }
                 self.resignal_refilled(&fills);
@@ -447,6 +446,8 @@ impl Task {
                     self.signal_resumed();
                     self.revalidate_all(true);
                 }
+                // Last: a `ready` that panics on the way was not read.
+                self.ready_read(live);
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
                 let replay = self.replay.is_replay(&m, self.clock.now_ms());
@@ -516,9 +517,7 @@ impl Task {
                     let w = WindowKey(e.channel_id);
                     if self.subs.is_live(w) && !self.domain.is_dm(w) {
                         self.domain.hint_activity(w, e.message_id);
-                        if self.domain.take_behind(w) {
-                            self.start_fetch(w);
-                        }
+                        self.read_if_behind(w);
                     }
                 }
                 if !fresh.is_empty() {
@@ -547,16 +546,16 @@ impl Task {
             ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
                 let d = self.domain.apply_chat_deleted(&e);
                 self.emit(d);
+                self.read_if_behind(WindowKey(e.channel_id));
                 self.reread_dms();
                 self.actions.deleted(e.message_id);
             }),
             ServerMsgType::ChatBulkDeleted => decode(env).map(|b: ChatBulkDeleted| {
                 let d = self.domain.apply_chat_bulk_deleted(&b);
                 self.emit(d);
+                self.read_if_behind(WindowKey(b.channel_id));
                 self.reread_dms();
-                for id in &b.ids {
-                    self.actions.deleted(*id);
-                }
+                b.ids.iter().for_each(|id| self.actions.deleted(*id));
             }),
             ServerMsgType::ChatPinned => decode(env).map(|p: ChatPinned| {
                 let d = self.domain.apply_chat_pinned(&p);
@@ -627,6 +626,7 @@ impl Task {
                 let rejoined = o.0.is_group && !self.domain.is_open_dm(o.0.channel_id);
                 let d = self.domain.apply_dm_open(&o.0);
                 self.emit(d);
+                self.reread_dms();
                 // The server's fresh roster follows the open.
                 if rejoined && self.domain.forget_call(o.0.channel_id) {
                     self.roster_changed();
@@ -648,31 +648,15 @@ impl Task {
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);
                 self.emit(d);
+                // At once: it may be back with the next frame.
+                self.follow_access(Some(live));
             }),
-            ServerMsgType::VoiceToken => decode(env).map(|t: VoiceTokenFrame| {
-                if self
-                    .outstanding_join
-                    .is_some_and(|(r, c)| Some(r) == env.id || c == t.channel_id)
-                {
-                    self.outstanding_join = None;
-                }
-                self.voice(VoiceSignal::Token {
-                    channel: t.channel_id,
-                    request: env.id,
-                    url: t.url,
-                    direct_url: t.direct_url.filter(|u| !u.is_empty()),
-                    token: t.token,
-                    key_holder: t.is_key_holder,
-                });
-            }),
-            ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
-                self.voice_left_behind(&s.0);
-                if self.domain.apply_voice_state(&s.0) {
-                    self.roster_changed();
-                }
-                self.actions.voice_state_shown(&s.0);
-                self.voice(VoiceSignal::State(s.0));
-            }),
+            ServerMsgType::VoiceToken => {
+                decode(env).map(|t: VoiceTokenFrame| self.voice_token(t, env.id))
+            }
+            ServerMsgType::VoiceState => {
+                decode(env).map(|s: VoiceStateFrame| self.voice_state(s.0))
+            }
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
                 if self.domain.apply_voice_left(l.channel_id, l.user_id) {
                     self.roster_changed();
@@ -693,27 +677,9 @@ impl Task {
                     bump(&self.counters.voice_frames_refused);
                 }
             }),
-            ServerMsgType::VoiceRoster => decode(env).map(|r: VoiceRosterFrame| {
-                // States, then keys, then watch sets (protocol.md
-                // `voice_roster`).
-                let mut changed = false;
-                for s in r.states {
-                    self.voice_left_behind(&s);
-                    changed |= self.domain.apply_voice_state(&s);
-                    self.voice(VoiceSignal::State(s));
-                }
-                if changed {
-                    self.domain.voice_resynced();
-                    self.roster_changed();
-                }
-                for a in r.keys {
-                    self.voice_announce(a);
-                }
-                for w in r.watching {
-                    self.domain.apply_voice_watching(w);
-                }
-                self.signal_watching();
-            }),
+            ServerMsgType::VoiceRoster => {
+                decode(env).map(|r: VoiceRosterFrame| self.voice_roster(r))
+            }
             ServerMsgType::VoiceWatching => decode(env).map(|w: VoiceWatching| {
                 self.domain.apply_voice_watching(w);
                 self.signal_watching();
@@ -732,6 +698,9 @@ impl Task {
                 });
             }),
             ServerMsgType::VoiceConfig => decode(env).map(|c: VoiceConfig| {
+                self.desk
+                    .roster_due
+                    .take_if(|due| due.channel == c.channel_id);
                 self.voice(VoiceSignal::Config {
                     channel: c.channel_id,
                     bitrate: c.bitrate,
@@ -741,7 +710,7 @@ impl Task {
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
-                    moved_to_other_device: d.is_moved_to_other_device(),
+                    end: d.end(),
                 });
             }),
             ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
@@ -749,17 +718,6 @@ impl Task {
                 let d = self.domain.members_mut().apply_join(&j);
                 self.emit(d);
                 self.resignal_refilled(&fills);
-            }),
-            ServerMsgType::MemberUpdate => decode(env).map(|u: MemberUpdate| {
-                let d = self
-                    .domain
-                    .members_mut()
-                    .apply_role_updates(std::slice::from_ref(&u));
-                self.emit(d);
-            }),
-            ServerMsgType::MemberUpdateBatch => decode(env).map(|b: MemberUpdateBatch| {
-                let d = self.domain.members_mut().apply_role_updates(&b.members);
-                self.emit(d);
             }),
             ServerMsgType::UserUpdate => decode(env).map(|u: UserUpdate| {
                 let fills = self.domain.voice_identity_fills();
@@ -785,6 +743,7 @@ impl Task {
                 self.hear_own_status(&b.updates);
             }),
             ServerMsgType::Pong => {
+                self.follow_clock_step(ctx);
                 for reply in self.pings.drain(..) {
                     let _ = reply.send(());
                 }
@@ -796,15 +755,12 @@ impl Task {
                     .apply_typing(t.channel_id, t.user_id, Instant::now());
                 self.emit(d);
             }),
-            ServerMsgType::RolesUpdate => decode(env).map(|r: RolesUpdate| {
-                let d = self.domain.members_mut().set_roles(&r.roles);
-                self.emit(d);
-            }),
             ServerMsgType::MemberTimeouts => decode(env).map(|t: MemberTimeouts| {
                 let d = self.domain.members_mut().set_timeouts(&t.timeouts);
                 self.emit(d);
             }),
             k if calls::handles(k) => self.dispatch_call_frame(k, env),
+            k if role_frames::handles(k) => self.dispatch_role_frame(k, env),
             k if server_frames::handles(k) => {
                 let done = self.dispatch_server_frame(k, env);
                 self.follow_game_policy(live);
@@ -831,22 +787,10 @@ impl Task {
             // (section 5.5).
             _ => Ok(()),
         };
-        if decoded.is_err() {
-            // A known frame that fails typed decode: its seq is consumed by
-            // the caller, full state is owed, and a gap resume is armed.
-            bump(&self.counters.decode_failures);
-            if kind == ServerMsgType::Ready {
-                // Sent once and without a `seq`: nothing would bring it
-                // again on this socket.
-                self.full_state_owed = true;
-                return Some(AttemptEnd::Unreadable);
-            }
-            if env.seq.is_some() {
-                self.full_state_owed = true;
-                self.arm_gap(ctx);
-            }
-        }
-        None
+        self.signal_roster();
+        decoded
+            .err()
+            .and_then(|e| self.on_unread(kind, env.seq.is_some(), &e, ctx))
     }
 
     pub(super) fn on_error(
@@ -865,20 +809,17 @@ impl Task {
             _ => {}
         }
         if let Some(req) = request {
-            if self.presence.refused(req, code, Instant::now()) {
-                self.show_own_status();
+            if let Some(text_lost) = self.presence.refused(req, code, Instant::now()) {
+                self.own_status_refused();
+                if text_lost {
+                    self.alert(LiveAlert::CustomStatusRefused(code));
+                }
                 return None;
             }
             if self.game.refused(req, code) {
                 return None;
             }
-            if self.thread_focus_sent == Some(req) {
-                // Threads opened faster than the server allows: without the
-                // focus the newest one gets no messages, so it asks again.
-                if code == Some(WsErrorCode::RateLimited) {
-                    let wait = Duration::from_millis(e.retry_after_ms.unwrap_or(1_000));
-                    self.thread_focus_at = Some(Instant::now() + wait.min(MAX_THREAD_FOCUS_WAIT));
-                }
+            if self.thread_focus_refused(req, e) {
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
@@ -918,7 +859,11 @@ impl Task {
             }
             if self.last_join.take_if(|r| *r == req).is_some() {
                 self.outstanding_join = None;
-                self.voice(VoiceSignal::JoinFailed { request: req, code });
+                self.voice(VoiceSignal::JoinFailed {
+                    request: req,
+                    code,
+                    sent: true,
+                });
             }
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
                 let (video, request, _) = self.video_frames.remove(at);
@@ -949,7 +894,10 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request: req,
                 code: Some(c),
+                sent: true,
             });
+        } else if code == Some(WsErrorCode::Forbidden) {
+            self.voice(VoiceSignal::Forbidden);
         }
         None
     }
@@ -1005,29 +953,6 @@ impl Task {
     /// This device's clock, Unix ms.
     pub(super) fn wall_ms(&self) -> i64 {
         i64::try_from(self.clock.now_ms()).unwrap_or(i64::MAX)
-    }
-
-    /// Puts the status this device shows for the viewer in their member
-    /// row, where every view reads it.
-    pub(super) fn show_own_status(&mut self) {
-        let row = self.domain.me().map(|m| m.id).and_then(|me| {
-            let row = self.domain.members().presence(me)?;
-            Some((me, crate::rows::PresenceRow::clone(row)))
-        });
-        if let Some((me, mut row)) = row
-            && let Some(own) = self.presence.own()
-        {
-            let before = row.clone();
-            row.status = own;
-            row.until_ms = self.presence.timer().map(|t| t.until_ms);
-            row.custom_until_ms = self.presence.clears_at(row.custom_status.as_deref());
-            if row == before {
-                return self.calls_changed(Vec::new(), Vec::new());
-            }
-            let d = self.domain.members_mut().set_presence(me, row);
-            self.emit(d);
-        }
-        self.calls_changed(Vec::new(), Vec::new());
     }
 
     pub(super) fn set_connected(&mut self, live: &Live) {

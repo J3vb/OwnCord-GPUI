@@ -2,7 +2,7 @@
 //! sessions: the frames reduced by `ring` and
 //! `rooms`, and the commands the user starts.
 
-use super::{Live, Task, decode, write};
+use super::{LeaveOutcome, Live, Task, VoiceSignal, decode, write};
 use crate::delta::DeltaKind;
 use crate::rows::CallsView;
 use crate::session::{ActionOutcome, CallAction, LiveAlert, Waits};
@@ -15,6 +15,7 @@ use owncord_proto::payloads::{
 use owncord_proto::{
     ChannelId, DecodeError, Envelope, RequestId, ServerMsgType, UserId, WsErrorCode,
 };
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -44,6 +45,18 @@ pub(super) struct CallDesk {
     shown: CallsView,
     last_ring: Option<Instant>,
     queued: Option<QueuedRing>,
+    pub(super) roster_due: Option<RosterDue>,
+}
+
+/// A join from its `voice_token` to its `voice_config`: who is in the channel
+/// comes in between.
+#[derive(Debug)]
+pub(super) struct RosterDue {
+    pub(super) channel: ChannelId,
+    /// Until when it is no news who is there, except of those in `left`.
+    pub(super) quiet_until: Instant,
+    /// Who left the channel since the token.
+    pub(super) left: BTreeSet<UserId>,
 }
 
 struct Roster<'a>(&'a DomainState);
@@ -79,6 +92,10 @@ impl Task {
         match kind {
             ServerMsgType::CallIncoming => {
                 let f: CallIncoming = decode(env)?;
+                // The server holds these back in a DM of two, not in a group.
+                if self.domain.is_blocked(f.from_user) {
+                    return Ok(());
+                }
                 let events = self
                     .desk
                     .calls
@@ -150,10 +167,22 @@ impl Task {
         self.signal_watching();
     }
 
+    fn calls_view(&self) -> CallsView {
+        let mut view = self.desk.calls.view();
+        view.dnd = self.presence.dnd();
+        view
+    }
+
+    /// The calls and the voice channel sessions in full.
+    pub(super) fn all_calls(&mut self) -> [DeltaKind; 2] {
+        self.desk.shown = self.calls_view();
+        let calls = Arc::new(self.desk.shown.clone());
+        [DeltaKind::CallsChanged { calls }, self.rooms_delta()]
+    }
+
     /// Emits `d` and the call state when it changed, then the events.
     pub(super) fn calls_changed(&mut self, mut d: Vec<DeltaKind>, events: Vec<CallEvent>) {
-        let mut view = self.desk.calls.view();
-        view.dnd = self.presence.own() == Some(UserStatus::Dnd);
+        let view = self.calls_view();
         if view != self.desk.shown {
             self.desk.shown = view.clone();
             d.push(DeltaKind::CallsChanged {
@@ -172,6 +201,27 @@ impl Task {
             self.desk.calls.message_from_other(channel);
             self.calls_changed(Vec::new(), Vec::new());
         }
+    }
+
+    /// The socket was down when the user joined a call.
+    pub(super) fn join_not_sent(&mut self, request: RequestId) {
+        self.voice(VoiceSignal::JoinFailed {
+            request,
+            code: None,
+            sent: false,
+        });
+    }
+
+    /// The user leaves the call held here.
+    pub(super) fn leave_call(&mut self, live: Option<&Live>, reply: oneshot::Sender<LeaveOutcome>) {
+        self.call_left();
+        self.queue_leave(live, Some(reply));
+    }
+
+    /// The user leaves their call.
+    pub(super) fn call_left(&mut self) {
+        self.desk.calls.hung_up();
+        self.calls_changed(Vec::new(), Vec::new());
     }
 
     /// The DM is gone.

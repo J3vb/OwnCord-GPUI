@@ -9,6 +9,7 @@ pub mod idle;
 pub mod links;
 mod notices;
 pub mod taskbar;
+pub mod thread_links;
 pub mod tray;
 pub mod tray_words;
 #[cfg(windows)]

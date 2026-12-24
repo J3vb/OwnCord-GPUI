@@ -9,6 +9,7 @@ use jiff::tz::TimeZone;
 
 pub(crate) mod formats;
 pub(crate) mod server;
+pub(crate) mod told;
 
 /// A message time, split so the UI layer words it.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -5,13 +5,13 @@ keys! {
     /// The button under the server's name, and the window's title.
     InviteTitle = "Invite people";
     /// The same in the menus of the server and of a channel.
-    InviteMenu = "Invite People";
+    InviteMenu = "Invite people";
     /// Above the link: `{server}`.
     InviteLead = "Anyone with this link can join {server}.";
     /// While the links are read.
     InviteLoading = "Loading\u{2026}";
     /// They could not be read.
-    InviteLoadFailed = "Failed to load invites";
+    InviteLoadFailed = "Couldn't load the invites.";
     /// The button after that.
     InviteRetry = "Retry";
     /// There are none.
@@ -43,7 +43,7 @@ keys! {
     /// The button that makes one.
     InviteCreate = "Create link";
     /// The server did not make it.
-    InviteCreateFailed = "Failed to create invite";
+    InviteCreateFailed = "Couldn't create the link. Try again.";
     /// The list under the link on top: `{count}`.
     InviteOtherLinks = "Other links \u{b7} {count}";
     /// The list without a link on top: `{count}`.
@@ -71,5 +71,5 @@ keys! {
     /// The same after one click.
     InviteRevokeSure = "Sure?";
     /// The server did not end it.
-    InviteRevokeFailed = "Failed to revoke invite";
+    InviteRevokeFailed = "Couldn't revoke the link. It still works. Try again.";
 }

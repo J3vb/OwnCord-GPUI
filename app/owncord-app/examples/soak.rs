@@ -22,7 +22,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Entity, Keystroke, px, size};
-use owncord_app::{RunConfig, Started, metrics, platform};
+use owncord_app::desktop::{self, tray};
+use owncord_app::process::metrics;
+use owncord_app::{RunConfig, Started};
 use owncord_bridge::spawn_tokio;
 use owncord_client::ConnectParams;
 use owncord_client::platform::{PlatformEvent, TrayCommand};
@@ -181,7 +183,7 @@ impl Soak {
             }
             sleep(cx, 300).await;
             cx.update(|cx| {
-                platform::apply(PlatformEvent::Tray(TrayCommand::Open), &self.models, cx);
+                desktop::apply(PlatformEvent::Tray(TrayCommand::Open), &self.models, cx);
             });
             sleep(cx, 700).await;
         }
@@ -239,7 +241,7 @@ async fn run(started: Started, cx: &mut AsyncApp) {
     let Some(session) = sign_in(&started, &server, cx).await else {
         return;
     };
-    cx.update(platform::set_tray_present);
+    cx.update(tray::set_tray_present);
     let skip = std::env::var("SOAK_SKIP").unwrap_or_default();
     let soak = Soak {
         models: started.models.clone(),

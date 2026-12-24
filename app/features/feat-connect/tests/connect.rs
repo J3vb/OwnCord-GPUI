@@ -48,6 +48,8 @@ struct Fake {
     servers: RefCell<Vec<SavedServer>>,
     notices: Vec<SavedFileNotice>,
     health: RefCell<HashMap<String, ServerHealth>>,
+    /// Addresses that never answer the question how they are.
+    silent: RefCell<Vec<String>>,
     /// (use_saved, remember, auto_login) of each sign-in.
     choices: RefCell<Vec<(bool, bool, bool)>>,
     /// What each sign-in of the launch answers, and after how long.
@@ -243,6 +245,12 @@ impl ConnectBackend for Shared {
     fn saved_servers(&self) -> Vec<SavedServer> {
         self.0.servers.borrow().clone()
     }
+    fn close_ended(&self, session: SessionId, _cx: &mut App) {
+        self.0
+            .calls
+            .borrow_mut()
+            .push(format!("close {}", session.get()));
+    }
     fn forget_server(&self, key: &str, _cx: &mut App) {
         self.0.calls.borrow_mut().push(format!("forget {key}"));
         self.0.servers.borrow_mut().retain(|s| s.key != key);
@@ -250,7 +258,10 @@ impl ConnectBackend for Shared {
     fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
         self.0.notices.clone()
     }
-    fn check_health(&self, address: &str, _cx: &mut App) -> Task<ServerHealth> {
+    fn check_health(&self, address: &str, cx: &mut App) -> Task<ServerHealth> {
+        if self.0.silent.borrow().iter().any(|a| a == address) {
+            return cx.spawn(async |_| std::future::pending().await);
+        }
         Task::ready(
             self.0
                 .health
@@ -260,13 +271,13 @@ impl ConnectBackend for Shared {
                 .unwrap_or(ServerHealth::Untrusted),
         )
     }
-    fn set_auto_login(&self, key: &str, on: bool) -> bool {
+    fn set_auto_login(&self, key: &str, on: bool, _cx: &mut App) -> Task<bool> {
         let mut servers = self.0.servers.borrow_mut();
         let Some(s) = servers.iter_mut().find(|s| s.key == key) else {
-            return false;
+            return Task::ready(false);
         };
         s.auto_login = on && s.remembered.is_some();
-        s.auto_login
+        Task::ready(s.auto_login)
     }
     fn launch_servers(&self) -> Vec<String> {
         let servers = self.0.servers.borrow();
@@ -335,8 +346,8 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         username: username.into(),
         last_connected: None,
         accounts: Vec::new(),
-        unremoved: Vec::new(),
         remembered: None,
+        session_only: false,
         auto_login: false,
         external_content: None,
         own_name: String::new(),
@@ -663,6 +674,8 @@ fn a_changed_certificate_needs_the_tick_box(cx: &mut TestAppContext) {
     let card = vcx
         .read_entity(&view, |v, _| v.certificate_card())
         .expect("prompt shown again");
+    // Once no key can be meant for the form.
+    vcx.executor().advance_clock(owncord_ui::dialog::SETTLE);
     vcx.update(|w, cx| card.update(cx, |c, cx| c.accept(w, cx)));
     vcx.update(|w, cx| view.update(cx, |v, cx| v.trust_certificate(w, cx)));
     vcx.run_until_parked();
@@ -703,6 +716,7 @@ fn a_saved_server_fills_the_form_and_removal_asks_first(cx: &mut TestAppContext)
         "the password field had the focus"
     );
 
+    vcx.simulate_keystrokes("shift-tab shift-tab");
     vcx.update(|w, cx| view.update(cx, |v, cx| v.ask_remove_server("work", w, cx)));
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
@@ -712,7 +726,7 @@ fn a_saved_server_fills_the_form_and_removal_asks_first(cx: &mut TestAppContext)
     assert_eq!(
         host.as_ref(),
         "home:8443x",
-        "Escape gave the focus back to the form"
+        "Escape gave the focus back to the address"
     );
     vcx.update(|w, cx| view.update(cx, |v, cx| v.remove_server("work", w, cx)));
     vcx.run_until_parked();
@@ -727,9 +741,7 @@ fn a_saved_server_fills_the_form_and_removal_asks_first(cx: &mut TestAppContext)
 #[gpui::test]
 fn add_server_reports_a_duplicate_and_picks_a_new_one(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
-    fake.servers
-        .borrow_mut()
-        .push(saved("home", "Home", "alice"));
+    (fake.servers.borrow_mut()).push(saved("home", "Home", "alice"));
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
     vcx.update(|w, cx| view.update(cx, |v, cx| v.open_add_server(w, cx)));
     // The name field has the focus.
@@ -859,6 +871,14 @@ fn saved_servers_show_their_health(cx: &mut TestAppContext) {
     assert_eq!(line(&mut vcx, "work").as_deref(), Some("Having problems"));
 }
 
+/// A server somebody signed in to on this PC, with nothing kept.
+fn known(key: &str, name: &str, username: &str) -> SavedServer {
+    SavedServer {
+        accounts: owncord_client::types::UserId::new(7).into_iter().collect(),
+        ..saved(key, name, username)
+    }
+}
+
 fn remembered(key: &str, name: &str, username: &str, auto_login: bool) -> SavedServer {
     SavedServer {
         remembered: owncord_client::types::UserId::new(7),
@@ -868,14 +888,13 @@ fn remembered(key: &str, name: &str, username: &str, auto_login: bool) -> SavedS
 }
 
 /// UI-01: a server with a remembered password signs in with an empty
-/// password field, the tick boxes follow the server, and Auto connect
-/// ticks Remember password while clearing Remember clears Auto connect.
+/// password field, and the tick boxes follow the server.
 #[gpui::test]
 fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
     fake.servers.borrow_mut().extend([
         remembered("home", "Home", "alice", false),
-        saved("work", "Work", "bob"),
+        known("work", "Work", "bob"),
     ]);
     fake.replies.borrow_mut().push_back(Ok(connected()));
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
@@ -902,16 +921,6 @@ fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
         (false, false)
     );
     assert!(!vcx.read_entity(&view, |v, cx| v.uses_saved_password(cx)));
-    vcx.update(|_, cx| {
-        view.update(cx, |v, cx| {
-            v.set_auto_login(true, cx);
-            v.set_remember(false, cx);
-        })
-    });
-    assert_eq!(
-        vcx.read_entity(&view, |v, _| v.login_choices()),
-        (false, false)
-    );
 }
 
 /// Edge case: the session's first deltas come before its server tab. The
@@ -1031,6 +1040,7 @@ fn a_typed_password_wins_and_the_menu_turns_auto_connect_off(cx: &mut TestAppCon
         "a typed password wins"
     );
     vcx.update(|_, cx| view.update(cx, |v, cx| v.set_server_auto_login("home", false, cx)));
+    vcx.run_until_parked();
     assert!(!fake.servers.borrow()[0].auto_login);
     assert_eq!(
         vcx.read_entity(&view, |v, _| v.login_choices()),
@@ -1804,7 +1814,8 @@ fn the_screen_does_what_it_was_opened_for(cx: &mut TestAppContext) {
 
 /// What an invite link names for its server's certificate is handed on
 /// before anything asks that server, from a link that opened the screen and
-/// from one pasted in the register dialog.
+/// from one pasted in the register dialog. A link to a server the user has an
+/// account on only picks that server.
 #[gpui::test]
 fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
@@ -1817,8 +1828,10 @@ fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
         format!("owncord://invite/abc123?host={host}&fp={}", byte.repeat(32))
     };
     go_to(&models, &mut vcx, invite(&with("home:8443", "ab")));
-    assert_eq!(fake.vouched.borrow().as_slice(), ["home:8443 ab:ab"]);
+    assert!(fake.vouched.borrow().is_empty());
 
+    go_to(&models, &mut vcx, invite(&with("new.example", "ab")));
+    assert_eq!(fake.vouched.borrow().as_slice(), ["new.example ab:ab"]);
     go_to(&models, &mut vcx, invite("owncord://invite/abc123?host=x"));
     assert_eq!(fake.vouched.borrow().len(), 1, "this link names none");
     let dialog = vcx
@@ -1832,7 +1845,7 @@ fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
     assert!(!asked(&fake));
     assert_eq!(
         fake.vouched.borrow().as_slice(),
-        ["home:8443 ab:ab", "chat.example cd:cd"]
+        ["new.example ab:ab", "chat.example cd:cd"]
     );
 }
 
@@ -2030,7 +2043,8 @@ fn a_late_question_waits_for_the_sign_in_screen(cx: &mut TestAppContext) {
 }
 
 /// A sign-in that finishes after the user went back to another server leaves
-/// that server on screen.
+/// that server on screen and its tab the active one; the new one waits in its
+/// own.
 #[gpui::test]
 fn a_late_sign_in_leaves_the_shown_server_alone(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake {
@@ -2042,6 +2056,8 @@ fn a_late_sign_in_leaves_the_shown_server_alone(cx: &mut TestAppContext) {
     sign_in_by_keyboard(&mut vcx);
     let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
     let other = SessionId::new(9).unwrap();
+    let servers = vcx.read_entity(&models, |m, _| m.servers.clone());
+    servers.update(&mut vcx, |s, _| s.signed_in("home:8443", "Home", other));
     navigator.update(&mut vcx, |n, cx| {
         n.open_server(other);
         cx.notify();
@@ -2050,6 +2066,12 @@ fn a_late_sign_in_leaves_the_shown_server_alone(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let shown = vcx.read_entity(&navigator, |n, _| n.session());
     assert_eq!(shown, Some(other));
+    let (active, tabs) = vcx.read_entity(&servers, |s, _| {
+        let tabs: Vec<_> = s.entries().iter().map(|e| e.session).collect();
+        (s.active().and_then(|e| e.session), tabs)
+    });
+    assert_eq!(active, Some(other));
+    assert_eq!(tabs, [Some(other), Some(session())]);
 }
 
 /// Edge case: the window closes to the tray while a sign-in is under way. It
@@ -2325,31 +2347,6 @@ fn untrusted(address: &str) -> Rc<Fake> {
     Rc::new(fake)
 }
 
-/// The certificate of a typed address is asked about on the way to the
-/// password, once; trusting it goes on in the form (D-484).
-#[gpui::test]
-fn a_certificate_is_asked_about_before_the_password(cx: &mut TestAppContext) {
-    let fake = untrusted("h");
-    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
-    vcx.update(|window, _| window.activate_window());
-    vcx.simulate_input("h");
-    vcx.simulate_keystrokes("tab");
-    vcx.run_until_parked();
-    assert!(matches!(stage(&view, &mut vcx), Stage::Certificate(_)));
-    vcx.update(|w, cx| view.update(cx, |v, cx| v.trust_certificate(w, cx)));
-    vcx.run_until_parked();
-    assert_eq!(stage(&view, &mut vcx), Stage::Form);
-    assert_eq!(*fake.calls.borrow(), ["trust offered AA:BB"]);
-    vcx.simulate_input("u");
-    let values = vcx.read_entity(&view, |v, cx| v.form_values(cx));
-    assert_eq!(values, ("h".into(), "u".into()), "the next field has it");
-
-    // The address did not change: no second question.
-    vcx.simulate_keystrokes("shift-tab tab");
-    vcx.run_until_parked();
-    assert_eq!(*fake.certificates_asked.borrow(), ["h"]);
-}
-
 /// A sign-in that starts before the answer goes first: its own step asks.
 #[gpui::test]
 fn a_sign_in_is_not_interrupted_by_the_certificate_question(cx: &mut TestAppContext) {
@@ -2427,32 +2424,8 @@ fn a_server_the_launch_opened_first_is_shown(cx: &mut TestAppContext) {
     assert_eq!(main_session(&models, &mut vcx), Some(1));
 }
 
-/// While streaming the address of a saved server is under a bar and the field
-/// shows dots; what goes to the server is the address itself.
-#[gpui::test]
-fn streamer_mode_covers_the_addresses(cx: &mut TestAppContext) {
-    let fake = Rc::new(Fake::default());
-    fake.servers
-        .borrow_mut()
-        .push(saved("chat.example", "Friends", "alice"));
-    let (_, _, mut vcx) = open(cx, Rc::clone(&fake));
-    assert!(vcx.debug_bounds("streamer-cover").is_none());
-    vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("streamer-cover").is_some());
-
-    vcx.simulate_input("new.example");
-    vcx.simulate_keystrokes("tab");
-    vcx.simulate_input("bob");
-    vcx.simulate_keystrokes("tab");
-    vcx.simulate_input("p");
-    vcx.simulate_keystrokes("enter");
-    vcx.run_until_parked();
-    assert_eq!(
-        fake.calls.borrow().first().map(String::as_str),
-        Some("sign_in new.example bob p")
-    );
-}
+#[path = "connect/streamer.rs"]
+mod streamer;
 
 fn click(vcx: &mut VisualTestContext, name: &'static str) {
     let at = vcx.debug_bounds(name).expect(name).center();
@@ -2507,3 +2480,20 @@ fn a_keychain_that_opens_later_ends_the_question(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("no-store").is_none());
     assert!(vcx.debug_bounds("store-in-file").is_none());
 }
+
+#[path = "connect/certificate.rs"]
+mod certificate;
+#[path = "connect/code_step.rs"]
+mod code_step;
+#[path = "connect/form.rs"]
+mod form;
+#[path = "connect/login_choices.rs"]
+mod login_choices;
+#[path = "connect/narrow.rs"]
+mod narrow;
+#[path = "connect/refusals.rs"]
+mod refusals;
+#[path = "connect/server_list.rs"]
+mod server_list;
+#[path = "connect/several.rs"]
+mod several;

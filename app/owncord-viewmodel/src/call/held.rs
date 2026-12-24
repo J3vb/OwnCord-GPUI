@@ -4,7 +4,15 @@
 //! A click on the channel the user is in does not join again, as in J3vb/OwnCord
 //! (AGPL-3.0) `Client/src/features/channels/voiceChannelClick.ts`.
 
+mod identity_ask;
+mod own_mic;
 mod sharing;
+mod watch_next;
+mod why_off;
+
+pub use identity_ask::{IdentityAsk, JoinBy};
+pub use own_mic::OwnMic;
+pub use why_off::{CallExtra, WhyOff};
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -15,9 +23,9 @@ use owncord_client::types::{
     SoundShareState, UserId, VoiceQuality, VoiceWatching, WsErrorCode,
 };
 
-use super::controls::{Moderation, OwnMic, SelfVoice, TOGGLE_WINDOW, TOGGLES_PER_WINDOW, Talk};
+use super::controls::{Moderation, SelfVoice, TOGGLE_WINDOW, TOGGLES_PER_WINDOW, Talk};
 use super::panel::{CallPing, PanelPhase, VoicePanel, failure, quality};
-use crate::call::chimes::CallHeard;
+use crate::call::chimes::{CallHeard, Others};
 use crate::call::dm_calls::call_channel;
 use crate::call::identity::CallIdentity;
 use crate::call::link::{CallLink, Pings};
@@ -57,7 +65,7 @@ pub struct VoiceCall {
     moderation: Moderation,
     /// Everyone else in the call's channel, and how often the server sent
     /// that session's roster again as a whole.
-    others: (Arc<BTreeSet<UserId>>, u64),
+    others: Others,
     /// Everybody in the call's channel who shares a screen.
     sharing: Arc<BTreeSet<UserId>>,
     /// The user, while they are one of those.
@@ -69,9 +77,17 @@ pub struct VoiceCall {
     names: HashMap<SessionId, HashMap<ChannelId, Arc<str>>>,
     /// The AFK channels of each session, as its tree last showed them.
     afk: HashMap<SessionId, BTreeSet<ChannelId>>,
+    /// How many cameras and shared screens a channel takes, where there is a
+    /// limit, and how many the call's channel has.
+    video_limits: HashMap<SessionId, HashMap<ChannelId, u32>>,
+    videos: u32,
     talk: Talk,
     /// The password dialog, while it is up.
     password: Option<PasswordAsk>,
+    /// The question where the user's key is kept, while it is up.
+    identity_ask: Option<IdentityAsk>,
+    /// Whose video goes on the stage once the call of their channel is held.
+    watch_next: Option<(SessionId, ChannelId, UserId)>,
     /// The held call's pings.
     pings: Pings,
 }
@@ -102,14 +118,6 @@ impl VoiceCall {
             CallStatus::Held { media, .. } => media.screen,
             CallStatus::Joining { resumes, .. } if resumes.screen => ScreenShareState::Starting,
             _ => ScreenShareState::Off,
-        }
-    }
-
-    /// The sound of it.
-    pub fn share_sound(&self) -> SoundShareState {
-        match &self.status {
-            CallStatus::Held { media, .. } => media.share_sound,
-            _ => SoundShareState::Off,
         }
     }
 
@@ -173,11 +181,11 @@ impl VoiceCall {
     }
 
     /// Sets who else is in the call's channel; returns whether it changed.
-    pub fn set_others(&mut self, others: BTreeSet<UserId>, resyncs: u64) -> bool {
-        if *self.others.0 == others && self.others.1 == resyncs {
+    pub fn set_others(&mut self, others: Others) -> bool {
+        if self.others == others {
             return false;
         }
-        self.others = (Arc::new(others), resyncs);
+        self.others = others;
         true
     }
 
@@ -199,27 +207,6 @@ impl VoiceCall {
         self.in_afk() != before
     }
 
-    /// The call is in its server's AFK channel.
-    fn in_afk(&self) -> bool {
-        self.place()
-            .is_some_and(|(s, c)| self.afk.get(&s).is_some_and(|afk| afk.contains(&c)))
-    }
-
-    /// The user's own microphone.
-    pub fn own_mic(&self) -> OwnMic {
-        if self.moderation.muted {
-            OwnMic::MutedByModerator
-        } else if self.in_afk() {
-            OwnMic::AfkLocked
-        } else if self.controls.muted() {
-            OwnMic::Muted
-        } else if self.talk == Talk::Closed && self.status != CallStatus::Idle {
-            OwnMic::WaitsForKey
-        } else {
-            OwnMic::Open
-        }
-    }
-
     /// The call as its sounds follow it.
     pub fn view(&self) -> CallHeard {
         CallHeard {
@@ -230,8 +217,7 @@ impl VoiceCall {
             ),
             connected: matches!(&self.status, CallStatus::Held { media, .. }
                 if matches!(media.state, Some(EngineState::Connected { .. }))),
-            others: Arc::clone(&self.others.0),
-            resyncs: self.others.1,
+            others: self.others.clone(),
             sharing: Arc::clone(&self.sharing),
             viewers: self.viewers(),
             muted: self.controls.muted(),
@@ -274,7 +260,9 @@ impl VoiceCall {
     pub fn session_ended(&mut self, session: SessionId) {
         self.names.remove(&session);
         self.afk.remove(&session);
+        self.video_limits.remove(&session);
         self.password.take_if(|p| p.session == session);
+        self.identity_ask.take_if(|a| a.session == session);
     }
 
     /// The name of `channel` in `session`, when its tree showed it.
@@ -312,6 +300,7 @@ impl VoiceCall {
                 if sent {
                     self.password = None;
                 }
+                self.watch_next = None;
                 return false;
             }
         };
@@ -341,7 +330,10 @@ impl VoiceCall {
 
     /// The dialog is gone.
     pub fn password_closed(&mut self) {
-        self.password = None;
+        // Not when the join itself ended the dialog.
+        if self.password.take().is_some() {
+            self.watch_next = None;
+        }
     }
 
     /// The session and channel of the call.

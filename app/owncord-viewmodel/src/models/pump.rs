@@ -32,10 +32,12 @@ impl PumpSource for AccumulatorSource {
 /// applies whole groups to `models` in budgeted turns (section 3.2). The
 /// returned task owns the loop; dropping it stops the pump.
 ///
-/// `after_turn` runs in the same `cx.update`, right after each turn's
-/// groups were applied, so what it reads from the view models already holds
-/// that turn's deltas. It also runs on a turn that applied nothing (a wake
-/// from another source sharing the same [`Wake`]).
+/// `after_turn` runs in the same `cx.update`, right after a turn's groups
+/// were applied, so what it reads from the view models already holds that
+/// turn's deltas. A turn that spent its budget with groups left over skips
+/// it: the next one follows at once, and until then the view models are
+/// behind what the client said. It also runs on a turn that applied nothing
+/// (a wake from another source sharing the same [`Wake`]).
 pub fn start_pump(
     models: &Entity<ViewModels>,
     deltas: Arc<SharedAccumulator>,
@@ -57,12 +59,14 @@ pub fn start_pump(
                     return false;
                 };
                 cx.update(|cx| {
-                    models.update(cx, |m, cx| {
+                    let done = models.update(cx, |m, cx| {
                         p.turn(|g| {
                             m.apply_group(g, cx);
-                        });
+                        })
                     });
-                    after_turn(cx);
+                    if done.pending == 0 {
+                        after_turn(cx);
+                    }
                 });
                 true
             },

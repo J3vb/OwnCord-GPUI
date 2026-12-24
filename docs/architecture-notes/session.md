@@ -106,8 +106,10 @@ lock, and so does `Uploads`.
   comes with it), so it comes after the outbox re-sends; then stale windows
   are revalidated: after a replay every window but DMs plus DMs never
   fetched, after a full resync every window.
-- **`full_state`.** Owed after an unreadable sequenced frame or a `cseq`
-  gap; cleared only by a `ready` that was read.
+- **`full_state`.** Owed after an unreadable sequenced frame, a `cseq`
+  gap or a second `ready`; cleared only by a `ready` that was read.
+- **One `ready` a connection.** The server sends it once, right after
+  `auth_ok`. A second one is not applied: the session connects again.
 - **Voice.** Signals reach the orchestrator in core's order. A
   `voice_token` is accepted only for the outstanding join of the current
   `JoinAttempt`; every leave or move bumps the attempt, so a late event for

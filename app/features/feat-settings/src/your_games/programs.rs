@@ -6,6 +6,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use owncord_client::games::ListedProgram;
+use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 
 use super::{Open, YourGames, named, note, small_path};
@@ -51,22 +52,27 @@ impl YourGames {
             .border_1()
             .border_color(t.colors.border)
             .rounded(t.radius.sm);
-        let list = if let Some(rows) = drawn.in_view(fill, || shown.clone(), scroll, window, cx) {
+        let in_view = drawn.in_view(fill, || shown.clone(), scroll, window, cx);
+        let list = if let Some(rows) = in_view {
+            let state = rows.list();
             let me = cx.weak_entity();
             let rows = rows.element(move |i, _, cx| {
                 let row = me.update(cx, |me, cx| me.program(i, *shown.get(i)?, cx));
                 let row = row.ok().flatten();
                 div().w_full().children(row).into_any_element()
             });
-            list.h(px(MAX_HEIGHT)).child(rows.size_full())
+            (list.h(px(MAX_HEIGHT)))
+                .child(barred_list(rows, &state, Bar::List))
+                .into_any_element()
         } else {
             let rows = shown.iter().enumerate();
             list.max_h(px(MAX_HEIGHT))
                 .overflow_y_scroll()
-                .track_scroll(scroll)
                 .children(rows.filter_map(|(i, at)| self.program(i, *at, cx)))
+                .with_bar_of(scroll, Bar::List)
+                .into_any_element()
         };
-        Some(list.into_any_element())
+        Some(list)
     }
 
     /// Row `i` of the list: the program `at` of those that run.

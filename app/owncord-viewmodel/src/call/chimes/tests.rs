@@ -16,9 +16,18 @@ fn joining(channel: i64) -> CallHeard {
 fn within(channel: i64, others: &[i64]) -> CallHeard {
     CallHeard {
         connected: true,
-        others: Arc::new(others.iter().map(|u| UserId::new(*u).unwrap()).collect()),
+        others: Others {
+            users: Arc::new(others.iter().map(|u| UserId::new(*u).unwrap()).collect()),
+            ..Others::default()
+        },
         ..joining(channel)
     }
+}
+
+/// `view` after `joins` joins of others.
+fn after(joins: u64, mut view: CallHeard) -> CallHeard {
+    view.others.joins = joins;
+    view
 }
 
 /// Drives the rules and writes down what is heard.
@@ -136,7 +145,8 @@ fn a_move_is_heard_without_its_join_and_only_there() {
     assert!(c.to(moved(joining(8))).is_empty());
     assert_eq!(c.to(moved(within(8, &[]))), [AppSound::Moved]);
     assert_eq!(c.rules.due(), None);
-    assert_eq!(c.to(moved(within(8, &[2]))), [AppSound::Join], "them");
+    let them = after(1, moved(within(8, &[2])));
+    assert_eq!(c.to(them), [AppSound::Join], "them");
 
     assert!(c.to(CallHeard::default()).is_empty());
     assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
@@ -148,19 +158,39 @@ fn a_move_is_heard_without_its_join_and_only_there() {
 }
 
 #[test]
-fn others_are_heard_but_not_a_roster_sent_again() {
+fn others_are_heard_when_they_come_and_go() {
     let mut c = Call::new(within(7, &[2]));
-    assert_eq!(c.to(within(7, &[2, 3])), [AppSound::Join]);
-    assert_eq!(c.to(within(7, &[3])), [AppSound::Leave]);
-    let again = CallHeard {
-        resyncs: 1,
-        ..within(7, &[2, 3, 4])
-    };
-    assert!(c.to(again.clone()).is_empty());
-    assert!(c.to(again).is_empty());
+    assert_eq!(c.to(after(1, within(7, &[2, 3]))), [AppSound::Join]);
+    assert_eq!(c.to(after(1, within(7, &[3]))), [AppSound::Leave]);
+    // One who is gone again before the roster was looked at.
+    let passed = after(2, within(7, &[3]));
+    assert_eq!(c.to(passed.clone()), [AppSound::Join]);
+    assert!(c.to(passed).is_empty());
     // Nobody else is heard without a call.
     let mut c = Call::new(CallHeard::default());
-    assert!(c.to(CallHeard::default()).is_empty());
+    let mut elsewhere = CallHeard::default();
+    elsewhere.others.joins = 1;
+    assert!(c.to(elsewhere).is_empty());
+}
+
+/// Edge cases: the list of who was there when the user joined comes
+/// after the join, and a roster sent again as a whole brings somebody.
+#[test]
+fn only_who_was_there_before_the_user_is_not_heard() {
+    let mut c = Call::new(CallHeard::default());
+    c.to(joining(7));
+    assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
+    assert!(c.to(within(7, &[2, 3, 4])).is_empty());
+
+    let again = |joins, others: &[i64]| {
+        let mut view = after(joins, within(7, others));
+        view.others.resyncs = 1;
+        view
+    };
+    assert!(c.to(again(0, &[2, 3])).is_empty(), "gone, but not now");
+    assert_eq!(c.to(again(1, &[2, 3, 9])), [AppSound::Join]);
+    let mut c = Call::new(within(7, &[2]));
+    assert_eq!(c.to(again(1, &[2])), [AppSound::Join], "gone again");
 }
 
 fn ids(ids: &[i64]) -> BTreeSet<UserId> {
@@ -185,12 +215,11 @@ fn a_share_is_heard_when_it_starts_and_ends_and_not_with_its_owner() {
     assert_eq!(c.to(sharing(&[2], &[2], None)), [AppSound::StreamStart]);
     // The one who shares leaves, and another joins with a share.
     assert_eq!(c.to(sharing(&[], &[], None)), [AppSound::Leave]);
-    assert_eq!(c.to(sharing(&[3], &[3], None)), [AppSound::Join]);
+    let another = after(1, sharing(&[3], &[3], None));
+    assert_eq!(c.to(another), [AppSound::Join]);
     // The roster sent again as a whole.
-    let again = CallHeard {
-        resyncs: 1,
-        ..sharing(&[3, 4], &[4], None)
-    };
+    let mut again = after(1, sharing(&[3, 4], &[4], None));
+    again.others.resyncs = 1;
     assert!(c.to(again).is_empty());
     // Seen before the join is done.
     let mut c = Call::new(joining(7));
@@ -239,8 +268,9 @@ fn a_deafen_owns_its_moment_and_silences_the_rest() {
     assert_eq!(c.to(set(true, false, &[])), [AppSound::Mute]);
     assert_eq!(c.to(set(false, false, &[])), [AppSound::Unmute]);
     assert_eq!(c.to(set(true, true, &[])), [AppSound::Deafen]);
-    assert!(c.to(set(true, true, &[2])).is_empty());
-    assert_eq!(c.to(set(false, false, &[2])), [AppSound::Undeafen]);
+    assert!(c.to(after(1, set(true, true, &[2]))).is_empty());
+    let back = after(1, set(false, false, &[2]));
+    assert_eq!(c.to(back), [AppSound::Undeafen]);
 }
 
 /// Edge case: a short drop, a long one, and one nobody heard.

@@ -7,13 +7,15 @@
 //! list, queues and ordering guarantees are in
 //! `docs/architecture-notes/session.md`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::Duration;
 
 use owncord_proto::payloads::VoiceWatching;
-use owncord_proto::{ChannelId, ClientMessageId, RequestId, SessionId, UserId, WsErrorCode};
+use owncord_proto::{
+    ChannelId, ClientMessageId, MessageId, RequestId, SessionId, UserId, WsErrorCode,
+};
 
 use crate::accumulator::DeltaSink;
 use crate::asset_api::AssetSource;
@@ -40,19 +42,22 @@ mod connection;
 mod dispatch;
 mod dm_requests;
 mod dms;
+mod failure;
 mod handle;
 mod history;
 mod own_status;
 mod panes;
+mod role_frames;
 mod sends;
 mod server_frames;
 mod server_session;
 mod signals;
 mod subscriptions;
 mod task;
+mod told;
 mod warm_save;
 
-use connection::{AttemptEnd, Inbound, Outbound, Phase, RestartPlan, decode, healthy, write};
+use connection::{AttemptEnd, Heard, Inbound, Outbound, Phase, Probe, RestartPlan, decode, write};
 use dms::DmDone;
 use handle::random_bytes;
 use history::{FetchResult, PageResult};
@@ -68,9 +73,9 @@ pub use alerts::{AlertMemory, AlertSink, LiveAlert, MAX_UNTRACKED, REPLAY_WINDOW
 pub use calls::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms, VoiceRooms};
 pub use command::SessionCommand;
 pub use connection::{
-    Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, READER_QUEUE_BYTES,
-    SeqState, SeqVerdict, SessionConfig, Socket, SystemClock, TransportConnector, WRITER_QUEUE,
-    WallClock, gap_delay, jitter,
+    Backoff, Connector, CseqTracker, DropCause, FrameReader, FrameWriter, READER_QUEUE,
+    READER_QUEUE_BYTES, SeqState, SeqVerdict, SessionConfig, Socket, SystemClock,
+    TransportConnector, WRITER_QUEUE, WallClock, gap_delay, jitter,
 };
 pub use dms::GroupDmOp;
 pub use handle::{CommandRoom, HeldFiles, SendTicket, SessionHandle, new_request_id};
@@ -87,9 +92,6 @@ pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 /// Capacity of the session command queue (UI -> client commands, 256).
 pub const COMMAND_QUEUE: usize = 256;
-
-/// Capacity of the core -> voice orchestration queue (256, section 3.3).
-pub const VOICE_QUEUE: usize = 256;
 
 /// Capacity of the history result queue.
 const HISTORY_QUEUE: usize = 64;
@@ -163,17 +165,22 @@ struct Live {
 struct AttemptCtx {
     phase: Phase,
     cseq: CseqTracker,
-    base: Instant,
-    last_rx: Arc<AtomicU64>,
+    heard: Arc<Heard>,
     overflow: Arc<Notify>,
     overflowed: Arc<AtomicBool>,
     writer_failed: Arc<Notify>,
     auth_deadline: Instant,
-    gap_at: Option<Instant>,
-    wake_at: Option<Instant>,
-    wake_deadline: Option<Instant>,
+    /// When the socket is given up for a new one, and why.
+    gap: Option<(Instant, DropCause)>,
+    /// The socket itself said that it is over.
+    lost: Option<DropCause>,
+    /// The last question whether the server is still there.
+    probe: Option<Probe>,
     last_tick: Instant,
     last_tick_wall: u64,
+    /// How far the device's clock stepped, in ms, while no answer says yet
+    /// that it was not a sleep.
+    clock_step: i64,
     expect_ready: bool,
     /// `auth_ok` named a replay source this build does not know: a `ready`
     /// that comes anyway starts a new seq epoch.
@@ -184,7 +191,12 @@ struct AttemptCtx {
     replayed: bool,
     /// The newest voice frame applied on this attempt, per user.
     voice_seqs: HashMap<UserId, u64>,
+    /// The kinds of message that could not be read: each is logged once.
+    unread_kinds: HashSet<owncord_proto::ServerMsgType>,
 }
+
+/// How long after its `voice_token` a join waits for who is in the channel.
+const ROSTER_WAIT: Duration = Duration::from_secs(10);
 
 /// The shortest and the longest a server's `Retry-After` holds the next
 /// dial.
@@ -210,6 +222,8 @@ struct Task {
     alert_memory: AlertMemory,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
+    /// Who is in which voice channel, as the signals so far tell it.
+    voice_told: BTreeMap<UserId, ChannelId>,
     /// The app's last word on whether the user is away from the PC.
     user_away: bool,
     /// A signal a roster cannot rebuild was dropped: the owed resync says
@@ -245,6 +259,10 @@ struct Task {
     backoff: Backoff,
     attempts: u64,
     full_state_owed: bool,
+    /// A change may have reached the state and not the screen: the next
+    /// `ready` tells the screen everything.
+    screen_behind: bool,
+    told: told::Told,
     /// The last attempt ended with a sign-in that could not be read.
     unreadable: bool,
     /// Why the last dial failed; `None` once one works.
@@ -257,6 +275,9 @@ struct Task {
     thread_focus_at: Option<Instant>,
     /// Focused windows still to be read once more, and when.
     late_reads: Vec<(WindowKey, Instant)>,
+    /// The history reads that ended a moment ago: a window, or one of its
+    /// messages.
+    landed: Vec<(WindowKey, Option<MessageId>, Instant)>,
     /// The emoji or sticker list could not be read.
     lists_missing: bool,
     /// `voice_leave` frames queued to a writer and not yet written.
@@ -266,6 +287,9 @@ struct Task {
     first_auth: Option<(Instant, Instant)>,
     gap_streak: u32,
     last_gap: Option<Instant>,
+    /// Wall-clock time (Unix ms) a signed-in socket last brought something;
+    /// the voice orchestrator knows about the connection up to then.
+    heard_ms: Option<u64>,
     outstanding_join: Option<(RequestId, ChannelId)>,
     /// The last `voice_join` written, until it is refused. Its refusal still
     /// counts after a token of the channel: that one may have answered an
@@ -286,6 +310,8 @@ struct Task {
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
     pings: Vec<oneshot::Sender<()>>,
     terminal: Option<TerminalReason>,
+    /// [`SessionCommand::CertForgotten`] came since the last dial began.
+    cert_forgotten: bool,
     close_reply: Option<oneshot::Sender<()>>,
     history_tx: mpsc::Sender<FetchResult>,
     history_rx: mpsc::Receiver<FetchResult>,

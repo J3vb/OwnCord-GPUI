@@ -55,6 +55,7 @@ impl EngineTask {
             .chain(call.screen_deadline())
             .chain(self.screen_look())
             .chain(call.share_deadline())
+            .chain(self.infos.deadline())
             .chain(live.into_iter().flatten())
             .min()
     }

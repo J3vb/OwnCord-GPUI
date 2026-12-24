@@ -12,7 +12,7 @@ use gpui::{
 };
 use owncord_client::types::{PicturePlace, SessionId, UserId};
 use owncord_services::{Spot, banner_picture, change_picture, moving_picture, remove_picture};
-use owncord_ui::kit::icon;
+use owncord_ui::kit::{icon, tooltip};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Avatar, Banner, OverlayHost};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
@@ -21,9 +21,13 @@ use owncord_viewmodel::ViewModels;
 use owncord_ui::FieldEvent;
 
 use crate::SettingsActions;
+use crate::narrow::{BESIDE_ROWS, narrow};
 use crate::pages::section;
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
 use crate::search::marked;
+use crate::window::window_size;
+
+mod picture_rows;
 
 /// The page's own state.
 pub(crate) struct ProfilePage {
@@ -212,7 +216,11 @@ impl ProfilePage {
                     SharedString::from(format!("settings-banner-{}", name.trim_start_matches('#')));
                 let sel = id.to_string();
                 let fill = color.as_deref().and_then(parse_hex);
-                let (pick, key_pick) = (color.clone(), color.clone());
+                let says = (color.clone()).map_or_else(
+                    || Text::new(Key::ProfileBannerNone).resolve(),
+                    SharedString::from,
+                );
+                let pick = color.clone();
                 div()
                     .id(id)
                     .debug_selector(move || sel.clone())
@@ -222,6 +230,7 @@ impl ProfilePage {
                     .track_focus(&focus)
                     .border_2()
                     .border_color(if on { c.header_primary } else { c.border })
+                    .tooltip(tooltip(says))
                     .when(focus.is_focused(window), |d| d.border_color(c.accent_text))
                     .flex()
                     .items_center()
@@ -236,14 +245,6 @@ impl ProfilePage {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick_banner(pick.as_deref(), window, cx);
                     }))
-                    .on_key_down(
-                        cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                                this.pick_banner(key_pick.as_deref(), window, cx);
-                                cx.stop_propagation();
-                            }
-                        }),
-                    )
             })
             .collect::<Vec<_>>();
         div()
@@ -252,7 +253,7 @@ impl ProfilePage {
             .items_center()
             .gap(px(8.))
             .children(swatches)
-            .child(self.editor.banner_field.render("settings-banner-hex", cx))
+            .child((self.editor.banner_field).render("settings-banner-hex", window, cx))
     }
 
     fn field_label(label: Key, counter: Text, cx: &App) -> impl IntoElement + use<> {
@@ -315,7 +316,7 @@ impl ProfilePage {
     }
 
     /// The preview card: banner strip, avatar, name, handle, about me.
-    fn profile_preview(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn profile_preview(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let v = self.editor.current(cx);
@@ -342,16 +343,24 @@ impl ProfilePage {
             .as_deref()
             .and_then(parse_hex)
             .unwrap_or(c.accent);
+        // Under the fields it is as wide as they are.
+        let width = if narrow(cx) {
+            let area = window.viewport_size();
+            window_size(f32::from(area.width), f32::from(area.height)).0 - BESIDE_ROWS
+        } else {
+            280.
+        };
         div()
             .debug_selector(|| "settings-profile-preview".into())
-            .w(px(280.))
+            .w(px(width))
+            .max_w_full()
             .flex_none()
             .overflow_hidden()
             .rounded(t.radius.sm)
             .border_1()
             .border_color(c.border)
             .bg(c.bg_secondary)
-            .child(Banner::new(size(px(278.), px(111.)), strip, banner))
+            .child(Banner::new(size(px(width - 2.), px(111.)), strip, banner))
             .child(
                 div()
                     .px(px(14.))
@@ -412,9 +421,9 @@ impl ProfilePage {
         let saving = self.editor.state == SaveState::Saving;
         let status = match self.editor.state {
             SaveState::Saving => Some((Key::ProfileSaving, c.text_muted)),
-            SaveState::Saved => Some((Key::ProfileSaved, c.green)),
-            SaveState::Failed(k) => Some((k, c.red)),
-            SaveState::Idle => problem.map(|k| (k, c.red)),
+            SaveState::Saved => Some((Key::ProfileSaved, c.text_positive)),
+            SaveState::Failed(k) => Some((k, c.text_danger)),
+            SaveState::Idle => problem.map(|k| (k, c.text_danger)),
         };
         let me = cx.entity().downgrade();
         let save = Button::new(
@@ -427,49 +436,14 @@ impl ProfilePage {
         .on_click(move |_, cx| {
             me.update(cx, |s, cx| s.save_profile(cx)).ok();
         });
-        let (has_picture, has_banner) = self.own_row(cx).map_or((false, false), |(_, _, row)| {
-            (row.avatar.is_some(), row.banner.is_some())
-        });
-        let pictures = [
-            (
-                Key::UploadsAvatar,
-                self.picture_buttons(
-                    "settings-avatar",
-                    PicturePlace::Avatar,
-                    (Key::PictureChange, has_picture),
-                    cx,
-                ),
-            ),
-            (
-                Key::PictureBanner,
-                self.picture_buttons(
-                    "settings-banner-picture",
-                    PicturePlace::Banner,
-                    (Key::PictureChangeBanner, has_banner),
-                    cx,
-                ),
-            ),
-        ];
+        let pictures = self.picture_rows(cx);
         let fields = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .children(pictures.map(|(label, buttons)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text_normal)
-                            .child(marked(Text::new(label).resolve(), cx)),
-                    )
-                    .child(buttons)
-            }))
+            .child(pictures)
             .child(
                 div()
                     .flex()
@@ -533,6 +507,8 @@ impl ProfilePage {
                     .children(status.map(|(k, color)| {
                         div()
                             .debug_selector(|| "settings-profile-status".into())
+                            .flex_1()
+                            .min_w_0()
                             .text_size(t.text.sm)
                             .text_color(color)
                             .child(Text::new(k).resolve())
@@ -548,8 +524,9 @@ impl ProfilePage {
             .py(px(10.))
             .flex()
             .gap(px(20.))
+            .when(narrow(cx), |d| d.flex_col())
             .child(fields)
-            .child(self.profile_preview(cx))
+            .child(self.profile_preview(window, cx))
             .into_any_element();
         let mut rows = vec![body];
         rows.extend(username_row);

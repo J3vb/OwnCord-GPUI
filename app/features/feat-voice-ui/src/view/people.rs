@@ -6,8 +6,9 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::UserId;
-use owncord_services::{Person, opens_profile, person_menu};
+use owncord_services::{Person, opens_profile};
 use owncord_ui::kit::context_menu;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{RowFocus, Theme, opens_person};
 use owncord_viewmodel::{PackRect, TileKey};
 
@@ -61,7 +62,12 @@ impl CallView {
             card.hover(move |s| s.border_color(c.border_strong)),
             opens_profile(person),
         );
-        context_menu(card, move |cx| person_menu(person, cx)).into_any_element()
+        let me = cx.entity().downgrade();
+        context_menu(card, move |cx| {
+            let entries = me.read_with(cx, |v, cx| v.person_entries(&me, person, cx));
+            entries.unwrap_or_default()
+        })
+        .into_any_element()
     }
 
     /// Everybody as cards: nobody shows video.
@@ -73,7 +79,6 @@ impl CallView {
             .debug_selector(|| "call-cards".into())
             .size_full()
             .overflow_y_scroll()
-            .track_scroll(self.people.scroll())
             .flex()
             .flex_col()
             // Centred while they fit, scrolled from the start when not.
@@ -92,6 +97,7 @@ impl CallView {
                     ),
             )
             .child(div().flex_1())
+            .with_bar_of(self.people.scroll(), Bar::List)
             .into_any_element()
     }
 
@@ -116,7 +122,6 @@ impl CallView {
             .top(px(area.y))
             .w(px(area.width))
             .h(px(area.height))
-            .track_scroll(self.people.scroll())
             .p(t.space.s2)
             .flex()
             .gap(t.space.s2)

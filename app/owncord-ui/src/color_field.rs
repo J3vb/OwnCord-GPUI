@@ -5,12 +5,13 @@
 //! The kit's own colour picker has an opacity slider, which no colour here
 //! can store.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
-    SharedString, Styled as _, Subscription, Window, div, hsla, linear_color_stop, linear_gradient,
-    px, transparent_black,
+    App, Context, Hsla, InteractiveElement as _, IntoElement, MouseDownEvent, MouseUpEvent,
+    ParentElement as _, Rgba, SharedString, Styled as _, Subscription, Window, canvas, div, hsla,
+    linear_color_stop, linear_gradient, px, transparent_black,
 };
 
 use crate::fonts::MONO_FONT;
@@ -69,6 +70,10 @@ const START: &str = "#5865f2";
 pub struct ColorField {
     text: TextField,
     sliders: [SliderField; 3],
+    /// A mouse button is down.
+    held: Rc<Cell<bool>>,
+    /// The line about a wrong colour shows.
+    said: Rc<Cell<bool>>,
 }
 
 impl ColorField {
@@ -82,6 +87,8 @@ impl ColorField {
                 SliderField::new(0, 100, 1, s, cx),
                 SliderField::new(0, 100, 1, l, cx),
             ],
+            held: Rc::default(),
+            said: Rc::default(),
         }
     }
 
@@ -143,10 +150,19 @@ impl ColorField {
     }
 
     /// The field; `id` names it and its parts (`<id>-mix`, `<id>-field`).
-    pub fn render(&self, id: &'static str, cx: &App) -> impl IntoElement + use<> {
+    /// Left with something that is no colour, it says what one looks like
+    /// (`<id>-problem`).
+    pub fn render(&self, id: &'static str, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         let c = t.colors;
-        let shown = typed_color(&self.text.value(cx)).and_then(|v| parse_hex(&v));
+        let typed = typed_color(&self.text.value(cx));
+        // The line moves what is under it, which must not get away from the
+        // click that leaves the field.
+        let wrong = typed.is_none()
+            && !self.text.is_focused(window, cx)
+            && (self.said.get() || !self.held.get());
+        self.said.set(wrong);
+        let shown = typed.and_then(|v| parse_hex(&v));
         let swatch = div()
             .debug_selector(move || format!("{id}-mix"))
             .size(px(18.))
@@ -161,7 +177,7 @@ impl ColorField {
             Text::new(Key::ColorMix),
             move |cx| field.mixer(id, cx),
         );
-        div()
+        let field = div()
             .debug_selector(move || id.into())
             .w(px(148.))
             .h(px(32.))
@@ -169,7 +185,11 @@ impl ColorField {
             .flex()
             .items_center()
             .border_1()
-            .border_color(c.border_control)
+            .border_color(if wrong {
+                c.text_danger
+            } else {
+                c.border_control
+            })
             .rounded(t.radius.sm)
             .bg(c.bg_input)
             .child(mix)
@@ -179,7 +199,36 @@ impl ColorField {
                     .min_w_0()
                     .font_family(MONO_FONT)
                     .child(self.text.render_plain(format!("{id}-field").into())),
-            )
+            );
+        let problem = wrong.then(|| {
+            div()
+                .debug_selector(move || format!("{id}-problem"))
+                .text_size(t.text.xs)
+                .text_color(c.text_danger)
+                .child(Text::new(Key::ColorWrong).resolve())
+        });
+        div()
+            .w(px(148.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(field.child(self.watch_mouse()))
+            .children(problem)
+    }
+
+    /// Keeps `held`, wherever the mouse is.
+    fn watch_mouse(&self) -> impl IntoElement + use<> {
+        let (down, up) = (Rc::clone(&self.held), Rc::clone(&self.held));
+        let watch = move |_, (), window: &mut Window, _: &mut App| {
+            window.on_mouse_event(move |_: &MouseDownEvent, _, _, _| down.set(true));
+            window.on_mouse_event(move |_: &MouseUpEvent, _, window, _| {
+                if up.take() {
+                    window.refresh();
+                }
+            });
+        };
+        canvas(|_, _, _| (), watch).absolute().size_0()
     }
 
     /// The three sliders, each over the colours it runs through.

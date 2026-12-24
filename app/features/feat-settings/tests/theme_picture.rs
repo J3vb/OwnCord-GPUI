@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use common::{bounds, click, open, open_tab};
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 use owncord_client::images::encode_png;
 use owncord_client::themes::{SavedTheme, ThemePictureDir, ThemePictures, ThemeStore, ThemesFile};
 use owncord_viewmodel::SettingsTab;
@@ -115,4 +115,36 @@ fn a_file_that_is_no_picture_changes_nothing(cx: &mut TestAppContext) {
     bounds(&mut p.vcx, "theme-picture-thumb");
     click(&mut p.vcx, "own-theme-save");
     assert!(p.store.list().remove(0).picture.is_some());
+}
+
+/// Edge case: Blur is moved while the next picture is still picked or copied.
+/// It draws the old one again, and the new one comes all the same.
+#[gpui::test]
+fn moving_blur_does_not_drop_the_next_picture(cx: &mut TestAppContext) {
+    let mut p = Page::open("blur", cx);
+    p.choose("wall.png");
+    let blur = bounds(&mut p.vcx, "theme-picture-blur").center();
+    for step in 0..6 {
+        let before = p.copies();
+        click(&mut p.vcx, "theme-picture-choose");
+        // Held before the file is picked: any other event would wait for the
+        // copy to end.
+        p.vcx
+            .simulate_mouse_down(blur, MouseButton::Left, Modifiers::none());
+        let path = p.dir.join("wall.png");
+        (p.vcx).simulate_path_prompt_response(|_| Some(vec![path]));
+        for _ in 0..step {
+            p.vcx.executor().tick();
+        }
+        p.vcx
+            .simulate_mouse_up(blur, MouseButton::Left, Modifiers::none());
+        p.vcx.run_until_parked();
+        assert_eq!(p.copies(), before + 1, "let go after {step} steps");
+    }
+    click(&mut p.vcx, "own-theme-save");
+    assert!(
+        p.vcx.debug_bounds("own-theme-editor").is_none(),
+        "Save works"
+    );
+    assert!(p.store.list().remove(0).picture.unwrap().blur > 0);
 }

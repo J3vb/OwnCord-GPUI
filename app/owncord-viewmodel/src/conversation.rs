@@ -6,6 +6,7 @@ pub(crate) mod composer_draft;
 pub mod emoji_catalog;
 pub mod forward;
 pub(crate) mod pins;
+pub(crate) mod places;
 pub(crate) mod posting;
 pub mod thread_pages;
 pub(crate) mod threads;

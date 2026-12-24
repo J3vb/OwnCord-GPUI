@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{App, Entity, Task};
-use owncord_client::event_log::{Event, EventLog, Link};
+use owncord_client::event_log::{Event, EventLog};
 use owncord_client::settings::registry as setting;
 use owncord_client::types::{ConnectionState, SessionId};
 use owncord_client::{ClientHandle, SettingGroup, SettingsStore};
@@ -91,26 +91,18 @@ pub(super) fn publish_navigation(
 
 /// Writes a session's connection changes into the logs.
 struct LinkNotes {
-    events: Arc<EventLog>,
-    session: u64,
-    last: Option<Link>,
+    client: ClientHandle,
+    session: SessionId,
+    last: Option<Event>,
 }
 
 impl LinkNotes {
-    fn new(events: Arc<EventLog>, session: SessionId) -> Self {
-        Self {
-            events,
-            session: session.get(),
-            last: None,
-        }
-    }
-
     fn note(&mut self, state: &ConnectionState) {
-        let link = Link::of(state);
-        if self.last.replace(link) != Some(link) {
-            let session = self.session;
-            tracing::info!(session, ?link, "server connection");
-            self.events.record(Event::Server { session, link });
+        let dropped = self.client.last_drop(self.session);
+        let event = Event::server(self.session.get(), state, dropped);
+        if self.last.replace(event) != Some(event) {
+            tracing::info!(?event, "server connection");
+            self.client.event_log().record(event);
         }
     }
 }
@@ -123,7 +115,11 @@ fn watch_state(
     cx: &mut App,
 ) -> Option<Task<()>> {
     let mut rx = client.connection_state(session).ok()?;
-    let mut noted = LinkNotes::new(client.event_log(), session);
+    let mut noted = LinkNotes {
+        client: client.clone(),
+        session,
+        last: None,
+    };
     let mut show = move |state: ConnectionState, cx: &mut App| {
         noted.note(&state);
         servers.update(cx, |s, cx| {

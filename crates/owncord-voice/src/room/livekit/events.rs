@@ -3,35 +3,26 @@
 
 use std::sync::Arc;
 
-use futures_util::StreamExt;
-use livekit::e2ee::EncryptionType;
-use livekit::e2ee::key_provider::KeyProvider;
 use livekit::prelude::{
     Participant, RemoteTrack, RemoteTrackPublication, Room, RoomEvent, TrackKind, TrackPublication,
     TrackSource,
 };
-use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use owncord_proto::UserId;
 use tokio::sync::mpsc;
 
-use super::super::{
-    RemoteAudio, RoomSignal, VideoSignal, identity_user, receive_sound, receive_video, stereo,
-};
+use super::super::{RoomSignal, VideoSignal, identity_user, receive_sound, receive_video, stereo};
+use super::checked::ask_again;
 use super::{
-    Checked, Receivers, SAMPLE_RATE_I32, SendSlot, Subscription, classify_subscription, rights,
-    subscribe, unpublish, use_slot,
+    Checked, Receivers, Subscription, check, classify_subscription, rights, subscribe, unpublish,
 };
-use crate::audio::Sound;
 
-/// Hands the room's connection events and remote tracks to the engine, asks for the tracks this client plays, and keeps the send slot
-/// on tracks published later.
+/// Hands the room's connection events and remote tracks to the engine, asks
+/// for the tracks this client plays, and checks what the SDK publishes again.
 pub(super) async fn forward(
     mut events: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
     tx: mpsc::Sender<RoomSignal>,
     room: Arc<Room>,
-    provider: KeyProvider,
-    send: Arc<SendSlot>,
     checked: Checked,
     receivers: Arc<Receivers>,
 ) {
@@ -41,6 +32,7 @@ pub(super) async fn forward(
         let signal = match event {
             RoomEvent::Reconnecting => RoomSignal::Reconnecting,
             RoomEvent::Reconnected => {
+                ask_again(&room);
                 flags.reconnected(speaking(&room));
                 RoomSignal::Reconnected
             }
@@ -77,13 +69,13 @@ pub(super) async fn forward(
             } => {
                 if let Some(source) = receive_sound::source(&participant, &publication) {
                     match sounds.gone(source, &publication) {
-                        Some(left) => RoomSignal::SharedSounds(left),
+                        Some(signal) => signal,
                         None => continue,
                     }
                 } else {
                     let source = receive_video::source(&participant, &publication);
                     match source.and_then(|s| video.gone(s, &publication)) {
-                        Some(gone) => RoomSignal::Video(gone),
+                        Some(signal) => RoomSignal::Video(signal),
                         None => continue,
                     }
                 }
@@ -96,14 +88,9 @@ pub(super) async fn forward(
                 publication: TrackPublication::Remote(p),
                 ..
             } if p.kind() == TrackKind::Video => muted(&p, false),
-            RoomEvent::LocalTrackUnpublished { publication, .. } => {
-                checked.remove(&publication.sid());
-                continue;
-            }
             RoomEvent::LocalTrackPublished { publication, .. } => {
-                send.apply(None, |slot| use_slot(&room, &provider, slot));
-                if publication.encryption_type() != EncryptionType::None {
-                    checked.add(publication.sid());
+                // One that ended meanwhile has no track any more.
+                if check(&room, &checked, &publication) || publication.track().is_none() {
                     continue;
                 }
                 // Never send media the server took unencrypted.
@@ -112,13 +99,13 @@ pub(super) async fn forward(
             }
             // After a full reconnect, under a new id.
             RoomEvent::LocalTrackRepublished {
-                previous_sid,
                 publication,
+                track,
                 participant,
                 ..
             } => {
                 let sid = publication.sid();
-                if checked.ended_meanwhile(&previous_sid, &sid) {
+                if checked.is_withdrawn(&track.rtc_track().id()) {
                     unpublish(&room, &sid).await;
                 } else if publication.source() == TrackSource::ScreenshareAudio {
                     stereo::watch(participant, sid);
@@ -130,19 +117,14 @@ pub(super) async fn forward(
                 permission: Some(p),
             } => RoomSignal::Rights(rights(p.can_publish, &p.can_publish_sources)),
             RoomEvent::TrackSubscribed {
-                track: RemoteTrack::Audio(track),
+                track: RemoteTrack::Audio(_),
                 publication,
                 participant,
             } => {
-                let shared = receive_sound::source(&participant, &publication);
-                let sound = match shared {
-                    Some(source) => Sound::Shared(source.sound),
-                    None if publication.source() == TrackSource::Microphone => Sound::Voice,
-                    // Nothing here plays it.
-                    None => {
-                        publication.set_subscribed(false);
-                        continue;
-                    }
+                let Some(source) = receive_sound::source(&participant, &publication) else {
+                    // Nothing here plays it, or nobody is known to send it.
+                    publication.set_subscribed(false);
+                    continue;
                 };
                 let cryptor = room
                     .e2ee_manager()
@@ -152,29 +134,23 @@ pub(super) async fn forward(
                     == Subscription::Refuse
                 {
                     // Never play media the publisher did not encrypt.
-                    publication.set_subscribed(false);
+                    if let Some(instead) = sounds.refused(source, &publication)
+                        && tx.send(instead).await.is_err()
+                    {
+                        return;
+                    }
                     RoomSignal::RemoteAudioRefused {
-                        user: identity_user(participant.identity().as_str()),
+                        user: Some(source.0),
                     }
                 } else {
-                    if shared.is_some_and(|source| !sounds.arrived(source, &publication)) {
-                        continue;
+                    match sounds.arrived(source, &publication) {
+                        Some(signal) => signal,
+                        None => continue,
                     }
-                    let channels = if sound.channels() == 2 { 2 } else { 1 };
-                    let stream =
-                        NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, channels)
-                            // An owned frame: no copy.
-                            .map(|frame| frame.data.into_owned());
-                    RoomSignal::RemoteAudio(RemoteAudio {
-                        sid: Arc::from(publication.sid().to_string()),
-                        user: identity_user(participant.identity().as_str()),
-                        sound,
-                        pcm: Box::pin(stream),
-                    })
                 }
             }
             RoomEvent::TrackSubscribed {
-                track: RemoteTrack::Video(track),
+                track: RemoteTrack::Video(_),
                 publication,
                 participant,
             } => {
@@ -186,7 +162,7 @@ pub(super) async fn forward(
                     .e2ee_manager()
                     .frame_cryptors()
                     .contains_key(&(participant.identity(), publication.sid()));
-                match video.arrived(source, &publication, &track, cryptor) {
+                match video.arrived(source, &publication, cryptor) {
                     Some(signal) => RoomSignal::Video(signal),
                     None => continue,
                 }

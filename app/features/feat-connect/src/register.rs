@@ -18,12 +18,16 @@ use owncord_client::username_input::{
     MAX_USERNAME_CHARS, MAX_USERNAME_MARKS, MIN_USERNAME_CHARS, UsernameError, check_new_username,
 };
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, retention_text};
+use owncord_ui::{
+    Button, ButtonKind, FieldEvent, Key, Reveal, Text, TextField, Theme, retention_text,
+};
 
 use crate::backend::{RegisterForm, Registrations};
 use crate::flow::{Job, Stage};
 use crate::servers::{error_text, footer, frame, label};
 use crate::view::ConnectView;
+
+mod field_hints;
 
 /// The fewest characters of a new password, as the server's own rule.
 pub const MIN_PASSWORD_CHARS: usize = 8;
@@ -120,6 +124,8 @@ pub struct RegisterDialog {
     asking: String,
     question: Option<Task<()>>,
     error: Option<FormError>,
+    /// Shows the reason of a refusal in a window too low for the form.
+    reveal: Reveal,
     /// The fields as `error` found them. The kit reports a change after each
     /// Enter, also when the text stayed as it was; that one keeps the error.
     refused: [SharedString; 4],
@@ -145,7 +151,8 @@ impl RegisterDialog {
                 .sensitive(window, cx),
             TextField::new(Text::new(Key::UsernameLabel), false, window, cx),
             TextField::new(Text::new(Key::PasswordLabel), true, window, cx),
-            TextField::new(Text::new(Key::InviteCodeLabel), false, window, cx),
+            TextField::new(Text::new(Key::InviteCodeLabel), false, window, cx)
+                .sensitive(window, cx),
         ];
         let mut subscriptions: Vec<Subscription> = fields
             .iter()
@@ -167,6 +174,7 @@ impl RegisterDialog {
             asking: String::new(),
             question: None,
             error: None,
+            reveal: Reveal::default(),
             refused: Default::default(),
             received: false,
             _subscriptions: subscriptions,
@@ -282,6 +290,11 @@ impl RegisterDialog {
         }
     }
 
+    /// The field for the invite (tests).
+    pub fn invite_field(&self) -> TextField {
+        self.invite.clone()
+    }
+
     /// The address and username typed.
     pub fn who(&self, cx: &App) -> (SharedString, SharedString) {
         let trimmed = |f: &TextField| SharedString::from(f.value(cx).trim().to_owned());
@@ -346,6 +359,8 @@ impl RegisterDialog {
             Err(e) => {
                 self.error = Some(e);
                 self.refused = self.values(cx);
+                self.field_of(e).focus(window, cx);
+                self.reveal.ask();
                 cx.notify();
                 return;
             }
@@ -419,47 +434,9 @@ impl RegisterDialog {
             .into_any_element()
     }
 
-    fn hint(text: SharedString, bad: bool, cx: &App) -> AnyElement {
-        let t = Theme::of(cx);
-        let color = if bad {
-            t.colors.text_danger
-        } else {
-            t.colors.text_muted
-        };
-        div()
-            .mt(px(6.))
-            .text_size(t.text.xs)
-            .text_color(color)
-            .child(text)
-            .into_any_element()
-    }
-
-    fn username_hint(&self, cx: &App) -> AnyElement {
-        match self.error {
-            Some(FormError::Username(e)) => Self::hint(username_error_text(e).resolve(), true, cx),
-            _ => Self::hint(
-                Text::new(Key::UsernameHint)
-                    .arg("min", MIN_USERNAME_CHARS.to_string())
-                    .arg("max", MAX_USERNAME_CHARS.to_string())
-                    .resolve(),
-                false,
-                cx,
-            ),
-        }
-    }
-
-    fn password_hint(&self, cx: &App) -> AnyElement {
-        let (key, bad) = match self.error {
-            Some(FormError::PasswordTooShort) => (Key::PasswordTooShort, true),
-            _ => (Key::PasswordHint, false),
-        };
-        let text = Text::new(key).arg("min", MIN_PASSWORD_CHARS.to_string());
-        Self::hint(text.resolve(), bad, cx)
-    }
-
     fn received_card(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
-        let green = Theme::of(cx).colors.green;
+        let green = Theme::of(cx).colors.text_positive;
         frame(
             Key::RegisterTitle,
             vec![Self::notice(
@@ -479,6 +456,7 @@ impl RegisterDialog {
                     me.update(cx, |d, cx| d.sign_in_instead(window, cx)).ok();
                 }),
             ),
+            &self.reveal,
             window,
             cx,
         )
@@ -503,6 +481,9 @@ impl Render for RegisterDialog {
                 _ => Vec::new(),
             }
         };
+        if self.error.is_none() {
+            self.reveal.follow(&lines);
+        }
         let label_key = match flow.stage() {
             Stage::SigningOut => Key::SigningOut,
             _ if busy => Key::Registering,
@@ -511,7 +492,7 @@ impl Render for RegisterDialog {
         let found = self.registrations();
         let mode = found.map_or(RegistrationMode::Unknown, |r| r.mode);
         let closed = mode == RegistrationMode::Closed;
-        let yellow = Theme::of(cx).colors.yellow;
+        let yellow = Theme::of(cx).colors.text_warning;
         let mut body = vec![
             label(Key::HostLabel, cx).into_any_element(),
             self.host.render("register-host".into()).into_any_element(),
@@ -553,9 +534,9 @@ impl Render for RegisterDialog {
                 ));
             }
             if let Some(days) = found.and_then(|r| r.retention_days) {
-                body.push(Self::hint(retention_text(days).resolve(), false, cx));
+                body.push(Self::hint(retention_text(days).resolve(), false, cx).into_any_element());
             }
-            body.extend(error_text(lines, cx));
+            body.extend(error_text(lines, &self.reveal, cx));
         }
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
         let submit = if closed {
@@ -583,6 +564,6 @@ impl Render for RegisterDialog {
                         me2.update(cx, |d, cx| d.submit(window, cx)).ok();
                     }),
             );
-        frame(Key::RegisterTitle, body, buttons, window, cx)
+        frame(Key::RegisterTitle, body, buttons, &self.reveal, window, cx)
     }
 }

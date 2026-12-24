@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use pulseaudio::protocol::{
     AuthReply, ClientInfoList, Command, CommandReply, CreateRecordStreamReply, MAX_VERSION,
-    ServerInfo, SetClientNameReply, SinkInfoList, SinkInputInfoList,
+    SetClientNameReply, SinkInputInfoList,
 };
 
 use super::{App, Event, Sink, SoundProblem, Stop, Target};
@@ -23,7 +23,7 @@ mod server;
 mod tests;
 
 use mix::Mix;
-use select::{Listing, parent_of};
+use select::{Listing, Sandbox, parent_of};
 use server::{CONTROL, Fail, Packet, SOUND, Wire};
 
 const TICK: Duration = Duration::from_millis(10);
@@ -280,19 +280,9 @@ impl Link {
     }
 
     fn listing(&mut self, out: &mut Out<'_>) -> Result<Listing, Fail> {
-        let server: ServerInfo = self.ask(out, &Command::GetServerInfo)?;
-        let outputs: SinkInfoList = self.ask(out, &Command::GetSinkInfoList)?;
-        let output = server
-            .default_sink_name
-            .and_then(|name| outputs.iter().find(|output| output.name == name))
-            .map(|output| output.index);
         let streams: SinkInputInfoList = self.ask(out, &Command::GetSinkInputInfoList)?;
         let clients: ClientInfoList = self.ask(out, &Command::GetClientInfoList)?;
-        Ok(Listing {
-            output,
-            streams,
-            clients,
-        })
+        Ok(Listing { streams, clients })
     }
 
     /// Records exactly the `wanted` streams.
@@ -314,7 +304,10 @@ impl Link {
                 continue;
             }
             match self.ask::<CreateRecordStreamReply>(out, &server::record(stream)) {
-                Ok(reply) if reply.sample_spec == SOUND => {
+                Ok(reply)
+                    if reply.sample_spec == SOUND
+                        && !server::is_microphone(reply.sink_name.as_deref()) =>
+                {
                     out.mix.add(stream);
                     let recorded = Recorded {
                         channel: reply.channel,
@@ -325,7 +318,7 @@ impl Link {
                 Ok(reply) => {
                     self.wire
                         .send(&Command::DeleteRecordStream(reply.channel))?;
-                    self.refuse(stream, "another format");
+                    self.refuse(stream, "another format or source");
                 }
                 // The app went in between, or it may not be recorded.
                 Err(Fail::Refused(why)) => self.refuse(stream, &why),
@@ -349,6 +342,10 @@ impl Link {
         started: &mut bool,
     ) -> Result<End, Fail> {
         let me = std::process::id();
+        let sandbox = match target {
+            Target::Window { process, .. } => Sandbox::of(*process),
+            Target::Everything | Target::App(_) => None,
+        };
         let mut look = Instant::now();
         while !out.stop.stopped() {
             if Instant::now() >= look {
@@ -364,7 +361,8 @@ impl Link {
                             (out.sink)(Event::Started);
                             out.running = true;
                         }
-                        self.follow(out, &listing.wanted(target, me, parent_of))?;
+                        let wanted = listing.wanted(target, sandbox.as_ref(), me, parent_of);
+                        self.follow(out, &wanted)?;
                     }
                     // The next one may do.
                     Err(Fail::Refused(why)) if *started => {

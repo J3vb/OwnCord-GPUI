@@ -1,10 +1,9 @@
 //! What a user's roles allow on a server. It only decides what is offered:
-//! the server checks every action itself. The bits are the server's
-//! (J3vb/OwnCord `Server/permissions/permissions.go`; AGPL-3.0).
+//! the server checks every action itself.
 
 use std::sync::Arc;
 
-use owncord_client::types::{RoleId, RoleRow};
+use owncord_client::types::{RoleId, RoleRow, permissions as bits};
 
 /// One right a role can hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,37 +11,42 @@ pub struct Right(u64);
 
 impl Right {
     /// Delete, pin and post past slow mode in any channel.
-    pub const MANAGE_MESSAGES: Self = Self(0x0001_0000);
+    pub const MANAGE_MESSAGES: Self = Self(bits::MANAGE_MESSAGES);
     /// Create, edit, order and delete channels and categories.
-    pub const MANAGE_CHANNELS: Self = Self(0x0002_0000);
+    pub const MANAGE_CHANNELS: Self = Self(bits::MANAGE_CHANNELS);
     /// Remove a member from the server.
-    pub const KICK_MEMBERS: Self = Self(0x0004_0000);
+    pub const KICK_MEMBERS: Self = Self(bits::KICK_MEMBERS);
     /// Ban and unban.
-    pub const BAN_MEMBERS: Self = Self(0x0008_0000);
+    pub const BAN_MEMBERS: Self = Self(bits::BAN_MEMBERS);
     /// Ping `@everyone`, `@here` and any role.
-    pub const MENTION_EVERYONE: Self = Self(0x0020_0000);
+    pub const MENTION_EVERYONE: Self = Self(bits::MENTION_EVERYONE);
     /// The Moderation Center: reports, notes, warnings, timeouts.
-    pub const MODERATE_MEMBERS: Self = Self(0x0040_0000);
+    pub const MODERATE_MEMBERS: Self = Self(bits::MODERATE_MEMBERS);
     /// Change others' nicknames.
-    pub const MANAGE_NICKNAMES: Self = Self(0x0080_0000);
+    pub const MANAGE_NICKNAMES: Self = Self(bits::MANAGE_NICKNAMES);
     /// Create roles and hand them out.
-    pub const MANAGE_ROLES: Self = Self(0x0100_0000);
+    pub const MANAGE_ROLES: Self = Self(bits::MANAGE_ROLES);
     /// Change the server's name, icon and emoji.
-    pub const MANAGE_SERVER: Self = Self(0x0200_0000);
+    pub const MANAGE_SERVER: Self = Self(bits::MANAGE_SERVER);
     /// Create and revoke invites.
-    pub const MANAGE_INVITES: Self = Self(0x0400_0000);
+    pub const MANAGE_INVITES: Self = Self(bits::MANAGE_INVITES);
     /// Read the audit log.
-    pub const VIEW_AUDIT_LOG: Self = Self(0x0800_0000);
+    pub const VIEW_AUDIT_LOG: Self = Self(bits::VIEW_AUDIT_LOG);
     /// Everything.
-    pub const ADMINISTRATOR: Self = Self(0x4000_0000);
+    pub const ADMINISTRATOR: Self = Self(bits::ADMINISTRATOR);
 
-    /// Only an administrator or the owner may hand these out: move members,
-    /// backups, and what the next one and the administrator tier (0x100,
-    /// 0x1000_0000) hold.
-    const BY_ADMINISTRATORS: u64 = 0x6000 | 0x1000_0100 | Self::BY_THE_OWNER;
-    /// Only the owner may hand these out: restoring backups, the server's
-    /// configuration, updates, tokens and recovery.
-    const BY_THE_OWNER: u64 = 0x8000 | 0x9c;
+    /// Only an administrator or the owner may hand these out.
+    const BY_ADMINISTRATORS: u64 = bits::MOVE_MEMBERS
+        | bits::MANAGE_BACKUPS
+        | bits::VIEW_DIAGNOSTICS
+        | bits::ERASE_ACCOUNTS
+        | Self::BY_THE_OWNER;
+    /// Only the owner may hand these out.
+    const BY_THE_OWNER: u64 = bits::RESTORE_BACKUPS
+        | bits::MANAGE_CONFIG
+        | bits::MANAGE_UPDATES
+        | bits::MANAGE_TOKENS
+        | bits::ISSUE_RECOVERY;
 
     /// The right as a role's `permissions` hold it.
     #[must_use]
@@ -133,13 +137,11 @@ mod tests {
 
     #[test]
     fn nobody_hands_out_what_they_do_not_hold() {
-        const MOVE_MEMBERS: u64 = 0x2000;
-        const MANAGE_TOKENS: u64 = 0x10;
         let kick = role(1, Right::KICK_MEMBERS.0);
-        let voice = role(2, MOVE_MEMBERS);
-        let tokens = role(3, MANAGE_TOKENS);
+        let voice = role(2, bits::MOVE_MEMBERS);
+        let tokens = role(3, bits::MANAGE_TOKENS);
         let none = Rights::default();
-        let mover = Rights(Right::MANAGE_ROLES.0 | MOVE_MEMBERS);
+        let mover = Rights(Right::MANAGE_ROLES.0 | bits::MOVE_MEMBERS);
         assert!(!mover.may_give(&kick, none, false));
         assert!(mover.may_give(&kick, Rights(Right::KICK_MEMBERS.0), false));
         assert!(mover.may_take(&kick, false));

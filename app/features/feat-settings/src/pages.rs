@@ -5,15 +5,20 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::settings::registry;
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::theme::Colors;
+use owncord_ui::{Key, Text, Theme, focus_ring_in};
 use owncord_viewmodel::SettingsTab;
 
+use crate::narrow::narrow;
 use crate::search::{found_in, marked, normalized};
+
+mod setting_row;
+pub use setting_row::{RowLabel, row};
 
 /// A tab's label.
 pub fn tab_label(tab: SettingsTab) -> Key {
@@ -134,6 +139,7 @@ const VOICE_VIDEO: &[Setting] = {
         share::FPS,
         share::CURSOR,
         share::COPY,
+        share::REMEMBER,
     ]
 };
 
@@ -164,6 +170,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [Setting] {
                 Setting::new("", Key::PrivacyAllowDms),
                 Setting::new("", Key::PrivacyRequests),
                 Setting::new("", Key::PrivacyBlockedHeading),
+                Setting::new("", Key::TrustedServers),
             ];
             ROWS
         }
@@ -255,17 +262,30 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
 /// Whether `tab` matches the search `query`: its name, a text on its page,
 /// or a search word of a setting there. An empty query matches all.
 pub fn matches(tab: SettingsTab, query: &str) -> bool {
+    matches_but(tab, query, |_| false)
+}
+
+/// [`matches()`] without the texts `left_out` names: this PC's page has not
+/// got them.
+pub(crate) fn matches_but(tab: SettingsTab, query: &str, left_out: impl Fn(Key) -> bool) -> bool {
     let q = normalized(query);
     if q.is_empty() {
         return true;
     }
     let hit = |key: Key| found_in(&Text::new(key).resolve(), &q);
+    let rows = || page_settings(tab).iter().filter(|s| !left_out(s.label));
+    let missing: Vec<Key> = (page_settings(tab).iter())
+        .filter(|s| left_out(s.label))
+        .filter_map(|s| s.note)
+        .collect();
     hit(tab_label(tab))
-        || page_settings(tab).iter().any(|s| {
+        || rows().any(|s| {
             hit(s.label)
                 || registry::find(s.key).is_some_and(|d| d.keywords.iter().any(|w| found_in(w, &q)))
         })
-        || page_texts(tab).into_iter().any(hit)
+        || (page_texts(tab).into_iter())
+            .filter(|key| !left_out(*key) && !missing.contains(key))
+            .any(hit)
 }
 
 /// The theme tiles in the current client's order: each palette, then
@@ -308,6 +328,9 @@ pub fn section_with(
                 .flex()
                 .items_center()
                 .justify_between()
+                .when(narrow(cx), |d| {
+                    d.flex_wrap().gap_x(px(12.)).gap_y(px(4.)).py(px(4.))
+                })
                 .border_b_1()
                 .border_color(c.border)
                 .text_size(t.text.xxs)
@@ -347,72 +370,24 @@ pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A row's label: app text, or text with a name in it.
-pub struct RowLabel(SharedString);
-
-impl From<Key> for RowLabel {
-    fn from(key: Key) -> Self {
-        Self(Text::new(key).resolve())
-    }
-}
-
-impl From<SharedString> for RowLabel {
-    fn from(text: SharedString) -> Self {
-        Self(text)
-    }
-}
-
-/// A row: label and optional description left, `control` right.
-pub fn row(
-    label: impl Into<RowLabel>,
-    description: Option<SharedString>,
-    control: impl IntoElement,
-    cx: &App,
-) -> AnyElement {
-    let t = Theme::of(cx);
-    let c = t.colors;
-    div()
-        .min_h(px(42.))
-        .py(px(8.))
-        .flex()
-        .items_center()
-        .gap(t.space.s4)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_size(t.text.sm)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c.text_normal)
-                        .child(marked(label.into().0, cx)),
-                )
-                .children(description.map(|d| {
-                    div()
-                        .mt(px(2.))
-                        .text_size(t.text.xs)
-                        .text_color(c.text_muted)
-                        .child(marked(d, cx))
-                })),
-        )
-        .child(div().flex_none().child(control))
-        .into_any_element()
-}
-
 /// The options of an On | Off control, on first.
 pub const ON_OFF: &[(&str, Key)] = &[("on", Key::SettingOn), ("off", Key::SettingOff)];
 
 /// What a [`segments`] control does with the option picked.
 pub type SetSegment = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+/// The ring that shows the keyboard on a segment. The `chosen` one is filled
+/// with the accent, which is the ring's own colour in some themes.
+fn segment_ring(chosen: bool, c: &Colors) -> Hsla {
+    if chosen { c.on_accent } else { c.focus_ring }
+}
+
 /// A squared segmented control `settings-<name>` (UI-15): one segment per
 /// `options` (id suffix and label) with `chosen` lit. `set` runs with the
 /// one picked, by click, Enter or Space; the left and right arrows step to
 /// its neighbour and take the focus along. A disabled one shows its value
-/// and takes no input.
+/// and takes no input. In a narrow window it is as wide as the page, on more
+/// lines when it has to.
 #[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 pub fn segments(
     name: &str,
@@ -427,6 +402,7 @@ pub fn segments(
     let t = *Theme::of(cx);
     let c = t.colors;
     let count = options.len();
+    let fills = narrow(cx);
     let focuses: Rc<[FocusHandle]> = focus.into();
     let segments = options
         .iter()
@@ -438,36 +414,44 @@ pub fn segments(
             let sel = id.to_string();
             let (click, keys) = (Rc::clone(&set), Rc::clone(&set));
             let stops = Rc::clone(&focuses);
+            let ring = focus_ring_in(segment_ring(on, &c));
             div()
                 .id(id)
                 .debug_selector(move || sel.clone())
-                .min_w(px(52.))
                 .h(px(28.))
                 .px(px(10.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(t.text.sm)
-                .when(i > 0, |d| d.border_l_1().border_color(c.border))
                 .map(|d| {
                     if on {
                         d.bg(c.accent).text_color(c.on_accent)
                     } else {
+                        // Over the lines between the segments.
+                        let d = d.when(fills, |d| d.bg(c.bg_secondary));
                         d.text_color(c.text_muted)
                     }
+                })
+                .map(|d| {
+                    if fills {
+                        return d.flex_1();
+                    }
+                    let d = d.min_w(px(52.));
+                    d.when(i > 0, |d| d.border_l_1().border_color(c.border))
                 })
                 .when(!enabled, |d| d.opacity(0.5))
                 .when(enabled, |d| {
                     d.track_focus(focus)
                         .cursor_pointer()
                         .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
-                        .when(focus.is_focused(window), |d| {
-                            d.border_1().border_color(c.focus_ring)
-                        })
+                        .when(
+                            focus.is_focused(window) && window.last_input_was_keyboard(),
+                            |d| d.shadow(ring),
+                        )
                         .on_click(move |_, window, cx| click(i, window, cx))
                         .on_key_down(move |ev, window, cx| {
                             let to = match ev.keystroke.key.as_str() {
-                                "enter" | "space" => i,
                                 "left" => (chosen + count - 1) % count,
                                 "right" => (chosen + 1) % count,
                                 _ => return,
@@ -486,6 +470,7 @@ pub fn segments(
         .overflow_hidden()
         .border_1()
         .border_color(c.border)
+        .when(fills, |d| d.w_full().flex_wrap().gap(px(1.)).bg(c.border))
         .children(segments)
         .into_any_element()
 }
@@ -515,14 +500,40 @@ mod tests {
         assert!(matches(SettingsTab::About, "licence"));
     }
 
+    /// The keyboard is seen on the chosen segment too, which is filled with
+    /// the accent: in every theme, also with an accent of the user's.
+    #[test]
+    fn the_ring_is_never_the_colour_under_it() {
+        use owncord_ui::theme::{Adjust, ThemeTokens};
+        for (theme, _) in THEME_TILES {
+            for accent in [None, Some(0xff_ffff), Some(0x00_c8ff), Some(0x00_0000)] {
+                let look = ThemeTokens::for_setting(theme, true).adjusted(Adjust {
+                    accent,
+                    ..Adjust::default()
+                });
+                let c = look.colors;
+                assert_ne!(segment_ring(true, &c), c.accent, "{theme} {accent:?}");
+                assert_ne!(segment_ring(false, &c), c.bg_secondary, "{theme}");
+            }
+        }
+    }
+
     /// What the app keeps that has no row of its own: set where it is used.
     const NO_ROW: &[&str] = &[
+        // Kept with the device picked in the row.
+        registry::INPUT_DEVICE_NAME,
+        registry::OUTPUT_DEVICE_NAME,
+        registry::CAMERA_DEVICE_NAME,
         // The call view's own toggles and the width of its chat.
         registry::CALL_PEOPLE,
         registry::CALL_SELF_CAMERA,
         registry::CALL_STRIP,
         registry::CALL_CHAT,
         registry::CALL_CHAT_WIDTH,
+        // Saved with the device they name.
+        registry::INPUT_DEVICE_NAME,
+        registry::OUTPUT_DEVICE_NAME,
+        registry::CAMERA_DEVICE_NAME,
         // The user bar's mute and deafen, and what the keys need to know.
         registry::KEYS_BOUND,
         registry::SELF_MUTED,
@@ -531,12 +542,18 @@ mod tests {
         // The forum screen's own buttons.
         registry::FORUM_LAYOUT,
         registry::FORUM_GUIDELINES,
-        // Set in the file only, for development servers.
-        registry::ALLOW_PLAIN_LOOPBACK,
+        // The status menu's choice, and when it was made and ends.
+        registry::STATUS,
+        registry::STATUS_UNTIL,
+        registry::STATUS_CHOSEN,
         // What the first start and an update show once.
         registry::UPDATE_NOTICE,
         registry::SEEN_VERSION,
         registry::FEEDBACK,
+        // Kept with the device picked in a row.
+        registry::INPUT_DEVICE_NAME,
+        registry::OUTPUT_DEVICE_NAME,
+        registry::CAMERA_DEVICE_NAME,
     ];
 
     /// A new setting needs a row on a page, or a place in `NO_ROW`.

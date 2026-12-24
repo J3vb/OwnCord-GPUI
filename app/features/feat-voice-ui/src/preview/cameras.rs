@@ -1,18 +1,14 @@
 //! Which camera: the list above the arrow on a camera button.
 
-use std::rc::Rc;
-
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Window, div,
 };
-use owncord_client::SettingValue;
-use owncord_client::settings::registry;
+use owncord_client::types::DeviceKind;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, MenuItem, MenuSide, Text, UserText};
 
 use super::CameraPreview;
-use crate::actions::CallActions;
 
 impl CameraPreview {
     /// Reads the list of cameras again.
@@ -32,14 +28,13 @@ impl CameraPreview {
     /// The menu with every camera, the one in use ticked.
     pub fn camera_items(&self) -> Vec<MenuItem> {
         let store = self.actions.store();
-        let now = picked(&self.actions);
+        let now = self.actions.store().device(DeviceKind::Camera).0;
         let entry = |label: Option<&str>, id: &str| {
-            let (store, id) = (store.clone(), std::sync::Arc::<str>::from(id));
-            let on = *id == *now;
+            let (store, on) = (store.clone(), *id == *now);
+            let (id, name) = (id.to_owned(), label.unwrap_or_default().to_owned());
             let pick = move |_: &mut Window, _: &mut App| {
                 // An id the OS gave is short and plain, so it is taken.
-                let value = SettingValue::Text(id.clone());
-                store.set(registry::CAMERA_DEVICE, value).ok();
+                store.pick_device(DeviceKind::Camera, &id, &name).ok();
             };
             match label {
                 Some(name) => MenuItem::user(UserText::new(name.to_owned()), pick),
@@ -56,7 +51,7 @@ impl CameraPreview {
     }
 
     pub(super) fn camera_name(&self) -> SharedString {
-        let now = picked(&self.actions);
+        let now = self.actions.store().device(DeviceKind::Camera).0;
         match self.cameras.iter().find(|d| *d.id.0 == *now) {
             Some(d) => UserText::new(d.name.to_string()).0,
             None => Text::new(Key::CallCameraDefault).resolve(),
@@ -92,12 +87,4 @@ pub fn camera_arrow(preview: &Entity<CameraPreview>) -> AnyElement {
             ),
         )
         .into_any_element()
-}
-
-/// The id of the camera the settings name; empty for the default one.
-fn picked(actions: &Rc<dyn CallActions>) -> std::sync::Arc<str> {
-    match actions.store().get(registry::CAMERA_DEVICE) {
-        Some(SettingValue::Text(id)) => id,
-        _ => std::sync::Arc::from(""),
-    }
 }

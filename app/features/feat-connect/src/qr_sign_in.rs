@@ -115,6 +115,7 @@ impl ConnectView {
         }
         self.in_use(cx);
         if !self.leaves_for_open_server(&address, cx) && self.flow.start(Job::Phone) {
+            self.make_room_at(&address, cx);
             self.qr_panel(window, cx);
             let task = self.backend().clone().phone_code(address.trim(), cx);
             self.run(task, window, cx);

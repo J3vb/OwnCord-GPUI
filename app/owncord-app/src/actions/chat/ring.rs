@@ -10,12 +10,12 @@ use owncord_client::types::{
 use owncord_client::{ClientError, DmError, IdentityError};
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind};
-use owncord_viewmodel::{DmCallView, ViewModels};
+use owncord_viewmodel::{DmCallView, JoinBy, ViewModels};
 
 use crate::actions::chat::{ClientChat, failed};
 
 /// What to say about a join that was not sent.
-pub(super) fn join_error(error: &ClientError) -> Key {
+pub(crate) fn join_error(error: &ClientError) -> Key {
     match error {
         ClientError::VoiceKey(IdentityError::Keychain) => Key::VoiceIdentityUnavailable,
         ClientError::VoiceKey(IdentityError::Unreadable) => Key::VoiceIdentityDamaged,
@@ -25,7 +25,7 @@ pub(super) fn join_error(error: &ClientError) -> Key {
 
 /// What to say about a refused moderator's action or status line; `None`
 /// when it went through, or may have.
-pub(super) fn action_error(outcome: Option<ActionOutcome>) -> Option<Key> {
+pub(crate) fn action_error(outcome: Option<ActionOutcome>) -> Option<Key> {
     match outcome {
         Some(ActionOutcome::Done | ActionOutcome::Unconfirmed) => None,
         Some(ActionOutcome::Refused(code)) => Some(refusal(
@@ -124,8 +124,9 @@ impl Place {
 }
 
 impl ClientChat {
-    /// Opens or creates the DM with `user` and shows it, then hands its
-    /// channel to `then`.
+    /// Opens or creates the DM with `user` and shows it, unless the user
+    /// opened another conversation meanwhile, then hands its channel to
+    /// `then`.
     pub(super) fn open_dm_then(
         &self,
         session: SessionId,
@@ -138,6 +139,9 @@ impl ClientChat {
         let chat = self.clone();
         let client = self.client.clone();
         let models = self.models.clone();
+        let asked_at = models
+            .upgrade()
+            .map(|m| m.read(cx).navigator.read(cx).on_screen());
         cx.spawn(async move |cx| {
             let task =
                 cx.update(|cx| spawn_tokio(cx, async move { client.open_dm(session, user).await }));
@@ -148,6 +152,8 @@ impl ClientChat {
                     let failed = match e {
                         DmError::RateLimited => Key::ErrorRateLimited,
                         DmError::Refused => Key::DmRefused,
+                        DmError::NewMember => Key::ErrorNewMember,
+                        DmError::TimedOut => Key::ErrorTimedOut,
                         _ => Key::DmCreateFailed,
                     };
                     cx.update(|cx| {
@@ -167,7 +173,8 @@ impl ClientChat {
             models
                 .update(cx, |m, cx| {
                     m.navigator.update(cx, |n, cx| {
-                        if n.session() == Some(session) && n.open_dm_popup(channel) {
+                        let here = n.session() == Some(session);
+                        if here && asked_at.is_some_and(|at| n.show_asked_dm(channel, at)) {
                             cx.notify();
                         }
                     });
@@ -186,15 +193,14 @@ pub(super) fn start_call(chat: &ClientChat, session: SessionId, channel: Channel
         cx,
         async move { client.start_dm_call(session, channel).await },
     );
-    let models = chat.models.clone();
+    let (this, models) = (chat.clone(), chat.models.clone());
     let number = try_ring(&models, cx);
     cx.spawn(async move |cx| match call.await {
         Ok(Ok(outcome)) => {
             cx.update(|cx| rang(&models, (session, channel), number, outcome, cx));
         }
         Ok(Err(e)) => {
-            tracing::warn!(error = %e, "DM call not started");
-            cx.update(|cx| failed(join_error(&e), cx));
+            cx.update(|cx| this.join_not_sent(e, (session, channel), JoinBy::Ring, cx));
         }
         Err(_) => {}
     })

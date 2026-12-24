@@ -7,19 +7,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Hsla,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{PendingCert, SessionId};
-use owncord_services::updates::{Answer, Updates};
+use owncord_services::updates::Updates;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
     Button, ButtonKind, CertPrompt, CertificateCard, Key, OnChoice, Text, Theme, ThemeTokens,
+    streamer,
 };
-use owncord_viewmodel::{ComeBack, ServerEntry, SessionEnd};
+use owncord_viewmodel::{ComeBack, ServerEntry, SessionEnd, ViewModels};
 
+use super::ended_call::CallTimer;
 use super::shell::ServerShell;
+use update::{answer_line, update_button};
+
+mod update;
 
 /// The shell's state for both.
 pub(crate) struct Halted {
@@ -35,10 +40,12 @@ pub(crate) struct Halted {
     card: Option<Entity<CertificateCard>>,
     /// The page of a server that wants a newer app shows how far that is.
     updates: Option<Subscription>,
+    /// The time of a call on another server, under the page.
+    timer: Entity<CallTimer>,
 }
 
 impl Halted {
-    pub(crate) fn new(cx: &mut App) -> Self {
+    pub(crate) fn new(models: &Entity<ViewModels>, cx: &mut App) -> Self {
         Self {
             primary: cx.focus_handle(),
             page: None,
@@ -46,7 +53,12 @@ impl Halted {
             asked: None,
             card: None,
             updates: None,
+            timer: cx.new(|_| CallTimer::new(models.clone())),
         }
+    }
+
+    pub(super) fn timer(&self) -> Entity<CallTimer> {
+        self.timer.clone()
     }
 }
 
@@ -103,6 +115,12 @@ fn look(end: SessionEnd) -> Look {
             Key::EndedNoAnswerBody,
             Key::EndedTryAgain,
         ),
+        SessionEnd::Failed => (
+            IconName::WifiOff,
+            Key::EndedFailedTitle,
+            Key::EndedFailedBody,
+            Key::EndedTryAgain,
+        ),
     };
     Look {
         icon,
@@ -112,11 +130,16 @@ fn look(end: SessionEnd) -> Look {
     }
 }
 
+/// What the page of a server that ended this way is called.
+pub(super) fn title(end: SessionEnd) -> Key {
+    look(end).title
+}
+
 fn tint(end: SessionEnd, t: &ThemeTokens) -> Hsla {
     match end {
         SessionEnd::Banned => t.colors.text_danger,
-        SessionEnd::SignedOut | SessionEnd::Elsewhere => t.colors.accent,
-        _ => t.colors.yellow,
+        SessionEnd::SignedOut | SessionEnd::Elsewhere => t.colors.accent_text,
+        _ => t.colors.text_warning,
     }
 }
 
@@ -148,16 +171,18 @@ impl ServerShell {
         if self.overlay.read(cx).depth() == 0 {
             self.halted.card = None;
         }
+        let settings = self.under_settings(cx);
         if asked != self.halted.asked {
-            if self.halted.card.take().is_some() {
-                self.overlay.update(cx, |o, cx| o.close_top(cx));
-                if page.is_none() && self.overlay.read(cx).depth() == 0 {
+            if let Some(card) = self.halted.card.take() {
+                let card = card.entity_id();
+                self.overlay.update(cx, |o, cx| o.close_view(card, cx));
+                let here = session.is_some() && page.is_none() && !settings;
+                if here && self.overlay.read(cx).depth() == 0 {
                     self.focus_composer(window, cx);
                 }
             }
             self.halted.asked = asked;
         }
-        let settings = self.models.read(cx).navigator.read(cx).settings().is_some();
         if settings || self.overlay.read(cx).depth() > 0 {
             return;
         }
@@ -210,8 +235,10 @@ impl ServerShell {
             shell.update(cx, |s, cx| s.refuse(session, cx)).ok();
         });
         let card = cx.new(|cx| CertificateCard::new(prompt, accept, reject, window, cx));
-        self.overlay
-            .update(cx, |o, cx| o.push(card.clone().into(), None, window, cx));
+        self.overlay.update(cx, |o, cx| {
+            o.push(card.clone().into(), None, window, cx);
+            o.leave_top_bar();
+        });
         self.halted.card = Some(card);
     }
 
@@ -286,35 +313,47 @@ impl ServerShell {
     }
 }
 
-/// The way to the newer app, on the page of a server that wants one: also a
-/// version that other servers do not take yet, as this one is lost without.
-fn update_button(end: SessionEnd, cx: &App) -> Option<AnyElement> {
-    let updates = Updates::global(cx).filter(|_| end == SessionEnd::AppTooOld)?;
-    let u = updates.read(cx);
-    let found = u.offer().or(u.waits().map(|w| &w.offer));
-    let asking = u.answer() == Answer::Checking;
-    let (label, act): (Key, fn(&mut Updates, &mut Context<Updates>)) = match found {
-        Some(offer) if offer.package.is_some() => (Key::UpdateNow, Updates::update_anyway),
-        // The bar and the About page have the way to download it.
-        Some(_) => return None,
-        None => (Key::UpdatesCheck, Updates::check_now),
-    };
-    let button = Button::new("ended-update", ButtonKind::Primary, Text::new(label))
-        .loading(asking || u.progress().busy())
-        .on_click({
-            let updates = updates.downgrade();
-            move |_, cx| {
-                updates.update(cx, act).ok();
-            }
-        });
-    let sel = div().debug_selector(|| "ended-update".into());
-    Some(sel.child(button).into_any_element())
+/// How to ask for a ban to be lifted.
+fn appeal_box(t: &ThemeTokens) -> Div {
+    let c = t.colors;
+    div()
+        .debug_selector(|| "ended-appeal".into())
+        .mt(t.space.s2)
+        .w_full()
+        .px(t.space.s4)
+        .py(t.space.s3)
+        .rounded(t.radius.md)
+        .bg(c.bg_tertiary)
+        .border_1()
+        .border_color(c.border)
+        .flex()
+        .gap(t.space.s1)
+        .text_size(t.text.md)
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(Text::new(Key::EndedAppealLabel).resolve()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Text::new(Key::EndedAppealBody).resolve()),
+        )
 }
 
 /// The page of the server shown, when its session ended.
-pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
+///
+/// `over_bar`: the bottom bar is under it, with its own gap.
+pub(crate) fn page(
+    shell: &ServerShell,
+    over_bar: bool,
+    cx: &mut Context<ServerShell>,
+) -> Option<AnyElement> {
     let entry = shell.shown_server(cx)?;
-    let (end, server) = (entry.ended?, SharedString::from(entry.name.to_string()));
+    let end = entry.ended?;
+    let server = streamer::server_text(&entry.key, &entry.name, cx);
     let t = *Theme::of(cx);
     let c = t.colors;
     let look = look(end);
@@ -351,39 +390,14 @@ pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option
             other.update(cx, |s, cx| s.close_tab(cx)).ok();
         })
     };
-    let appeal = banned.then(|| {
-        div()
-            .debug_selector(|| "ended-appeal".into())
-            .mt(t.space.s2)
-            .w_full()
-            .px(t.space.s4)
-            .py(t.space.s3)
-            .rounded(t.radius.md)
-            .bg(c.bg_tertiary)
-            .border_1()
-            .border_color(c.border)
-            .flex()
-            .gap(t.space.s1)
-            .text_size(t.text.md)
-            .child(
-                div()
-                    .flex_none()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(Text::new(Key::EndedAppealLabel).resolve()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Text::new(Key::EndedAppealBody).resolve()),
-            )
-    });
+    let appeal = banned.then(|| appeal_box(&t));
     Some(
         div()
             .debug_selector(|| "ended-page".into())
             .flex_1()
             .min_h_0()
             .m(t.space.s2)
+            .when(over_bar, |d| d.mb_0())
             .p(t.space.s6)
             .rounded(t.radius.lg)
             .bg(c.bg_primary)
@@ -455,7 +469,8 @@ pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option
                                 ),
                             )
                             .children(update),
-                    ),
+                    )
+                    .children(answer_line(end, cx)),
             )
             .into_any_element(),
     )

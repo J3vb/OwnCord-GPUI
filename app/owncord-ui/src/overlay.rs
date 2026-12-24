@@ -2,14 +2,15 @@
 //! prompt of a window, drawn above the shell. The top overlay takes focus;
 //! Escape or a click on the scrim dismisses it when it allows that.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyView, App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
     MouseButton, MouseDownEvent, ParentElement as _, Render, ScrollHandle,
     StatefulInteractiveElement as _, Styled as _, Window, actions, div,
 };
 use gpui_kit::base::FocusTrapElement as _;
-use gpui_kit::component::scroll::ScrollableElement as _;
 
+use crate::scroll_bar::{Bar, WithBar as _};
 use crate::theme::Theme;
 
 actions!(
@@ -42,6 +43,8 @@ struct Overlay {
     back: Option<FocusHandle>,
     /// A click on the scrim leaves it open.
     keep_on_scrim: bool,
+    /// It leaves the top bar in use.
+    below_top_bar: bool,
     /// Where it is scrolled to, in a window smaller than it is.
     scroll: ScrollHandle,
 }
@@ -92,6 +95,7 @@ impl OverlayHost {
             on_dismiss,
             back,
             keep_on_scrim: false,
+            below_top_bar: false,
             scroll: ScrollHandle::new(),
         });
         window.focus(&self.focus, cx);
@@ -103,6 +107,26 @@ impl OverlayHost {
     pub fn keep_on_scrim(&mut self) {
         if let Some(top) = self.stack.last_mut() {
             top.keep_on_scrim = true;
+        }
+    }
+
+    /// The top overlay leaves the top bar in use: it is about the server
+    /// shown, and the user may want another one.
+    pub fn leave_top_bar(&mut self) {
+        if let Some(top) = self.stack.last_mut() {
+            top.below_top_bar = true;
+        }
+    }
+
+    /// What is under the overlays changed and `focus` wants the keyboard:
+    /// it gets it when the last overlay closes. `false` when none is open.
+    pub fn return_to(&mut self, focus: FocusHandle) -> bool {
+        match self.stack.first_mut() {
+            Some(lowest) => {
+                lowest.back = Some(focus);
+                true
+            }
+            None => false,
         }
     }
 
@@ -191,12 +215,14 @@ impl Render for OverlayHost {
         let Some(top) = self.stack.last() else {
             return div().id("overlay-host").into_any_element();
         };
-        let scrim = Theme::of(cx).colors.bg_overlay;
+        let t = Theme::of(cx);
+        let scrim = t.colors.bg_overlay;
+        let bar = t.layout.top_bar_height;
         div()
             .key_context(OVERLAY_CONTEXT)
             .absolute()
             .inset_0()
-            .size_full()
+            .when(top.below_top_bar, |d| d.top(bar))
             .flex()
             .items_center()
             .justify_center()
@@ -224,21 +250,13 @@ impl Render for OverlayHost {
             // the rest is reached by scrolling.
             .child(
                 div()
-                    .relative()
-                    .flex()
-                    .flex_col()
+                    .id("overlay-top")
                     .occlude()
                     .max_w_full()
                     .max_h_full()
-                    .child(
-                        div()
-                            .id("overlay-top")
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&top.scroll)
-                            .child(top.view.clone()),
-                    )
-                    .vertical_scrollbar(&top.scroll),
+                    .overflow_y_scroll()
+                    .child(top.view.clone())
+                    .with_bar_of(&top.scroll, Bar::Page),
             )
             .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| this.dismiss(window, cx)))
             // Tab stays in the dialog.

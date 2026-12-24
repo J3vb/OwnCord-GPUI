@@ -66,4 +66,8 @@ impl ProfileActions for ClientChat {
     fn developer_mode(&self) -> bool {
         ChatActions::developer_mode(self)
     }
+
+    fn show_main_window(&self, cx: &mut App) {
+        crate::window::main::bring_forward(cx);
+    }
 }

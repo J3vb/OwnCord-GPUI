@@ -71,11 +71,12 @@ struct Chat(Rc<Sent>);
 impl ChatActions for Chat {
     fn search(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::SearchRequest,
         _: &mut App,
     ) -> gpui::Task<Result<owncord_client::types::SearchPage, owncord_client::types::SearchFailure>>
     {
+        fixtures::here(session);
         gpui::Task::ready(Err(owncord_client::types::SearchFailure::Other))
     }
     fn send_message(
@@ -88,33 +89,69 @@ impl ChatActions for Chat {
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(SendAnswer::ready(Ok(())))
     }
-    fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut App) {}
-    fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
-    fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
-    fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
-    fn jump_to_present(&self, _: SessionId, _: WindowKey, _: &mut App) {}
-    fn mark_seen(&self, _: SessionId, _: ChannelId, _: MessageId, _: &mut App) {}
-    fn set_presence(&self, _: SessionId, _: PresenceChange, _: &mut App) {}
-    fn retry_now(&self, _: SessionId, _: &mut App) {}
-    fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+    fn jump_to_message(&self, session: SessionId, _: WindowKey, _: MessageId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn load_older(&self, session: SessionId, _: WindowKey, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn load_newer(&self, session: SessionId, _: WindowKey, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn release_history(&self, session: SessionId, _: WindowKey, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn jump_to_present(&self, session: SessionId, _: WindowKey, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn mark_seen(&self, session: SessionId, _: ChannelId, _: MessageId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn set_presence(&self, session: SessionId, _: PresenceChange, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn retry_now(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn join_voice(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
         self.0.12.borrow_mut().push(channel);
     }
-    fn answer_call(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+    fn answer_call(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
         self.0.18.borrow_mut().push(channel);
     }
-    fn call_person(&self, _: SessionId, user: UserId, _: &mut App) {
+    fn call_person(&self, session: SessionId, user: UserId, _: &mut App) {
+        fixtures::here(session);
         self.0.19.borrow_mut().push(user);
     }
-    fn leave_voice(&self, _: SessionId, _: &mut App) {}
+    fn leave_voice(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
-    fn log_out(&self, _: SessionId, _: &mut App) {}
-    fn close_server(&self, _: SessionId, _: &mut App) {}
+    fn log_out(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn close_server(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
     fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
         Vec::new()
     }
-    fn mark_server_read(&self, _: SessionId, _: &mut App) {}
-    fn remove_server(&self, _: SessionId, _: &mut App) {}
-    fn trust_certificate(&self, _: SessionId, _: owncord_client::types::PendingCert, _: &mut App) {}
+    fn mark_server_read(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn remove_server(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn trust_certificate(
+        &self,
+        session: SessionId,
+        _: owncord_client::types::PendingCert,
+        _: &mut App,
+    ) {
+        fixtures::here(session);
+    }
     fn send_reply(
         &self,
         session: SessionId,
@@ -129,129 +166,146 @@ impl ChatActions for Chat {
     }
     fn poll_action(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::PollAction,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn forward(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::ForwardAction,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn new_message_id(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ClientMessageId>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn thread_action(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::ThreadAction,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn set_sidebar_pin(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         pinned: bool,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         self.0.10.borrow_mut().push((channel, pinned));
         gpui::Task::ready(self.0.11.get())
     }
     fn load_reaction_users(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: owncord_client::types::MessageId,
         _: &str,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn load_thread(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: &mut gpui::App,
     ) -> gpui::Task<owncord_client::types::JumpLanding> {
+        fixtures::here(session);
         gpui::Task::ready(owncord_client::types::JumpLanding::Failed)
     }
     fn load_message(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: MessageId,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn load_threads(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: owncord_client::types::ThreadQuery,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn load_pins(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn retry_message(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::ClientMessageId,
         _: &mut gpui::App,
     ) {
+        fixtures::here(session);
     }
     fn discard_message(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::ClientMessageId,
         _: &mut gpui::App,
     ) {
+        fixtures::here(session);
     }
     fn keep_draft(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         draft: owncord_client::types::SavedDraft,
         _: &mut App,
     ) {
+        fixtures::here(session);
         self.0.15.borrow_mut().push((channel, draft.text));
     }
-    fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+        fixtures::here(session);
         self.0.16.borrow_mut().push(channels);
     }
-    fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+    fn typing(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
         self.0.13.borrow_mut().push(channel);
     }
-    fn read_requests(&self, _: SessionId, _: &mut App) {
+    fn read_requests(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
         self.0.14.set(self.0.14.get() + 1);
     }
     fn message_action(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         message: MessageId,
         action: MessageAction,
         _: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         self.0.1.borrow_mut().push((channel, message, action));
         gpui::Task::ready(Some(owncord_client::types::ActionOutcome::Done))
     }
@@ -1023,6 +1077,34 @@ fn tabs_that_do_not_fit_go_behind_a_plus_n_menu(cx: &mut TestAppContext) {
     assert!(!r.drawn("dm-tabs-more") && !r.drawn("dm-more-menu"));
 }
 
+/// The dot on "+N" says that a hidden conversation has news: not for a muted
+/// one, but for a mention there.
+#[gpui::test]
+fn the_plus_n_dot_leaves_out_a_muted_conversation(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1000.), px(720.)), 6);
+    let models = r.models.clone();
+    let _levels = (r.vcx).update(|_, cx| ViewModels::follow_levels(&models, cx));
+    for n in 0..6 {
+        r.open_tab(n);
+    }
+    r.nav(|n| n.minimise_dm());
+    let news = |r: &mut Rig, unread, mentions| {
+        r.vcx
+            .update(|_, cx| fixtures::set_unread(&models, session(), DM, unread, mentions, cx));
+        r.vcx.run_until_parked();
+        r.drawn("dm-tabs-more-dot")
+    };
+    assert!(r.drawn("dm-tabs-more") && !news(&mut r, 0, 0));
+    assert!(news(&mut r, 2, 0));
+    let menu = r.dm_menu(DM);
+    let mute = menu.iter().find(|i| i.label() == "Mute conversation");
+    let forever = mute.unwrap().items().last().unwrap().clone();
+    r.vcx.update(|window, cx| forever.activate(window, cx));
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-tabs-more-dot"));
+    assert!(news(&mut r, 3, 1));
+}
+
 /// Escape and a click outside close the "+N" menu.
 #[gpui::test]
 fn the_plus_n_menu_closes_on_escape_and_a_click_outside(cx: &mut TestAppContext) {
@@ -1116,6 +1198,18 @@ fn a_narrow_window_opens_the_dm_in_the_main_chat(cx: &mut TestAppContext) {
     assert_eq!(open, Some(ch(DM + 1)), "the main pane shows the DM");
 }
 
+/// The smallest window at 200 %: the Direct button is an icon beside the user
+/// card, not a button over it. It still opens the panel.
+#[gpui::test]
+fn at_a_high_zoom_the_direct_button_leaves_the_user_card_free(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(320.), px(240.)), 1);
+    let (card, button) = (r.bounds("user-bar"), r.bounds("direct-button"));
+    assert!(button.left() >= card.right(), "{card:?} {button:?}");
+    assert!(button.right() <= px(320.));
+    r.click("direct-button");
+    assert!(r.drawn("direct-panel"));
+}
+
 /// Widening a window with a popup open keeps it; narrowing folds it.
 #[gpui::test]
 fn narrowing_the_window_folds_the_popup(cx: &mut TestAppContext) {
@@ -1148,7 +1242,7 @@ fn the_direct_button_shows_mentions_or_a_dot(cx: &mut TestAppContext) {
 }
 
 /// A tab's second line is "typing…" while someone types, else the last
-/// line; its badge counts unread plus mentions.
+/// line; its badge counts the mentions, else the unread messages.
 #[gpui::test]
 fn a_tab_shows_typing_the_last_line_and_its_count(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
@@ -1165,13 +1259,19 @@ fn a_tab_shows_typing_the_last_line_and_its_count(cx: &mut TestAppContext) {
         fixtures::set_typing(&m, session(), DM, &[2], cx);
     });
     r.vcx.run_until_parked();
-    assert_eq!(text(&mut r), Some(("typing…".to_owned(), 3)));
+    assert_eq!(text(&mut r), Some(("typing…".to_owned(), 1)));
     r.vcx.update(|_, cx| {
         let m = r.models.clone();
         fixtures::set_typing(&m, session(), DM, &[], cx);
     });
     r.vcx.run_until_parked();
-    assert_eq!(text(&mut r), Some(("hello 0".to_owned(), 3)));
+    assert_eq!(text(&mut r), Some(("hello 0".to_owned(), 1)));
+    r.vcx.update(|_, cx| {
+        let m = r.models.clone();
+        fixtures::set_unread(&m, session(), DM, 2, 0, cx);
+    });
+    r.vcx.run_until_parked();
+    assert_eq!(text(&mut r), Some(("hello 0".to_owned(), 2)));
 }
 
 /// What the popup shows is read: it reports its scroll state to the
@@ -1210,6 +1310,8 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
 mod blocked;
 #[path = "direct/chats.rs"]
 mod chats;
+#[path = "direct/drafts.rs"]
+mod drafts;
 #[path = "direct/groups.rs"]
 mod groups;
 #[path = "direct/heading.rs"]

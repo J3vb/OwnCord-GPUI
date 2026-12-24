@@ -20,7 +20,8 @@ use std::time::Duration;
 use owncord_core::actions::ActionOutcome;
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    AlertSink, CallAction, CallsView, DeltaView, RingPhase, SessionCommand, new_request_id,
+    AlertSink, CallAction, CallsView, ConnectionState, DeltaView, RingPhase, SessionCommand,
+    new_request_id,
 };
 use owncord_proto::payloads::{UserStatus, VoiceStateRow};
 use owncord_proto::{UserId, WsErrorCode};
@@ -330,7 +331,7 @@ async fn a_ring_the_server_refuses_until_the_request_is_accepted_marks_the_dm() 
     })
     .await;
     // A message from them says they accepted.
-    server.post_dm(dm, ALICE, "hi");
+    server.post(dm, ALICE, "hi");
     h.until("mark gone", |h| h.calls().waiting.is_empty()).await;
     drop(alice);
     h.finish().await;
@@ -354,6 +355,31 @@ async fn an_incoming_call_rings_and_is_missed_when_the_caller_leaves() {
     alice.send("voice_leave", json!({}));
     h.until("missed", |h| h.calls().incoming.is_none()).await;
     assert_eq!(h.alerts.calls(), [(true, dm), (false, dm)]);
+    h.finish().await;
+}
+
+/// The server holds back the calls of someone blocked in a direct message,
+/// not in a group.
+#[tokio::test(start_paused = true)]
+async fn a_blocked_person_rings_nobody_here() {
+    let server = FakeServer::new();
+    let alice = device(&server, "alice", ALICE, "alice");
+    let bob = device(&server, "bob", BOB, "bob");
+    let (dm, other) = (server.add_dm(ALICE, 0), server.add_dm(BOB, 0));
+    server.set_blocked(&[uid(ALICE)]);
+    let mut h = Harness::connected(&server).await;
+    alice.send("voice_join", json!({"channel_id": dm}));
+    alice.send("call_ring", json!({"channel_id": dm}));
+    bob.send("voice_join", json!({"channel_id": other}));
+    bob.send("call_ring", json!({"channel_id": other}));
+    h.until("ringing", |h| {
+        h.calls()
+            .incoming
+            .as_ref()
+            .is_some_and(|c| c.from == uid(BOB))
+    })
+    .await;
+    assert_eq!(h.alerts.calls(), [(true, other)]);
     h.finish().await;
 }
 
@@ -422,6 +448,39 @@ async fn a_ring_ends_by_its_window_while_the_connection_is_down() {
     server.cut_token(TOKEN);
     h.until("missed", |h| h.calls().incoming.is_none()).await;
     assert_eq!(h.alerts.calls(), [(true, dm), (false, dm)]);
+    h.finish().await;
+}
+
+/// Hanging up ends the user's own ring at once, also while the connection is
+/// down and no roster comes to say so: no "no answer" follows.
+#[tokio::test(start_paused = true)]
+async fn hanging_up_ends_the_ring_while_the_connection_is_down() {
+    let server = FakeServer::new();
+    let _alice = device(&server, "alice", ALICE, "alice");
+    let dm = server.add_dm(ALICE, 0);
+    let mut h = Harness::connected(&server).await;
+    member(&server, ALICE, "online");
+    h.sit(dm).await;
+    h.until("presence", |h| h.look().presence.contains_key(&uid(ALICE)))
+        .await;
+    let _ring = h.act(CallAction::Ring { channel: ch(dm) });
+    h.until("ringing", |h| h.phase().is_some()).await;
+    h.conn().fail_next_dials(1_000);
+    server.cut_token(TOKEN);
+    h.until("offline", |h| {
+        !matches!(
+            *h.handle.state().borrow(),
+            ConnectionState::Connected { .. }
+        )
+    })
+    .await;
+    assert!(matches!(h.phase(), Some(RingPhase::Ringing { .. })));
+    let (reply, _left) = oneshot::channel();
+    h.handle
+        .command(SessionCommand::VoiceLeave { reply })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(h.phase(), None);
     h.finish().await;
 }
 

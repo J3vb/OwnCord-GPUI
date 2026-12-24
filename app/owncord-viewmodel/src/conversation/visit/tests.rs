@@ -152,6 +152,86 @@ fn a_jump_places_the_conversation_and_keeps_the_line() {
     assert_eq!(v.follow(&w, None), None);
 }
 
+/// A jump far above what is unread: the line and the bar come with the
+/// newest messages. Edge case: without a read pointer the line is counted
+/// back from the end, which old history does not hold.
+#[test]
+fn the_line_shows_when_the_reader_comes_back_from_a_jump() {
+    for known in [true, false] {
+        let mut w = window(3, MORE, MORE, false);
+        w.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(2),
+            kind: DeltaKind::JumpTarget {
+                window: w.key(),
+                message: id(&w, 1),
+                landing: JumpLanding::Found,
+            },
+        });
+        let all = window(8, MORE, END, false);
+        let mut v = Visit::new();
+        v.counters(unread(3, known.then(|| id(&all, 4))));
+        assert_eq!(v.follow(&w, None), Some(OpenAt::Jump));
+        v.set_at_end(true);
+        assert_eq!((v.line(), v.bar()), (None, None));
+        v.set_at_end(false);
+
+        put(&mut w, 8, MORE, END, false);
+        assert_eq!(v.follow(&w, None), None);
+        assert_eq!(v.line(), Some(id(&w, 5)), "pointer known: {known}");
+        assert_eq!(v.bar().map(|b| b.count), Some(3));
+    }
+}
+
+/// Mark Unread moves the line and the bar at once. Edge case: a refusal
+/// brings the earlier ones back, an answer to an older one does nothing.
+#[test]
+fn mark_unread_moves_the_line_until_it_is_refused() {
+    let w = window(8, MORE, END, false);
+    let mut v = Visit::new();
+    v.counters(unread(1, Some(id(&w, 6))));
+    v.follow(&w, None);
+    v.set_at_end(true);
+    assert_eq!((v.line(), v.bar()), (Some(id(&w, 7)), None));
+
+    let mark = |v: &mut Visit, ix| {
+        v.mark_unread(id(&w, ix));
+        assert_eq!(v.follow(&w, None), None);
+    };
+    mark(&mut v, 2);
+    assert_eq!(v.line(), Some(id(&w, 2)));
+    assert_eq!(v.bar().map(|b| b.count), Some(6));
+    v.marked_unread(id(&w, 5), false);
+    v.follow(&w, None);
+    assert_eq!(v.line(), Some(id(&w, 2)));
+    v.marked_unread(id(&w, 2), false);
+    v.follow(&w, None);
+    assert_eq!((v.line(), v.bar()), (Some(id(&w, 7)), None));
+
+    mark(&mut v, 4);
+    v.marked_unread(id(&w, 4), true);
+    v.marked_unread(id(&w, 4), false);
+    v.follow(&w, None);
+    assert_eq!(v.line(), Some(id(&w, 4)));
+    assert_eq!(v.bar().map(|b| b.count), Some(4));
+}
+
+/// In old history the count waits for the newest messages.
+#[test]
+fn a_message_marked_in_old_history_is_counted_when_all_are_here() {
+    let mut w = window(3, MORE, END, false);
+    let mut v = Visit::new();
+    v.follow(&w, None);
+    put(&mut w, 3, MORE, MORE, false);
+    v.mark_unread(id(&w, 1));
+    v.follow(&w, None);
+    assert_eq!(v.bar(), None);
+    put(&mut w, 8, MORE, END, false);
+    v.follow(&w, None);
+    assert_eq!(v.line(), Some(id(&w, 1)));
+    assert_eq!(v.bar().map(|b| b.count), Some(7));
+}
+
 #[test]
 fn at_the_servers_cap_the_bar_names_no_time() {
     let w = window(6, MORE, END, false);

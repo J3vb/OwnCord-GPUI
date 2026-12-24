@@ -4,32 +4,35 @@
 //! `+N` menu); the search field is UI-09 (`super::search`). The DM tabs and
 //! the Direct button are `super::direct` (UI-12).
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div,
-    prelude::FluentBuilder as _, px,
+    AnyView, App, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
-use owncord_services::{Spot, member_picture};
-use owncord_ui::Avatar;
 use owncord_ui::chrome::{TopBar, TopBarControl as _};
 use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
+use owncord_ui::streamer;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
-use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, UserText};
+use owncord_ui::{
+    Button, Ground, Key, ServerFace, Text, Theme, ThemeTokens, name_tooltip, name_width,
+};
 use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 
-use super::dm_bar::probe;
+use super::dm_bar::{probe, width_probe};
+use super::own_face::{own_name, own_picture};
 use super::own_status::status_menu;
+use super::server_away;
 use super::server_folders::{
-    FolderLook, folder_extra, folder_name, folder_tab, movable, server_rows, tab_slots,
+    FolderLook, all_mentions, folder_extra, folder_name, folder_row, folder_tab, movable, tab_slots,
 };
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
-use super::status_menu::status_name;
 use super::tabs::{Fitted, TabMode, TabSizes, fit_tabs};
 use crate::actions::ToggleMembers;
 
@@ -42,6 +45,10 @@ fn badge_text(badge: ConnectionBadge) -> Key {
         ConnectionBadge::Offline => Key::Offline,
     }
 }
+
+use more_tabs::more_tabs;
+
+mod more_tabs;
 
 /// Sizes of the server tabs (UI-08).
 const TAB_ICON: f32 = 20.;
@@ -56,21 +63,8 @@ const TAB_SIZES: TabSizes = TabSizes {
     gap: TAB_GAP,
 };
 
-/// The width of a tab showing `name`, as the bar draws it, but for its icon.
-fn name_width(name: &SharedString, mentions: u32, window: &Window, cx: &gpui::App) -> f32 {
-    let t = Theme::of(cx);
-    let run = TextRun {
-        len: name.len(),
-        font: window.text_style().font(),
-        color: t.colors.text_normal,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let text = window
-        .text_system()
-        .shape_line(name.clone(), t.text.md, &[run], None)
-        .width;
+/// The width of a tab with a name `text` wide, but for its icon.
+fn tab_width(text: f32, mentions: u32) -> f32 {
     // The pill: 8 px gap, 16 px wide for one digit, wider for "42" or "99+".
     let badge = match mentions {
         0 => 0.,
@@ -78,7 +72,7 @@ fn name_width(name: &SharedString, mentions: u32, window: &Window, cx: &gpui::Ap
         10..=99 => 30.,
         _ => 38.,
     };
-    8. + f32::from(text).min(TAB_NAME_MAX) + badge + 2. * TAB_PAD
+    8. + text.min(TAB_NAME_MAX) + badge + 2. * TAB_PAD
 }
 
 /// The width left for the active tab when the others gave way to it;
@@ -137,17 +131,27 @@ fn server_tabs(
     let slots = tab_slots(shell.models.read(cx), cx);
     let mentions = |slot: &TabSlot| -> u32 {
         let inside = slot.servers().iter().filter_map(|i| entries.get(*i));
-        inside.map(|e| e.mentions).sum()
+        all_mentions(inside.map(|e| e.mentions))
     };
     let name_of = |at: usize| SharedString::from(entries[at].name.to_string());
-    let widths: Vec<f32> = slots
+    let names: Vec<f32> = slots
         .iter()
         .map(|slot| {
-            let (name, faces) = match slot {
-                TabSlot::Server(at) => (name_of(*at), TAB_ICON),
-                TabSlot::Folder(f) => (folder_name(f), folder_extra(f.servers.len())),
+            let name = match slot {
+                TabSlot::Server(at) => name_of(*at),
+                TabSlot::Folder(f) => folder_name(f),
             };
-            faces + name_width(&name, mentions(slot), window, cx)
+            let weight = window.text_style().font_weight;
+            f32::from(name_width(&name, t.text.md, weight, window))
+        })
+        .collect();
+    let widths: Vec<f32> = (slots.iter().zip(&names))
+        .map(|(slot, name)| {
+            let faces = match slot {
+                TabSlot::Server(_) => TAB_ICON,
+                TabSlot::Folder(f) => folder_extra(f, entries, active_key.as_ref()),
+            };
+            faces + tab_width(*name, mentions(slot))
         })
         .collect();
     let room = shell.tabs_width.get() - TAB_ADD - TAB_GAP;
@@ -163,6 +167,10 @@ fn server_tabs(
         let Some(mode) = fitted.modes.get(at).copied().flatten() else {
             continue;
         };
+        let narrowed = active_max.filter(|_| Some(at) == active_slot);
+        let cut = mode == TabMode::Icon
+            || names[at] > TAB_NAME_MAX
+            || narrowed.is_some_and(|max| max < widths[at]);
         let i = match slot {
             TabSlot::Server(i) => *i,
             TabSlot::Folder(folder) => {
@@ -177,6 +185,7 @@ fn server_tabs(
                     mode,
                     width,
                     active,
+                    cut,
                 };
                 tabs.push(folder_tab(shell, folder, &look, cx));
                 continue;
@@ -185,11 +194,24 @@ fn server_tabs(
         let e = &entries[i];
         let is_active = Some(i) == active;
         let name = name_of(i);
+        let away = server_away::sign(e, active_key.as_ref());
+        let group = SharedString::from(format!("server-tab-{i}"));
+        let ground = Ground::new(if is_active {
+            c.bg_primary
+        } else {
+            c.bg_tertiary
+        });
+        let ground = if is_active {
+            ground
+        } else {
+            ground.hover(group.clone(), c.bg_hover)
+        };
         let (models, session) = (shell.models.clone(), e.session);
         let key = e.key.to_string();
         let tab = (keys.row(key, cx).on(div().id(("server-tab", i)), cx))
             .debug_selector(move || format!("server-tab-{i}"))
             .top_bar_control()
+            .group(group)
             .relative()
             .h_full()
             .px(px(TAB_PAD))
@@ -214,35 +236,26 @@ fn server_tabs(
                                 .bg(c.accent),
                         )
                 } else {
-                    d.text_color(c.text_muted)
-                        .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
+                    let (text, over) = match away {
+                        Some(_) => (c.text_faint, c.text_muted),
+                        None => (c.text_muted, c.text_normal),
+                    };
+                    d.text_color(text)
+                        .hover(move |s| s.bg(c.bg_hover).text_color(over))
                 }
             })
             .when_some(session.filter(|_| !is_active), |d, s| {
                 d.on_click(move |_, _, cx| open_server(&models, s, cx))
             })
             .child(
-                div()
-                    .flex_none()
-                    .relative()
-                    .child(ServerIcon::new(
-                        e.key.to_string(),
-                        name.clone(),
-                        px(TAB_ICON),
-                    ))
-                    .when(e.unread && e.mentions == 0, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(-2.))
-                                .right(px(-2.))
-                                .size(px(8.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(c.bg_tertiary)
-                                .bg(c.accent),
-                        )
-                    }),
+                ServerFace {
+                    key: e.key.to_string().into(),
+                    name: name.clone(),
+                    size: TAB_ICON,
+                    unread: e.unread && e.mentions == 0,
+                    away,
+                }
+                .draw(&ground, cx),
             )
             .map(|d| match mode {
                 TabMode::Full => d
@@ -251,10 +264,10 @@ fn server_tabs(
                             .min_w_0()
                             .max_w(px(TAB_NAME_MAX))
                             .truncate()
-                            .child(name.clone()),
+                            .child(streamer::server_name(&e.key, name.clone(), cx)),
                     )
                     .when(e.mentions > 0, |d| d.child(mention_pill(e.mentions, cx))),
-                TabMode::Icon => d.tooltip(tooltip(name.clone())).when(e.mentions > 0, |d| {
+                TabMode::Icon => d.when(e.mentions > 0, |d| {
                     d.child(
                         div()
                             .absolute()
@@ -263,6 +276,11 @@ fn server_tabs(
                             .child(mention_pill(e.mentions, cx)),
                     )
                 }),
+            })
+            .when(cut || away.is_some(), |d| {
+                let why = away.map(|_| server_away::why(e, cx));
+                let name = streamer::server_text(&e.key, &e.name, cx);
+                d.tooltip(name_tooltip(name, why))
             });
         let key = SharedString::from(e.key.to_string());
         let item = TabItem::Server(Arc::clone(&e.key));
@@ -278,57 +296,12 @@ fn server_tabs(
                 .into_any_element(),
         );
     }
-    let shown = active.and_then(|i| entries.get(i));
-    keys.end(shown.map(|e| e.key.to_string().into()).as_ref());
-    // Only servers with a session can be opened from the menu.
-    let hidden: Vec<(&TabSlot, Vec<MenuItem>)> = fitted
-        .overflow()
-        .into_iter()
-        .map(|at| {
-            let inside = slots[at].servers().iter().map(|i| &entries[*i]);
-            (&slots[at], server_rows(&shell.models, inside))
-        })
-        .filter(|(_, rows)| !rows.is_empty())
-        .collect();
-    let more = (!hidden.is_empty()).then(|| {
-        let count = hidden.len();
-        let sum: u32 = hidden.iter().map(|(slot, _)| mentions(slot)).sum();
-        let items = hidden
-            .into_iter()
-            .flat_map(|(slot, rows)| match slot {
-                TabSlot::Server(_) => rows,
-                TabSlot::Folder(folder) => {
-                    vec![MenuItem::user_submenu(
-                        UserText::new(folder_name(folder)),
-                        rows,
-                    )]
-                }
-            })
-            .collect();
-        div()
-            .debug_selector(|| "server-tabs-more".into())
-            .top_bar_control()
-            .relative()
-            .flex_none()
-            .child(
-                Button::new(
-                    "server-tabs-more",
-                    ButtonKind::Ghost,
-                    Text::new(Key::TabsMore).arg("count", count.to_string()),
-                )
-                .with_menu(items),
-            )
-            .when(sum > 0, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(-4.))
-                        .right(px(-4.))
-                        .child(mention_pill(sum, cx)),
-                )
-            })
+    let more = more_tabs(shell, &slots, entries, fitted.overflow(), cx);
+    let shown = active_slot.map(|at| match &slots[at] {
+        TabSlot::Server(i) => entries[*i].key.to_string().into(),
+        TabSlot::Folder(folder) => folder_row(folder.id),
     });
-    let width = Rc::clone(&shell.tabs_width);
+    keys.end(shown.as_ref());
     div()
         .id("server-tabs")
         .on_key_down(cx.listener(|this, ev, window, cx| {
@@ -345,20 +318,7 @@ fn server_tabs(
         .items_center()
         .gap(px(TAB_GAP))
         .overflow_hidden()
-        .child(
-            canvas(
-                move |bounds, window, _| {
-                    let w = f32::from(bounds.size.width);
-                    if (width.get() - w).abs() > 0.5 {
-                        width.set(w);
-                        window.refresh();
-                    }
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        )
+        .child(width_probe(Rc::clone(&shell.tabs_width)))
         .children(tabs)
         .children(more)
         .child(add)
@@ -379,11 +339,11 @@ pub fn top_bar(
     let badge = active
         .as_ref()
         .map_or(ConnectionBadge::Offline, |e| e.badge);
-    let dot = match badge {
+    let dot = c.sign(match badge {
         ConnectionBadge::Connected => c.green,
         ConnectionBadge::Offline | ConnectionBadge::Ended => c.text_faint,
         _ => c.yellow,
-    };
+    });
     let tabs = server_tabs(shell, window, cx);
     let narrow = ServerShell::fold(window) == Fold::Narrow;
     // The column shows the other person beside a 1:1 direct message.
@@ -537,6 +497,78 @@ fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoEl
         })
 }
 
+/// What hovering over the user bar says: the `name` too when it, `wide` as it
+/// is, does not fit its `room`.
+fn user_tip(
+    name: SharedString,
+    wide: Pixels,
+    room: Rc<Cell<Bounds<Pixels>>>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let hint = Text::new(Key::StatusChange).resolve();
+        if wide > room.get().size.width {
+            name_tooltip(name.clone(), Some(hint))(window, cx)
+        } else {
+            tooltip(hint)(window, cx)
+        }
+    }
+}
+
+/// The own name with a line under it, as the user bar has them.
+pub(super) fn own_lines(name: SharedString, line: SharedString, t: &ThemeTokens) -> gpui::Div {
+    let c = t.colors;
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .truncate()
+                .text_size(t.text.md)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.header_primary)
+                .child(name),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(t.text.xs)
+                .text_color(c.text_muted)
+                .child(line),
+        )
+}
+
+/// Mute, deafen and Settings at the end of the user bar. Mic and deafen work
+/// in and out of a call (UI-14, D-59); deafened shows the mic muted too, as
+/// the current client.
+pub(super) fn own_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> [gpui::Div; 3] {
+    let me = cx.entity().downgrade();
+    let (mute, deafen, settings) = (me.clone(), me.clone(), me);
+    let buttons = shell.voice_buttons(cx);
+    let button =
+        |id: &'static str, icon: IconName, label: Key| Button::icon(id, icon, Text::new(label));
+    let mic = button("user-mute", buttons.mic.icon, buttons.mic.label)
+        .disabled(buttons.mic.disabled)
+        .on_click(move |_, cx| {
+            mute.update(cx, |s, cx| s.toggle_mute(cx)).ok();
+        });
+    let ears = button("user-deafen", buttons.deafen.icon, buttons.deafen.label)
+        .disabled(buttons.deafen.disabled)
+        .on_click(move |_, cx| {
+            deafen.update(cx, |s, cx| s.toggle_deafen(cx)).ok();
+        });
+    let gear = button("user-settings", IconName::Settings, Key::Settings).on_click(move |_, cx| {
+        settings.update(cx, |s, cx| s.open_settings(cx)).ok();
+    });
+    [
+        ("user-mute", mic),
+        ("user-deafen", ears),
+        ("user-settings", gear),
+    ]
+    .map(|(name, button)| div().debug_selector(move || name.into()).child(button))
+}
+
 /// The bottom bar: the user bar under the sidebar, then the DM tabs and the
 /// Direct button (`super::direct`).
 pub fn bottom_bar(
@@ -547,32 +579,12 @@ pub fn bottom_bar(
 ) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let servers = shell.models.read(cx).servers.read(cx).clone();
-    let user: SharedString = servers
-        .active()
-        .and_then(|e| e.user_name.as_ref())
-        .map(|n| SharedString::from(n.to_string()))
-        .unwrap_or_default();
-    let me = cx.entity().downgrade();
-    let (mute, deafen, settings) = (me.clone(), me.clone(), me);
-    let buttons = shell.voice_buttons(cx);
-    let picture = servers
-        .active()
-        .and_then(|e| e.session.zip(e.user))
-        .and_then(|(session, user)| {
-            member_picture(
-                shell.models.read(cx),
-                session,
-                user,
-                Spot("user-bar", 0),
-                cx,
-            )
-        });
+    let models = shell.models.read(cx);
+    let (user, picture) = (own_name(models, cx), own_picture(models, cx));
+    // How wide the name is and where it is drawn, for the tooltip.
+    let wide = name_width(&user, t.text.md, FontWeight::SEMIBOLD, window);
+    let room = Rc::default();
     let own = shell.own_presence(cx);
-    let own_line: SharedString = own.custom.as_ref().map_or_else(
-        || status_name(own.status),
-        |c| SharedString::from(c.to_string()),
-    );
     let card = |d: gpui::Div| {
         d.h_full()
             .rounded(t.radius.lg)
@@ -614,38 +626,15 @@ pub fn bottom_bar(
                     .rounded(t.radius.sm)
                     .cursor_pointer()
                     .hover(move |s| s.bg(c.bg_hover))
-                    .tooltip(owncord_ui::kit::tooltip(
-                        Text::new(Key::StatusChange).resolve(),
-                    ))
+                    .tooltip(user_tip(user.clone(), wide, Rc::clone(&room)))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_status_menu(window, cx);
                     }))
+                    .child(shell.own_face.clone())
                     .child(
-                        Avatar::new(user.clone(), px(32.))
-                            .picture(picture)
-                            .status(own.status, c.bg_secondary),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(t.text.md)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.header_primary)
-                                    .child(user),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(t.text.xs)
-                                    .text_color(c.text_muted)
-                                    .child(own_line),
-                            ),
+                        own_lines(user, own.line(), &t)
+                            .relative()
+                            .child(probe(room)),
                     ),
                 )
                 // The bar centres its children, a floating one too: the menu
@@ -659,42 +648,7 @@ pub fn bottom_bar(
                             .child(status_menu(shell, window, cx)),
                     )
                 })
-                // Mic and deafen work in and out of a call (UI-14, D-59);
-                // deafened shows the mic muted too, as the current client.
-                .child(
-                    div().debug_selector(|| "user-mute".into()).child(
-                        Button::icon("user-mute", buttons.mic.icon, Text::new(buttons.mic.label))
-                            .disabled(buttons.mic.disabled)
-                            .on_click(move |_, cx| {
-                                mute.update(cx, |s, cx| s.toggle_mute(cx)).ok();
-                            }),
-                    ),
-                )
-                .child(
-                    div().debug_selector(|| "user-deafen".into()).child(
-                        Button::icon(
-                            "user-deafen",
-                            buttons.deafen.icon,
-                            Text::new(buttons.deafen.label),
-                        )
-                        .disabled(buttons.deafen.disabled)
-                        .on_click(move |_, cx| {
-                            deafen.update(cx, |s, cx| s.toggle_deafen(cx)).ok();
-                        }),
-                    ),
-                )
-                .child(
-                    div().debug_selector(|| "user-settings".into()).child(
-                        Button::icon(
-                            "user-settings",
-                            IconName::Settings,
-                            Text::new(Key::Settings),
-                        )
-                        .on_click(move |_, cx| {
-                            settings.update(cx, |s, cx| s.open_settings(cx)).ok();
-                        }),
-                    ),
-                ),
+                .children(own_buttons(shell, cx)),
         )
         // The sidebar's voice panel is hidden here (UI-10).
         .when(fold == Fold::Narrow, |d| d.child(shell.voice_strip.clone()))

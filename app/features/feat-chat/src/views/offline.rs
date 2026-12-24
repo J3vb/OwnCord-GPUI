@@ -14,7 +14,7 @@ use gpui::{
 };
 use owncord_client::types::{SessionId, Unreached};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme, streamer};
 use owncord_viewmodel::{Lost, ViewModels};
 
 use crate::ChatActions;
@@ -179,7 +179,7 @@ impl Render for OfflineBanner {
         let m = self.models.read(cx);
         let shown = m.navigator.read(cx).session().and_then(|session| {
             let e = m.servers.read(cx).entry(session)?;
-            let name = UserText::new(e.name.to_string()).0;
+            let name = streamer::server_text(&e.key, &e.name, cx);
             // A server not reached since the app started did not lose a
             // connection (UI-151).
             let missed = e.missed.or((!e.reached).then_some(Unreached::Down));
@@ -225,7 +225,12 @@ impl Render for OfflineBanner {
             .border_b_1()
             .border_color(c.yellow.opacity(0.5))
             .text_size(t.text.md)
-            .child(div().flex_none().text_color(c.yellow).child(icon(sign)))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(c.text_warning)
+                    .child(icon(sign)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -265,10 +270,13 @@ mod tests {
         assert_eq!(seconds_left(now + Duration::from_secs(4), now), 4);
         assert_eq!(seconds_left(now, now + Duration::from_secs(1)), 0);
         let b = banner_text(lost(3_200, true), None, now);
-        assert_eq!(b.text.as_ref(), "Connection lost. Retrying in 4 s");
+        assert_eq!(b.text.as_ref(), "Connection lost. Retrying in 4 s.");
         assert!(b.retry_now);
         let b = banner_text(lost(3_200, false), None, now);
-        assert_eq!(b.text.as_ref(), "The server is restarting. Retrying in 4 s");
+        assert_eq!(
+            b.text.as_ref(),
+            "The server is restarting. Retrying in 4 s."
+        );
         assert!(!b.retry_now, "a restart wait cannot be cut short");
         let b = banner_text(lost(0, true), None, now);
         assert_eq!(b.text.as_ref(), "Connection lost. Reconnecting…");
@@ -286,7 +294,7 @@ mod tests {
             can_retry_now: true,
         };
         for (why, words) in [
-            (Unreached::Offline, "This computer looks offline."),
+            (Unreached::Offline, "This PC looks offline."),
             (Unreached::Down, "Can't reach Friends."),
             (Unreached::Slow, "Friends does not answer."),
             (
@@ -296,7 +304,7 @@ mod tests {
         ] {
             let missed = Some((why, "Friends"));
             let b = banner_text(waiting, missed, now);
-            assert_eq!(b.text.as_ref(), format!("{words} Trying again in 8 s"));
+            assert_eq!(b.text.as_ref(), format!("{words} Trying again in 8 s."));
             assert!(b.retry_now);
             let b = banner_text(Lost::Dialling, missed, now);
             assert_eq!(b.text.as_ref(), format!("{words} Trying again…"));
@@ -309,7 +317,7 @@ mod tests {
         let now = Instant::now();
         let at = now + Duration::from_secs(5);
         let b = banner_text(Lost::Restarting { at }, None, now);
-        assert_eq!(b.text.as_ref(), "Server restarting in 5 seconds…");
+        assert_eq!(b.text.as_ref(), "Server restarting in 5 s…");
         assert!(!b.retry_now);
         let b = banner_text(Lost::Restarting { at }, None, at);
         assert_eq!(b.text.as_ref(), "Server restarting…");

@@ -8,6 +8,7 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+mod blocked;
 mod new_post;
 mod sample;
 mod settings;

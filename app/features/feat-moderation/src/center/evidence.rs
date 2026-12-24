@@ -9,12 +9,12 @@ use gpui::{
 use owncord_client::moderation::{EvidenceRow, EvidenceWithheld, ReportDetail};
 use owncord_client::types::ChannelId;
 use owncord_services::{Spot, member_picture};
-use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme, UserText};
-use owncord_viewmodel::files;
+use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme};
 
 use super::report_view::Cx;
 use crate::center::ModerationCenter;
 use crate::center::reports::ReportWrite;
+use crate::center::words::file_line;
 use crate::parts::{button, hint, hint_key, written};
 
 impl ModerationCenter {
@@ -94,15 +94,9 @@ impl ModerationCenter {
             let spot = Spot("mod-evidence", e.seq);
             member_picture(names.models.read(cx), names.session, user, spot, cx)
         });
-        let files = e.attachments.iter().map(|f| {
-            let kind = if f.mime.is_empty() { "?" } else { &f.mime };
-            let line = Text::new(Key::ModEvidenceFile)
-                .arg("name", UserText::new(f.filename.clone()).0)
-                .arg("type", UserText::new(kind.to_owned()).0)
-                .arg("size", files::size_text(f.size));
-            hint(line.resolve(), cx)
-        });
-        let files: Vec<_> = files.collect();
+        let files: Vec<_> = (e.attachments.iter())
+            .map(|f| hint(file_line(f), cx))
+            .collect();
         let seq = e.seq;
         div()
             .debug_selector(move || format!("mod-evidence-{seq}"))
@@ -142,7 +136,7 @@ impl ModerationCenter {
                     .child(if e.content.is_empty() {
                         hint_key(Key::ModEvidenceNoText, cx)
                     } else {
-                        written(UserText::new(e.content.clone()).0, cx)
+                        written(&e.content, cx)
                     })
                     .children(files),
             )

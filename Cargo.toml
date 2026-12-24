@@ -44,6 +44,7 @@ feat-profiles = { path = "app/features/feat-profiles" }
 feat-forums = { path = "app/features/feat-forums" }
 feat-voice-ui = { path = "app/features/feat-voice-ui" }
 owncord-testserver = { path = "crates/owncord-testserver" }
+owncord-testutil = { path = "crates/owncord-testutil" }
 owncord-bench = { path = "crates/owncord-bench" }
 
 # Exact pins: pre-stable UI and media stacks (D-01, D-07). `gpui` without
@@ -86,6 +87,7 @@ regex = "1.13.2"
 idna = "1.1.0"
 unicode-security = "0.1.3"
 unicode-normalization = "0.1.26"
+unicode-properties = "0.1.3"
 tokio = { version = "1.48.0", default-features = false }
 # CancellationToken for session and attempt scopes (section 3.4).
 tokio-util = { version = "0.7.20", default-features = false }
@@ -137,6 +139,9 @@ tokio-tungstenite = { version = "=0.30.0", default-features = false, features = 
 # version gpui already resolves, so `image::Frame` is the type RenderImage
 # takes.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+# The sizes of a GIF's frames, read before `image` decodes them (IMG-3), only
+# in owncord-client: the version `image` decodes with.
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
 # Byte-weighted image caches with pinning (D-28), only in owncord-client.
 quick_cache = { version = "0.8.0", default-features = false }
 # Files (D-28).
@@ -150,6 +155,8 @@ rusty-leveldb = "4.0.2"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 # OS keychain (D-16): keyring-core with one store crate per OS.
 keyring-core = "=1.1.0"
+# Where a panic came from (owncord-platform only).
+backtrace = "0.3.77"
 # O_NOFOLLOW for owner-only permissions on Unix (owncord-platform only).
 libc = "0.2.191"
 # Message times: RFC 3339 parsing and the local time zone (view models).
@@ -182,6 +189,8 @@ data-encoding = "2.11.1"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+# Set by cargo-fuzz.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
 # No panics in production code (docs/architecture.md section 1). Tests may
@@ -207,5 +216,6 @@ gpui-base = { path = "patches/gpui-base-1.0.0" }
 gpui-component = { path = "patches/gpui-component-1.0.0" }
 gpui_renderer_d3d11 = { path = "patches/gpui_renderer_d3d11-0.3.0" }
 livekit = { path = "patches/livekit-0.13.0" }
+image-webp = { path = "patches/image-webp-0.2.5" }
 gpui_renderer_wgpu = { path = "patches/gpui_renderer_wgpu-0.3.0" }
 cosmic-text = { path = "patches/cosmic-text-0.19.0" }

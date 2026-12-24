@@ -75,6 +75,7 @@ fn an_end_and_a_certificate_show_until_the_session_goes_on() {
         (TerminalReason::SessionReplaced, SessionEnd::Elsewhere),
         (TerminalReason::Banned, SessionEnd::Banned),
         (TerminalReason::SignInTimedOut, SessionEnd::NoAnswer),
+        (TerminalReason::Failed, SessionEnd::Failed),
         (epoch(2, 3, 3), SessionEnd::AppTooOld),
         (epoch(3, 2, 2), SessionEnd::ServerTooOld),
         (epoch(2, 0, 0), SessionEnd::Incompatible),

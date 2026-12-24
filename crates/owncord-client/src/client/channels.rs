@@ -44,11 +44,13 @@ impl ClientHandle {
         session: SessionId,
         op: ChannelOp,
     ) -> Result<(), ChannelError> {
+        let own_room = matches!(op, ChannelOp::EditRoom { .. });
         let rx = self
             .session_handle(session)?
             .manage_channels(op)
             .map_err(ClientError::from)?;
         match rx.await {
+            Ok(Err(e)) if own_room => Err(ChannelError::of_room(e)),
             Ok(result) => Ok(result?),
             Err(_) => Err(ChannelError::Client(ClientError::NoSession)),
         }

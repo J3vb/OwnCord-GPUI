@@ -150,6 +150,8 @@ impl ViewModels {
             recent_emoji,
             times,
             kept: _,
+            // Read when a conversation opens: nothing draws it.
+            places: _,
             windows: _,
             held: _,
             shown: _,

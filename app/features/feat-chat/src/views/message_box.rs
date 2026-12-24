@@ -4,6 +4,7 @@
 //! The composer itself is drawn by the pane's [`UploadTray`], under this
 //! view.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -16,7 +17,7 @@ use owncord_client::types::{
     Byline, ChannelId, MessageRow, MessageSticker, ReplyTo, SessionId, StickerRow, WindowKey,
 };
 use owncord_client::uploads::LONG_TEXT_FILE;
-use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::kit::{IconName, tooltip};
 use owncord_ui::{Button, ButtonKind, ComposerEditor, ComposerEvent, Key, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::slash::{self, SlashCommand, Slashed};
@@ -25,13 +26,16 @@ use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
 use super::autocomplete::{Autocomplete, autocomplete_list};
 use super::chat_bar::ChatBar;
 use super::composer_ring::ComposerRing;
-use super::gif_thumb::thumb;
+use super::list_room::note_room;
 use super::message_actions::Replying;
 use super::message_pick::PickKeys;
-use super::messages::Names;
+use super::messages::{Names, author_names};
 use super::upload_tray::{FileSend, UploadTray};
 use crate::actions::OpenGifs;
 use crate::{ChatActions, SendAnswer, SendRejected};
+use gif_chip::gif_chip;
+
+mod gif_chip;
 
 /// The list, the reply and the sending of one message box.
 pub struct MessageBox {
@@ -51,6 +55,8 @@ pub struct MessageBox {
     tray: Option<(WeakEntity<UploadTray>, Subscription)>,
     /// The most height the list's rows take.
     list_rows: Pixels,
+    /// The room above the box in its pane, where the list hangs.
+    room: Rc<Cell<Option<Pixels>>>,
     _composer: Subscription,
     _keys: Subscription,
     _window: Option<Subscription>,
@@ -110,6 +116,16 @@ impl MessageBox {
             }
         });
         let ring = cx.new(|cx| ComposerRing::new(models.clone(), cx));
+        // The line over the box counts down with the ring.
+        let mut counted = false;
+        cx.observe(&ring, move |_, ring, cx| {
+            let counts = ring.read(cx).counts_down();
+            if counts || counted {
+                cx.notify();
+            }
+            counted = counts;
+        })
+        .detach();
         cx.on_release(Self::stash).detach();
         Self {
             models,
@@ -123,6 +139,7 @@ impl MessageBox {
             tray: None,
             gif: None,
             list_rows,
+            room: Rc::default(),
             _composer: typed,
             _keys: keys,
             _window: None,
@@ -137,13 +154,14 @@ impl MessageBox {
         &self.ring
     }
 
-    /// The composer's text as it goes out: typed shortcodes as their emoji,
+    /// The composer's text as it goes out, without outer spaces (a picked
+    /// mention leaves one behind it): typed shortcodes as their emoji,
     /// picked mentions as id tokens, rewritten by the built-in command it
     /// starts with (UI-103), and the GIF's address on a line of its own; the
     /// command that lacks its text otherwise.
     fn outgoing(&self, session: SessionId, cx: &App) -> Result<String, SlashCommand> {
         let typed = self.composer.value(cx);
-        let typed = self.models.read(cx).with_emoji(session, &typed, cx);
+        let typed = (self.models.read(cx)).with_emoji(session, typed.trim(), cx);
         let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
         let text = match slash::apply(&text) {
             None => text,
@@ -343,12 +361,12 @@ impl MessageBox {
         let mentionable = self.mentionable(session, row, cx);
         self.replying = Some(Replying {
             message,
-            name: row.author_name.to_string().into(),
+            name: author_names(row, &self.names.borrow()).0.into(),
             ping: mentionable,
             mentionable,
         });
         self.keep_draft(cx);
-        self.composer.focus(window, cx);
+        self.focus_box(window, cx);
         cx.notify();
     }
 
@@ -368,7 +386,7 @@ impl MessageBox {
             self.keep_draft(cx);
             cx.notify();
         }
-        self.composer.focus(window, cx);
+        self.focus_box(window, cx);
     }
 
     /// Sends the composer's text (Enter): typed shortcodes as their emoji,
@@ -415,26 +433,20 @@ impl MessageBox {
             ping: r.ping,
         });
         let typed = self.draft(cx);
-        let files = tray.update(cx, |t, cx| t.send(&text, reply, window, cx));
+        let files = tray.update(cx, |t, cx| t.send(&text, reply, cx));
         let sent = match (files, reply) {
-            (FileSend::Sent, _) => Ok(None),
+            (FileSend::Sent(answer), _) => Ok(answer),
+            (FileSend::Refused(why), _) => Err(why),
             (FileSend::Kept, _) => return false,
             (FileSend::NoFiles, _) if nothing => return false,
-            (FileSend::NoFiles, Some(to)) => self
-                .chat
-                .send_reply(session, channel, text, to, cx)
-                .map(Some),
-            (FileSend::NoFiles, None) => {
-                self.chat.send_message(session, channel, text, cx).map(Some)
-            }
+            (FileSend::NoFiles, Some(to)) => (self.chat).send_reply(session, channel, text, to, cx),
+            (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx),
         };
         let answer = match sent {
             Ok(answer) => answer,
-            Err(why) => return self.refused(why, cx),
+            Err(why) => return self.refused(why, !nothing, cx),
         };
-        if let Some(answer) = answer {
-            self.await_answer(answer, DraftKey { session, channel }, typed, window, cx);
-        }
+        self.await_answer(answer, DraftKey { session, channel }, typed, window, cx);
         self.composer.set_value("", window, cx);
         self.ring.update(cx, ComposerRing::cleared);
         self.autocomplete.picks.clear();
@@ -457,13 +469,18 @@ impl MessageBox {
         self.tray = Some((tray.downgrade(), follow));
     }
 
+    /// The box's files, and the voice message recorded in it.
+    pub(super) fn tray(&self) -> Option<Entity<UploadTray>> {
+        self.tray.as_ref()?.0.upgrade()
+    }
+
     /// "Send as message.txt" on the line of a text that is too long; `None`
     /// where the file would not be taken.
     fn as_file_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.ring.read(cx).is_too_long() {
             return None;
         }
-        let tray = self.tray.as_ref()?.0.upgrade()?;
+        let tray = self.tray()?;
         let bytes = self.composer.value(cx).trim().len();
         if !tray.read(cx).takes_long_text(bytes, cx) {
             return None;
@@ -493,7 +510,7 @@ impl MessageBox {
     /// Moves the text of the box into a file that waits with the others: it
     /// goes with the next Enter, and more can be typed beside it.
     fn text_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tray) = self.tray.as_ref().and_then(|t| t.0.upgrade()) else {
+        let Some(tray) = self.tray() else {
             return;
         };
         self.composer.end_composition(window, cx);
@@ -512,8 +529,8 @@ impl MessageBox {
     }
 
     /// The client did not take a message: the ring says why.
-    fn refused(&self, why: SendRejected, cx: &mut Context<Self>) -> bool {
-        self.ring.update(cx, |r, cx| r.refuse(why, cx));
+    fn refused(&self, why: SendRejected, has_text: bool, cx: &mut Context<Self>) -> bool {
+        self.ring.update(cx, |r, cx| r.refuse(why, has_text, cx));
         cx.notify();
         false
     }
@@ -615,6 +632,13 @@ impl MessageBox {
         // The ring counts what is typed again.
         self.measure(cx);
         if !may {
+            // What was picked is not kept anywhere: say that it did not go.
+            self.ring.update(cx, |r, cx| {
+                if r.is_slow(cx) {
+                    r.hold_back(cx);
+                }
+            });
+            cx.notify();
             return false;
         }
         let reply = self.draft(cx).reply;
@@ -630,7 +654,7 @@ impl MessageBox {
                 self.cancel_reply(cx);
                 true
             }
-            Err(why) => self.refused(why, cx),
+            Err(why) => self.refused(why, false, cx),
         }
     }
 
@@ -658,6 +682,7 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) {
         let here = self.at == Some((at.session, at.channel));
+        let has_text = !draft.text.trim().is_empty();
         let drafts = self.models.read(cx).drafts.clone();
         let since = if here {
             self.composer.end_composition(window, cx);
@@ -713,7 +738,7 @@ impl MessageBox {
             // Deferred: the composer reports the text just put back as a
             // change, which would clear the line.
             let ring = self.ring.clone();
-            cx.defer(move |cx| ring.update(cx, |r, cx| r.refuse(why, cx)));
+            cx.defer(move |cx| ring.update(cx, |r, cx| r.refuse(why, has_text, cx)));
             cx.notify();
         } else {
             self.chat
@@ -735,98 +760,14 @@ impl Render for MessageBox {
             .children(reply)
             .children(gif)
             .children(ring.bar(&self.ring, as_file, cx))
+            .child(note_room(&self.room))
             .children(autocomplete_list(
                 self,
-                self.list_rows,
+                (self.list_rows, self.room.get()),
                 window.scale_factor(),
                 cx,
             ))
     }
-}
-
-/// The picked GIF above the composer: a click opens the picker to change
-/// it, the cross takes it out.
-fn gif_chip(
-    of: &MessageBox,
-    window: &mut Window,
-    cx: &mut Context<MessageBox>,
-) -> Option<AnyElement> {
-    let gif = of.gif.as_ref()?;
-    let (session, _) = of.at?;
-    let key = of.models.read(cx).server_key(session, cx).cloned()?;
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let (w, h) = (120., 90.);
-    let picture = thumb(session, &key, &gif.preview, (w, h), "gif-chip", window, cx);
-    let change = of.composer.clone();
-    let tag = div()
-        .absolute()
-        .left(px(6.))
-        .bottom(px(6.))
-        .px(px(5.))
-        .rounded(t.radius.sm)
-        .bg(c.bg_overlay)
-        .text_size(t.text.xs)
-        .font_weight(FontWeight::BOLD)
-        .text_color(c.text_normal)
-        .child(Text::new(Key::ComposerGif).resolve());
-    let remove = div()
-        .id("gif-chip-remove")
-        .debug_selector(|| "gif-chip-remove".into())
-        .absolute()
-        .top(px(-8.))
-        .right(px(-8.))
-        .size(px(22.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(c.danger_fill)
-        .hover(move |s| s.bg(c.danger_fill_hover))
-        .text_color(c.on_fill)
-        .cursor_pointer()
-        .tooltip(tooltip(Text::new(Key::ComposerGifRemove).resolve()))
-        .on_click(cx.listener(|this, _, window, cx| {
-            cx.stop_propagation();
-            this.set_gif(None, cx);
-            this.composer.focus(window, cx);
-        }))
-        .child(icon(IconName::X).size(px(12.)));
-    let chip = div()
-        .id("gif-chip")
-        .debug_selector(|| "gif-chip".into())
-        .relative()
-        .w(px(w))
-        .h(px(h))
-        .cursor_pointer()
-        .tooltip(tooltip(Text::new(Key::ComposerGifChange).resolve()))
-        .on_click(move |_, window, cx| {
-            change.focus(window, cx);
-            window.dispatch_action(Box::new(OpenGifs), cx);
-        })
-        .child(
-            div()
-                .size_full()
-                .rounded(t.radius.md)
-                .overflow_hidden()
-                .child(picture),
-        )
-        .child(tag)
-        .child(remove);
-    Some(
-        div()
-            .px(t.space.s3)
-            .pt(t.space.s3)
-            .pb(t.space.s2)
-            .rounded_t(t.radius.md)
-            .border_1()
-            .border_b_0()
-            .border_color(c.border)
-            .bg(c.bg_tertiary)
-            .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            .child(chip)
-            .into_any_element(),
-    )
 }
 
 /// The bar above the composer while a reply is written (UI-26): "Replying
@@ -863,7 +804,7 @@ fn reply_bar(of: &MessageBox, cx: &mut Context<MessageBox>) -> Option<AnyElement
             .on_click(move |window, cx| {
                 drop(me.update(cx, |s, cx| {
                     s.cancel_reply(cx);
-                    s.composer.focus(window, cx);
+                    s.focus_box(window, cx);
                 }));
             }),
     );

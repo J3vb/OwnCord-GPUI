@@ -160,14 +160,8 @@ fn taken(name: &str, cx: &App) -> bool {
 }
 
 /// What the key of `slot` is called: by the desktop where it holds it, else
-/// by `key`, with `between` between the keys of the combination. `None`
-/// without one.
-fn named(
-    slot: Slot,
-    key: Option<KeyCode>,
-    status: &KeysStatus,
-    between: &str,
-) -> Option<SharedString> {
+/// by `key`. `None` without one.
+fn named(slot: Slot, key: Option<KeyCode>, status: &KeysStatus) -> Option<SharedString> {
     if status.backend == Backend::Portal {
         let theirs = match slot {
             Slot::Talk => &status.triggers.push_to_talk,
@@ -188,7 +182,7 @@ fn named(
     let key = key?;
     Some(match slot {
         Slot::Talk => key.name().into(),
-        _ => ["Ctrl", "Shift", &key.name()].join(between).into(),
+        _ => ["Ctrl", "Shift", &key.name()].join(" + ").into(),
     })
 }
 
@@ -205,7 +199,7 @@ pub(crate) fn listed(actions: &dyn SettingsActions, cx: &mut App) -> Vec<(Key, S
         .filter(|slot| *slot != Slot::Talk || status.backend != Backend::None)
         .filter_map(|slot| {
             let key = slot.key(store.int(slot.setting()));
-            Some((slot.label(), named(slot, key, &status, " + ")?))
+            Some((slot.label(), named(slot, key, &status)?))
         })
         .collect()
 }
@@ -502,10 +496,9 @@ impl VoiceKeys {
         cx.notify();
     }
 
-    /// What the key of `slot` is called, for this page; `between` goes
-    /// between the keys of ours.
-    fn combo(&self, slot: Slot, between: &str, cx: &App) -> SharedString {
-        named(slot, self.key(slot), &self.now.read(cx).status, between)
+    /// What the key of `slot` is called, for this page.
+    fn combo(&self, slot: Slot, cx: &App) -> SharedString {
+        named(slot, self.key(slot), &self.now.read(cx).status)
             .unwrap_or_else(|| Text::new(Key::VoiceKeyNotSet).resolve())
     }
 
@@ -581,7 +574,7 @@ impl VoiceKeys {
                 Text::new(Key::VoiceKeyPressFunction).resolve()
             }
             Some(_) => Text::new(Key::VoiceKeyPress).resolve(),
-            None => self.combo(slot, " ", cx),
+            None => self.combo(slot, cx),
         };
         let edge = if picking.is_some() {
             c.accent
@@ -626,7 +619,7 @@ impl VoiceKeys {
             };
         let (dot, light, light_text) = match (usable, down) {
             (false, _) => (c.bg_active, Key::VoiceKeyUnavailable, c.text_muted),
-            (true, true) => (c.green, Key::VoiceKeyHeld, c.green),
+            (true, true) => (c.green, Key::VoiceKeyHeld, c.text_positive),
             (true, false) => (c.bg_active, Key::VoiceKeyNotPressed, c.text_muted),
         };
         let links = if usable && !theirs {
@@ -774,7 +767,7 @@ impl VoiceKeys {
                 div()
                     .debug_selector(|| "voice-keys-problem".into())
                     .text_size(t.text.xs)
-                    .text_color(c.red)
+                    .text_color(c.text_danger)
                     .child(why)
             }))
             .children((talk_off && self.key(Slot::Talk).is_some()).then(|| {
@@ -841,7 +834,7 @@ impl VoiceKeys {
             .child(if picking {
                 Text::new(Key::VoiceKeyPress).resolve().into_any_element()
             } else if self.key(slot).is_some() {
-                crate::pages::key_chip(self.combo(slot, " + ", cx), cx)
+                crate::pages::key_chip(self.combo(slot, cx), cx)
             } else {
                 Text::new(Key::VoiceKeyNotSet).resolve().into_any_element()
             })

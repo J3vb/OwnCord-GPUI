@@ -33,7 +33,7 @@ impl CallView {
                     .top(px(rect.y))
                     .w(px(rect.width))
                     .h(px(rect.height))
-                    .child(self.tile(key, rect.height < LOW_TILE, cx))
+                    .child(self.tile(key, rect.height < LOW_TILE, None, cx))
                     .into_any_element(),
             );
         }

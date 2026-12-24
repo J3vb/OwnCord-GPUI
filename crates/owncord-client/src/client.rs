@@ -18,10 +18,14 @@ mod channels;
 mod dms;
 mod forums;
 mod forward;
+mod identity_key;
 mod messages;
 mod moderation;
 mod polls;
 mod profile;
+mod sign_ins;
+mod status;
+mod unsent;
 mod voice;
 
 use std::collections::{HashMap, HashSet};
@@ -58,7 +62,7 @@ use owncord_voice_api::{
     AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
     PictureSize, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenSource, ShareableScreen,
     SharedSound, SoundApp, SoundShareProblem, SoundSource, SoundTarget, VideoSettings,
-    VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+    VoiceDirective, VoiceEngine, VoiceError, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -78,11 +82,12 @@ use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
-use crate::unsent::{SavedDraft, UnsentStore};
+use crate::unsent::{SavedDraft, UnsentStore, UnsentTrouble, Unwritten};
 use crate::uploads::Uploads;
 use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
-use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
+use crate::voice_identity::{IdentityError, PeerPinStore};
 use crate::voice_trust::{self, KeyChange, TrustedKey};
+use identity_key::IdentitySource;
 
 /// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
 pub type PinsReply =
@@ -298,29 +303,6 @@ impl ConnectParams {
         self.search = search;
         self
     }
-
-    /// The same parameters with the profile route served by `profile_source`.
-    #[must_use]
-    pub fn with_profile_source(mut self, profile_source: Arc<dyn ProfileSource>) -> Self {
-        self.profile_source = profile_source;
-        self
-    }
-
-    /// The same parameters with the privacy routes served by
-    /// `privacy_source`.
-    #[must_use]
-    pub fn with_privacy_source(mut self, privacy_source: Arc<dyn PrivacySource>) -> Self {
-        self.privacy_source = privacy_source;
-        self
-    }
-
-    /// The same parameters with the channel routes served by
-    /// `channels_source`.
-    #[must_use]
-    pub fn with_channels_source(mut self, channels_source: Arc<dyn ChannelsSource>) -> Self {
-        self.channels_source = channels_source;
-        self
-    }
 }
 
 /// Which teardown (section 3.5).
@@ -456,6 +438,8 @@ struct Inner {
     /// The files of unsent messages; a session enters and leaves with its
     /// entry in `registry`, whose lock is taken first.
     uploads: Uploads,
+    /// Whether unsent text could not be written.
+    unwritten: Unwritten,
     /// Tests: runs right after a teardown's registry section.
     #[cfg(test)]
     after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -585,6 +569,7 @@ impl Client {
             servers,
             broker: Arc::new(Broker::new()),
             uploads: Uploads::new(rt.clone()),
+            unwritten: Unwritten::default(),
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
@@ -598,9 +583,11 @@ impl Client {
             inner.mic_watchers.subscribe(),
             root.clone(),
         ));
-        let output_router = rt.spawn(route_outputs(voice, outputs, events, root));
+        let settings = Arc::clone(&inner.settings);
+        let output_router = rt.spawn(route_outputs(voice, outputs, settings, events, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
+        // detached: ends by itself; without it the first message compiles the patterns.
         drop(rt.spawn_blocking(owncord_core::warm_markup));
         Ok(Self {
             handle: ClientHandle { inner },
@@ -740,6 +727,7 @@ async fn follow_voice_settings(
 async fn route_outputs(
     voice: Arc<VoiceOrchestrator>,
     mut outputs: VoiceOutputReceiver,
+    settings: Arc<SettingsStore>,
     events: Arc<OnceLock<Arc<EventLog>>>,
     stop: CancellationToken,
 ) {
@@ -754,6 +742,12 @@ async fn route_outputs(
                         voice.send_frame(&o);
                     } else {
                         let accepted = voice.accept_output(&o);
+                        if accepted
+                            && let VoiceOutputKind::Error(e) = &o.kind
+                            && let VoiceError::CameraKept { wanted, kept } = e
+                        {
+                            settings.camera_kept(wanted.as_ref(), kept.clone());
+                        }
                         if let (true, Some(events)) = (accepted, events.get()) {
                             note_output(events, &o.kind);
                         }
@@ -775,94 +769,6 @@ fn note_output(events: &EventLog, kind: &VoiceOutputKind) {
             what: CallTrouble::of(e),
         }),
         _ => {}
-    }
-}
-
-/// Where a session's voice identity key comes from, kept for the session's
-/// life so that a failed load can be tried again.
-struct IdentitySource {
-    user: UserId,
-    host: String,
-    keychain: Keychain,
-    pins: Arc<PeerPinStore>,
-    load: Mutex<LoadState>,
-}
-
-struct LoadState {
-    running: bool,
-    /// What the last finished load ran into.
-    failed: Option<IdentityError>,
-}
-
-impl IdentitySource {
-    async fn load(&self) -> Result<LoadedIdentity, IdentityError> {
-        load_identity(&self.keychain, self.user, &self.host).await
-    }
-
-    /// Sets the session's call security from a load's result. On failure
-    /// joins stay refused.
-    fn set(
-        &self,
-        voice: &VoiceOrchestrator,
-        session: SessionId,
-        result: Result<LoadedIdentity, IdentityError>,
-    ) {
-        *lock(&self.load) = LoadState {
-            running: false,
-            failed: result.as_ref().err().copied(),
-        };
-        match result {
-            Ok(identity) => {
-                let security = CallSecurity {
-                    me: self.user,
-                    identity: identity.secret,
-                    pins: self.pins.book(&self.host),
-                };
-                if let Err(e) = voice.set_security(session, security) {
-                    tracing::warn!(error = %e, "voice identity not accepted");
-                }
-            }
-            Err(e) => tracing::warn!(error = %e, "voice identity unavailable; voice stays off"),
-        }
-    }
-}
-
-/// A session's first voice identity key load and how far it got.
-struct IdentityLoad {
-    source: Arc<IdentitySource>,
-    key: IdentityKeyState,
-}
-
-enum IdentityKeyState {
-    /// Loaded before the session started; `auth` carries its public key.
-    Ready(Result<LoadedIdentity, IdentityError>),
-    /// Still loading when the session had to start.
-    Later(JoinHandle<Result<LoadedIdentity, IdentityError>>),
-}
-
-impl IdentityLoad {
-    /// Sets the session's call security once the key is there: at once
-    /// when it was loaded before the session started, else from a task of
-    /// its own, which the client's root token ends. On failure joins stay
-    /// refused.
-    fn finish(self, voice: Arc<VoiceOrchestrator>, session: SessionId, stop: CancellationToken) {
-        let Self { source, key } = self;
-        match key {
-            IdentityKeyState::Ready(result) => source.set(&voice, session, result),
-            IdentityKeyState::Later(mut load) => {
-                tokio::spawn(async move {
-                    // Cancel safety: `cancelled` loses nothing, and the load
-                    // is aborted when the client stops first.
-                    tokio::select! {
-                        () = stop.cancelled() => load.abort(),
-                        joined = &mut load => {
-                            let result = joined.unwrap_or(Err(IdentityError::Keychain));
-                            source.set(&voice, session, result);
-                        }
-                    }
-                });
-            }
-        }
     }
 }
 
@@ -918,8 +824,9 @@ impl ClientHandle {
 
     /// Removes the pictures kept on disk: those of the live sessions, whose
     /// caches stay open, and those of every other account under `paths`.
-    /// Pictures already on screen stay in memory. Reports whether every
-    /// file went. Blocking file I/O: call it off the UI thread.
+    /// Pictures already on screen stay in memory. The videos opened in
+    /// another app, which lie beside them, go too. Reports whether every file
+    /// went. Blocking file I/O: call it off the UI thread.
     pub fn clear_image_cache(&self, paths: Option<&AppPaths>) -> bool {
         let live: Vec<Arc<BlobCache>> = lock(&self.inner.registry)
             .sessions
@@ -933,6 +840,7 @@ impl ClientHandle {
         if let Some(paths) = paths {
             // Every folder, also a live one: its cache may have closed since.
             all &= owncord_persist::clear_blob_folders(paths);
+            all &= owncord_persist::clear_opened_folders(paths);
         }
         all
     }
@@ -961,41 +869,6 @@ impl ClientHandle {
     /// teardown on, before its call ends and long before `SessionEnded`.
     pub fn has_session(&self, session: SessionId) -> bool {
         lock(&self.inner.registry).sessions.contains_key(&session)
-    }
-
-    /// Notes what `session` signed in as, until it is taken or torn down.
-    pub(crate) fn note_sign_in(&self, session: SessionId, live: Live) {
-        lock(&self.inner.registry).sign_ins.insert(session, live);
-    }
-
-    /// What `session` signed in as; `None` once it is not live.
-    pub(crate) fn sign_in_of(&self, session: SessionId) -> Option<Live> {
-        lock(&self.inner.registry).sign_ins.get(&session).cloned()
-    }
-
-    /// [`Self::sign_in_of`], once: whoever gets it ends the session.
-    pub(crate) fn take_sign_in(&self, session: SessionId) -> Option<Live> {
-        lock(&self.inner.registry).sign_ins.remove(&session)
-    }
-
-    /// Takes every live sign-in of the saved server `key`, oldest first.
-    pub(crate) fn take_sign_ins_for(&self, key: &str) -> Vec<SessionId> {
-        let mut reg = lock(&self.inner.registry);
-        let mut sessions: Vec<SessionId> = (reg.sign_ins.iter())
-            .filter(|(_, l)| l.key == key)
-            .map(|(id, _)| *id)
-            .collect();
-        sessions.sort_unstable_by_key(|s| s.get());
-        for session in &sessions {
-            reg.sign_ins.remove(session);
-        }
-        sessions
-    }
-
-    /// Whether the saved server `key` has a live sign-in.
-    pub(crate) fn is_signed_in_to(&self, key: &str) -> bool {
-        let reg = lock(&self.inner.registry);
-        reg.sign_ins.values().any(|l| l.key == key)
     }
 
     /// How many sign-ins are live (tests).
@@ -1060,6 +933,13 @@ impl ClientHandle {
             .is_ok()
     }
 
+    /// How loud the viewer set the people of `server`.
+    fn volumes_at(&self, server: Option<&ServerAddr>) -> ServerVolumes {
+        server.map_or_else(ServerVolumes::in_memory, |s| {
+            lock(&self.inner.peer_volumes).server(s.key().as_str())
+        })
+    }
+
     /// Starts a session. Waits (bounded) until the UI acknowledged the
     /// `SessionEnded` barrier of the profile's previous session.
     ///
@@ -1121,16 +1001,12 @@ impl ClientHandle {
             // Registered and routed before the entry is visible, so a
             // teardown always finds both. Lock order: registry, then the
             // orchestrator's state (never the reverse).
-            let volumes = params
-                .server
-                .as_ref()
-                .map_or_else(ServerVolumes::in_memory, |s| {
-                    lock(&inner.peer_volumes).server(s.key().as_str())
-                });
+            let volumes = self.volumes_at(params.server.as_ref());
             inner
                 .voice
                 .register(id, session.handle(), params.identity_public_key, volumes);
             let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
+            status::hand_over(&inner.settings, &session.handle());
             if let Some(server) = params.server {
                 // Visible to the engine before any join can name the session.
                 inner.servers.insert(id, server);
@@ -1143,6 +1019,8 @@ impl ClientHandle {
                 let stop = inner.root.child_token();
                 let watch =
                     filter_watch::run(Arc::clone(transport), &filter_watch::GAPS, stop.clone());
+                // detached: ends with the drop guard; a panic leaves the last known filter
+                // in place.
                 tokio::spawn(watch);
                 stop.drop_guard()
             });
@@ -1263,61 +1141,6 @@ impl ClientHandle {
         ))
     }
 
-    /// Opens the account's kept unsent text, waiting at most
-    /// [`ClientTimings::identity`] for the keychain; without it the session
-    /// runs and keeps nothing.
-    async fn open_unsent(&self, account: Option<&AccountData>) -> Option<UnsentStore> {
-        let account = account?;
-        let folder = account.warm.clone()?;
-        let open = UnsentStore::open(folder, &account.keychain, account.user, &account.host);
-        match tokio::time::timeout(self.inner.timings.identity, open).await {
-            Ok(store) => store,
-            Err(_) => {
-                tracing::warn!("the keychain is slow; unsent messages are not kept this time");
-                None
-            }
-        }
-    }
-
-    /// Loads the voice identity key of `params`' account when the peer pin
-    /// store is set, waiting at most [`ClientTimings::identity`] so the
-    /// session's `auth` carries the public key (E2E-3); a load still
-    /// running then goes on in its own task.
-    async fn load_identity_for(
-        &self,
-        public_key: &mut Option<String>,
-        account: Option<&AccountData>,
-    ) -> Option<IdentityLoad> {
-        let account = account?;
-        let pins = lock(&self.inner.peer_pins).clone()?;
-        let source = Arc::new(IdentitySource {
-            user: account.user,
-            host: account.host.clone(),
-            keychain: account.keychain.clone(),
-            pins,
-            load: Mutex::new(LoadState {
-                running: true,
-                failed: None,
-            }),
-        });
-        let loading = Arc::clone(&source);
-        let mut load = tokio::spawn(async move { loading.load().await });
-        let key = match tokio::time::timeout(self.inner.timings.identity, &mut load).await {
-            Ok(joined) => {
-                let result = joined.unwrap_or(Err(IdentityError::Keychain));
-                if let Ok(identity) = &result {
-                    public_key.get_or_insert_with(|| identity.public.clone());
-                }
-                IdentityKeyState::Ready(result)
-            }
-            Err(_) => {
-                tracing::info!("voice identity key still loading; signing in without it");
-                IdentityKeyState::Later(load)
-            }
-        };
-        Some(IdentityLoad { source, key })
-    }
-
     /// What may be fetched from other sites; the views ask and record the
     /// user's answers here, and the media fetches check it (EXT-1).
     pub fn consent(&self) -> Arc<Consent> {
@@ -1336,6 +1159,11 @@ impl ClientHandle {
         *lock(&self.inner.peer_volumes) = volumes;
     }
 
+    /// Drops the call volumes saved for `server`.
+    pub fn forget_peer_volumes(&self, server: &str) {
+        lock(&self.inner.peer_volumes).forget_server(server);
+    }
+
     /// Sets the diagnostic event log; call it once at start.
     pub fn set_event_log(&self, events: Arc<EventLog>) {
         let _ = self.inner.events.set(events);
@@ -1351,16 +1179,18 @@ impl ClientHandle {
         )
     }
 
-    /// Every live session's connection, oldest first.
+    /// Every live session with its server and connection, oldest first.
     #[must_use]
-    pub fn links(&self) -> Vec<(SessionId, ConnectionState)> {
-        let mut all: Vec<_> = lock(&self.inner.registry)
-            .sessions
-            .iter()
-            .map(|(id, entry)| (*id, entry.session.handle().state().borrow().clone()))
-            .collect();
-        all.sort_by_key(|(id, _)| *id);
-        all
+    pub fn links(&self) -> Vec<(SessionId, String, ConnectionState)> {
+        let registry = lock(&self.inner.registry);
+        let mut all: Vec<_> = registry.sessions.iter().collect();
+        all.sort_by_key(|(id, _)| **id);
+        all.into_iter()
+            .map(|(id, entry)| {
+                let state = entry.session.handle().state().borrow().clone();
+                (*id, server_of(&entry.profile).to_owned(), state)
+            })
+            .collect()
     }
 
     /// The joins of DM calls being started (see `calls`).
@@ -1414,56 +1244,31 @@ impl ClientHandle {
         )
     }
 
-    /// Makes `change` to the viewer's own status and custom status line in
-    /// `session`. Changes wait for the server's one-per-10-s budget;
-    /// the viewer's member row shows the new status at once, the line once
-    /// the server's `presence` comes back (UI-14).
-    /// [`UserStatus::Offline`] is not a choice and is ignored.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn set_presence(
-        &self,
-        session: SessionId,
-        mut change: PresenceChange,
-    ) -> Result<(), ClientError> {
-        change.status = change.status.filter(|s| *s != UserStatus::Offline);
-        if change.status.is_none() && change.custom_status.is_none() {
-            return Ok(());
-        }
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::SetPresence(change))?)
-    }
-
     /// Reports whether the user is away (no input for the auto-idle delay)
     /// to every session: there an Online becomes an automatic Idle, and only
     /// that Idle becomes Online again. Idempotent, so the app reports on
     /// every idle poll; a session not ready yet or with a full command
     /// queue takes the next report.
     pub fn set_away(&self, away: bool) {
-        let handles: Vec<SessionHandle> = lock(&self.inner.registry)
-            .sessions
-            .values()
-            .map(|e| e.session.handle())
-            .collect();
-        for h in handles {
-            let _ = h.command(SessionCommand::Away(away));
-        }
+        self.tell_every_session(|| SessionCommand::Away(away));
     }
 
     /// Tells every server which game runs here, `None` for none. Idempotent
     /// like [`Self::set_away`]: each session sends only what its server does
     /// not know yet, and only where the server shows games.
     pub fn share_game(&self, game: Option<&PlayedGame>) {
+        self.tell_every_session(|| SessionCommand::Playing(game.cloned()));
+    }
+
+    /// Gives `command` to every session; one with a full queue misses it.
+    pub(crate) fn tell_every_session(&self, command: impl Fn() -> SessionCommand) {
         let handles: Vec<SessionHandle> = lock(&self.inner.registry)
             .sessions
             .values()
             .map(|e| e.session.handle())
             .collect();
         for h in handles {
-            let _ = h.command(SessionCommand::Playing(game.cloned()));
+            let _ = h.command(command());
         }
     }
 
@@ -1968,7 +1773,7 @@ impl crate::downloads::FileSaver for SessionMedia {
             .blobs
             .clone()?;
         // The blob cache sits in the account's cache folder (D-153).
-        Some(blobs.parent()?.join("opened"))
+        Some(blobs.parent()?.join(owncord_persist::OPENED_DIR))
     }
 }
 
@@ -2056,6 +1861,34 @@ mod tests {
         assert_eq!(h.sign_in_of(closed), None);
         h.shutdown().await;
         assert_eq!(h.sign_in_of(open), Some(live()));
+    }
+
+    /// Forgetting a certificate ends what is connected to its server, and
+    /// only that.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_forgotten_certificate_ends_the_connections_to_its_server() {
+        let server = FakeServer::new();
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        for (token, key) in [("device-a", "a.example"), ("device-b", "b.example")] {
+            let session = connect_fake(&h, &server, token).await;
+            let key = key.to_owned();
+            h.note_sign_in(session, Live { key, user: None });
+        }
+        let sign_ins = |token| server.client_frames_of(token, "auth").len();
+        let wait_for = async |a: usize, b: usize| {
+            while (sign_ins("device-a"), sign_ins("device-b")) != (a, b) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let limit = Duration::from_secs(10);
+        tokio::time::timeout(limit, wait_for(1, 1)).await.unwrap();
+        h.certificate_forgotten("a.example");
+        tokio::time::timeout(limit, wait_for(2, 1)).await.unwrap();
+        h.shutdown().await;
+        assert_eq!(sign_ins("device-b"), 1);
     }
 
     /// Shutdown that starts while a UI teardown has removed its session

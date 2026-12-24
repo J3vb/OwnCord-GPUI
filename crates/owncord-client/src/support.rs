@@ -35,7 +35,7 @@ const README: &str = "OwnCord report\n\
 ==============\n\n\
 You saved this file yourself; OwnCord sent it nowhere. Share it only with\n\
 somebody you ask for help. You can open and read everything in it.\n\n\
-about.json      the app, its connections and the voice engine, as numbers\n\
+about.json      the app, the system, the connections and the voice engine\n\
 settings.json   the settings that differ from their default\n\
 last-run.json   how the last run ended, when it did not end normally\n\
 logs/           the newest lines of the app's logs\n\
@@ -79,6 +79,18 @@ pub fn changed_settings(store: &SettingsStore) -> Map<String, Value> {
         .collect()
 }
 
+/// Lines of the log to copy, with the same things taken out as in a report.
+/// Slow for a long text: not for the UI thread.
+#[must_use]
+pub fn without_secrets(text: &str) -> String {
+    redact(text, home().as_deref()).0
+}
+
+/// This user's folder, as a log line writes it.
+fn home() -> Option<String> {
+    owncord_persist::home_dir().map(|d| d.to_string_lossy().into_owned())
+}
+
 /// The name a report made now is saved under.
 #[must_use]
 pub fn report_name() -> String {
@@ -98,10 +110,9 @@ pub fn build(parts: &ReportParts) -> io::Result<Vec<u8>> {
 }
 
 fn pack(parts: &ReportParts) -> io::Result<Vec<u8>> {
-    let home = owncord_persist::home_dir().map(|d| d.to_string_lossy().into_owned());
     let mut out = Report {
         zip: ZipWriter::new(Cursor::new(Vec::new())),
-        home,
+        home: home(),
         items: Vec::new(),
     };
     out.add("README.txt", README.into(), 0)?;
@@ -221,6 +232,7 @@ mod tests {
         .unwrap();
         std::fs::write(logs.join("events.log"), "{\"at\":1}\n").unwrap();
         std::fs::write(logs.join("other.txt"), "not ours\n").unwrap();
+        let stack = "stack: owncord-native+0x1a2b3c4 libstdc++.so.6.0.33+0x29ca7";
         let store = SettingsStore::new();
         let set = |key, value: &str| store.set(key, SettingValue::Text(value.into()));
         set(registry::INPUT_DEVICE, "Headset of Somebody").unwrap();
@@ -235,7 +247,7 @@ mod tests {
                 seen_ms: 2,
                 memory_mib: None,
                 ending: Ending::OutOfMemory,
-                found: vec!["open /home/someone/x".into()],
+                found: vec!["open /home/someone/x".into(), stack.into()],
             }),
             logs: Some(logs.to_owned()),
         });
@@ -265,6 +277,7 @@ mod tests {
         );
         assert!(files["last-run.json"].contains("\"out_of_memory\""));
         assert!(!files["last-run.json"].contains("someone"));
+        assert!(files["last-run.json"].contains(stack));
         let manifest: Value = serde_json::from_str(&files["manifest.json"]).unwrap();
         let item = manifest["items"].as_array().unwrap().iter();
         let item = item.clone().find(|i| i["file"] == "logs/client.log");

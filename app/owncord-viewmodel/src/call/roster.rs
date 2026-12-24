@@ -4,8 +4,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use owncord_client::types::{ChannelId, SessionId, UserId, VoiceStateRow};
+use owncord_client::types::{ChannelId, RosterCounts, SessionId, UserId, VoiceStateRow};
 
+use crate::call::chimes::Others;
 use crate::channels::tree::{ModeratorAct, Silence, VoiceParticipant};
 
 /// Who is in which voice channel of one session, in the order they
@@ -19,7 +20,7 @@ pub struct VoiceRoster {
     /// there (a counter).
     arrived: HashMap<UserId, (ChannelId, u64)>,
     next: u64,
-    resyncs: u64,
+    counts: RosterCounts,
 }
 
 impl VoiceRoster {
@@ -78,21 +79,24 @@ impl VoiceRoster {
         self.rows = rows;
     }
 
-    /// Notes how often the server sent the roster again as a whole.
-    pub fn set_resyncs(&mut self, resyncs: u64) {
-        self.resyncs = resyncs;
+    /// Notes what the roster went through.
+    pub fn set_counts(&mut self, counts: RosterCounts) {
+        self.counts = counts;
     }
 
-    /// Everyone but `me` in `channel`, and how often the whole roster came
-    /// again.
-    pub fn others(&self, channel: ChannelId, me: Option<UserId>) -> (BTreeSet<UserId>, u64) {
-        let others = self
+    /// Everyone but `me` in `channel`.
+    pub fn others(&self, channel: ChannelId, me: Option<UserId>) -> Others {
+        let users = self
             .rows
             .iter()
             .filter(|r| r.channel_id == channel && Some(r.user_id) != me)
             .map(|r| r.user_id)
             .collect();
-        (others, self.resyncs)
+        Others {
+            users: Arc::new(users),
+            joins: self.counts.joins_in(channel),
+            resyncs: self.counts.resyncs,
+        }
     }
 
     /// Forgets `session`'s roster.

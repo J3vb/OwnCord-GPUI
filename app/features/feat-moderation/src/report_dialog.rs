@@ -20,6 +20,7 @@ use owncord_ui::{
 };
 
 use crate::StandingActions;
+use crate::center::words::file_name;
 
 /// One of the things a report can be about, and its name in the choice.
 pub type Subject = (Reported, SharedString);
@@ -65,7 +66,7 @@ impl ReportDialog {
         let whole = Text::new(Key::ReportThisMessage).resolve();
         let mut subjects = vec![(Reported::Message(message), whole)];
         subjects.extend(files.into_iter().map(|(id, name)| {
-            let name = Text::new(Key::ReportFile).arg("name", UserText::new(name).0);
+            let name = Text::new(Key::ReportFile).arg("name", file_name(&name));
             (Reported::File(id), name.resolve())
         }));
         let title = Text::new(Key::ReportMessageTitle);
@@ -169,24 +170,22 @@ impl ReportDialog {
             api.report(what, reason, detail).await
         });
         cx.spawn(async move |this, cx| {
-            let (kind, said) = match answer.await {
-                Ok(()) => (ToastKind::Success, Key::ReportSent),
-                Err(e) => (ToastKind::Error, refused(e)),
-            };
-            let in_window = this.update(cx, |this, cx| {
+            let why = answer.await.err().map(refused);
+            let told = this.update(cx, |this, cx| {
                 this.busy = false;
-                cx.notify();
-                if kind == ToastKind::Success {
-                    this.close(cx);
-                    return false;
+                match why {
+                    None => this.close(cx),
+                    Some(key) => this.error = Some(Text::new(key)),
                 }
-                this.error = Some(Text::new(said));
-                true
+                cx.notify();
             });
-            // The window may be closed already: how it ended is told anyway.
-            if !in_window.unwrap_or(false) {
-                cx.update(|cx| Toast::new(kind, Text::new(said)).show(cx));
-            }
+            // Closed before the answer came: how it ended is told anyway.
+            let said = match why {
+                None => Toast::new(ToastKind::Success, Text::new(Key::ReportSent)),
+                Some(key) if told.is_err() => Toast::new(ToastKind::Error, Text::new(key)),
+                Some(_) => return,
+            };
+            cx.update(|cx| said.show(cx));
         })
         .detach();
     }

@@ -17,11 +17,13 @@ use owncord_client::member_actions::BannedMember;
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{SessionId, UserId};
 use owncord_ui::components::section_label;
-use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme, UserText};
-use owncord_viewmodel::{Right, ViewModels, now_unix, parse_rfc3339};
+use owncord_ui::kit::tooltip;
+use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme};
+use owncord_viewmodel::{ConnectionBadge, Right, ViewModels, now_unix, parse_rfc3339};
 
 use crate::MemberActions;
 use crate::member::{Member, unban};
+use crate::parts::both_names;
 
 /// Past this height the list scrolls: the members keep most of the column.
 const MAX_HEIGHT: f32 = 200.;
@@ -30,6 +32,8 @@ const LEAST_ROW: f32 = 18.;
 /// The least time between two reads. In a raid somebody comes or goes every
 /// moment, and each may mean another ban.
 const PAUSE: Duration = Duration::from_secs(3);
+/// How long after a read that failed the list is asked for again.
+const RETRY: Duration = Duration::from_secs(30);
 
 /// What the list was read for. Somebody banned leaves the members and
 /// somebody unbanned comes back, so another count or sum means another ban
@@ -73,12 +77,18 @@ pub struct BannedList {
     /// more after it.
     reading: bool,
     again: bool,
+    /// The last read failed: [`RETRY`] or the next connection asks again.
+    failed: bool,
+    /// Whether the server was connected at the last look.
+    connected: bool,
     pause: Option<Task<()>>,
+    /// Asks again after a read that failed.
+    retry: Option<Task<()>>,
     rows: Rc<[Banned]>,
     drawn: CappedRows<UserId>,
     scroll: ScrollHandle,
     sending: HashSet<UserId>,
-    _changes: [Subscription; 3],
+    _changes: [Subscription; 4],
 }
 
 impl BannedList {
@@ -90,11 +100,13 @@ impl BannedList {
     ) -> Self {
         let m = models.read(cx);
         let (members, navigator) = (m.shown_members().clone(), m.navigator.clone());
+        let servers = m.servers.clone();
         let mut this = Self {
             _changes: [
                 cx.observe(&models, |this, _, cx| this.look(cx)),
                 cx.observe(&members, |this, _, cx| this.look(cx)),
                 cx.observe(&navigator, |this, _, cx| this.look(cx)),
+                cx.observe(&servers, |this, _, cx| this.look(cx)),
             ],
             models,
             actions,
@@ -102,7 +114,10 @@ impl BannedList {
             asked: 0,
             reading: false,
             again: false,
+            failed: false,
+            connected: false,
             pause: None,
+            retry: None,
             rows: Rc::default(),
             drawn: CappedRows::default(),
             scroll: ScrollHandle::new(),
@@ -130,9 +145,21 @@ impl BannedList {
         })
     }
 
+    fn connected(&self, session: SessionId, cx: &Context<Self>) -> bool {
+        let servers = self.models.read(cx).servers.read(cx);
+        (servers.entry(session)).is_some_and(|e| e.badge == ConnectionBadge::Connected)
+    }
+
     fn look(&mut self, cx: &mut Context<Self>) {
         let now = self.wanted(cx);
+        let connected = now.is_some_and(|s| self.connected(s.session, cx));
+        let was_connected = std::mem::replace(&mut self.connected, connected);
         if now == self.seen {
+            // A read still under way was sent over the lost connection.
+            if connected && !was_connected && (self.failed || self.reading) {
+                self.pause = None;
+                self.read(cx);
+            }
             return;
         }
         let before = std::mem::replace(&mut self.seen, now);
@@ -141,7 +168,9 @@ impl BannedList {
             self.sending.clear();
             self.asked += 1;
             self.reading = false;
+            self.failed = false;
             self.pause = None;
+            self.retry = None;
             cx.notify();
         }
         self.read(cx);
@@ -161,6 +190,7 @@ impl BannedList {
         self.asked += 1;
         self.reading = true;
         self.again = false;
+        self.retry = None;
         let asked = self.asked;
         let answer = ask(
             cx,
@@ -175,7 +205,8 @@ impl BannedList {
         .detach();
     }
 
-    /// A read that failed keeps what was there: the next change asks again.
+    /// A read that failed keeps what was there: a while later, the next change
+    /// or the next connection asks again.
     fn land(
         &mut self,
         asked: u64,
@@ -186,6 +217,11 @@ impl BannedList {
             return;
         }
         self.reading = false;
+        self.failed = answer.is_err();
+        let busy = matches!(
+            answer,
+            Err(ModerationError::RateLimited | ModerationError::Failed)
+        );
         if let Ok(rows) = answer {
             let rows: Rc<[Banned]> = rows.into_iter().map(Banned::new).collect();
             if rows != self.rows {
@@ -203,6 +239,17 @@ impl BannedList {
             })
             .ok();
         }));
+        self.retry = busy.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(RETRY).await;
+                this.update(cx, |this, cx| {
+                    if this.connected {
+                        this.read(cx);
+                    }
+                })
+                .ok();
+            })
+        });
     }
 
     fn unban(&mut self, user: UserId, name: SharedString, cx: &mut Context<Self>) {
@@ -242,7 +289,7 @@ impl BannedList {
         };
         let t = *Theme::of(cx);
         let id = row.id;
-        let name = UserText::new(row.shown_name().to_owned()).0;
+        let name = both_names(row.shown_name(), &row.username);
         let may = (self.seen).is_some_and(|s| {
             let m = self.models.read(cx);
             m.outranks(s.session, &row.role_ids, cx)
@@ -257,7 +304,7 @@ impl BannedList {
             )
             .small()
             .loading(self.sending.contains(&id))
-            .on_click(move |_, cx| {
+            .on_first_click(move |_, cx| {
                 let name = name.clone();
                 me.update(cx, |this, cx| this.unban(id, name, cx)).ok();
             });
@@ -275,11 +322,13 @@ impl BannedList {
             .gap(t.space.s2)
             .child(
                 div()
+                    .id(("banned-name", at))
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_muted)
+                    .tooltip(tooltip(name.clone()))
                     .child(name),
             )
             .children(button)

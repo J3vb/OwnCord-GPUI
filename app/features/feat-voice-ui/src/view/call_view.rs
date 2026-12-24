@@ -50,7 +50,7 @@ pub struct CallView {
     pub(crate) music: Entity<Music>,
     /// The volume of each shared sound the user hears.
     pub(crate) volumes: Vec<Volume>,
-    above: Entity<AboveButtons>,
+    pub(super) above: Entity<AboveButtons>,
     /// Which window it is in.
     pub(crate) at: PreviewPlace,
     /// Where the bar was pressed, to move the window with it.
@@ -321,7 +321,7 @@ impl CallView {
         cx: &mut App,
     ) -> bool {
         let tile = tile_id(TileKey::Video(source)).into();
-        self.tiles.holder(window, cx).as_ref() == Some(&tile) && self.tiles.go_to(&tile, window, cx)
+        self.tiles.holder(window, cx).as_ref() == Some(&tile) && self.tiles.focus(&tile, window, cx)
     }
 
     /// `back` takes the keys when the map of `source` goes.

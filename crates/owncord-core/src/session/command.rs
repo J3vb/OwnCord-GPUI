@@ -167,7 +167,7 @@ pub enum SessionCommand {
     /// a resume, section 9.4).
     VoiceFrame(VoiceFrame),
     /// The viewer's own status and, when set, custom status line (`""`
-    /// clears it). Waits for the server's budget ([`crate::presence`]).
+    /// clears it). Waits for the server's budget ([`crate::session::PresenceOut`]).
     SetPresence(crate::session::PresenceChange),
     /// The user is away (no input for the auto-idle delay) or back: an
     /// Online becomes an automatic Idle, and only that Idle becomes Online
@@ -182,6 +182,9 @@ pub enum SessionCommand {
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
     ResumeAfterCert,
+    /// The user no longer trusts the certificate this connection was made
+    /// with: it ends, and the next dial asks.
+    CertForgotten,
     /// The user marked the server as read: every channel, no DM.
     MarkServerRead,
     /// Opens (or creates) the 1:1 DM with a user over REST, then reads the
@@ -437,6 +440,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Playing(_) => "Playing",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
+            Self::CertForgotten => "CertForgotten",
             Self::MarkServerRead => "MarkServerRead",
             Self::OpenDm { .. } => "OpenDm",
             Self::CloseDm { .. } => "CloseDm",

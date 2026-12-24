@@ -88,9 +88,11 @@ impl Task {
         }
     }
 
-    /// `panes` without the ones the viewer has not agreed to view.
+    /// `panes` without the ones the viewer has not agreed to view, and without
+    /// what was taken away: the server ended that subscription.
     pub(super) fn agreed_panes(&self, mut panes: VisiblePanes) -> VisiblePanes {
-        let closed = |c: Option<ChannelId>| c.is_some_and(|c| self.domain.age_gated(c));
+        let gone = |c| self.domain.age_gated(c) || self.domain.is_gone(c);
+        let closed = |c: Option<ChannelId>| c.is_some_and(gone);
         if closed(panes.main_channel) {
             panes.main_channel = None;
             panes.main_at_bottom = false;
@@ -102,9 +104,10 @@ impl Task {
         panes
     }
 
-    /// Follows a consent given or withdrawn, and a label set or removed,
-    /// for what is on screen. Runs before every wait of the session.
-    pub(super) fn follow_age_gates(&mut self, live: Option<&Live>) {
+    /// Follows a consent given or withdrawn, a label set or removed, and a
+    /// channel that went or came back, for what is on screen. Runs before
+    /// every wait of the session.
+    pub(super) fn follow_access(&mut self, live: Option<&Live>) {
         let d = self.domain.unload_age_gated();
         self.emit(d);
         let shown = self.shown_panes;
@@ -116,6 +119,7 @@ impl Task {
                 for a in self.subs.update(agreed, live.is_some()) {
                     self.sub_action(a, live);
                 }
+                self.read_nothing();
             }
         } else if self.agreed_panes(shown) != self.subs.panes() {
             self.apply_panes(shown, live);

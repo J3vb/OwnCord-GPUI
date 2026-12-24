@@ -8,10 +8,12 @@ use super::libraries::Libraries;
 use super::own_list::{GAMES_JSON, ListEntry, parse_list, path_tails};
 use super::picker::{MAX_PROGRAMS, list_procs};
 use super::process::{Proc, UNKNOWN_START};
-use super::steam::{Vdf, parse_app_manifest, parse_vdf, read_steam, steam_library_paths};
+use super::steam::{parse_app_manifest, read_steam, steam_library_paths};
+use super::vdf::{Vdf, parse_vdf};
 use super::*;
 
 mod launchers;
+mod libraries;
 mod steam_sandbox;
 
 // -- fixtures --------------------------------------------------------------------

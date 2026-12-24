@@ -14,21 +14,24 @@
 //! more no longer counts.
 
 mod call;
+mod marks;
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, AvailableSpace, Bounds,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, AvailableSpace, ClipboardItem,
     Context, DispatchPhase, Entity, FocusHandle, FontWeight, Global, HoverListenerMode,
     InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _,
-    Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task,
+    Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
     WeakFocusHandle, Window, WindowId, canvas, deferred, div, px, relative,
 };
 
 use crate::kit::{Button, ButtonKind, IconName, icon};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
+use marks::{Marks, place};
+pub use marks::{above_here, beside_here};
 
 /// Most toasts shown at once.
 pub const MAX_TOASTS: usize = 5;
@@ -69,6 +72,8 @@ pub struct Toast {
     actions: Vec<(SharedString, Run)>,
     duration: Option<Duration>,
     closable: bool,
+    /// Asked to stay: it is not only about the server on screen.
+    sticky: bool,
 }
 
 impl Toast {
@@ -82,6 +87,7 @@ impl Toast {
             actions: Vec::new(),
             duration: (kind != ToastKind::Error).then_some(DEFAULT_DURATION),
             closable: false,
+            sticky: false,
         }
     }
 
@@ -104,9 +110,11 @@ impl Toast {
         self
     }
 
-    /// Keeps the toast until it is closed.
+    /// Keeps the toast until it is closed, also when another server is shown:
+    /// for what is about the app or names its server.
     pub fn sticky(mut self) -> Self {
         self.duration = None;
+        self.sticky = true;
         self
     }
 
@@ -125,7 +133,7 @@ impl Toast {
         toasts.update(cx, |t, cx| t.push(self, cx))
     }
 
-    fn is_sticky(&self) -> bool {
+    fn is_lasting(&self) -> bool {
         self.duration.is_none()
     }
 
@@ -133,6 +141,12 @@ impl Toast {
     fn same_as(&self, other: &Self) -> bool {
         self.kind == other.kind && self.message == other.message && self.detail == other.detail
     }
+}
+
+/// Puts `text` on the clipboard and says so with `said` ("... copied").
+pub fn copy(text: String, said: Key, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    Toast::new(ToastKind::Success, Text::new(said)).show(cx);
 }
 
 /// Names a shown toast, to close it early with [`dismiss`].
@@ -146,7 +160,8 @@ pub fn dismiss(id: ToastId, cx: &mut App) {
     }
 }
 
-/// Closes every toast.
+/// Closes the toasts about the server that was on screen: all but those that
+/// were asked to stay ([`Toast::sticky`]).
 pub fn clear(cx: &mut App) {
     if let Some(toasts) = Toasts::global(cx) {
         toasts.update(cx, |t, cx| t.clear(cx));
@@ -208,17 +223,6 @@ impl Entry {
             self.stop(now);
         }
     }
-}
-
-/// What the toasts stay clear of, as the frame being drawn told it.
-#[derive(Debug, Default, Clone, Copy)]
-struct Marks {
-    /// The bottom bar.
-    bar: Option<Bounds<Pixels>>,
-    /// The DM popup.
-    popup: Option<Bounds<Pixels>>,
-    /// They count for the frames after this one too.
-    kept: bool,
 }
 
 /// The app's toasts, and the view that draws them (the window root adds it
@@ -302,8 +306,8 @@ impl Toasts {
             // place, and one that would leave by itself is not shown.
             let oldest = self
                 .live()
-                .find(|e| !e.toast.is_sticky())
-                .or_else(|| self.live().next().filter(|_| toast.is_sticky()))
+                .find(|e| !e.toast.is_lasting())
+                .or_else(|| self.live().next().filter(|_| toast.is_lasting()))
                 .map(|e| e.id);
             let Some(oldest) = oldest else {
                 return id;
@@ -314,7 +318,7 @@ impl Toasts {
             id,
             left: toast.duration,
             // The keyboard can reach one that would leave, and hold it.
-            focus: cx.focus_handle().tab_stop(!toast.is_sticky()),
+            focus: cx.focus_handle().tab_stop(!toast.is_lasting()),
             toast,
             count: 1,
             leaving: false,
@@ -342,7 +346,10 @@ impl Toasts {
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<_> = self.live().map(|e| e.id).collect();
+        let ids: Vec<_> = (self.live())
+            .filter(|e| !e.toast.sticky)
+            .map(|e| e.id)
+            .collect();
         for id in ids {
             self.leave(id, cx);
         }
@@ -461,10 +468,10 @@ impl Toasts {
         let c = t.colors;
         let id = e.id;
         let (glyph, tint) = match e.toast.kind {
-            ToastKind::Info => (IconName::Info, c.accent),
-            ToastKind::Success => (IconName::CircleCheck, c.green),
-            ToastKind::Warning => (IconName::TriangleAlert, c.yellow),
-            ToastKind::Error => (IconName::CircleX, c.red),
+            ToastKind::Info => (IconName::Info, c.accent_text),
+            ToastKind::Success => (IconName::CircleCheck, c.text_positive),
+            ToastKind::Warning => (IconName::TriangleAlert, c.text_warning),
+            ToastKind::Error => (IconName::CircleX, c.text_danger),
         };
         let text = div()
             .flex_1()
@@ -517,7 +524,7 @@ impl Toasts {
                 )
         });
         let actions: Vec<_> = actions.collect();
-        let close = (e.toast.is_sticky() || e.toast.closable).then(|| {
+        let close = (e.toast.is_lasting() || e.toast.closable).then(|| {
             let me = cx.weak_entity();
             div()
                 .debug_selector(|| "toast-close".into())
@@ -584,20 +591,6 @@ impl Toasts {
             )
             .into_any_element()
     }
-}
-
-/// The stack's width, and where its bottom right corner sits.
-fn place(marks: Marks, window: Size<Pixels>) -> (Pixels, Point<Pixels>) {
-    let width = WIDTH.min(window.width - MARGIN * 2.).max(px(0.));
-    let floor = marks.bar.map_or(window.height, |bar| bar.top());
-    // Beside the DM popup, so its message box stays free; over it only when
-    // the window has no room left of it.
-    let right = marks
-        .popup
-        .map(|popup| popup.left() - GAP)
-        .filter(|right| *right - width >= MARGIN)
-        .unwrap_or(window.width - MARGIN);
-    (width, gpui::point(right, floor - MARGIN))
 }
 
 impl Render for Toasts {
@@ -669,30 +662,4 @@ impl Render for Toasts {
         .size_full();
         deferred(layer)
     }
-}
-
-/// Marks the element it is put in as the bottom bar: the toasts sit above
-/// it in this frame.
-pub fn above_here() -> impl IntoElement {
-    mark(|marks, bounds| marks.bar = Some(bounds))
-}
-
-/// Marks the element it is put in as the DM popup: the toasts sit beside it
-/// in this frame.
-pub fn beside_here() -> impl IntoElement {
-    mark(|marks, bounds| marks.popup = Some(bounds))
-}
-
-fn mark(set: fn(&mut Marks, Bounds<Pixels>)) -> impl IntoElement {
-    canvas(
-        move |bounds, _, cx| {
-            if let Some(toasts) = Toasts::global(cx) {
-                toasts.update(cx, |t, _| set(&mut t.marks, bounds));
-            }
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .inset_0()
-    .size_full()
 }

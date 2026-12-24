@@ -26,6 +26,8 @@ pub enum TerminalReason {
     /// The first sign-in did not reach `auth_ok` within its deadline (20 s,
     /// restarted by each `SERVER_BUSY`, at most 70 s).
     SignInTimedOut,
+    /// The session task stopped by itself: a bug in this app.
+    Failed,
 }
 
 /// A session-level error (section 6.1).
@@ -38,9 +40,6 @@ pub enum SessionError {
     /// Waiting for the user to confirm a certificate.
     #[error("waiting for a certificate decision")]
     Paused(PendingCert),
-    /// A retryable failure.
-    #[error("connection failed: {0}")]
-    Retryable(TransportError),
     /// The request could not reach the server; it was not sent (direct
     /// replies are never replayed).
     #[error("offline")]

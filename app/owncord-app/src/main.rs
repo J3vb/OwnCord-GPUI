@@ -13,19 +13,19 @@ use owncord_app::process::{failure, metrics, panics, restart};
 use owncord_client::PersistRoot;
 use owncord_client::last_run::RunWatch;
 use owncord_client::logs::{ensure_log_dir, logs_dir};
-use owncord_client::platform::{
-    self as os, ErrorFile, InstanceError, InstanceOptions, Reply, Startup,
-};
+use owncord_client::platform::{self as os, ErrorFile, InstanceError, Reply, Startup};
 use owncord_ui::text::{Key, Text};
 
 fn main() -> ExitCode {
+    // Before any other thread starts: it could have become realtime by then.
+    os::drop_realtime_priority();
     metrics::mark_start();
     panics::install();
     // First, before the log file is opened: a second launch hands over its
     // request and exits (design note docs/architecture-notes/platform.md
     // section 2), so it says what went wrong itself.
     let request = os::launch_request();
-    let lock = match os::instance::start(InstanceOptions::default(), &request) {
+    let lock = match os::instance::start(os::instance_options(), &request) {
         Ok(Startup::Primary(lock)) => Arc::new(lock),
         Ok(Startup::Forwarded(reply)) => {
             if reply == Reply::Busy {
@@ -66,11 +66,7 @@ fn main() -> ExitCode {
     if let Some(reason) = bad_directive {
         tracing::warn!(%reason, "ignoring {}; using the default level", logging::LOG_ENV);
     }
-    tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
-        os = std::env::consts::OS,
-        "owncord-native starting"
-    );
+    log_start();
     if let Some(e) = errors {
         tracing::warn!(error = %e, "what other libraries report is not kept");
     }
@@ -81,6 +77,7 @@ fn main() -> ExitCode {
         failure::show(&Text::new(Key::StartNoDisplay).resolve(), None);
         return ExitCode::FAILURE;
     }
+    os::clean_up(&lock);
     os::set_process_app_id();
     let dir = logs.dir.clone().filter(|_| logs.written);
     let run = dir
@@ -124,6 +121,20 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The first line of a run: which app on which system.
+fn log_start() {
+    let system = os::System::read();
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        os = std::env::consts::OS,
+        system = system.version.as_str(),
+        desktop = system.desktop,
+        window_system = system.window_system,
+        limits = os::realtime_limits(),
+        "owncord-native starting"
+    );
 }
 
 /// Whether there is a desktop to open a window on.

@@ -10,15 +10,20 @@
 
 mod camera_key;
 mod ended;
+mod full;
 mod keyboard;
 mod mini;
 mod music;
 mod people;
 mod popout;
+mod sending;
 mod share;
 mod small;
+mod stream_info;
 mod unseen;
+mod volumes;
 mod watching;
+mod why_off;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,16 +37,15 @@ use gpui::{
     ParentElement as _, Pixels, Point, Render, Size, Styled as _, Task, TestAppContext,
     VisualTestContext, Window, div, point, px, size,
 };
-use owncord_client::SettingValue;
-use owncord_client::SettingsStore;
 use owncord_client::settings::registry;
 use owncord_client::test_support::{FakePictures, video_channel};
 use owncord_client::types::{
     CallMedia, CallStatus, CameraProblem, CameraState, ChannelId, DeviceId, DeviceInfo, DeviceKind,
-    EngineState, JoinAttempt, PictureSize, RequestId, ScreenShare, ScreenShareProblem,
+    EngineState, JoinAttempt, PeerVolume, PictureSize, RequestId, ScreenShare, ScreenShareProblem,
     ScreenShareState, ScreenSource, SessionId, ShareableScreen, SoundApp, SoundAppId,
     SoundShareProblem, SoundSource, UserId, VideoKind, VideoSource, VideoViews, VoiceOwner,
 };
+use owncord_client::{PeerSound, SettingValue, SettingsStore};
 use owncord_viewmodel::{CallGrid, ViewModels, VoiceControl, fixtures};
 
 /// Longer than the least time between two pictures of a surface.
@@ -74,6 +78,7 @@ struct Fake {
     asked: Rc<RefCell<Vec<Asked>>>,
     screens: share::Screens,
     music: music::Apps,
+    voices: volumes::Voices,
 }
 
 impl CallActions for Fake {
@@ -113,11 +118,29 @@ impl CallActions for Fake {
     fn listen_to_music(&self, user: Option<UserId>, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Listen(user));
     }
-    fn sound_volume(&self, _: SessionId, of: SoundSource, _: &App) -> u16 {
+    fn sound_volume(&self, session: SessionId, of: SoundSource, _: &App) -> u16 {
+        fixtures::here(session);
         self.music.volume_of(of)
     }
-    fn set_sound_volume(&self, _: SessionId, of: SoundSource, percent: u16, _: &mut App) {
+    fn set_sound_volume(&self, session: SessionId, of: SoundSource, percent: u16, _: &mut App) {
+        fixtures::here(session);
         self.music.set_volume_of(of, percent);
+    }
+    fn set_sound_muted(&self, session: SessionId, of: SoundSource, muted: bool, _: &mut App) {
+        fixtures::here(session);
+        self.music.set_volume_of(of, if muted { 0 } else { 100 });
+    }
+    fn peer_sound(&self, session: SessionId, user: UserId, _: &App) -> PeerSound {
+        fixtures::here(session);
+        self.voices.of(user)
+    }
+    fn set_peer_volume(&self, session: SessionId, user: UserId, percent: u16, _: &mut App) {
+        fixtures::here(session);
+        self.voices.set(user, PeerVolume::new(percent).into());
+    }
+    fn set_peer_muted(&self, session: SessionId, user: UserId, muted: bool, _: &mut App) {
+        fixtures::here(session);
+        self.voices.set(user, self.voices.of(user).mute(muted));
     }
     fn videos(&self) -> VideoViews {
         self.views.clone()
@@ -152,7 +175,8 @@ impl CallActions for Fake {
     fn leave(&self, session: SessionId, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Leave(session));
     }
-    fn open_dm(&self, _: SessionId, user: UserId, _: &mut App) {
+    fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
+        fixtures::here(session);
         self.asked.borrow_mut().push(Asked::Dm(user));
     }
     fn show_main_window(&self, _: &mut App) {
@@ -220,6 +244,7 @@ struct Call {
     asked: Rc<RefCell<Vec<Asked>>>,
     screens: share::Screens,
     music: music::Apps,
+    voices: volumes::Voices,
     pictures: FakePictures,
     vcx: VisualTestContext,
 }
@@ -264,12 +289,14 @@ impl Call {
         let store = Arc::new(SettingsStore::new());
         let asked = Rc::new(RefCell::new(Vec::new()));
         let (screens, music) = (share::Screens::default(), music::Apps::default());
+        let voices = volumes::Voices::default();
         let fake = Fake {
             views,
             store: Arc::clone(&store),
             asked: Rc::clone(&asked),
             screens: screens.clone(),
             music: music.clone(),
+            voices: voices.clone(),
         };
         let ui = cx.update(|cx| feat_voice_ui::init(&models, Rc::new(fake), cx));
         cx.update(|cx| {
@@ -302,6 +329,7 @@ impl Call {
             asked,
             screens,
             music,
+            voices,
             pictures,
             vcx,
         };
@@ -649,6 +677,30 @@ fn a_preview_closes_when_the_call_becomes_another_one(cx: &mut TestAppContext) {
     assert!(!c.shown("camera-preview"));
     assert!(!c.pictures.stage().preview_wanted());
     assert_eq!(c.asked(), []);
+}
+
+/// A call that ended keeps nothing of its videos, picker and preview (D-555).
+#[gpui::test]
+fn a_call_that_ended_leaves_nothing_behind(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    c.pictures.add_preview(HD, 10);
+    let mut attempt = 1;
+    owncord_ui::testing::leaves_nothing_behind(cx, |_| {
+        attempt += 1;
+        c.hold(fixtures::GENERAL, attempt);
+        c.click("call-camera");
+        c.frames(3);
+        assert!(c.shown("camera-preview"));
+        c.with_stage(Some(screen(3)));
+        c.frames(3);
+        c.vcx.update(|_, cx| {
+            c.models.update(cx, |m, cx| {
+                m.set_call_status(CallStatus::Idle, std::time::Instant::now(), cx);
+            });
+        });
+        c.frames(1);
+        assert!(!c.shown("camera-preview"));
+    });
 }
 
 /// Each join starts with nobody watched on the server, also one that goes on

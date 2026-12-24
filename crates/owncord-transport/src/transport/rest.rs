@@ -1,5 +1,6 @@
 //! The REST verbs and the one path every reply takes: the bearer, the filter
-//! page, what a refusal says and the capped read (TLS-8, NET-3).
+//! page, what a refusal says, the log line of a failure and the capped read
+//! (TLS-8, NET-3).
 
 use std::time::Duration;
 
@@ -11,15 +12,22 @@ use serde::Serialize;
 use url::Url;
 
 use super::Transport;
-use crate::error::{Phase, Refusal, SignInError, TransportError};
+use super::route::Asked;
+use crate::error::{Phase, Refusal, SignInError, TransportError, retry_after};
 
 /// Cap for an error body read only for its `error` code.
 pub(crate) const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
+/// The longest a `GET` whose answer keeps coming may take (NET-7): a page of
+/// long messages is some megabytes, which a slow line needs longer for than
+/// one request timeout.
+const READ_LIMIT: Duration = Duration::from_secs(60);
 
 impl Transport {
-    /// `GET` a server-relative path; returns the body, at most `cap` bytes
-    /// (default [`DEFAULT_MAX_BODY_BYTES`](crate::DEFAULT_MAX_BODY_BYTES)). The bearer goes only to this
-    /// origin (TLS-8).
+    /// `GET` a server-relative path; returns the body, at most `cap` bytes.
+    /// The request timeout bounds the wait for the answer and for each piece
+    /// of it, `READ_LIMIT` the whole.
+    /// `cap` defaults to [`DEFAULT_MAX_BODY_BYTES`](crate::DEFAULT_MAX_BODY_BYTES).
+    /// The bearer goes only to this origin (TLS-8).
     ///
     /// # Errors
     ///
@@ -31,8 +39,11 @@ impl Transport {
         cap: Option<u64>,
     ) -> Result<Vec<u8>, TransportError> {
         let url = self.addr.resolve(path)?;
-        let request = self.http.get(url);
-        self.execute(request, bearer, cap).await
+        let limit = READ_LIMIT.max(self.options.request_timeout);
+        let request = self.http.get(url).timeout(limit);
+        self.execute_with_refusal(request, bearer, cap, Some(self.options.request_timeout))
+            .await
+            .map_err(|e| e.error)
     }
 
     /// `POST` a JSON body to a server-relative path; returns the reply body.
@@ -116,6 +127,21 @@ impl Transport {
             .await
     }
 
+    /// [`Self::patch_json`] with its own time limit.
+    ///
+    /// # Errors
+    /// As [`Self::patch_json`].
+    pub async fn patch_json_within<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, TransportError> {
+        self.send_json_within(reqwest::Method::PATCH, path, body, bearer, timeout)
+            .await
+    }
+
     async fn send_json_within<B: Serialize + ?Sized>(
         &self,
         method: reqwest::Method,
@@ -164,7 +190,7 @@ impl Transport {
         bearer: Option<&SecretString>,
     ) -> Result<Vec<u8>, SignInError> {
         let request = self.json_request(reqwest::Method::POST, path, body)?;
-        self.execute_with_refusal(request, bearer, Some(MAX_ERROR_BODY_BYTES))
+        self.execute_with_refusal(request, bearer, Some(MAX_ERROR_BODY_BYTES), None)
             .await
     }
 
@@ -218,25 +244,40 @@ impl Transport {
         bearer: Option<&SecretString>,
         cap: Option<u64>,
     ) -> Result<Vec<u8>, TransportError> {
-        self.execute_with_refusal(request, bearer, cap)
+        self.execute_with_refusal(request, bearer, cap, None)
             .await
             .map_err(|e| e.error)
     }
 
+    /// `step` bounds the wait for the answer and for each piece of its body.
     pub(super) async fn execute_with_refusal(
         &self,
         mut request: reqwest::RequestBuilder,
         bearer: Option<&SecretString>,
         cap: Option<u64>,
+        step: Option<Duration>,
     ) -> Result<Vec<u8>, SignInError> {
         request = request.header(ACCEPT, HeaderValue::from_static("application/json"));
         if let Some(token) = bearer {
             request = request.header(AUTHORIZATION, bearer_value(token)?);
         }
-        let mut response = request
-            .send()
-            .await
-            .map_err(|e| TransportError::from_reqwest(&e, Phase::Request))?;
+        let unsendable = |e| TransportError::from_reqwest(&e, Phase::Request);
+        let request = request.build().map_err(unsendable)?;
+        let asked = Asked::now(&request);
+        let answer = self.answer(request, cap, step).await;
+        if let Err(e) = &answer {
+            asked.failed(&e.error);
+        }
+        answer
+    }
+
+    async fn answer(
+        &self,
+        request: reqwest::Request,
+        cap: Option<u64>,
+        step: Option<Duration>,
+    ) -> Result<Vec<u8>, SignInError> {
+        let mut response = within(step, Phase::Request, self.http.execute(request)).await?;
         let status = response.status();
         if status.is_redirection() {
             return Err(TransportError::Redirect.into());
@@ -275,7 +316,8 @@ impl Transport {
             });
         }
         self.set_filtered(false);
-        Ok(read_capped(&mut response, cap.unwrap_or(self.options.max_body_bytes)).await?)
+        let cap = cap.unwrap_or(self.options.max_body_bytes);
+        Ok(read_capped_within(&mut response, cap, step).await?)
     }
 }
 
@@ -305,21 +347,41 @@ pub(crate) fn is_filter_page(status: u16, headers: &HeaderMap) -> bool {
     matches!(status, 200..300 | 403 | 429) && is_web_page(headers)
 }
 
+/// Runs one part of a request, for at most `step`.
+async fn within<T>(
+    step: Option<Duration>,
+    phase: Phase,
+    part: impl Future<Output = Result<T, reqwest::Error>>,
+) -> Result<T, TransportError> {
+    let done = match step {
+        Some(step) => tokio::time::timeout(step, part)
+            .await
+            .map_err(|_| TransportError::Timeout(phase))?,
+        None => part.await,
+    };
+    done.map_err(|e| TransportError::from_reqwest(&e, phase))
+}
+
 /// Reads a body with `Content-Length` checked first, then a counting read
 /// (NET-3).
 pub(crate) async fn read_capped(
     response: &mut reqwest::Response,
     cap: u64,
 ) -> Result<Vec<u8>, TransportError> {
+    read_capped_within(response, cap, None).await
+}
+
+/// [`read_capped`], with `step` as the longest wait for one piece.
+async fn read_capped_within(
+    response: &mut reqwest::Response,
+    cap: u64,
+    step: Option<Duration>,
+) -> Result<Vec<u8>, TransportError> {
     if response.content_length().is_some_and(|n| n > cap) {
         return Err(TransportError::BodyTooLarge { cap });
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| TransportError::from_reqwest(&e, Phase::Body))?
-    {
+    while let Some(chunk) = within(step, Phase::Body, response.chunk()).await? {
         let total = u64::try_from(body.len().saturating_add(chunk.len())).unwrap_or(u64::MAX);
         if total > cap {
             return Err(TransportError::BodyTooLarge { cap });
@@ -327,16 +389,4 @@ pub(crate) async fn read_capped(
         body.extend_from_slice(&chunk);
     }
     Ok(body)
-}
-
-/// A `Retry-After` header in its seconds form, at most an hour.
-fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
-    let secs: u64 = headers
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(Duration::from_secs(secs.min(3600)))
 }

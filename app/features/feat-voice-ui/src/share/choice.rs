@@ -76,12 +76,8 @@ impl ShareChoice {
     /// sent in the lowest.
     #[must_use]
     pub fn with_mode(self, mode: ShareMode) -> Self {
-        let quality = match (mode, self.quality) {
-            (ShareMode::Detail, _) | (_, ShareQuality::Low) => ShareQuality::High,
-            (ShareMode::Motion, quality) => quality,
-        };
         Self {
-            quality,
+            quality: mode.quality(self.quality),
             ..self.running_in(mode)
         }
     }
@@ -89,11 +85,11 @@ impl ShareChoice {
     /// Another mode for the share that runs: the viewers keep its size.
     #[must_use]
     pub(super) fn running_in(self, mode: ShareMode) -> Self {
-        let fps = match mode {
-            ShareMode::Detail => 30,
-            ShareMode::Motion => 60,
-        };
-        Self { mode, fps, ..self }
+        Self {
+            mode,
+            fps: mode.fps(),
+            ..self
+        }
     }
 
     /// The rate `fps` stands for: crisp text in the lowest quality has a rate
@@ -120,6 +116,9 @@ impl ShareChoice {
 
 #[cfg(test)]
 mod tests {
+    use owncord_client::types::ScreenShareState;
+
+    use super::super::waits_for;
     use super::*;
 
     #[test]
@@ -173,6 +172,17 @@ mod tests {
         let low = sent(detail, ShareQuality::Low, 15);
         assert_eq!(low.with_mode(motion).quality, ShareQuality::High);
         assert_eq!(low.running_in(motion).quality, ShareQuality::Low);
+    }
+
+    #[test]
+    fn a_window_that_shows_nothing_is_to_be_opened() {
+        use ScreenShareState::{NoPicture, On, Starting};
+        assert_eq!(waits_for(Starting, false), Some(Key::ShareStarting));
+        assert_eq!(waits_for(On, true), None);
+        // Black goes out in place of the window before it.
+        for picture in [true, false] {
+            assert_eq!(waits_for(NoPicture, picture), Some(Key::ShareOpenWindow));
+        }
     }
 
     #[test]

@@ -4,12 +4,15 @@
 //!
 //! The recording belongs to the conversation it was started in: leaving that
 //! closes the microphone and drops it. When the window closes, to the tray,
-//! the recording ends and waits for the next one.
+//! the recording ends and waits for the next one; when the bar goes out of
+//! sight, it ends and waits in the bar.
 //!
 //! The rules are those of J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/voice-messages/{voiceComposer,voiceUploadRules}.ts`.
 
 mod keyboard;
+mod levels;
+mod unseen;
 
 use std::time::Duration;
 
@@ -33,6 +36,7 @@ use super::composer_ring::ComposerRing;
 use super::posting::lock_reason;
 use super::shell::ServerShell;
 use super::upload_tray::{Pane, gate};
+use levels::squeezed;
 
 /// How often the bar follows the microphone: one level.
 const TICK: Duration = Duration::from_millis(100);
@@ -72,6 +76,8 @@ pub(crate) struct VoiceBar {
     /// What had the keyboard when the recording was started.
     from: Option<FocusHandle>,
     ticker: Option<Task<()>>,
+    /// The frames of the window since the bar was last in one.
+    unseen: u8,
 }
 
 impl VoiceBar {
@@ -99,6 +105,7 @@ impl VoiceBar {
             focus: cx.focus_handle(),
             from: None,
             ticker: None,
+            unseen: 0,
         }
     }
 
@@ -212,6 +219,10 @@ impl VoiceBar {
             Phase::Idle | Phase::Ready(_) => return false,
         };
         let progress = recorder.progress(SHOWN);
+        if !opening && self.is_unseen(window, cx) {
+            self.stop(window, cx);
+            return false;
+        }
         match progress {
             Progress::Opening => return true,
             Progress::Running { length, levels } => {
@@ -239,6 +250,7 @@ impl VoiceBar {
     fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Phase::Opening(r) = std::mem::replace(&mut self.phase, Phase::Idle) {
             self.phase = Phase::Recording(r);
+            self.unseen = 0;
             // Somebody who went on to write elsewhere meanwhile stays there.
             let now = window.focused(cx);
             if now.is_none() || now == self.from || self.composer.is_focused(window, cx) {
@@ -330,6 +342,7 @@ impl VoiceBar {
 fn fault_text(why: MicFault) -> Text {
     Text::new(match why {
         MicFault::Missing => Key::VoiceRecordNoMicrophone,
+        MicFault::Refused => Key::VoiceRecordRefused,
         MicFault::NotOpened => Key::VoiceRecordNotStarted,
         MicFault::Lost => Key::VoiceRecordLost,
         MicFault::Broken => Key::VoiceRecordBroken,
@@ -343,17 +356,6 @@ fn refused_text(why: &UploadFailure) -> Text {
         }
         _ => Text::new(Key::VoiceRecordTooLarge),
     }
-}
-
-/// `bars` as [`SHOWN`] of them, each the loudest of those it stands for.
-fn squeezed(bars: &[f32]) -> Vec<f32> {
-    (0..SHOWN)
-        .map(|i| {
-            let (from, to) = (i * bars.len() / SHOWN, (i + 1) * bars.len() / SHOWN);
-            let slice = bars.get(from..to.max(from + 1)).unwrap_or_default();
-            slice.iter().fold(0_f32, |top, v| top.max(*v))
-        })
-        .collect()
 }
 
 /// A control at an end of the bar.
@@ -431,6 +433,7 @@ impl VoiceBar {
 
 impl Render for VoiceBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.unseen = 0;
         let t = *Theme::of(cx);
         let c = t.colors;
         let name = self.name("voice-bar");
@@ -530,21 +533,5 @@ impl Render for VoiceBar {
                     .child(send),
             )
             .children(line)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_finished_recording_shows_its_loudest_moments() {
-        let mut bars = vec![0.1; 64];
-        bars[63] = 1.;
-        bars[20] = 0.7;
-        let shown = squeezed(&bars);
-        assert_eq!(shown.len(), SHOWN);
-        assert_eq!(shown[47], 1.);
-        assert_eq!(shown.iter().filter(|l| **l == 0.7).count(), 1);
     }
 }

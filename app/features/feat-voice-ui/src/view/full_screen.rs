@@ -1,13 +1,8 @@
 //! A tile over the whole screen: the key and the button that show it, and
 //! how it ends.
 
-use gpui::App;
-use gpui::{
-    Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    Window, anchored, deferred, div, point, px,
-};
+use gpui::{App, Context, ElementId, Window};
 use owncord_client::types::VideoSource;
-use owncord_ui::kit::FocusTrapElement as _;
 use owncord_viewmodel::TileKey;
 
 use super::call_view::CallView;
@@ -106,28 +101,5 @@ impl CallView {
         if let Some(on) = on {
             self.toggle_full_screen(on, window, cx);
         }
-    }
-
-    /// The tile over the whole screen, on top of the app. The call card and
-    /// the toasts are deferred too and come after it.
-    pub(super) fn full_layer(
-        &self,
-        on: VideoSource,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let size = window.viewport_size();
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .debug_selector(|| "call-full-screen".into())
-                    .occlude()
-                    .w(size.width)
-                    .h(size.height)
-                    .bg(gpui::black())
-                    .child(self.tile(TileKey::Video(on), false, cx))
-                    .focus_trap("call-full-screen", &self.layer),
-            ),
-        )
     }
 }

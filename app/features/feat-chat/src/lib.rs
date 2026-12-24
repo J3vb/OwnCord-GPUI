@@ -19,7 +19,7 @@ use owncord_client::types::{
     PendingCert, PresenceChange, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest,
     SecretString, SessionId, TrustedKey, UserId, WindowKey,
 };
-use owncord_client::{DmError, PeerSound, SavedServer};
+use owncord_client::{DmError, OutboxError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
@@ -48,6 +48,15 @@ pub enum SendRejected {
     Full,
     /// The outbox refused it for another reason.
     Refused,
+}
+
+impl From<OutboxError> for SendRejected {
+    fn from(why: OutboxError) -> Self {
+        match why {
+            OutboxError::Full => Self::Full,
+            _ => Self::Refused,
+        }
+    }
 }
 
 /// A change to a DM that the group screens ask for (UI-12, D-133). Every one
@@ -405,8 +414,9 @@ pub trait ChatActions: 'static {
     /// it is read that far.
     fn mark_seen(&self, session: SessionId, channel: ChannelId, message: MessageId, cx: &mut App);
 
-    /// Makes `change` to the viewer's own status and custom status line in
-    /// `session`. The viewer's member row shows the status at once (UI-14).
+    /// Makes `change` to the viewer's own status, on every server, and to the
+    /// custom status line in `session`. The viewer's member row shows the
+    /// status at once (UI-14).
     fn set_presence(&self, session: SessionId, change: PresenceChange, cx: &mut App);
 
     /// Retry now (the offline banner): a session waiting to reconnect dials
@@ -434,6 +444,11 @@ pub trait ChatActions: 'static {
     ) -> bool {
         false
     }
+
+    /// The user said yes to `VoiceCall::identity_ask`: their key is kept in
+    /// a file from now on, and the join that waits goes on. The answer
+    /// reaches `VoiceCall::identity_answered`.
+    fn keep_identity_key(&self, _cx: &mut App) {}
 
     /// How this device plays `user` in calls on `session`'s server.
     fn peer_sound(&self, _session: SessionId, _user: UserId, _cx: &App) -> PeerSound {

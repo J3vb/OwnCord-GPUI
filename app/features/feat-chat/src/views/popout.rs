@@ -8,10 +8,11 @@
 
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement as _, List, MouseDownEvent, ParentElement as _, Pixels, ScrollHandle,
+    IntoElement as _, List, ListState, MouseDownEvent, ParentElement as _, Pixels, ScrollHandle,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_ui::kit::{IconName, icon, menu_focused};
+use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
 use owncord_ui::{Button, CappedRows, Key, RowFocus, Text, Theme};
 use owncord_viewmodel::Popout;
 
@@ -52,12 +53,13 @@ pub(super) enum Body {
     /// All of its rows: it is as high as they are.
     Whole(Vec<AnyElement>),
     /// More rows than fit, built while they are in view.
-    InView(Box<List>),
+    InView(Box<Div>),
 }
 
 impl Body {
-    pub(super) fn in_view(list: List) -> Self {
-        Self::InView(Box::new(list))
+    /// `rows`, whose place is `state`.
+    pub(super) fn in_view(rows: List, state: &ListState) -> Self {
+        Self::InView(Box::new(barred_list(rows, state, Bar::List)))
     }
 }
 
@@ -174,16 +176,18 @@ pub(super) fn popout(
                 .map(|d| match body {
                     Body::Whole(rows) => d
                         .overflow_y_scroll()
-                        .track_scroll(shell.popout_rows.keys.scroll())
                         .p(t.space.s2)
                         .flex()
                         .flex_col()
                         .gap(t.space.s2)
-                        .children(rows),
+                        .children(rows)
+                        .with_bar_of(shell.popout_rows.keys.scroll(), Bar::List)
+                        .into_any_element(),
                     Body::InView(list) => d
                         .flex_1()
-                        .child(list.size_full())
-                        .child(shell.popout_rows.keys.entry()),
+                        .child(*list)
+                        .child(shell.popout_rows.keys.entry())
+                        .into_any_element(),
                 }),
         )
         .into_any_element()

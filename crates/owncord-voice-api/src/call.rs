@@ -101,8 +101,6 @@ pub enum DisconnectReason {
     /// `voice_disconnected` "Call moved to another device": sets
     /// [`CallOwnership::ElsewhereOnAccount`] and never triggers a rejoin.
     MovedToOtherDevice,
-    /// A moderator disconnected the user.
-    Kicked,
     /// The session ended (sign-out, server switch, shutdown).
     SessionEnded,
     /// The media connection was lost and could not be recovered.

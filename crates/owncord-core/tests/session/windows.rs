@@ -80,18 +80,18 @@ async fn a_revalidation_gap_beyond_the_page_cap_replaces_the_window() {
 
 /// History whose replies wait while the gate is closed. The page is read
 /// when the fetch starts, so it shows the store as it was then.
-struct HeldHistory {
+pub(super) struct HeldHistory {
     inner: Arc<dyn HistorySource>,
-    open: watch::Sender<bool>,
+    pub(super) open: watch::Sender<bool>,
     held: Arc<std::sync::atomic::AtomicUsize>,
     /// Held replies dropped before they were released (the fetch was
     /// stopped).
     abandoned: Arc<std::sync::atomic::AtomicUsize>,
     /// The next this many fetches fail with HTTP `fail_status`.
-    fail_next: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) fail_next: Arc<std::sync::atomic::AtomicUsize>,
     fail_status: Arc<std::sync::atomic::AtomicU16>,
     /// Fetches started.
-    calls: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Counts a held reply dropped before its release.
@@ -106,7 +106,7 @@ impl Drop for Abandon {
 }
 
 impl HeldHistory {
-    fn new(inner: Arc<dyn HistorySource>) -> Arc<Self> {
+    pub(super) fn new(inner: Arc<dyn HistorySource>) -> Arc<Self> {
         Arc::new(Self {
             inner,
             open: watch::Sender::new(true),
@@ -118,7 +118,7 @@ impl HeldHistory {
         })
     }
 
-    fn held(&self) -> usize {
+    pub(super) fn held(&self) -> usize {
         self.held.load(Ordering::SeqCst)
     }
 }

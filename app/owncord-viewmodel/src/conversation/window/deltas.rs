@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use owncord_client::types::{Delta, DeltaKind, HistoryEdge, JumpLanding, MessageKey, MessageRow};
+use owncord_client::types::{Delta, DeltaKind, HistoryEdge, JumpLanding, MessageRow};
 
 use super::{JumpTo, ListChange, MessageWindow, WindowRow};
 use crate::conversation::blocked_runs::Folds;
@@ -94,7 +94,7 @@ impl MessageWindow {
                     count: n,
                 });
                 // The old first row may now join the last prepended group.
-                self.regroup(n, true);
+                self.regroup_below(n);
                 true
             }
             DeltaKind::MessagesUnloaded { keys, .. } => self.unload(keys),
@@ -112,16 +112,7 @@ impl MessageWindow {
                 None => false,
             },
             DeltaKind::EchoReconciled { local, row, .. } => self.reconcile(*local, row),
-            DeltaKind::MessageRemoved { key, .. } => match self.position(key) {
-                Some(i) => {
-                    if let MessageKey::Server(id) = key {
-                        self.deleted.insert(*id);
-                    }
-                    self.remove_at(i);
-                    true
-                }
-                None => false,
-            },
+            DeltaKind::MessageRemoved { key, .. } => self.removed(key),
             DeltaKind::WindowSnapshot { rows, stale, .. } => {
                 self.reset(rows);
                 self.stale = *stale;

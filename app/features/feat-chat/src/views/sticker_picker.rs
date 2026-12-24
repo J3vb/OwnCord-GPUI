@@ -16,6 +16,7 @@ use owncord_client::images::{ImageSource, ImageState};
 use owncord_client::types::{SessionId, StickerRow};
 use owncord_services::Pictures;
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme, UserText};
 use owncord_viewmodel::autocomplete::MentionSource;
 use owncord_viewmodel::{Right, ViewModels};
@@ -280,7 +281,7 @@ impl Render for StickerPicker {
         } else {
             let (cells, rows) = (Rc::clone(&self.cells), Rc::clone(&self.rows));
             let (me, session, active) = (cx.entity().downgrade(), self.session, self.active);
-            list(self.list.clone(), move |ix, window, cx| {
+            let grid = list(self.list.clone(), move |ix, window, cx| {
                 let t = *Theme::of(cx);
                 match rows.rows.get(ix) {
                     Some(GridRow::Heading(key)) => div()
@@ -304,9 +305,11 @@ impl Render for StickerPicker {
                     None => div().into_any_element(),
                 }
             })
-            .flex_1()
-            .px(t.space.s2)
-            .into_any_element()
+            .px(t.space.s2);
+            barred_list(grid, &self.list, Bar::List)
+                .flex_1()
+                .min_h_0()
+                .into_any_element()
         };
         let search = !self.models.read(cx).stickers(self.session).is_empty();
         div()

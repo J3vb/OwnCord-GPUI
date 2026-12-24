@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use gpui::App;
 use owncord_client::types::{
-    ChannelId, Delta, DeltaGroup, DeltaKind, EmojiRow, ServerPolicies, SessionId, VoiceStateRow,
-    WindowKey,
+    ChannelId, Delta, DeltaGroup, DeltaKind, EmojiRow, RosterCounts, ServerPolicies, SessionId,
+    VoiceStateRow, WindowKey,
 };
 
 use super::ViewModels;
@@ -26,6 +26,8 @@ struct Round {
 pub(super) struct Changed {
     tree: bool,
     members: bool,
+    /// Somebody's row came or changed, shown or not.
+    people: bool,
     activity: bool,
     dms: bool,
     requests: bool,
@@ -80,8 +82,8 @@ impl ViewModels {
         let session = round.session;
         let changed = &mut round.changed;
         match &delta.kind {
-            DeltaKind::VoiceRosterChanged { roster, resyncs } => {
-                self.apply_roster(roster, *resyncs, round);
+            DeltaKind::VoiceRosterChanged { roster, counts } => {
+                self.apply_roster(roster, counts, round);
             }
             DeltaKind::VoiceRoomsChanged { rooms } => {
                 self.kept.entry(session).or_default().rooms = Arc::clone(rooms);
@@ -92,6 +94,7 @@ impl ViewModels {
             }
             DeltaKind::ChannelTreeChanged { channels } => {
                 self.kept.entry(session).or_default().channels = Arc::clone(channels);
+                self.take_drafts_in(session, channels.iter().map(|c| c.id), cx);
                 self.apply_channels(delta, round, cx);
             }
             DeltaKind::ChannelRemoved { channel } => {
@@ -142,7 +145,8 @@ impl ViewModels {
             | DeltaKind::SlowModeStarted { .. } => {
                 changed.activity |= self.activity.update(cx, |a, _| a.apply(delta));
             }
-            DeltaKind::DmsChanged { .. } => {
+            DeltaKind::DmsChanged { dms } => {
+                self.take_drafts_in(session, dms.iter().map(|dm| dm.id), cx);
                 changed.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 changed.dms |= self.direct.update(cx, |d, _| d.apply(delta));
             }
@@ -159,11 +163,16 @@ impl ViewModels {
         }
     }
 
-    fn apply_roster(&mut self, roster: &Arc<[VoiceStateRow]>, resyncs: u64, round: &mut Round) {
+    fn apply_roster(
+        &mut self,
+        roster: &Arc<[VoiceStateRow]>,
+        counts: &RosterCounts,
+        round: &mut Round,
+    ) {
         let kept = self.kept.entry(round.session).or_default();
         let known = kept.roster.get_or_insert_default();
         known.set(round.session, Arc::clone(roster));
-        known.set_resyncs(resyncs);
+        known.set_counts(counts.clone());
         round.changed.voice = true;
         // Who is in a DM's call is part of what the DM shows.
         round.changed.calls = true;
@@ -256,19 +265,10 @@ impl ViewModels {
     }
 
     fn apply_members(&mut self, delta: &Delta, round: &mut Round, cx: &mut App) {
-        let session = round.session;
-        if round.holds {
-            let changed = self.shown_members.update(cx, |m, _| m.apply_later(delta));
-            round.changed.members |= changed;
-            round.changed.voice |= changed;
-        } else {
-            // Regrouped when the server is shown.
-            let rest = self.rest.entry(session).or_default();
-            let changed = rest.members.apply_later(delta);
-            // The call view names these people.
-            round.changed.voice |=
-                changed && (self.voice.read(cx).place()).is_some_and(|p| p.0 == session);
-        }
+        let shown = self.members_changed(round.session, delta, cx);
+        round.changed.people = true;
+        round.changed.members |= shown.list;
+        round.changed.voice |= shown.voice;
     }
 
     /// Everything else is about the messages of one window.
@@ -325,6 +325,9 @@ impl ViewModels {
         if changed.channels {
             self.set_channel_names(session, cx);
         }
+        if changed.people {
+            self.follow_own_name(session, cx);
+        }
         if changed.calls {
             self.check_failed_ring(cx);
             self.calls.update(cx, |_, cx| cx.notify());
@@ -367,6 +370,7 @@ impl ViewModels {
         }
         if changed.blocks {
             self.blocks.update(cx, |_, cx| cx.notify());
+            self.refresh_call_grid(cx);
         }
         self.finish_unread(&round, cx);
         for key in &round.changed.windows {
@@ -404,6 +408,7 @@ impl ViewModels {
             self.windows.clear();
         }
         self.drafts.update(cx, |d, _| d.session_ended(session));
+        self.places.update(cx, |p, _| p.session_ended(session));
         self.close_tab(session, cx);
         (self.on_ended)(session);
     }

@@ -8,6 +8,7 @@ use gpui::{App, BackgroundExecutor};
 use owncord_client::moderation::{Answer, ModerationError, ReportReason};
 use owncord_client::standing::{MyAppeal, MyReport, OwnAction, Reported, StandingApi};
 use owncord_client::types::SessionId;
+use owncord_viewmodel::fixtures;
 
 use super::{Delay, One};
 
@@ -95,7 +96,8 @@ impl StandingApi for FakeStanding {
 }
 
 impl StandingActions for One<FakeStanding> {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+    fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        fixtures::here(session);
         Some(self.0.clone()? as Arc<dyn StandingApi>)
     }
 }

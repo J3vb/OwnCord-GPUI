@@ -18,6 +18,21 @@ fn focus_and_bottom_are_readable() {
     assert!(n.window_focused() && !n.main_at_bottom());
 }
 
+/// The next window may have the focus before its views say what they
+/// show: nothing counts as read until then.
+#[test]
+fn a_closed_window_reads_nothing_when_the_next_one_opens() {
+    let mut n = Navigator::new();
+    n.open_channel(s(1), c(5));
+    n.set_window_focused(true);
+    n.set_main_at_bottom(true);
+    assert!(n.visible_panes().main_at_bottom);
+    assert!(n.window_closed());
+    assert!(!n.window_closed(), "nothing left to change");
+    n.set_window_focused(true);
+    assert!(!n.visible_panes().main_at_bottom);
+}
+
 #[test]
 fn closing_a_server_drops_only_the_wish_for_it() {
     let mut n = Navigator::new();
@@ -116,6 +131,32 @@ fn the_moderation_center_reads_nothing_and_closes_on_any_move() {
     assert_eq!(n.open_dm(), None);
 }
 
+/// Edge case: the channel behind the center goes, or its call moves or
+/// ends, while the user writes a note.
+#[test]
+fn the_moderation_center_stays_when_the_place_behind_it_changes() {
+    for (go, after) in [
+        (
+            (|n| n.channel_removed(s(1), c(2), GonePlace::Channel)) as fn(&mut Navigator) -> bool,
+            None,
+        ),
+        (|n| n.move_call_view(s(1), c(3)), Some(c(3))),
+        (Navigator::leave_call_view, Some(c(1))),
+    ] {
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(1));
+        n.open_channel(s(1), c(2));
+        n.toggle_moderation();
+        assert!(go(&mut n) && n.moderation_open());
+        assert_eq!(n.main_channel(), after);
+        assert!(n.open_behind(s(1), c(4)) && n.moderation_open());
+        let seen = n.visible_panes();
+        assert_eq!((seen.main_channel, seen.main_at_bottom), (None, false));
+        n.close_moderation();
+        assert_eq!(n.visible_panes().main_channel, Some(c(4)));
+    }
+}
+
 #[test]
 fn a_popout_leaves_the_members_and_closes_with_its_channel() {
     let mut n = Navigator::new();
@@ -202,17 +243,76 @@ fn dm_tabs_stay_per_server_and_a_gone_dm_closes_its_popup() {
     assert!(n.dm_tabs().is_empty(), "an ended session's tabs are gone");
 }
 
+/// Edge case: a DM that took a while to open. It shows where it was
+/// asked for, and only gets a tab once the user is somewhere else.
+#[test]
+fn a_slow_dm_does_not_take_over_what_was_opened_meanwhile() {
+    let start = |popup: Option<i64>| {
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(5));
+        popup.map(|dm| n.open_dm_popup(c(dm)));
+        let then = n.on_screen();
+        (n, then)
+    };
+    let (mut n, then) = start(Some(41));
+    n.minimise_dm();
+    assert!(n.show_asked_dm(c(40), then));
+    assert_eq!(n.open_dm(), Some(c(40)), "folding a popup is no move");
+
+    let (mut n, then) = start(None);
+    n.open_dm_popup(c(41));
+    assert!(n.show_asked_dm(c(40), then));
+    assert_eq!(n.open_dm(), Some(c(41)), "another DM");
+    assert_eq!(n.dm_tabs(), [c(40), c(41)]);
+
+    let (mut n, then) = start(None);
+    n.open_channel(s(1), c(6));
+    assert!(n.show_asked_dm(c(40), then));
+    assert_eq!((n.main_channel(), n.open_dm()), (Some(c(6)), None));
+    assert_eq!(n.dm_tabs(), [c(40)]);
+
+    let (mut n, then) = start(None);
+    n.open_thread(c(70));
+    let in_thread = n.on_screen();
+    assert!(n.show_asked_dm(c(40), then));
+    assert_eq!((n.open_dm(), n.dm_tabs()), (None, &[c(40)][..]), "a thread");
+    n.close_thread();
+    n.show_asked_dm(c(40), in_thread);
+    assert_eq!(n.open_dm(), Some(c(40)), "closing a thread is no move");
+}
+
+/// The answer to "open a DM" can come before the list that has it: an
+/// unread count that changes in between leaves the popup open.
+#[test]
+fn a_popup_stays_until_its_dm_was_listed_and_left() {
+    let mut n = Navigator::new();
+    n.open_channel(s(1), c(5));
+    for before in [&[][..], &[(c(41), 0)]] {
+        n.observe_dms(s(1), before);
+        n.open_dm_popup(c(40));
+        n.observe_dms(s(1), before);
+        assert_eq!(n.open_dm(), Some(c(40)), "{before:?}");
+        n.observe_dms(s(1), &[(c(40), 0), (c(41), 0)]);
+        assert_eq!(n.open_dm(), Some(c(40)));
+        assert!(n.observe_dms(s(1), &[(c(41), 0)]));
+        assert_eq!(n.open_dm(), None);
+    }
+}
+
 #[test]
 fn the_thread_panel_publishes_its_bottom() {
     let mut n = Navigator::new();
     n.open_channel(s(1), c(5));
     assert!(!n.visible_panes().thread_at_bottom, "no thread is open");
     n.open_thread(c(50));
+    assert!(!n.visible_panes().thread_at_bottom, "not read by opening");
+    assert!(n.set_thread_at_bottom(true) && !n.set_thread_at_bottom(true));
     assert!(n.visible_panes().thread_at_bottom);
-    assert!(n.set_thread_at_bottom(false) && !n.set_thread_at_bottom(false));
-    assert!(!n.visible_panes().thread_at_bottom);
     n.open_thread(c(51));
-    assert!(n.visible_panes().thread_at_bottom, "a new one opens there");
+    assert!(
+        !n.visible_panes().thread_at_bottom,
+        "a new one waits for its view"
+    );
 }
 
 /// Edge case: the popup is read only while it is open, at the bottom
@@ -298,21 +398,13 @@ fn the_settings_window_stops_read_marks_until_it_closes() {
     assert!(n.take_publish().unwrap().main_at_bottom);
 }
 
-/// The popup's size belongs to the shown server and goes with it.
 #[test]
-fn the_popup_size_is_kept_per_server_for_the_run() {
+fn the_direct_panels_tab_is_remembered() {
     let mut n = Navigator::new();
-    assert!(!n.set_dm_popup_size(Some((500, 600))), "no server shown");
-    n.open_server(s(1));
-    assert!(n.set_dm_popup_size(Some((500, 600))));
-    assert_eq!(n.dm_popup_size(), Some((500, 600)));
-    n.open_server(s(2));
-    assert_eq!(n.dm_popup_size(), None, "another server has its own");
-    n.open_server(s(1));
-    assert_eq!(n.dm_popup_size(), Some((500, 600)));
-    n.session_ended(s(1));
-    n.open_server(s(1));
-    assert_eq!(n.dm_popup_size(), None, "an ended session's size is gone");
+    assert_eq!(n.direct_tab(), DirectTab::Chats);
+    assert!(n.set_direct_tab(DirectTab::People));
+    assert!(!n.set_direct_tab(DirectTab::People));
+    assert_eq!(n.direct_tab(), DirectTab::People);
 }
 
 /// A call without a chat that ends while another server shows leaves

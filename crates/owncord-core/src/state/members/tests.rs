@@ -342,3 +342,38 @@ fn status_lines_and_role_names_are_cleaned() {
     assert_eq!(&*m.get(uid(1)).unwrap().top_role, "moderator");
     assert_eq!(m.presence(uid(2)).unwrap().custom_status, None);
 }
+
+/// Another list than a server holds must not make every drawing slow.
+#[test]
+fn a_member_holds_each_role_once_and_a_server_so_many() {
+    let mut m = Members::new();
+    let members = [wire_member(1, "a", "online")];
+    let roles: Vec<WireRole> = (1..2_000).map(|n| role(n, "r", n)).collect();
+    m.apply_ready(ready(&members, &roles));
+    assert_eq!(m.roles().len(), MAX_ROLES);
+
+    let mut held = vec![7_i64; 10_000];
+    held.push(8);
+    let ups: Vec<MemberUpdate> = serde_json::from_value(json!([
+        {"user_id": 1, "role": "mod", "role_ids": held}
+    ]))
+    .unwrap();
+    m.apply_role_updates(&ups);
+    let ids: Vec<i64> = (m.get(uid(1)).unwrap().role_ids.iter())
+        .map(|r| r.get())
+        .collect();
+    assert_eq!(ids, [7, 8]);
+}
+
+#[test]
+fn a_top_role_is_written_the_same_after_an_update() {
+    let mut m = Members::new();
+    m.apply_ready(ready(&[wire_member(1, "a", "online")], &[]));
+    let update = MemberUpdate {
+        user_id: uid(1),
+        role: "Moderator".into(),
+        role_ids: vec![],
+    };
+    m.apply_role_updates(&[update]);
+    assert_eq!(&*m.get(uid(1)).unwrap().top_role, "moderator");
+}

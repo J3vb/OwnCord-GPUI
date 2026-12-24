@@ -1,7 +1,7 @@
 //! What stands beside the main channel: the members, the thread, the moderation
 //! center and the pop-outs.
 
-use owncord_client::types::ChannelId;
+use owncord_client::types::{ChannelId, SessionId};
 
 use super::{Navigator, Popout};
 
@@ -34,7 +34,8 @@ impl Navigator {
             return closed;
         }
         self.thread = Some(thread);
-        self.thread_at_bottom = true;
+        // Nothing of it is read until its view says where it opened.
+        self.thread_at_bottom = false;
         true
     }
 
@@ -56,8 +57,23 @@ impl Navigator {
         self.moderation = false;
     }
 
+    /// The main pane goes somewhere without the user (its channel went, its
+    /// call moved or ended): the Moderation Center over it stays open.
+    pub(super) fn behind_center<T>(&mut self, go: impl FnOnce(&mut Self) -> T) -> T {
+        let center = std::mem::take(&mut self.moderation);
+        let out = go(self);
+        self.moderation = center;
+        out
+    }
+
+    /// [`Self::open_channel`] for a channel the user did not pick: it opens
+    /// behind the Moderation Center while that is open.
+    pub fn open_behind(&mut self, session: SessionId, channel: ChannelId) -> bool {
+        self.behind_center(|n| n.open_channel(session, channel))
+    }
+
     /// Whether the Moderation Center of the shown session is open. It closes
-    /// when the main pane goes anywhere.
+    /// when the user takes the main pane anywhere.
     pub fn moderation_open(&self) -> bool {
         self.moderation
     }

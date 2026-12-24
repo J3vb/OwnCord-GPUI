@@ -389,7 +389,7 @@ impl AccountPage {
                 Button::new(id, kind, Text::new(label))
                     .small()
                     .track_focus(self.row_handle(row))
-                    .disabled(self.locked() || loading)
+                    .disabled(self.row_waits(row) || loading)
                     .on_click(move |window, cx| {
                         me.update(cx, |this, cx| this.press(row, window, cx)).ok();
                     }),
@@ -415,13 +415,14 @@ impl AccountPage {
                 div()
                     .min_h(px(28.))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(10.))
                     .child(icon(glyph).size(px(16.)).text_color(color))
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(160.))
                             .flex()
                             .flex_wrap()
                             .items_baseline()
@@ -436,6 +437,7 @@ impl AccountPage {
                             .child(
                                 div()
                                     .debug_selector(move || format!("account-{name}-state"))
+                                    .min_w_0()
                                     .text_color(c.text_muted)
                                     .child(line.result),
                             ),
@@ -459,7 +461,12 @@ impl AccountPage {
                     .items_center()
                     .justify_between()
                     .gap(px(10.))
-                    .child(note(Key::AccountDeleteAbout, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(note(Key::AccountDeleteAbout, cx)),
+                    )
                     .child(button),
             )
             .children(self.under(Row::Delete, px(0.), cx));
@@ -738,7 +745,7 @@ impl AccountPage {
                 Button::new(name, kind, Text::new(label))
                     .small()
                     .disabled(self.busy)
-                    .on_click(move |window, cx| {
+                    .on_first_click(move |window, cx| {
                         me.update(cx, |this, cx| run(this, window, cx)).ok();
                     }),
             )
@@ -773,10 +780,16 @@ impl AccountPage {
 
     /// Text in a box of its own, in the code font.
     fn copy_button(&self, what: Copy, label: Key, cx: &mut Cx) -> AnyElement {
-        let (name, label) = match what {
-            _ if self.copied == Some(what) => ("account-copy", Key::AccountSecurityCopied),
-            Copy::Key => ("account-copy-key", label),
-            Copy::Codes => ("account-copy", label),
+        // The name stays while it says "Copied", and the focus with it.
+        let name = match what {
+            Copy::Key => "account-copy-key",
+            Copy::Codes => "account-copy",
+        };
+        let copied = self.copied == Some(what);
+        let label = if copied {
+            Key::AccountSecurityCopied
+        } else {
+            label
         };
         self.plain_button(
             name.into(),

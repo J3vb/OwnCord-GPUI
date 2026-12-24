@@ -22,16 +22,15 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     BoxFuture, JoinFailed, Joined, ROOM_EVENT_CAPACITY, Rights, RoomConnector, RoomRequest,
-    receive_sound::SoundReceiver, receive_video::VideoReceiver,
+    RoomSignal, receive_sound::SoundReceiver, receive_video::VideoReceiver,
 };
-use crate::audio::SAMPLE_RATE;
 use crate::video::Encoders;
 
 use audio_tracks::{LiveKitMic, LiveKitSound, SourceSink, mic_encoding, sound_options};
-pub(super) use checked::{Checked, Subscription, classify_subscription, withdraw};
-use checked::{publish, rights, subscribe, unpublish};
+pub(super) use checked::{Checked, Gate, Subscription, classify_subscription, withdraw};
+use checked::{check, publish, rights, subscribe, unpublish};
 use events::forward;
-use keys::{SendSlot, key_options, set_key, use_slot};
+use keys::{key_options, set_key, use_slot};
 use media_room::LiveKitRoom;
 
 /// The longest a join may take, signalling retries included.
@@ -107,7 +106,7 @@ where
     Err(JoinFailed)
 }
 
-/// What a room receives beside the microphones.
+/// What a room receives.
 #[derive(Default)]
 struct Receivers {
     video: VideoReceiver,
@@ -115,6 +114,17 @@ struct Receivers {
 }
 
 async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
+    let (room, events, rights) = open(request).await?;
+    Ok(Joined {
+        room: Box::new(room),
+        events,
+        rights,
+    })
+}
+
+async fn open(
+    request: RoomRequest,
+) -> Result<(LiveKitRoom, mpsc::Receiver<RoomSignal>, Rights), JoinFailed> {
     let RoomRequest {
         url,
         token,
@@ -150,13 +160,13 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
             key_provider: provider.clone(),
         });
     }
+    #[expect(clippy::disallowed_methods, reason = "TLS-1: the one place that joins")]
     let (room, events) = Room::connect(url.as_str(), token.0.expose_secret(), options)
         .await
         .map_err(|_| JoinFailed)?;
     room.e2ee_manager().set_enabled(true);
     let room = Arc::new(room);
-    let send = Arc::new(SendSlot::new(send));
-    send.apply(None, |slot| use_slot(&room, &provider, slot));
+    use_slot(&room, &provider, send);
     let checked = Checked::default();
     let receivers = Arc::new(Receivers::default());
     // Read before the events: a change since then is one of them.
@@ -171,28 +181,25 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         events,
         tx,
         room.clone(),
-        provider.clone(),
-        send.clone(),
         checked.clone(),
         receivers.clone(),
     ));
-    Ok(Joined {
-        room: Box::new(LiveKitRoom {
-            room,
-            provider,
-            send,
-            checked,
-            receivers,
-            forward: Mutex::new(Some(forward)),
-        }),
-        events: rx,
-        rights,
-    })
+    let room = LiveKitRoom {
+        room,
+        provider,
+        checked,
+        receivers,
+        forward: Mutex::new(Some(forward)),
+    };
+    Ok((room, rx, rights))
 }
 
-/// The sample rate as libwebrtc's stream takes it.
-#[expect(clippy::cast_possible_wrap, reason = "48 000 fits i32")]
-const SAMPLE_RATE_I32: i32 = SAMPLE_RATE as i32;
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod real_server_tests;
 
 #[cfg(test)]
 #[expect(

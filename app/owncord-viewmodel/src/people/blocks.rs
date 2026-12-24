@@ -48,6 +48,32 @@ impl Blocks {
     }
 }
 
+/// The blocked people whose things a list shows again, because its reader
+/// asked for them (UI-190). It stays with the list, so another channel starts
+/// without them.
+#[derive(Debug, Default, Clone)]
+pub struct ShownAgain {
+    people: Vec<UserId>,
+}
+
+impl ShownAgain {
+    /// Whose things the list leaves out, by id.
+    pub fn left_out(&self, blocks: &Blocks, session: SessionId) -> Vec<UserId> {
+        let blocked = blocks.users(session).iter().copied();
+        blocked.filter(|u| !self.people.contains(u)).collect()
+    }
+
+    /// Shows the things of everybody who is blocked now.
+    pub fn show(&mut self, blocks: &Blocks, session: SessionId) {
+        self.people = blocks.users(session).to_vec();
+    }
+
+    /// Follows the block list: somebody blocked again is left out again.
+    pub fn follow(&mut self, blocks: &Blocks, session: SessionId) {
+        self.people.retain(|u| blocks.is_blocked(session, *u));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,5 +113,24 @@ mod tests {
         assert!(!b.is_blocked(s(1), u(9)));
         assert!(b.apply(&delta(s(1), DeltaKind::SessionEnded)));
         assert!(!b.is_blocked(s(1), u(3)));
+    }
+
+    /// Show is for who is blocked then: somebody blocked later is left out,
+    /// and so is one who was unblocked meanwhile.
+    #[test]
+    fn a_list_shows_again_who_was_blocked_at_show() {
+        let mut b = Blocks::new();
+        let mut shown = ShownAgain::default();
+        b.apply(&blocked(s(1), &[4, 9]));
+        assert_eq!(shown.left_out(&b, s(1)), [u(4), u(9)]);
+        shown.show(&b, s(1));
+        assert_eq!(shown.left_out(&b, s(1)), []);
+
+        b.apply(&blocked(s(1), &[6, 9]));
+        shown.follow(&b, s(1));
+        assert_eq!(shown.left_out(&b, s(1)), [u(6)]);
+        b.apply(&blocked(s(1), &[4, 6, 9]));
+        shown.follow(&b, s(1));
+        assert_eq!(shown.left_out(&b, s(1)), [u(4), u(6)]);
     }
 }

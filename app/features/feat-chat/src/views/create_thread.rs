@@ -17,9 +17,13 @@ use owncord_client::types::{
     ThreadAction, WsErrorCode, thread_name_is_valid,
 };
 use owncord_ui::errors::refusal;
-use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
-use owncord_viewmodel::search::{breaks_line, plain_lines};
+use owncord_ui::{
+    FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind, streamer,
+};
+use owncord_viewmodel::search::breaks_line;
 
+use super::messages::author_names;
+use super::plain::{lines, named};
 use super::shell::ServerShell;
 use crate::ChatActions;
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
@@ -27,8 +31,13 @@ use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present}
 /// The default name for a thread started on `content`: the first line of its
 /// text with words in it, cut to fit. A name is read by everyone, so it has
 /// no markup and nothing of a spoiler; `named` puts names for mention tokens.
-pub(crate) fn suggest_name(content: &str, named: impl Fn(&str) -> String) -> String {
-    let shown = plain_lines(content, "");
+/// Made while `streaming`, it names no server that the message invites to.
+pub(crate) fn suggest_name(
+    content: &str,
+    streaming: bool,
+    named: impl Fn(&str) -> String,
+) -> String {
+    let shown = lines(content, streaming);
     let line = shown
         .split(breaks_line)
         .map(|l| named(&l.split_whitespace().collect::<Vec<_>>().join(" ")))
@@ -54,14 +63,14 @@ pub(crate) fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
                 (WsErrorCode::Forbidden, Key::ThreadCreateForbidden),
                 (WsErrorCode::NotFound, Key::ThreadCreateGone),
                 (WsErrorCode::RateLimited, Key::ThreadCreateRateLimited),
-                (WsErrorCode::SlowMode, Key::ThreadCreateRateLimited),
+                (WsErrorCode::SlowMode, Key::SendFailSlowMode),
                 (WsErrorCode::BadRequest, Key::ThreadCreateBadRequest),
                 (WsErrorCode::TimedOut, Key::ThreadCreateTimedOut),
             ],
             Key::ThreadCreateFailed,
         )),
         Some(ActionOutcome::Unconfirmed) => Some(Key::ThreadCreateUnconfirmed),
-        Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
+        Some(ActionOutcome::NotSent) => Some(Key::ErrorNotConnected),
         None => Some(Key::ThreadCreateFailed),
     }
 }
@@ -96,12 +105,15 @@ impl CreateThreadDialog {
         let (chat, host) = (Rc::clone(&shell.chat), shell.overlay.clone());
         let field = TextField::new(Text::new(Key::ThreadNameLabel), false, window, cx);
         let names = Rc::clone(&shell.names);
-        let name = suggest_name(&row.content, |line| {
-            super::messages::named(line, &names.borrow())
+        let name = suggest_name(&row.content, streamer::on(cx), |line| {
+            named(line, &names.borrow())
         });
         field.set_value(name, window, cx);
         let handle = window.window_handle();
-        let (channel, author) = (row.channel, SharedString::from(row.author_name.to_string()));
+        let (channel, author) = (
+            row.channel,
+            SharedString::from(author_names(row, &names.borrow()).0),
+        );
         let dialog = cx.new(|cx| {
             let sub = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
                 FieldEvent::Submit => this.submit(window, cx),
@@ -173,7 +185,13 @@ impl CreateThreadDialog {
         );
         cx.spawn(async move |me, cx| {
             let outcome = task.await;
-            drop(me.update(cx, |d, cx| d.answered(outcome, cx)));
+            let told = me.update(cx, |d, cx| d.answered(outcome, cx));
+            // The dialog was closed before the answer came.
+            if told.is_err()
+                && let Some(key) = outcome_error(outcome)
+            {
+                cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
+            }
         })
         .detach();
     }
@@ -252,19 +270,19 @@ mod tests {
 
     #[test]
     fn the_suggested_name_is_the_first_line_cut_to_fit() {
-        let name = |content| suggest_name(content, str::to_owned);
+        let name = |content| suggest_name(content, false, str::to_owned);
         assert_eq!(name("\n  map vote  \nmore"), "map vote");
         assert_eq!(name(""), "");
         let long = "x".repeat(150);
         assert_eq!(
-            suggest_name(&long, str::to_owned).chars().count(),
+            suggest_name(&long, false, str::to_owned).chars().count(),
             MAX_THREAD_NAME_CHARS
         );
     }
 
     #[test]
     fn the_suggested_name_has_no_markup_and_no_spoiler() {
-        let name = |content| suggest_name(content, str::to_owned);
+        let name = |content| suggest_name(content, false, str::to_owned);
         assert_eq!(
             name("**bold** *it* ||secret|| [the site](https://e.example)"),
             "bold it the site"
@@ -272,6 +290,14 @@ mod tests {
         // A spoiler over several lines, and a message that is one.
         assert_eq!(name("||one\ntwo|| after"), "after");
         assert_eq!(name("||all of it||"), "");
+    }
+
+    #[test]
+    fn the_suggested_name_names_no_invited_server_while_streaming() {
+        let text = "**at** owncord://invite/ab?host=chat.example\nnow";
+        let name = |streaming| suggest_name(text, streaming, str::to_owned);
+        assert_eq!(name(false), "at owncord://invite/ab?host=chat.example");
+        assert_eq!(name(true), "at Join with an invite link");
     }
 
     #[test]
@@ -289,7 +315,7 @@ mod tests {
         );
         assert_eq!(
             outcome_error(Some(ActionOutcome::NotSent)),
-            Some(Key::ThreadCreateOffline)
+            Some(Key::ErrorNotConnected)
         );
         assert_eq!(outcome_error(None), Some(Key::ThreadCreateFailed));
     }

@@ -61,6 +61,12 @@ impl<K: Eq + Hash> CappedRows<K> {
         Some(&self.rows)
     }
 
+    /// Goes to the first row.
+    pub fn to_start(&self, scroll: &ScrollHandle) {
+        scroll.set_offset(Point::default());
+        self.rows.list().scroll_to(ListOffset::default());
+    }
+
     /// For a draw without rows, which has no box: the next ones start at the
     /// first.
     pub fn none(&self, scroll: &ScrollHandle, cx: &App) {

@@ -19,7 +19,8 @@ use owncord_services::Spot;
 use owncord_ui::Avatar;
 use owncord_ui::components::emoji_or_text;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, parse_hex};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
+use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::EmojiCatalog;
 use owncord_viewmodel::autocomplete::{
     EmojiSuggestion, MentionSource, MentionSuggestion, PickedMention, Token, Trigger, active_token,
@@ -29,6 +30,7 @@ use owncord_viewmodel::slash::SlashCommand;
 
 use super::message_box::MessageBox;
 use super::messages::EMOJI_DECODE;
+use super::role_color::role_color;
 
 /// Most loaded messages whose authors rank first in the mention list.
 const RECENT_AUTHORS: usize = 50;
@@ -130,18 +132,17 @@ impl MessageBox {
                     ac.list = None;
                 } else {
                     ac.dismissed = None;
-                    let pick = ac
-                        .list
-                        .as_ref()
-                        .filter(|l| {
-                            l.token.start == token.start && l.token.trigger == token.trigger
-                        })
-                        .map_or(0, |l| l.pick.min(items.len() - 1));
+                    // Another word has other rows: back to its best one.
+                    let same = ac.list.as_ref().filter(|l| l.token == token);
+                    let pick = same.map(|l| l.pick.min(items.len() - 1));
                     let scroll = ac.list.take().map(|l| l.scroll).unwrap_or_default();
+                    if pick.is_none() {
+                        scroll.scroll_to_item(0);
+                    }
                     ac.list = Some(OpenList {
                         token,
                         items,
-                        pick,
+                        pick: pick.unwrap_or(0),
                         scroll,
                     });
                 }
@@ -372,10 +373,10 @@ fn command_hint(command: SlashCommand) -> Key {
 }
 
 /// The list above the composer, `None` while closed. `rows` is the most
-/// height its rows take.
+/// height its rows take, and `room` the most it has with its hint line.
 pub(super) fn autocomplete_list(
     of: &MessageBox,
-    rows: Pixels,
+    (rows, room): (Pixels, Option<Pixels>),
     scale: f32,
     cx: &mut Context<MessageBox>,
 ) -> Option<AnyElement> {
@@ -431,10 +432,7 @@ pub(super) fn autocomplete_list(
                 }
                 Item::Mention(MentionSuggestion::Role { id, name }) => {
                     let role = members.roles().iter().find(|r| r.id == *id);
-                    let color = role
-                        .and_then(|r| r.color.as_deref())
-                        .and_then(parse_hex)
-                        .unwrap_or(c.accent_text);
+                    let color = role_color(role.map(|r| &**r), cx);
                     let n = members
                         .members()
                         .iter()
@@ -558,6 +556,7 @@ pub(super) fn autocomplete_list(
             .right_0()
             .bottom(relative(1.))
             .mb(t.space.s1)
+            .when_some(room, |d, room| d.max_h(room - t.space.s2))
             .flex()
             .flex_col()
             .p(t.space.s1)
@@ -569,13 +568,15 @@ pub(super) fn autocomplete_list(
             .child(
                 div()
                     .id("autocomplete-rows")
+                    .min_h_0()
                     .max_h(rows)
                     .overflow_y_scroll()
-                    .track_scroll(&list.scroll)
-                    .children(children),
+                    .children(children)
+                    .with_bar_of(&list.scroll, Bar::List),
             )
             .child(
                 div()
+                    .flex_none()
                     .mt(t.space.s1)
                     .pt(t.space.s1)
                     .px(t.space.s2)

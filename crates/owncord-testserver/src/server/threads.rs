@@ -135,18 +135,18 @@ impl State {
         if follow {
             update["thread"] = info;
         }
-        self.push(
-            conn,
-            frame("thread_follow_update", update, None, None, None),
-        );
+        let update = frame("thread_follow_update", update, None, None, None);
+        self.send_to(&[user], &update);
     }
 
-    /// The threads `user` follows, for `ready`.
+    /// The open threads `user` follows, for `ready`.
     pub(super) fn followed(&self, user: i64) -> Vec<Value> {
         self.follows
             .iter()
             .filter(|(u, _)| *u == user)
-            .filter_map(|(_, t)| self.threads.get(t).map(rows::followed))
+            .filter_map(|(_, t)| Some((*t, self.threads.get(t)?)))
+            .filter(|(_, thread)| thread["archived"] != true)
+            .map(|(t, thread)| self.counted(Some(user), t, rows::followed(thread)))
             .collect()
     }
 }
@@ -164,6 +164,16 @@ impl FakeServer {
         st.next_thread += 1;
         st.store_thread(rows::thread(tid, parent, message, owner, name));
         tid
+    }
+
+    /// Deletes `thread` while no connection hears of it.
+    pub fn forget_thread(&self, thread: i64) {
+        self.lock().threads.remove(&thread);
+    }
+
+    /// `user` follows `thread`, done elsewhere before the connection.
+    pub fn follow_quietly(&self, user: i64, thread: i64) {
+        self.lock().follows.insert((user, thread));
     }
 
     /// Whether `user` follows `thread`.

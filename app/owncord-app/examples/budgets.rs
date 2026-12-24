@@ -63,10 +63,11 @@ impl Photos {
 impl MediaFetch for Photos {
     fn fetch(
         &self,
-        _: SessionId,
+        session: SessionId,
         path: String,
         _: u64,
     ) -> BoxFuture<'_, Result<MediaReply, TransportError>> {
+        assert_eq!(Some(session), SessionId::new(1));
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

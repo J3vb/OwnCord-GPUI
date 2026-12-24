@@ -21,8 +21,10 @@ use gpui::{
 use owncord_client::images::{ExternalFailure, ImageFailure, ImageState, PreviewState};
 use owncord_client::types::{ImageHash, LinkPreview, LinkPreviewImage, MessageRow, SessionId};
 use owncord_ui::RichText;
-use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::kit::{IconName, icon, spinner_of};
+use owncord_ui::{
+    Button, ButtonKind, Key, Text, Theme, UserText, over_picture, over_picture_button, pressable,
+};
 use owncord_viewmodel::embeds::{
     CardImage, Embed, EmbedKinds, SitePicture, YOUTUBE_STILL, embeds as plan, site_card,
     site_video_title, text_over, youtube_id,
@@ -412,8 +414,7 @@ fn thumbnail(
         ImageState::Loading => div().size_full().bg(c.bg_tertiary).into_any_element(),
         ImageState::Failed(_) => {
             let source = pic.source.clone();
-            div()
-                .id(id)
+            pressable(div().id(id), cx)
                 .size_full()
                 .flex()
                 .items_center()
@@ -455,8 +456,7 @@ fn shell(cx: &App) -> gpui::Div {
 fn title_link(open: &Arc<str>, text: UserText, id: ElementId, cx: &App) -> AnyElement {
     let t = *Theme::of(cx);
     let url = Arc::clone(open);
-    div()
-        .id(id)
+    pressable(div().id(id), cx)
         .text_size(t.text.md)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(t.colors.text_link)
@@ -591,19 +591,16 @@ fn video_still(
     press: VideoPress,
     cx: &App,
 ) -> AnyElement {
-    let c = Theme::of(cx).colors;
     let round = div()
         .size(px(52.))
         .rounded_full()
         .flex()
         .items_center()
-        .justify_center()
-        .bg(c.bg_overlay)
-        .text_color(c.text_normal);
+        .justify_center();
     let button = if opening {
-        round
+        over_picture(round, cx)
             .debug_selector(move || format!("video-link-opening-{row}-{ix}"))
-            .child(icon(IconName::Loader).size(px(24.)))
+            .child(spinner_of(px(24.)))
             .into_any_element()
     } else {
         let tip = if YouTube::plays_here(cx) {
@@ -611,14 +608,10 @@ fn video_still(
         } else {
             Key::YouTubePlay
         };
-        round
-            .id(ElementId::NamedInteger(
-                format!("video-link-play-{ix}").into(),
-                row as u64,
-            ))
+        let id = ElementId::NamedInteger(format!("video-link-play-{ix}").into(), row as u64);
+        over_picture_button(round.id(id), cx)
             .debug_selector(move || format!("video-link-play-{row}-{ix}"))
             .cursor_pointer()
-            .hover(|s| s.bg(c.bg_active))
             .tooltip(owncord_ui::kit::tooltip(Text::new(tip).resolve()))
             .on_click(move |_, window, cx| press.press(window, cx))
             .child(icon(IconName::Play).size(px(24.)))
@@ -658,21 +651,19 @@ fn video_foot((row, ix): (usize, usize), url: &Arc<str>, cx: &App) -> AnyElement
             .into_any_element();
     }
     let url = Arc::clone(url);
-    line.id(ElementId::NamedInteger(
-        format!("video-link-browser-{ix}").into(),
-        row as u64,
-    ))
-    .debug_selector(move || format!("video-link-browser-{row}-{ix}"))
-    .self_start()
-    .flex()
-    .items_center()
-    .gap(px(6.))
-    .cursor_pointer()
-    .hover(|s| s.text_color(c.text_normal))
-    .on_click(move |_, _, cx| cx.open_url(&url))
-    .child(icon(IconName::ExternalLink).size(px(12.)))
-    .child(Text::new(Key::YouTubeOpenBrowser).resolve())
-    .into_any_element()
+    let id = ElementId::NamedInteger(format!("video-link-browser-{ix}").into(), row as u64);
+    pressable(line.id(id), cx)
+        .debug_selector(move || format!("video-link-browser-{row}-{ix}"))
+        .self_start()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .cursor_pointer()
+        .hover(|s| s.text_color(c.text_normal))
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .child(icon(IconName::ExternalLink).size(px(12.)))
+        .child(Text::new(Key::YouTubeOpenBrowser).resolve())
+        .into_any_element()
 }
 
 fn video(

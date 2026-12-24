@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use owncord_proto::payloads::ChannelKind;
+use owncord_proto::payloads::{ChannelKind, WireCategory};
 use owncord_proto::{CategoryId, ChannelId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
@@ -13,6 +13,7 @@ use serde_json::json;
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
+use crate::reply;
 
 /// Cap for every reply body.
 const CHANNELS_BODY_CAP: u64 = 1024 * 1024;
@@ -167,6 +168,13 @@ impl ChannelChanges {
     }
 }
 
+/// Puts one more field in a JSON object.
+fn add(body: &mut serde_json::Value, key: &str, value: serde_json::Value) {
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert(key.to_owned(), value);
+    }
+}
+
 /// The type as the server reads it.
 fn kind_name(kind: ChannelKind) -> &'static str {
     match kind {
@@ -226,6 +234,9 @@ pub trait ChannelsSource: Send + Sync + 'static {
 
     /// Changes the server's channels.
     fn manage(&self, op: ChannelOp) -> BoxFuture<'static, Result<(), ApiError>>;
+
+    /// Every category, for a viewer who manages the channels.
+    fn categories(&self) -> BoxFuture<'static, Result<Vec<WireCategory>, ApiError>>;
 }
 
 /// A session without the channel routes: every call is
@@ -243,6 +254,10 @@ impl ChannelsSource for NoChannels {
     }
 
     fn manage(&self, _op: ChannelOp) -> BoxFuture<'static, Result<(), ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn categories(&self) -> BoxFuture<'static, Result<Vec<WireCategory>, ApiError>> {
         Box::pin(async { Err(ApiError::Unavailable) })
     }
 }
@@ -330,7 +345,7 @@ impl ChannelsSource for RestChannels {
                         "position": new.position,
                     });
                     if !new.topic.is_empty() {
-                        body["topic"] = json!(new.topic);
+                        add(&mut body, "topic", json!(new.topic));
                     }
                     t.post_json(MANAGE, &body, token, cap).await?
                 }
@@ -371,7 +386,7 @@ impl ChannelsSource for RestChannels {
                         let path = format!("{MANAGE}/{}", place.channel);
                         let mut body = json!({ "position": place.position });
                         if let Some(id) = place.category.id() {
-                            body["category_id"] = json!(id);
+                            add(&mut body, "category_id", json!(id));
                         }
                         t.patch_json(&path, &body, token, cap).await?;
                     }
@@ -379,6 +394,16 @@ impl ChannelsSource for RestChannels {
                 }
             };
             Ok(())
+        })
+    }
+
+    fn categories(&self) -> BoxFuture<'static, Result<Vec<WireCategory>, ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let path = format!("{MANAGE}/categories");
+            let (token, cap) = (Some(&this.token), Some(CHANNELS_BODY_CAP));
+            let body = this.transport.get(&path, token, cap).await?;
+            reply::read("categories", &body)
         })
     }
 }

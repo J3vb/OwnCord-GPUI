@@ -6,10 +6,43 @@ use owncord_proto::payloads::{VoiceE2eeAnnounceIn, VoiceStateRow, VoiceWatching}
 use owncord_proto::{ChannelId, UserId};
 use std::sync::Arc;
 
+/// The rows of the voice roster, by user id. They change through `edit` only,
+/// so that nobody has to look through them to know whether they did.
+#[derive(Debug, Default)]
+pub(super) struct Roster {
+    rows: BTreeMap<UserId, VoiceStateRow>,
+    edited: bool,
+}
+
+impl Roster {
+    pub(super) fn edit(&mut self) -> &mut BTreeMap<UserId, VoiceStateRow> {
+        self.edited = true;
+        &mut self.rows
+    }
+}
+
+impl std::ops::Deref for Roster {
+    type Target = BTreeMap<UserId, VoiceStateRow>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+
 impl DomainState {
+    /// Whether the voice roster may have changed since the last call.
+    pub fn take_voice_edited(&mut self) -> bool {
+        std::mem::take(&mut self.voice.edited)
+    }
+
     /// The voice roster: who is in which voice channel.
     pub fn voice_roster(&self) -> Vec<VoiceStateRow> {
-        self.voice.values().cloned().collect()
+        self.voice_rows().cloned().collect()
+    }
+
+    /// The rows of the voice roster, by user id.
+    pub fn voice_rows(&self) -> impl Iterator<Item = &VoiceStateRow> {
+        self.voice.values()
     }
 
     /// The stored announces of peers still in the channel they announced
@@ -89,26 +122,40 @@ impl DomainState {
     /// `voice_state`. Returns whether the roster changed (then the session
     /// sends [`DomainState::voice_roster_changed`]).
     pub fn apply_voice_state(&mut self, row: &VoiceStateRow) -> bool {
+        self.note_voice_join(row);
+        self.list_voice_state(row)
+    }
+
+    /// The row of somebody who was in the channel when the user joined it:
+    /// [`DomainState::apply_voice_state`], but no join.
+    pub fn list_voice_state(&mut self, row: &VoiceStateRow) -> bool {
         if self.voice.get(&row.user_id) == Some(row) {
             return false;
         }
-        self.voice.insert(row.user_id, row.clone());
+        self.voice.edit().insert(row.user_id, row.clone());
         self.retain_voice_keys();
         true
+    }
+
+    /// Before `row` is applied: counts it when it brings somebody into a
+    /// channel.
+    pub(super) fn note_voice_join(&mut self, row: &VoiceStateRow) {
+        if self.voice_channel_of(row.user_id) == Some(row.channel_id) {
+            return;
+        }
+        if self.me.as_ref().is_some_and(|me| me.id == row.user_id) {
+            self.voice_counts.entered(row.channel_id);
+        } else {
+            self.voice_counts.joined(row.channel_id);
+        }
     }
 
     /// The whole voice roster as a delta.
     pub fn voice_roster_changed(&self) -> DeltaKind {
         DeltaKind::VoiceRosterChanged {
             roster: self.voice.values().cloned().collect(),
-            resyncs: self.voice_resyncs,
+            counts: self.voice_counts.clone(),
         }
-    }
-
-    /// The roster changes that follow came as a whole, not as live joins
-    /// and leaves.
-    pub fn voice_resynced(&mut self) {
-        self.voice_resyncs += 1;
     }
 
     /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for
@@ -182,7 +229,7 @@ impl DomainState {
             .get(&user)
             .is_some_and(|v| v.channel_id == channel)
         {
-            self.voice.remove(&user);
+            self.voice.edit().remove(&user);
             self.retain_voice_keys();
             true
         } else {

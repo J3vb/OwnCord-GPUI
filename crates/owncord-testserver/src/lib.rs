@@ -14,6 +14,7 @@
 
 pub mod clock;
 pub mod mem;
+pub mod same;
 pub mod server;
 pub mod shape;
 mod tls_fake;

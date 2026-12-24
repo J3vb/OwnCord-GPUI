@@ -22,13 +22,14 @@ use owncord_ui::{MenuItem, OverlayHost};
 use owncord_viewmodel::{Right, Rights, ViewModels};
 
 /// The client behind the moderation screens.
-struct ClientModeration {
+pub struct ClientModeration {
     client: ClientHandle,
     models: WeakEntity<ViewModels>,
 }
 
 impl ClientModeration {
-    fn over(client: &ClientHandle, models: WeakEntity<ViewModels>) -> Rc<Self> {
+    /// Over `client`, with what `models` know of the user's rights.
+    pub fn over(client: &ClientHandle, models: WeakEntity<ViewModels>) -> Rc<Self> {
         let client = client.clone();
         Rc::new(Self { client, models })
     }

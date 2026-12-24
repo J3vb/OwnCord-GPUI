@@ -9,8 +9,12 @@ repository.workspace = true
 [dependencies]
 # The line of a native crash (machine/crash.rs, D-353).
 crash-handler = "=0.8.1"
+# The calls a panic came through (stack.rs), at the version GPUI brings.
+backtrace.workspace = true
 owncord-proto.workspace = true
 keyring-core.workspace = true
+# Network changes (network.rs, D-520).
+netwatcher = "=0.8.0"
 secrecy.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util", "macros", "signal"] }
@@ -80,6 +84,7 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 proptest.workspace = true
+owncord-testutil.workspace = true
 # The log of the screen share test program (examples/share_test.rs).
 tracing-subscriber.workspace = true
 
@@ -95,6 +100,7 @@ zbus = { version = "=5.19.0", default-features = false, features = ["async-io", 
 unsafe_code = "allow"
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [lints.clippy]
 unwrap_used = "deny"

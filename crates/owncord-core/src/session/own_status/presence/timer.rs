@@ -23,13 +23,16 @@ impl PresenceOut {
     #[must_use]
     pub fn timer_at(&self, now: Instant, now_ms: i64) -> Option<Instant> {
         self.server?;
-        let left = self.timer?.until_ms.saturating_sub(now_ms).max(0);
+        let ends = self.timer.map(|t| t.until_ms).into_iter();
+        let until_ms = ends.chain(self.chosen.quiet_until()).min()?;
+        let left = until_ms.saturating_sub(now_ms).max(0);
         let left = Duration::from_millis(left.unsigned_abs());
         Some(now + left.min(TIMER_LOOK))
     }
 
     /// Goes back to Online when the time of the status in force is up.
     pub fn end_timer(&mut self, now_ms: i64) {
+        self.chosen.end_quiet(now_ms);
         if self.server.is_some() && self.timer.is_some_and(|t| t.until_ms <= now_ms) {
             self.set(PresenceChange {
                 status: Some(UserStatus::Online),

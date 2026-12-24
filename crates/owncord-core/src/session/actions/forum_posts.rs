@@ -4,7 +4,7 @@
 //! The rules of a new post are those of J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/forums/NewPostDialog.ts`.
 
-use crate::session::{Live, Task, random_bytes, thread_name_is_valid, write};
+use crate::session::{Live, Task, thread_name_is_valid, write};
 use owncord_proto::payloads::{
     ForumPostCreate, ForumPostCreateOk, MAX_POST_TAGS, message_too_long,
 };
@@ -248,7 +248,7 @@ impl Task {
         reply: PostReply,
     ) {
         let frame = live.filter(|_| post.is_valid()).and_then(|live| {
-            let fresh = ClientMessageId::new(self.server_now_ms(), random_bytes())?;
+            let fresh = self.new_message_id()?;
             let frame = self.posts.frame(&post, fresh)?;
             write(live, Some(request), &frame).then_some(frame)
         });

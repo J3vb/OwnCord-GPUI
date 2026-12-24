@@ -32,6 +32,7 @@ owncord-parse.workspace = true
 cssparser.workspace = true
 cssparser-color.workspace = true
 image.workspace = true
+gif.workspace = true
 jiff.workspace = true
 fastrand.workspace = true
 minisign-verify.workspace = true
@@ -58,6 +59,7 @@ uuid = { workspace = true, features = ["v4"] }
 zeroize.workspace = true
 
 [dev-dependencies]
+owncord-testutil.workspace = true
 minisign.workspace = true
 owncord-testserver.workspace = true
 owncord-voice-api = { workspace = true, features = ["test-support"] }

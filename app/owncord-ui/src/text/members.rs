@@ -4,17 +4,17 @@ keys! {
     /// The member list's title.
     MembersHeading = "Members";
     /// The heading over the banned members, for who may unban them.
-    MembersBanned = "BANNED";
+    MembersBanned = "Banned";
     /// Lifts a ban.
     MemberUnban = "Unban";
     /// A role group's header: "{role} — {count}" (UI-13).
     MembersRoleGroup = "{role} \u{2014} {count}";
-    /// "ONLINE — {count}".
-    MembersOnlineGroup = "ONLINE \u{2014} {count}";
-    /// "OFFLINE — {count}".
-    MembersOfflineGroup = "OFFLINE \u{2014} {count}";
-    /// The member list with nobody in it.
-    MembersEmpty = "No members online";
+    /// "Online — {count}".
+    MembersOnlineGroup = "Online \u{2014} {count}";
+    /// "Offline — {count}".
+    MembersOfflineGroup = "Offline \u{2014} {count}";
+    /// The member list while the server that has it cannot be reached.
+    MembersNotLoaded = "The member list shows once you are connected.";
     /// A member's game line: "Playing {game}".
     MemberPlaying = "Playing {game}";
     /// "Listening to {song}".
@@ -30,8 +30,8 @@ keys! {
     MembersSearchClose = "Close search";
     /// The list when the search finds nobody.
     MembersSearchEmpty = "No members match your search";
-    /// "MODERATION" (a person's menu in voice, UI-64).
-    ModeratorHeading = "MODERATION";
+    /// "Moderation" (a person's menu in voice, UI-64).
+    ModeratorHeading = "Moderation";
     /// "Server mute".
     ModeratorMute = "Server mute";
     /// "Server unmute".
@@ -62,14 +62,14 @@ keys! {
     RoomStatusPlaceholder = "Channel status";
     /// What Enter and Escape do in the status field.
     RoomStatusHint = "Enter to save, Esc to cancel. Leave it empty to clear.";
-    /// "{name} is typing...".
-    TypingOne = "{name} is typing...";
-    /// "{first} and {second} are typing...".
-    TypingTwo = "{first} and {second} are typing...";
-    /// "{first}, {second}, and {third} are typing...".
-    TypingThree = "{first}, {second}, and {third} are typing...";
-    /// "Several people are typing...".
-    TypingMany = "Several people are typing...";
+    /// "{name} is typing…".
+    TypingOne = "{name} is typing…";
+    /// "{first} and {second} are typing…".
+    TypingTwo = "{first} and {second} are typing…";
+    /// "{first}, {second}, and {third} are typing…".
+    TypingThree = "{first}, {second}, and {third} are typing…";
+    /// "Several people are typing…".
+    TypingMany = "Several people are typing…";
     /// A typist whose name is not known yet.
     TypingSomeone = "Someone";
 }

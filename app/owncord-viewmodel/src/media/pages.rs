@@ -6,6 +6,7 @@
 //! `Client/src/features/messaging/ChannelMediaGallery.ts`.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -55,7 +56,12 @@ pub enum MediaRow {
 #[derive(Debug, Clone, Default)]
 pub struct MediaPages {
     query: MediaQuery,
-    items: Vec<ChannelMediaItem>,
+    /// Every file read so far.
+    read_items: Vec<Arc<ChannelMediaItem>>,
+    /// The people whose files are left out.
+    without: Vec<UserId>,
+    /// The files shown: those of everybody else.
+    items: Vec<Arc<ChannelMediaItem>>,
     seen: HashSet<String>,
     months: Vec<ChannelMediaMonth>,
     more: bool,
@@ -80,9 +86,25 @@ impl MediaPages {
         &self.query
     }
 
-    /// The files read so far.
-    pub fn items(&self) -> &[ChannelMediaItem] {
+    /// The files read so far, without those left out.
+    pub fn items(&self) -> &[Arc<ChannelMediaItem>] {
         &self.items
+    }
+
+    /// How many of the files read are left out.
+    pub fn left_out(&self) -> usize {
+        self.read_items.len() - self.items.len()
+    }
+
+    /// Leaves out the files of `people`, and of nobody else.
+    pub fn leave_out(&mut self, people: Vec<UserId>) {
+        self.without = people;
+        self.sift();
+    }
+
+    fn sift(&mut self) {
+        let shown = |i: &&Arc<ChannelMediaItem>| !self.without.contains(&i.user.id);
+        self.items = self.read_items.iter().filter(shown).cloned().collect();
     }
 
     /// The months that hold files, newest first.
@@ -145,6 +167,7 @@ impl MediaPages {
 
     fn restart(&mut self) {
         self.query.cursor = None;
+        self.read_items.clear();
         self.items.clear();
         self.seen.clear();
         self.more = true;
@@ -188,16 +211,20 @@ impl MediaPages {
             !page.next_cursor.is_empty() && self.query.cursor.as_ref() != Some(&page.next_cursor);
         self.query.cursor = self.more.then_some(page.next_cursor);
         let new = page.items.into_iter();
-        self.items
-            .extend(new.filter(|i| self.seen.insert(i.attachment.id.clone())));
+        self.read_items.extend(
+            new.filter(|i| self.seen.insert(i.attachment.id.clone()))
+                .map(Arc::new),
+        );
+        self.sift();
     }
 
     /// Drops the items `gone` names: their message or their file was
     /// deleted. Returns whether one went.
     pub fn drop_gone(&mut self, gone: impl Fn(&ChannelMediaItem) -> bool) -> bool {
-        let before = self.items.len();
-        self.items.retain(|i| !gone(i));
-        self.items.len() != before
+        let before = self.read_items.len();
+        self.read_items.retain(|i| !gone(i));
+        self.sift();
+        self.read_items.len() != before
     }
 
     /// The rows, with a heading over each month in `tz` and `columns`
@@ -223,13 +250,12 @@ impl MediaPages {
         rows
     }
 
-    /// What goes under the files.
+    /// What goes under the files. Files left out are there all the same.
     pub fn foot(&self) -> MediaFoot {
-        let none = self.items.is_empty();
         match self.read {
             Read::Failed => MediaFoot::Failed,
-            Read::Running if none => MediaFoot::Loading,
-            Read::Idle if none && !self.more => {
+            Read::Running if self.items.is_empty() => MediaFoot::Loading,
+            Read::Idle if self.read_items.is_empty() && !self.more => {
                 if self.query.name.is_empty() && self.query.from.is_none() {
                     MediaFoot::Empty
                 } else {
@@ -355,6 +381,34 @@ mod tests {
             p.rows(&TimeZone::UTC, 3),
             [month("2026-09", 0), MediaRow::Items(0, 1)]
         );
+    }
+
+    /// The files of people left out are counted, and come back in their
+    /// place. A list of nothing else does not read as an empty channel.
+    #[test]
+    fn files_left_out_are_counted_and_come_back() {
+        let mut p = MediaPages::new(&TimeZone::UTC);
+        let (bob, eve) = (UserId::new(3).unwrap(), UserId::new(2).unwrap());
+        p.leave_out(vec![eve]);
+        p.start();
+        let mut first = page(&[(9, "a", OCT), (8, "b", OCT), (7, "c", OCT)], "7_c");
+        first.items[1].user.id = bob;
+        p.land(Some(first));
+        assert_eq!((ids(&p), p.left_out()), (vec!["b"], 2));
+        assert_eq!(
+            p.rows(&TimeZone::UTC, 3).last(),
+            Some(&MediaRow::Items(0, 1))
+        );
+        p.leave_out(vec![bob, eve]);
+        assert_eq!((ids(&p), p.left_out()), (vec![], 3));
+        assert!(p.wants_more());
+        p.start();
+        assert_eq!(p.foot(), MediaFoot::Loading);
+        p.land(Some(page(&[(6, "d", OCT)], "")));
+        assert_eq!((p.foot(), p.left_out()), (MediaFoot::None, 4));
+        assert!(p.drop_gone(|i| i.message_id.get() == 9));
+        p.leave_out(Vec::new());
+        assert_eq!((ids(&p), p.left_out()), (vec!["b", "c", "d"], 0));
     }
 
     #[test]

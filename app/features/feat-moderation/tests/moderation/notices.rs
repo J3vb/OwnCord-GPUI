@@ -32,13 +32,15 @@ impl StandingActions for Servers {
 }
 
 impl MemberActions for Servers {
-    fn members(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
+    fn members(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.members) as Arc<dyn MemberApi>)
     }
 }
 
 impl NoticeActions for Servers {
-    fn may_lock_down(&self, _: SessionId, _: &App) -> bool {
+    fn may_lock_down(&self, session: SessionId, _: &App) -> bool {
+        fixtures::here(session);
         self.may_lock.get()
     }
 
@@ -225,6 +227,7 @@ fn a_warning_of_another_server_opens_its_own_settings(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_alarm_offers_a_lockdown_to_who_may_and_stays_until_dismissed(cx: &mut TestAppContext) {
     let mut s = screen(cx);
+    fixtures::shows(session(2));
     let alarm = |lockdown, alarms| DeltaKind::ModerationChanged {
         changes: ModerationChanges {
             own: 1,

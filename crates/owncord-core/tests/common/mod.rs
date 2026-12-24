@@ -6,6 +6,8 @@
 
 #![allow(dead_code, reason = "each suite is its own binary and uses a part")]
 
+pub mod device;
+
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,7 +18,7 @@ use owncord_core::{
     SessionHandle, SessionParams, SharedAccumulator, VisiblePanes, VoiceSignal, WarmSink,
     WarmStart,
 };
-use owncord_proto::{ChannelId, SessionId};
+use owncord_proto::{ChannelId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use secrecy::SecretString;
 use tokio::sync::{mpsc, watch};
@@ -98,6 +100,19 @@ impl Collect {
                     previous,
                     count,
                 } => Some((channel.get(), *previous, *count)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Why each refused custom status was refused.
+    pub fn refused(&self) -> Vec<Option<WsErrorCode>> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|a| match a {
+                LiveAlert::CustomStatusRefused(code) => Some(*code),
                 _ => None,
             })
             .collect()

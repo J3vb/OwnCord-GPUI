@@ -26,6 +26,7 @@ use owncord_ui::{
 use crate::MemberActions;
 use crate::member::{Member, call, refused};
 use crate::parts::{chips, field_label};
+use crate::questions;
 
 /// The lengths to pick from, in hours.
 const LENGTHS: [(Key, Option<u32>); 5] = [
@@ -205,7 +206,7 @@ impl BanDialog {
             // This server cannot delete along with a ban.
             None if deletes => (ToastKind::Warning, Text::new(Key::ModBannedKept)),
             Some(purge) if deletes => {
-                self.deleted = self.deleted.map(|n| n + purge.deleted);
+                self.deleted = self.deleted.map(|n| n.saturating_add(purge.deleted));
                 if !purge.complete {
                     self.error = Some(self.counted([
                         Key::ModBanPart,
@@ -349,50 +350,43 @@ impl Render for BanDialog {
             cx,
         );
         let deleting = self.delete.map(|at| self.deleting(at, cx));
-        let confirm = if self.pending.is_some() {
-            Key::ModBanRetry
-        } else {
-            Key::ModBan
-        };
+        let asked = questions::ban(self.member.name.clone(), self.pending.is_some());
         let locked = self.locked();
-        frame(
-            &t,
-            Text::new(Key::ModBanTitle).arg("name", self.member.name.clone()),
-        )
-        .debug_selector(|| "mod-ban".into())
-        .child(help(&t, Text::new(Key::ModBanMemberBody)))
-        .child(
-            div()
-                .mb(t.space.s3)
-                .when(locked, |d| d.opacity(0.5))
-                .child(field_label(Key::ModBanLength, cx))
-                .child(lengths),
-        )
-        .children(deleting)
-        .child(field_label(Key::ModBanReason, cx))
-        .child(
-            div()
-                .debug_selector(|| "mod-ban-reason".into())
-                .when(locked, |d| d.opacity(0.5))
-                .child(self.reason.render("mod-ban-reason-field".into())),
-        )
-        .children(
-            self.error
-                .clone()
-                .map(|e| error_line(&t, "mod-ban-error", e)),
-        )
-        .child(buttons_of(
-            &t,
-            "mod-ban",
-            (ButtonKind::Danger, Text::new(confirm)),
-            true,
-            self.busy,
-            move |_, cx| {
-                cancel.update(cx, |d, cx| d.cancel(cx)).ok();
-            },
-            move |_, cx| {
-                send.update(cx, |d, cx| d.submit(cx)).ok();
-            },
-        ))
+        frame(&t, asked.title)
+            .debug_selector(|| "mod-ban".into())
+            .children(asked.lines.into_iter().map(|line| help(&t, line)))
+            .child(
+                div()
+                    .mb(t.space.s3)
+                    .when(locked, |d| d.opacity(0.5))
+                    .child(field_label(Key::ModBanLength, cx))
+                    .child(lengths),
+            )
+            .children(deleting)
+            .child(field_label(Key::ModBanReason, cx))
+            .child(
+                div()
+                    .debug_selector(|| "mod-ban-reason".into())
+                    .when(locked, |d| d.opacity(0.5))
+                    .child(self.reason.render("mod-ban-reason-field".into())),
+            )
+            .children(
+                self.error
+                    .clone()
+                    .map(|e| error_line(&t, "mod-ban-error", e)),
+            )
+            .child(buttons_of(
+                &t,
+                "mod-ban",
+                (ButtonKind::Danger, asked.confirm),
+                true,
+                self.busy,
+                move |_, cx| {
+                    cancel.update(cx, |d, cx| d.cancel(cx)).ok();
+                },
+                move |_, cx| {
+                    send.update(cx, |d, cx| d.submit(cx)).ok();
+                },
+            ))
     }
 }

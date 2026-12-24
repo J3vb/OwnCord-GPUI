@@ -18,15 +18,32 @@ fn the_token_outlives_the_run_only_with_remember(cx: &mut TestAppContext) {
     assert_eq!(*s.steps.remembered.lock().unwrap(), [false, true]);
 }
 
+/// Edge case: the list of servers cannot be saved (a newer version wrote
+/// its file). Nothing could remove a remembered sign-in later, so it
+/// lasts for this run, and the user hears that.
+#[gpui::test]
+fn without_a_saved_list_the_sign_in_lasts_this_run(cx: &mut TestAppContext) {
+    let steps = FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]);
+    let s = setup_with(cx, steps, ProfileStore::new(None));
+    let b = s.backend.clone();
+    let Ok(BackendStep::Connected(info)) = run(cx, |cx| b.sign_in(remembering(true), cx)) else {
+        panic!("not connected");
+    };
+    assert!(info.notes.contains(&SignInNote::PasswordNotSaved));
+    assert_eq!(*s.steps.remembered.lock().unwrap(), [false]);
+    assert!(kept(&s).is_empty());
+    assert_eq!(s.backend.saved_servers()[0].remembered, None);
+}
+
 #[gpui::test]
 fn a_log_out_left_over_is_removed_at_the_next_start(cx: &mut TestAppContext) {
     let s = setup(cx, FakeSteps::new(Vec::new(), Vec::new()));
     let user = UserId::new(7).unwrap();
     let key = s.backend.profiles.add("Chat", "chat.example").unwrap();
-    s.backend.profiles.set_unremoved(&key, user, true).unwrap();
+    s.backend.profiles.leave(&key, user, Parts::SIGN_IN);
     let b = s.backend.clone();
     cx.update(|cx| b.retry_removals(cx));
-    wait_for(cx, |_| s.backend.saved_servers()[0].unremoved.is_empty());
+    wait_for(cx, |_| s.backend.profiles.leftovers().is_empty());
     assert_eq!(*s.steps.removed.lock().unwrap(), [(key, 7)]);
 }
 

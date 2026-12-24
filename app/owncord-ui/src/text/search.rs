@@ -9,6 +9,16 @@ keys! {
     SearchNoResults = "No matches";
     /// The search field's placeholder in message search mode (UI-09).
     SearchMessagesPlaceholder = "Search messages (Ctrl+F)";
+    /// Heading of the part under "Jump to" that searches messages.
+    SearchMessagesHeading = "Search messages";
+    /// Beside the words in its row.
+    SearchInServer = "in this server";
+    /// The key of that row.
+    SearchMessagesKey = "Ctrl+Enter";
+    /// The key hint under it.
+    SearchKeys = "Ctrl+K jumps \u{b7} Ctrl+F searches messages \u{b7} results open on the right";
+    /// Enter with too few characters.
+    SearchTooShort = "Type at least {count} characters";
     /// The results panel's title (UI-32).
     SearchResultsTitle = "Search results";
     /// Scope: every channel.
@@ -31,6 +41,10 @@ keys! {
     SearchCountMore = "{count}+ results";
     /// A channel group's header.
     SearchGroupHeader = "# {name} \u{b7} {count}";
+    /// The header of the hits in a direct message or group.
+    SearchGroupDirect = "{name} \u{b7} {count}";
+    /// A direct message that is not in the list any more, over its hits.
+    SearchClosedDirect = "Direct message";
     /// The line of a hit in a thread.
     SearchInThread = "in thread {name}";
     /// Stands for the words of a hit from a blocked user.
@@ -42,7 +56,7 @@ keys! {
     /// Under the no-results line.
     SearchNoneHint = "Try fewer words or remove a filter.";
     /// The search could not be done.
-    SearchFailed = "Search failed";
+    SearchFailed = "Couldn't search the messages.";
     /// Asks again after a failure.
     SearchRetry = "Retry";
     /// The server's search limit was hit.
@@ -52,7 +66,7 @@ keys! {
     /// The server refused the query.
     SearchBadFilter = "That filter isn't valid yet. Finish or remove it.";
     /// Under the list when a further page failed.
-    SearchMoreFailed = "Could not load more results.";
+    SearchMoreFailed = "Couldn't load more results.";
     /// Above the members a filter takes: "from: members".
     SuggestMembers = "{key}: members";
     /// The same while a name is typed.

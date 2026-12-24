@@ -28,16 +28,18 @@ use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::play_on_hover;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{
-    ConnectionBadge, DmCallView, PanelPhase, Shield, Unanswered, ViewModels, call_channel,
-    format_call_timer, now_unix_ms,
+    CallExtra, ConnectionBadge, DmCallView, PanelPhase, Shield, Unanswered, ViewModels, WhyOff,
+    call_channel, format_call_timer, now_unix_ms,
 };
 
 use super::chrome::{VoiceButton, VoiceButtons};
 use super::identity::shield_mark;
 use super::shell::ServerShell;
-use super::voice::{phase_text, secured_chip, tone_color};
+use super::voice::{extra_text, phase_text, secured_chip, tone_color};
 use super::voice_rooms::each_second;
 use crate::ChatActions;
+
+mod fit;
 
 /// The panel's height before it was dragged.
 const DEFAULT_H: f32 = 224.;
@@ -49,9 +51,6 @@ const CAPTION_H: f32 = 48.;
 const CHAT_H: f32 = 250.;
 /// An arrow key on the handle.
 const STEP: f32 = 24.;
-/// How many people get a big avatar.
-const BIG: usize = 4;
-
 /// Where a panel is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallPlace {
@@ -113,6 +112,8 @@ struct Shown {
     sharing: bool,
     /// The user shares music.
     music: bool,
+    /// Why the buttons for the camera, the screen and music are off.
+    why_off: [Option<WhyOff>; 3],
     connected: bool,
     /// The name of the call that joining this one leaves.
     leaves: Option<SharedString>,
@@ -289,7 +290,7 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
         let name = if mine {
             server
                 .entry(session)
-                .and_then(|e| e.user_name.clone())
+                .and_then(|e| m.own_name(e, cx))
                 .unwrap_or_default()
         } else {
             name_of(m, session, dm, id, cx)
@@ -343,6 +344,7 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
         camera: voice.camera() != CameraState::Off,
         sharing: voice.screen() != ScreenShareState::Off,
         music: voice.music() != SoundShareState::Off,
+        why_off: CallExtra::ALL.map(|what| voice.why_off(what)),
         connected: (server.entry(session)).is_some_and(|e| e.badge == ConnectionBadge::Connected),
         leaves,
         view,
@@ -500,11 +502,11 @@ fn call_button(
     let c = t.colors;
     let (bg, hover, text) = match look {
         Look::Bare => (gpui::transparent_black(), c.bg_hover, c.interactive_normal),
-        Look::Running => (c.bg_active, c.bg_active, c.green),
+        Look::Running => (c.bg_active, c.bg_active, c.text_positive),
         Look::Plain | Look::Off => (c.bg_input, c.bg_hover, c.text_normal),
         Look::Lit => (c.accent, c.accent_hover, c.on_accent),
         Look::On => (c.bg_input, c.bg_hover, c.text_danger),
-        Look::Accept => (c.call_fill(), c.call_fill_hover(), c.on_fill),
+        Look::Accept => (c.success_fill, c.success_fill_hover(), c.on_fill),
         Look::Leave => (c.danger_fill, c.danger_fill_hover, c.on_fill),
     };
     owncord_ui::pressable(div().id(id), cx)
@@ -623,45 +625,39 @@ impl CallPanel {
                 })
                 .into_any_element(),
         ];
-        let camera = self.shell.upgrade().and_then(|s| s.read(cx).camera_press());
-        if let Some(press) = camera {
-            let (label, look) = if s.camera {
-                (Key::CallCameraOff, Look::Lit)
-            } else {
-                (Key::CallCameraOn, Look::Plain)
+        let presses = self.shell.upgrade().map(|shell| {
+            let shell = shell.read(cx);
+            [
+                shell.camera_press(),
+                shell.screen_press(),
+                shell.music_press(),
+            ]
+        });
+        let extras = [
+            (CallExtra::Camera, s.camera, "call-camera", IconName::Video),
+            (
+                CallExtra::Screen,
+                s.sharing,
+                "call-screen",
+                IconName::Monitor,
+            ),
+            (CallExtra::Music, s.music, "call-music", IconName::Music),
+        ];
+        for (((what, on, id, glyph), press), off) in
+            (extras.into_iter().zip(presses.into_iter().flatten())).zip(s.why_off)
+        {
+            let Some(press) = press else { continue };
+            let look = match off {
+                Some(_) => Look::Off,
+                None if on => Look::Lit,
+                None => Look::Plain,
             };
-            let label = Text::new(label).resolve();
+            let label = Text::new(extra_text(what, on, off)).resolve();
             out.push(
-                call_button("call-camera", IconName::Video, label, look, size, cx)
-                    .on_click(move |_, window, cx| press(window, cx))
-                    .into_any_element(),
-            );
-        }
-        let screen = self.shell.upgrade().and_then(|s| s.read(cx).screen_press());
-        if let Some(press) = screen {
-            let (label, look) = if s.sharing {
-                (Key::ShareButtonOn, Look::Lit)
-            } else {
-                (Key::ShareButton, Look::Plain)
-            };
-            let label = Text::new(label).resolve();
-            out.push(
-                call_button("call-screen", IconName::Monitor, label, look, size, cx)
-                    .on_click(move |_, window, cx| press(window, cx))
-                    .into_any_element(),
-            );
-        }
-        let music = self.shell.upgrade().and_then(|s| s.read(cx).music_press());
-        if let Some(press) = music {
-            let (label, look) = if s.music {
-                (Key::MusicStop, Look::Lit)
-            } else {
-                (Key::MusicShare, Look::Plain)
-            };
-            let label = Text::new(label).resolve();
-            out.push(
-                call_button("call-music", IconName::Music, label, look, size, cx)
-                    .on_click(move |_, window, cx| press(window, cx))
+                call_button(id, glyph, label, look, size, cx)
+                    .when(off.is_none(), |d| {
+                        d.on_click(move |_, window, cx| press(window, cx))
+                    })
                     .into_any_element(),
             );
         }
@@ -749,11 +745,7 @@ impl CallPanel {
             Key::CallRingAgain,
             None,
             s.connected,
-            |this, cx| {
-                if let Some(s) = &this.shown {
-                    this.chat.ring_call(s.session, s.dm, cx);
-                }
-            },
+            Self::ring,
             cx,
         )
     }
@@ -821,7 +813,7 @@ impl CallPanel {
                 }
         );
         if again {
-            tail.insert(0, Self::ring_again(s, cx));
+            tail.insert(0, self.ring_in_row(s, cx));
         }
         div()
             .debug_selector(|| "call-row".into())
@@ -923,43 +915,6 @@ impl CallPanel {
             }))
             .child(div().flex_1())
             .when(folds, |d| d.child(self.fold_button(cx)))
-    }
-
-    fn stage(s: &Shown, shell: &WeakEntity<ServerShell>, cx: &App) -> gpui::Div {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let size = if s.people.len() > BIG { 48. } else { 72. };
-        div()
-            .debug_selector(|| "call-stage".into())
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .px(t.space.s4)
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .content_center()
-            .justify_center()
-            .gap(px(12.))
-            .overflow_hidden()
-            .children(s.people.iter().map(|p| {
-                div()
-                    .w(px(size + 52.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(face(p, size, c.bg_tertiary, (shell, s.session), cx))
-                    .child(
-                        div()
-                            .max_w_full()
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(p.label()),
-                    )
-            }))
     }
 
     /// The bottom edge, to drag, and the listeners that follow the pointer

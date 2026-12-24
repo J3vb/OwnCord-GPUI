@@ -21,6 +21,11 @@ pub(super) enum Log {
         room: u64,
         slot: KeySlot,
     },
+    /// This client's media is held back, or no longer.
+    Hold {
+        room: u64,
+        hold: bool,
+    },
     Close {
         room: u64,
     },
@@ -115,8 +120,13 @@ pub(super) enum Plan {
 #[derive(Default)]
 pub(super) struct Script {
     log: Mutex<Vec<Log>>,
+    /// How long the graphics driver takes to say what it decodes, and as
+    /// long again what it encodes.
+    pub(super) slow_driver: Mutex<Option<Duration>>,
     pub(super) not_ready: AtomicBool,
     pub(super) refuse_keys: AtomicBool,
+    /// The SDK panics when it gets a key.
+    pub(super) keys_panic: AtomicBool,
     rooms: AtomicU64,
     plans: Mutex<VecDeque<Plan>>,
     closes: Mutex<VecDeque<oneshot::Receiver<()>>>,
@@ -152,9 +162,24 @@ pub(super) struct Script {
     pub(super) refused_video: Mutex<Vec<VideoSource>>,
     /// What the next readings of a room's counters answer.
     pub(super) counters: Mutex<VecDeque<RoomCounters>>,
+    /// What each reading of a camera or screen answers, and how often one was
+    /// read.
+    pub(super) streams: Mutex<HashMap<VideoSource, StreamCounters>>,
+    /// The same of this client's own.
+    pub(super) own_stream: Mutex<Option<StreamCounters>>,
+    pub(super) stream_reads: AtomicU64,
 }
 
 impl Script {
+    fn driver_answers(&self) -> impl Future<Output = ()> + Send + 'static {
+        let slow = *self.slow_driver.lock().unwrap();
+        async move {
+            if let Some(slow) = slow {
+                tokio::time::sleep(slow).await;
+            }
+        }
+    }
+
     pub(super) fn log(&self) -> Vec<Log> {
         self.log.lock().unwrap().clone()
     }
@@ -224,12 +249,20 @@ impl RoomConnector for FakeConnector {
     }
 
     fn video_formats(&self) -> BoxFuture<Vec<Arc<str>>> {
-        Box::pin(async { vec!["vp8".into(), "vp9".into()] })
+        let answer = self.0.driver_answers();
+        Box::pin(async move {
+            answer.await;
+            vec!["vp8".into(), "vp9".into()]
+        })
     }
 
     fn encoders(&self) -> BoxFuture<Encoders> {
         let encoders = *self.0.encoders.lock().unwrap();
-        Box::pin(async move { encoders })
+        let answer = self.0.driver_answers();
+        Box::pin(async move {
+            answer.await;
+            encoders
+        })
     }
 
     fn connect(
@@ -296,6 +329,10 @@ struct FakeRoom {
 
 impl MediaRoom for FakeRoom {
     fn set_key(&self, slot: KeySlot, material: &[u8]) -> bool {
+        assert!(
+            !self.script.keys_panic.load(Ordering::SeqCst),
+            "sdk failure"
+        );
         self.script.push(Log::SetKey {
             room: self.room,
             slot,
@@ -308,6 +345,13 @@ impl MediaRoom for FakeRoom {
         self.script.push(Log::SendWith {
             room: self.room,
             slot,
+        });
+    }
+
+    fn hold(&self, hold: bool) {
+        self.script.push(Log::Hold {
+            room: self.room,
+            hold,
         });
     }
 
@@ -384,6 +428,12 @@ impl MediaRoom for FakeRoom {
         Box::pin(async move { next })
     }
 
+    fn video_counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>> {
+        self.script.stream_reads.fetch_add(1, Ordering::SeqCst);
+        let now = self.script.streams.lock().unwrap().get(&source).cloned();
+        Box::pin(async move { now })
+    }
+
     fn close(&self) -> BoxFuture<()> {
         let gate = self.script.closes.lock().unwrap().pop_front();
         let (script, room) = (self.script.clone(), self.room);
@@ -444,6 +494,12 @@ impl LocalVideo for FakeVideo {
         let (room, spec) = (self.room, *spec);
         self.script.push(Log::ChangeVideo { room, spec });
         !self.script.video_stuck.swap(false, Ordering::SeqCst)
+    }
+
+    fn counters(&self) -> BoxFuture<Option<StreamCounters>> {
+        self.script.stream_reads.fetch_add(1, Ordering::SeqCst);
+        let now = self.script.own_stream.lock().unwrap().clone();
+        Box::pin(async move { now })
     }
 
     fn is_published(&self) -> bool {
@@ -640,7 +696,7 @@ pub(super) fn remote_sound(
     (
         RoomSignal::RemoteAudio(RemoteAudio {
             sid: Arc::from(sid),
-            user: UserId::new(user),
+            user: uid(user),
             sound,
             pcm: Box::pin(pcm),
         }),
@@ -871,7 +927,11 @@ pub(super) struct Holder {
 
 impl Holder {
     pub(super) fn new() -> Self {
-        let m = E2eeMachine::new(&test_security(uid(1)), Vec::new(), SystemKeys).unwrap();
+        Self::at(1)
+    }
+
+    pub(super) fn at(user: i64) -> Self {
+        let m = E2eeMachine::new(&test_security(uid(user)), Vec::new(), SystemKeys).unwrap();
         let mut h = Self {
             m,
             frames: Vec::new(),

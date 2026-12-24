@@ -9,7 +9,8 @@
 //! `owncord-viewmodel` and `owncord-client`).
 
 mod actions;
-mod card;
+pub mod card;
+mod home;
 mod layer;
 mod menu;
 mod note;

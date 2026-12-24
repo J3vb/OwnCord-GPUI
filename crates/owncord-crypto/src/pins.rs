@@ -61,7 +61,7 @@ impl PinSet {
             }
             match set.keys.iter().position(|k| *k == canonical) {
                 // A later mention decides the flag, as in the current client.
-                Some(i) => set.unacknowledged[i] = unack,
+                Some(i) => set.mark(i, unack),
                 None => {
                     set.keys.push(canonical);
                     set.unacknowledged.push(unack);
@@ -98,7 +98,8 @@ impl PinSet {
 
     /// Whether `key` is trusted but not yet confirmed by the user.
     pub fn is_unacknowledged(&self, key: &IdentityPublicKey) -> bool {
-        self.position(key).is_some_and(|i| self.unacknowledged[i])
+        self.position(key)
+            .is_some_and(|i| self.unacknowledged.get(i) == Some(&true))
     }
 
     /// The trusted keys with whether the user confirmed each, oldest first.
@@ -112,6 +113,12 @@ impl PinSet {
     /// How many keys are trusted.
     pub fn len(&self) -> usize {
         self.keys.len()
+    }
+
+    fn mark(&mut self, at: usize, unacknowledged: bool) {
+        if let Some(flag) = self.unacknowledged.get_mut(at) {
+            *flag = unacknowledged;
+        }
     }
 
     fn position(&self, key: &IdentityPublicKey) -> Option<usize> {
@@ -156,7 +163,7 @@ impl PinSet {
     /// The user confirmed `key` (no-op if it is not pinned).
     pub fn acknowledge(&mut self, key: &IdentityPublicKey) {
         if let Some(i) = self.position(key) {
-            self.unacknowledged[i] = false;
+            self.mark(i, false);
         }
     }
 

@@ -11,6 +11,8 @@ keys! {
     CallGroupIsCalling = "{name} is calling · {seconds} s";
     /// "Calling {name}…".
     CallCalling = "Calling {name}…";
+    /// Under the room of a call while another server is on screen.
+    EndedCallServer = "on {server}";
     /// "Calling…".
     CallCallingShort = "Calling…";
     /// "Ringing stops after 30 seconds".
@@ -76,7 +78,7 @@ keys! {
     /// "Grid".
     CallGrid = "Grid";
     /// Why Stage cannot be used.
-    CallStageHint = "Watch a stream or show your camera to use Stage";
+    CallStageHint = "Watch a stream or show your camera to use Stage.";
     /// The edge between the call and its chat.
     CallChatResize = "Drag to resize the chat";
     /// "Chat": the chat beside the call.
@@ -95,8 +97,6 @@ keys! {
     CallSharingMe = "You are sharing your screen";
     /// Who shares a screen.
     CallSharingMore = "{name} and {count} more are sharing";
-    /// "Deafen" under its button.
-    CallDeafen = "Deafen";
     /// "Camera" under its button.
     CallCamera = "Camera";
     /// The camera button while it is on.
@@ -135,6 +135,8 @@ keys! {
     CallExitFullScreen = "Exit full screen (F)";
     /// A tile menu entry.
     CallMenuFullScreen = "Full screen";
+    /// Back from it: a tile menu entry and a button.
+    CallMenuExitFullScreen = "Exit full screen";
     /// A tile menu entry.
     CallToStage = "Put on stage";
     /// A tile menu entry.
@@ -150,7 +152,7 @@ keys! {
     /// Hides the user's own tile.
     CallHideSelf = "Hide my camera";
     /// A video without the call's encryption.
-    CallRefused = "This video is not encrypted, so OwnCord does not show it";
+    CallRefused = "This video is not encrypted, so OwnCord does not show it.";
     /// The call view of a call with nobody else.
     CallAlone = "You are the only one here";
     /// Shows a tile in a window of its own.
@@ -173,6 +175,8 @@ keys! {
     CallWindowTitle = "{name} \u{2014} OwnCord";
     /// A call from a group that a newer call replaced: `{name}`.
     CallMissedGroup = "Missed call in {name}";
+    /// What `{text}` says of a call, and the server it is on: `{server}`.
+    CallOnServer = "{text} \u{b7} {server}";
     /// A call before the other person accepted the message request:
     /// `{name}`.
     CallNeedsAcceptance = "Calls work once {name} accepts your message request";

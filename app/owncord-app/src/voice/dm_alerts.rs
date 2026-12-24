@@ -17,7 +17,7 @@ use owncord_client::sounds::{AppSound, SoundSwitch};
 use owncord_client::types::{ChannelId, OutgoingCall, RingPhase, SessionId};
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
-use owncord_viewmodel::{DmCallView, ViewModels, title_of};
+use owncord_viewmodel::{DmCallView, ViewModels};
 
 use crate::alerts::sounds;
 
@@ -221,7 +221,7 @@ fn dm_name(
     cx: &App,
 ) -> Option<gpui::SharedString> {
     let dm = m.direct.read(cx).entry(session, dm)?;
-    Some(UserText::new(title_of(&dm.row).to_string()).0)
+    Some(UserText::new(dm.title.to_string()).0)
 }
 
 /// Says that the server refused to ring in `dm`: the other person has not

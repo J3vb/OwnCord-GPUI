@@ -8,9 +8,9 @@
 //! Each check returns the text as it is to be sent, so what is checked is
 //! what is sent.
 
-use unicode_normalization::char::is_combining_mark;
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
-use crate::{is_bidi_control, is_zero_width};
+use crate::{is_bidi_control, is_stacking_mark, is_zero_width};
 
 /// Most characters in a display name, counted after runs of spaces collapse.
 pub const MAX_DISPLAY_NAME_CHARS: usize = 32;
@@ -18,8 +18,11 @@ pub const MAX_DISPLAY_NAME_CHARS: usize = 32;
 /// Most characters in the about text.
 pub const MAX_ABOUT_CHARS: usize = 300;
 
-/// Most combining marks the server accepts in a row.
+/// Most stacking marks the server accepts in a row.
 const MAX_COMBINING_RUN: usize = 2;
+
+/// The zero-width joiner.
+const ZWJ: char = '\u{200D}';
 
 /// Why a display name was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -66,12 +69,14 @@ pub fn check_display_name(input: &str) -> Result<String, DisplayNameError> {
     let mut pending_space = false;
     let mut marks = 0usize;
     let mut chars = 0usize;
-    for c in input.chars() {
+    let mut rest = input.chars();
+    while let Some(c) = rest.next() {
         if c.is_whitespace() {
             pending_space = true;
             continue;
         }
-        if c.is_control() || is_bidi_control(c) || is_zero_width(c) {
+        let joins = c == ZWJ && !pending_space && joins_symbols(&out, rest.as_str());
+        if c.is_control() || is_bidi_control(c) || (is_zero_width(c) && !joins) {
             return Err(DisplayNameError::ForbiddenChar);
         }
         if pending_space && !out.is_empty() {
@@ -80,7 +85,7 @@ pub fn check_display_name(input: &str) -> Result<String, DisplayNameError> {
             marks = 0;
         }
         pending_space = false;
-        if is_combining_mark(c) {
+        if is_stacking_mark(c) {
             marks = marks.saturating_add(1);
             if marks > MAX_COMBINING_RUN {
                 return Err(DisplayNameError::TooManyMarks);
@@ -95,6 +100,19 @@ pub fn check_display_name(input: &str) -> Result<String, DisplayNameError> {
         return Err(DisplayNameError::TooLong);
     }
     Ok(out)
+}
+
+/// Whether a joiner between `before` and `after` makes one emoji of two
+/// (a person and a laptop), as the server's `zwjJoinsSymbols` has it.
+fn joins_symbols(before: &str, after: &str) -> bool {
+    let is_symbol = |c: char| {
+        matches!(
+            c.general_category(),
+            GeneralCategory::OtherSymbol | GeneralCategory::ModifierSymbol
+        )
+    };
+    let left = (before.chars().rev()).find(|c| !matches!(c, '\u{FE0E}' | '\u{FE0F}'));
+    left.is_some_and(is_symbol) && after.chars().next().is_some_and(is_symbol)
 }
 
 /// The about text as sent: trimmed, line breaks kept. The empty string is
@@ -158,6 +176,9 @@ mod tests {
             "a\u{202e}b",
             "a\u{200b}b",
             "a\u{2066}b",
+            "a\u{200d}b",
+            "👩\u{200d}",
+            "👩 \u{200d}💻",
         ] {
             assert_eq!(
                 check_display_name(bad),
@@ -168,12 +189,27 @@ mod tests {
     }
 
     #[test]
+    fn display_names_take_joined_emoji_and_every_script() {
+        for name in [
+            "👩\u{200d}💻 Kim",
+            "👩🏽\u{200d}🚀",
+            "🏳\u{fe0f}\u{200d}🌈",
+            "ကျော်",
+            "बड़ों",
+        ] {
+            assert_eq!(check_display_name(name), Ok(name.into()));
+        }
+    }
+
+    #[test]
     fn display_names_cap_combining_runs_at_two() {
         assert!(check_display_name("e\u{301}\u{302}").is_ok());
         assert_eq!(
             check_display_name("e\u{301}\u{302}\u{303}"),
             Err(DisplayNameError::TooManyMarks)
         );
+        // A Burmese syllable of three marks, two of them beside the letter.
+        assert!(check_display_name("\u{1010}\u{1031}\u{102c}\u{103a}").is_ok());
         // A base character between the marks resets the run.
         assert!(check_display_name("e\u{301}\u{302}e\u{301}\u{302}").is_ok());
     }

@@ -19,5 +19,6 @@
   ],
   "last_channel": 12,
   "idle_chosen": true,
-  "status_timer": { "status": "dnd", "until_ms": 1766563200000 }
+  "status_timer": { "status": "dnd", "until_ms": 1766563200000 },
+  "status_told": 1766476800000
 }

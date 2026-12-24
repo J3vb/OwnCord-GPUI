@@ -183,8 +183,8 @@ async fn a_channel_is_marked_read_from_its_menu() {
 async fn a_channel_marked_read_offline_stays_read_through_the_next_ready() {
     let server = FakeServer::new();
     server.add_account(A, 7, "me");
-    let dm = server.add_dm(9, 5);
-    let id = server.post_dm(dm, 9, "hi");
+    let dm = server.add_dm(9, 4);
+    let id = server.post(dm, 9, "hi");
     let (_client, h, sid) = connect(&server).await;
     let mut view = DeltaView::default();
     view_until(&h, &mut view, "badge", |v| {
@@ -226,6 +226,7 @@ async fn a_channel_marked_read_offline_stays_read_through_the_next_ready() {
 async fn read_state_replaces_and_the_read_channel_ignores_mention_totals() {
     let server = FakeServer::new();
     server.add_account(A, 7, "me");
+    let shown = server.post(1, 9, "hello");
     let (_client, h, sid) = connect(&server).await;
     let mut view = DeltaView::default();
     h.navigate(VisiblePanes {
@@ -235,8 +236,10 @@ async fn read_state_replaces_and_the_read_channel_ignores_mention_totals() {
         main_at_bottom: true,
         ..VisiblePanes::default()
     });
-    view_until(&h, &mut view, "ready counters", |v| {
-        v.unread.contains_key(&cid(2))
+    // Until its rows are there, what comes for the channel counts.
+    view_until(&h, &mut view, "the read channel", |v| {
+        let read = v.unread.get(&cid(1));
+        read.is_some_and(|r| r.last_read == MessageId::new(shown)) && v.unread.contains_key(&cid(2))
     })
     .await;
     server.broadcast("mention_count", json!({"channel_id": 1, "count": 4}));
@@ -492,7 +495,7 @@ async fn a_dm_popup_opened_while_offline_is_read_after_the_resume() {
     h.navigate(popup);
     view_until(&h, &mut view, "loaded", fresh).await;
     // A sequenced frame, so that the server resumes by replay.
-    server.post_dm(dm, 9, "hi");
+    server.post(dm, 9, "hi");
     view_until(&h, &mut view, "first", |v| {
         v.windows[&WindowKey(cid(dm))].len() == 1
     })
@@ -507,7 +510,7 @@ async fn a_dm_popup_opened_while_offline_is_read_after_the_resume() {
     })
     .await;
     h.navigate(popup);
-    let id = server.post_dm(dm, 9, "are you there");
+    let id = server.post(dm, 9, "are you there");
     until("resumed", || server.auth_count() == 2).await;
     view_until(&h, &mut view, "read", |v| {
         fresh(v)

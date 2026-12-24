@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use owncord_client::recorder::{MicFault, MicInput, MicState, MicStream, Sound};
+use owncord_client::types::{ConnectionState, TerminalReason};
 
 use super::uploads::{Rig, start};
 use super::*;
@@ -80,6 +81,23 @@ impl Rig {
         self.vcx
             .executor()
             .advance_clock(Duration::from_millis(100));
+        self.vcx.run_until_parked();
+    }
+
+    /// The window is given a frame, as the system does all the time.
+    fn frame(&mut self) {
+        self.vcx.update(|window, cx| window.simulate_next_frame(cx));
+        self.vcx.run_until_parked();
+    }
+
+    fn connection(&mut self, state: &ConnectionState) {
+        self.vcx.update(|_, cx| {
+            let servers = self.models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                s.set_state(session(), state);
+                cx.notify();
+            });
+        });
         self.vcx.run_until_parked();
     }
 
@@ -175,7 +193,7 @@ fn a_recording_that_is_not_wanted_closes_the_microphone(cx: &mut TestAppContext)
     click(&mut r.vcx, "voice-bar-send");
     assert_eq!(
         r.error().as_deref(),
-        Some("That recording was too short to send")
+        Some("That recording was too short to send.")
     );
     assert!(!mic.is_open());
 
@@ -250,6 +268,60 @@ fn escape_elsewhere_keeps_the_recording(cx: &mut TestAppContext) {
     assert!(!r.drawn("voice-bar") && !mic.is_open());
 }
 
+/// The search gives the keyboard back to the recording, not to the box it
+/// took the place of.
+#[gpui::test]
+fn the_search_gives_the_keyboard_back_to_the_recording(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    r.vcx.simulate_keystrokes("ctrl-k escape");
+    let shell = r.shell.clone();
+    let in_box = (r.vcx).update(|w, cx| shell.read(cx).composer().is_focused(w, cx));
+    assert!(!in_box);
+    assert!(r.drawn("voice-bar") && mic.is_open());
+}
+
+/// Whatever gives the keyboard to the message box gives it to the recording
+/// in its place: a reply, the end of an edit, a dropped file and a letter
+/// typed over the chat.
+#[gpui::test]
+fn the_recording_gets_the_keyboard_of_its_box(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    let id = r.reply();
+    r.vcx.simulate_keystrokes("enter");
+    let general = ch(fixtures::GENERAL);
+    assert_eq!(r.voices(), [(general, 2_000, Some(id))]);
+
+    r.record(&mic, 2_000);
+    let me = (r.vcx).read_entity(&r.models, |m, cx| m.servers.read(cx).user(session()));
+    let rows = fixtures::messages(fixtures::GENERAL, 12);
+    let own = (rows.iter()).find(|r| Some(r.author) == me).unwrap();
+    let shell = r.shell.clone();
+    r.vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.start_edit(own, window, cx);
+            assert!(s.editing().is_some());
+            s.cancel_edit(window, cx);
+        });
+    });
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.voices().len(), 2);
+
+    r.record(&mic, 2_000);
+    r.drop_on("main-pane", &["/tmp/notes.txt"]);
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.voices().len(), 3);
+
+    r.record(&mic, 2_000);
+    click(&mut r.vcx, "main-pane");
+    r.vcx.simulate_input("a");
+    r.vcx.run_until_parked();
+    assert_eq!(r.text(), "", "the text is not on screen");
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.voices().len(), 4);
+}
+
 /// The system gives silence instead of the microphone: the bar says so until
 /// something is heard.
 #[gpui::test]
@@ -276,12 +348,18 @@ fn a_microphone_that_goes_away_gives_the_box_back(cx: &mut TestAppContext) {
     mic.set(MicState::Failed(MicFault::Lost));
     r.tick();
     assert!(!r.drawn("voice-bar") && !mic.is_open());
-    let lost = "The microphone was disconnected, so the recording was discarded";
+    let lost = "The microphone was disconnected, so the recording was discarded.";
     assert_eq!(r.error().as_deref(), Some(lost));
     mic.set(MicState::Failed(MicFault::Missing));
     click(&mut r.vcx, "voice-record");
     r.tick();
-    assert_eq!(r.error().as_deref(), Some("No microphone was found"));
+    assert_eq!(r.error().as_deref(), Some("No microphone was found."));
+    mic.set(MicState::Failed(MicFault::Refused));
+    click(&mut r.vcx, "voice-record");
+    r.tick();
+    let refused =
+        "OwnCord may not use the microphone. Allow it in your system settings and try again.";
+    assert_eq!(r.error().as_deref(), Some(refused));
 }
 
 /// What cannot go out now is kept: Retry sends it once it can.
@@ -316,11 +394,13 @@ fn no_recording_where_it_could_not_be_sent(cx: &mut TestAppContext) {
     let (mut r, mic) = with_mic(cx);
     r.policy(1, |p| p.blocked_extensions = vec!["ogg".into()]);
     click(&mut r.vcx, "voice-record");
-    let refused = "This server doesn't accept voice messages in this format (.ogg)";
+    let refused = "This server doesn't accept voice messages in this format (.ogg).";
     assert_eq!(r.error().as_deref(), Some(refused));
     r.permission(2, false);
-    click(&mut r.vcx, "voice-record");
-    assert!(r.error().is_some());
+    assert!(!r.drawn("voice-record"), "a recording is a file");
+    r.permission(3, true);
+    r.policy(4, |p| p.max_upload_bytes = 0);
+    assert!(!r.drawn("voice-record"));
     assert_eq!(mic.0.lock().unwrap().opened, 0);
 }
 
@@ -368,4 +448,49 @@ fn a_recording_outlives_a_closed_window(cx: &mut TestAppContext) {
     // It has the keyboard, as the box it is in place of would.
     r.vcx.simulate_keystrokes("enter");
     assert_eq!(r.voices(), [(ch(fixtures::GENERAL), 2_000, None)]);
+}
+
+/// Edge case: something takes the bar's place while it records, the page of a
+/// session that ended or the settings. The microphone closes, and the bar has
+/// the recording when it is back. A window without frames goes on.
+#[gpui::test]
+fn a_recording_ends_when_its_bar_is_out_of_sight(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    for _ in 0..10 {
+        r.tick();
+        r.frame();
+    }
+    assert!(mic.is_open(), "the bar is there");
+
+    r.connection(&ConnectionState::Terminal(TerminalReason::Banned));
+    assert!(!r.drawn("voice-bar"));
+    for _ in 0..10 {
+        r.tick();
+    }
+    assert!(mic.is_open(), "no frames, as in a minimised window");
+    for _ in 0..6 {
+        r.tick();
+        r.frame();
+    }
+    assert!(!mic.is_open());
+    r.connection(&ConnectionState::Connected {
+        attempt: owncord_client::types::AttemptId(1),
+        restart_at: None,
+    });
+    assert!(r.drawn("voice-bar"));
+    click(&mut r.vcx, "voice-bar-send");
+    assert_eq!(r.voices().len(), 1);
+
+    r.record(&mic, 2_000);
+    let navigator = r.vcx.update(|_, cx| r.models.read(cx).navigator.clone());
+    r.vcx.update(|_, cx| {
+        navigator.update(cx, |n, cx| {
+            n.open_settings(owncord_viewmodel::SettingsTab::ALL[0]);
+            cx.notify();
+        });
+    });
+    r.tick();
+    assert!(!mic.is_open());
+    assert!(r.drawn("voice-bar"));
 }

@@ -17,13 +17,15 @@ use owncord_client::forums::{ForumSettings, ForumSettingsError};
 use owncord_client::types::{
     AttemptId, ChannelId, ChannelKind, ChannelRow, ConnectionState, DeltaGroup, DeltaKind,
     ForumBoard, ForumTag, NewPost, PostOutcome, Rev, SessionId, TagId, ThreadPage, ThreadQuery,
-    ThreadRow,
+    ThreadRow, UserId,
 };
 use owncord_client::uploads::PostFiles;
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::{ViewModels, fixtures};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+
+pub use fixtures::GENERAL;
 
 /// The forum with posts.
 pub const IDEAS: i64 = 2;
@@ -87,13 +89,14 @@ pub fn ideas(tags: &[i64]) -> ForumBoard {
     }
 }
 
-fn channels(board: &ForumBoard, may_post: bool) -> DeltaKind {
+fn channels(board: &ForumBoard, may_post: bool, may_attach: bool) -> DeltaKind {
     let forum = |c: &Arc<ChannelRow>| {
         let mut c = (**c).clone();
         if c.id == ch(IDEAS) || c.id == ch(HELP) {
             c.kind = ChannelKind::Forum;
             c.forum = Some(Arc::new(board.clone()));
             c.can_send = Some(may_post);
+            c.can_attach = Some(may_attach);
         }
         if c.id == ch(IDEAS) {
             c.topic = Some("One idea per post".into());
@@ -110,6 +113,7 @@ struct Fake {
     asked: Rc<RefCell<Vec<ThreadQuery>>>,
     answers: Rc<RefCell<VecDeque<Option<Vec<Value>>>>>,
     delay: Rc<Cell<Duration>>,
+    more: Rc<Cell<usize>>,
     posts: Rc<Posts>,
 }
 
@@ -132,11 +136,12 @@ impl ForumActions for Fake {
 
     fn load_posts(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         query: ThreadQuery,
         cx: &mut App,
     ) -> Task<Option<ThreadPage>> {
+        fixtures::here(session);
         let archived = query.archived;
         self.asked.borrow_mut().push(query);
         // Without an answer of its own: the sample's, whole.
@@ -149,9 +154,12 @@ impl ForumActions for Fake {
             )
         };
         let page = self.answers.borrow_mut().pop_front().unwrap_or_else(all);
+        let more = self.more.get();
+        self.more.set(more.saturating_sub(1));
         let page = page.map(|p| {
             serde_json::from_value(json!({
-                "threads": p, "has_more": false, "next_before": ""
+                "threads": p, "has_more": more > 0,
+                "next_before": if more > 0 { "c" } else { "" }
             }))
             .unwrap()
         });
@@ -166,7 +174,12 @@ impl ForumActions for Fake {
         })
     }
 
-    fn create_post(&self, _: SessionId, post: NewPost) -> Option<mpsc::Receiver<PostOutcome>> {
+    fn create_post(
+        &self,
+        session: SessionId,
+        post: NewPost,
+    ) -> Option<mpsc::Receiver<PostOutcome>> {
+        fixtures::here(session);
         if self.posts.offline.get() {
             return None;
         }
@@ -175,23 +188,26 @@ impl ForumActions for Fake {
         Some(rx)
     }
 
-    fn post_files(&self, _: SessionId, _: ChannelId, again: bool) -> PostFiles {
+    fn post_files(&self, session: SessionId, _: ChannelId, again: bool) -> PostFiles {
+        fixtures::here(session);
         self.posts.again.borrow_mut().push(again);
         let files = self.posts.files.borrow().clone();
         files.unwrap_or(PostFiles::Ready(Vec::new()))
     }
 
-    fn end_post(&self, _: SessionId, _: ChannelId, keep: bool, skipped: &[String]) {
+    fn end_post(&self, session: SessionId, _: ChannelId, keep: bool, skipped: &[String]) {
+        fixtures::here(session);
         self.posts.ended.borrow_mut().push((keep, skipped.len()));
     }
 
     fn save_settings(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         settings: ForumSettings,
         _: &mut App,
     ) -> Task<Result<(), ForumSettingsError>> {
+        fixtures::here(session);
         self.posts.settings.borrow_mut().push(settings);
         Task::ready(self.posts.refusal.take().map_or(Ok(()), Err))
     }
@@ -215,6 +231,8 @@ pub struct Forum {
     pub store: Arc<SettingsStore>,
     pub answers: Rc<RefCell<VecDeque<Option<Vec<Value>>>>>,
     pub delay: Rc<Cell<Duration>>,
+    /// So many pages say that another one follows.
+    pub more: Rc<Cell<usize>>,
     pub vcx: VisualTestContext,
     /// Nothing can be sent.
     pub offline: Rc<Cell<bool>>,
@@ -224,6 +242,7 @@ pub struct Forum {
     posts: Rc<Posts>,
     board: ForumBoard,
     may_post: bool,
+    may_attach: bool,
     asked: Rc<RefCell<Vec<ThreadQuery>>>,
     rev: u64,
 }
@@ -247,12 +266,14 @@ impl Forum {
         let store = Arc::new(SettingsStore::new());
         let (asked, answers) = (Rc::default(), Rc::default());
         let delay = Rc::new(Cell::new(Duration::ZERO));
+        let more = Rc::new(Cell::new(0));
         let did = Rc::new(Posts::default());
         let fake = Fake {
             store: Arc::clone(&store),
             asked: Rc::clone(&asked),
             answers: Rc::clone(&answers),
             delay: Rc::clone(&delay),
+            more: Rc::clone(&more),
             posts: Rc::clone(&did),
         };
         let fake: Rc<dyn ForumActions> = Rc::new(fake);
@@ -271,10 +292,12 @@ impl Forum {
             posts: did,
             board: ideas(&[1, 2, 3, 4, 5]),
             may_post: true,
+            may_attach: true,
             models,
             store,
             answers,
             delay,
+            more,
             vcx,
             asked,
             rev: 1,
@@ -300,6 +323,27 @@ impl Forum {
         self.settle();
     }
 
+    /// Signs in to a second server and shows it.
+    pub fn show_other_server(&mut self) {
+        let other = SessionId::new(4).unwrap();
+        let models = self.models.clone();
+        self.vcx.update(|_, cx| {
+            let m = models.read(cx);
+            let (servers, navigator) = (m.servers.clone(), m.navigator.clone());
+            servers.update(cx, |s, _| s.signed_in("other.example", "Other", other));
+            navigator.update(cx, |n, cx| {
+                n.open_server(other);
+                cx.notify();
+            });
+        });
+        self.settle();
+    }
+
+    /// The forum's session ends for good.
+    pub fn end_session(&mut self) {
+        self.apply(DeltaKind::SessionEnded);
+    }
+
     /// Times the view looked the members' names up.
     pub fn names_made(&mut self) -> u32 {
         self.vcx.read_entity(&self.view, |v, _| v.names_made())
@@ -316,12 +360,17 @@ impl Forum {
     }
 
     pub fn set_forum(&mut self, board: ForumBoard) {
-        self.apply(channels(&board, self.may_post));
+        self.apply(channels(&board, self.may_post, self.may_attach));
         self.board = board;
     }
 
     pub fn may_post(&mut self, may_post: bool) {
         self.may_post = may_post;
+        self.set_forum(self.board.clone());
+    }
+
+    pub fn may_attach(&mut self, may_attach: bool) {
+        self.may_attach = may_attach;
         self.set_forum(self.board.clone());
     }
 
@@ -412,6 +461,15 @@ impl Forum {
             .map(|t| Arc::new(ThreadRow::from_wire(&t, None)))
             .collect();
         self.apply(DeltaKind::ThreadsChanged { threads });
+    }
+
+    /// Blocks these people, and nobody else.
+    pub fn block(&mut self, users: &[i64]) {
+        let users = users.iter().map(|u| UserId::new(*u).unwrap()).collect();
+        let models = self.models.clone();
+        self.vcx
+            .update(|_, cx| fixtures::set_blocks(&models, session(), users, cx));
+        self.settle();
     }
 
     pub fn connection(&mut self, state: &ConnectionState) {

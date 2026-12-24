@@ -10,15 +10,15 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, InteractiveElement as _, IntoElement as _,
-    MouseButton, ObjectFit, ParentElement as _, RenderImage, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, relative,
+    AnyElement, App, Div, ElementId, Entity, InteractiveElement as _, IntoElement as _, ObjectFit,
+    ParentElement as _, RenderImage, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, div, img, px, relative,
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::images::{DecodeFailure, ImageFailure, ImageSource, ImageState};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText, over_picture, pressable};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH, Mosaic, Tile};
 
 use super::gif::{GifPlayer, Place, overlay, player};
@@ -44,7 +44,7 @@ pub(super) struct Press {
 
 /// The picture blocks of a row, or `None` when it has no pictures. `previews`:
 /// the server scales big pictures. `opener` gives what opens the viewer, asked only when the row has pictures;
-/// `cover` what reveals the n-th picture while it is a covered spoiler.
+/// `cover` what reveals a picture while it is a covered spoiler.
 #[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 pub(crate) fn blocks(
     session: SessionId,
@@ -52,7 +52,7 @@ pub(crate) fn blocks(
     attachments: &Arc<[Attachment]>,
     previews: bool,
     opener: &dyn Fn() -> Opener,
-    cover: &dyn Fn(usize, &Attachment) -> Option<Reveal>,
+    cover: &dyn Fn(&Attachment) -> Option<Reveal>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -71,7 +71,7 @@ pub(crate) fn blocks(
         .flex_col()
         .gap(px(media_layout::GAP))
         .mt(px(4.));
-    let mut next = pictures.iter().zip(&sizes).enumerate();
+    let mut next = pictures.iter().zip(&sizes);
     for (b, mosaic) in media_layout::layout(&sizes, MAX_WIDTH)
         .into_iter()
         .enumerate()
@@ -80,29 +80,48 @@ pub(crate) fn blocks(
         // window) and keeps its shape; tiles are placed in fractions of it.
         // Its width is set, not the column's (G-454).
         let mut block = div()
+            .debug_selector(move || format!("pictures-{row}-{b}"))
             .relative()
             .w(px(mosaic.width))
             .max_w(relative(1.))
             .aspect_ratio(mosaic.width / mosaic.height.max(1.0))
             .rounded(Theme::of(cx).radius.md)
             .overflow_hidden();
+        let mut least = (0., 0.);
         for (t, tile) in mosaic.tiles.iter().enumerate() {
-            let Some((n, (a, size))) = next.next() else {
+            let Some((a, size)) = next.next() else {
                 break;
             };
             let id = (row, b, t);
-            if let Some(reveal) = cover(n, a) {
+            if let Some(reveal) = cover(a) {
+                least = COVER_LEAST;
                 block = block.child(covered(tile, &mosaic, id, reveal, cx));
                 continue;
             }
-            block = block.child(picture(
+            let (el, failed) = picture(
                 session, a, *size, previews, tile, &mosaic, scale, id, &opener, window, cx,
-            ));
+            );
+            if failed {
+                least = FAILED_LEAST;
+            }
+            block = block.child(el);
+        }
+        // The words of a small or thin picture need more room than it has.
+        if mosaic.tiles.len() == 1 && (mosaic.width < least.0 || mosaic.height < least.1) {
+            block = block
+                .w(px(mosaic.width.max(least.0)))
+                .h(px(mosaic.height.max(least.1)));
+            block.style().aspect_ratio = None;
         }
         out = out.child(block);
     }
     Some(out.into_any_element())
 }
+
+/// The least width and height of a picture's box while it holds the cover of
+/// a spoiler, and while it says that the picture failed.
+const COVER_LEAST: (f32, f32) = (100., 40.);
+const FAILED_LEAST: (f32, f32) = (240., 120.);
 
 /// The box a tile's picture is decoded for, in physical pixels: the tile,
 /// or for a cropped tile the picture scaled to cover it.
@@ -174,27 +193,26 @@ fn covered(
 pub(super) fn spoiler_cover(el: Stateful<Div>, reveal: Reveal, cx: &App) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    el.bg(c.bg_tertiary)
+    pressable(el, cx)
+        .bg(c.bg_tertiary)
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(c.bg_active))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, cx| reveal(window, cx))
         .child(
-            div()
+            over_picture(div(), cx)
                 .px(t.space.s3)
                 .py(px(4.))
                 .rounded_full()
-                .bg(c.bg_overlay)
                 .text_size(t.text.sm)
-                .text_color(c.text_normal)
                 .child(Text::new(Key::PictureSpoiler).resolve()),
         )
         .into_any_element()
 }
 
+/// The picture of a tile, and whether it failed.
 #[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 fn picture(
     session: SessionId,
@@ -208,7 +226,7 @@ fn picture(
     opener: &Opener,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> (AnyElement, bool) {
     let size = decode_box(size, tile, mosaic.cover, scale);
     let thumb = media_layout::takes_preview(a, previews, size);
     let id = a.id.clone();
@@ -219,6 +237,7 @@ fn picture(
         }
         state => state,
     };
+    let failed = matches!(state, ImageState::Failed(_));
     let playable = Pictures::animation(session, ImageSource::attachment(&a.id, thumb), size, cx);
     let gif = player(playable, &opener.owner(), Place::Message, window, cx);
     let fit = if mosaic.cover {
@@ -226,7 +245,7 @@ fn picture(
     } else {
         ObjectFit::Contain
     };
-    picture_box(
+    let el = picture_box(
         place(tile, mosaic),
         state,
         fit,
@@ -242,7 +261,8 @@ fn picture(
             name: Some(shown_file_name(&a.filename).into()),
         },
         cx,
-    )
+    );
+    (el, failed)
 }
 
 /// What a picture's box shows for `state`: the picture, a box with an image
@@ -275,13 +295,11 @@ pub(super) fn picture_box(
             None => place,
         };
         let (on_click, on_menu) = (opener.clone(), target.clone());
-        let el = place
-            .id(id)
+        // A press leaves the focus where it was, and the viewer gives it back
+        // there.
+        let el = pressable(place.id(id), cx)
             .debug_selector(move || selector)
             .cursor_pointer()
-            // The focus stays where it was, so the viewer gives it back
-            // there: the shell would take it on the press.
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(move |_, window, cx| on_click.open(&target, window, cx))
             .when_some(gif, |d, gif| {
                 d.on_hover(move |on, _, cx| gif.update(cx, |g, cx| g.set_hovered(*on, cx)))

@@ -3,6 +3,7 @@
 mod call;
 mod camera;
 mod encryption;
+mod failure;
 mod heard_sounds;
 mod microphone;
 mod publish_video;
@@ -13,23 +14,30 @@ mod share_screen;
 mod share_sound;
 mod speaking;
 mod stats;
+mod stream_info;
 mod timers;
 
 pub(super) use call::LiveRoom;
 #[cfg(test)]
 pub(super) use camera::OPEN_LIMIT;
+#[cfg(test)]
+pub(super) use failure::FAILURE_PAUSE;
 pub(super) use microphone::MAX_PUBLISH_TRIES;
 #[cfg(test)]
 pub(super) use rooms::{MAX_JOIN_TRIES, REJOIN_FOR, RESTORE_WAIT, STABLE_AFTER, rejoin_delay};
 #[cfg(test)]
 pub(super) use stats::STATS_EVERY;
+#[cfg(test)]
+pub(super) use stream_info::READ_EVERY;
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::FutureExt as _;
 use owncord_crypto::KeySlot;
 use owncord_voice_api::{
-    CallSecurity, DeviceSelection, DisconnectReason, EngineState, KeyRole, VideoStage,
+    CallSecurity, DeviceSelection, DisconnectReason, EngineState, KeyRole, ShareRights, VideoStage,
     VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOutputSender, VoiceOwner,
     VoiceToken,
 };
@@ -38,7 +46,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use self::call::{Call, Done, Live, Media};
+use self::call::{Call, Done, Live, Media, Place};
 use self::camera::{CallCamera, LocalCamera};
 use self::heard_sounds::CallSounds;
 use self::microphone::Mic;
@@ -47,6 +55,7 @@ use self::remote_audio::LiveAudio;
 use self::share_screen::{CallScreen, LocalScreen};
 use self::share_sound::{CallShares, Sounds};
 use self::stats::LiveStats;
+use self::stream_info::StreamInfos;
 use super::own_speaking::RingAnnouncer;
 use super::speakers::Speakers;
 use super::video::Video;
@@ -68,15 +77,17 @@ pub(super) struct EngineTask {
     audio: Arc<dyn AudioIo>,
     stop: CancellationToken,
     call: Option<Call>,
+    /// Whose call started last, to tell them of a failure. It may have ended.
+    last: Option<VoiceOwner>,
     /// Joins and closes in flight.
     work: JoinSet<Done>,
-    /// Rooms of ended calls not yet closed (joins still running count). A
-    /// new room is joined only when this is zero, so two rooms of this
-    /// client never overlap (the media server would drop one as a duplicate
-    /// identity).
-    closing: usize,
+    /// Where rooms are not closed yet (joins of ended calls that still run
+    /// count). None is joined there meanwhile: the media server would drop
+    /// one of the two as a duplicate identity (G-213).
+    closing: Vec<Place>,
     next_room: u64,
     video: Video,
+    infos: StreamInfos,
     camera: LocalCamera,
     screen: LocalScreen,
     sounds: Sounds,
@@ -116,10 +127,12 @@ impl EngineTask {
             audio,
             stop,
             call: None,
+            last: None,
             work: JoinSet::new(),
-            closing: 0,
+            closing: Vec::new(),
             next_room: 0,
             video: Video::new(stage),
+            infos: StreamInfos::default(),
             camera: LocalCamera::new(cameras),
             screen: LocalScreen::new(screens),
             sounds: Sounds::new(sounds),
@@ -130,6 +143,20 @@ impl EngineTask {
     }
 
     pub(super) async fn run(mut self, mut inbox: mpsc::Receiver<VoiceDirective>) {
+        // A panic ends the call and not the engine: the next join works.
+        while AssertUnwindSafe(self.turns(&mut inbox))
+            .catch_unwind()
+            .await
+            .is_err()
+        {
+            self.recover().await;
+        }
+        inbox.close();
+        self.shutdown().await;
+    }
+
+    /// Does what comes, until the engine stops.
+    async fn turns(&mut self, inbox: &mut mpsc::Receiver<VoiceDirective>) {
         while !self.stop.is_cancelled() {
             let deadline = self.deadline();
             tokio::select! {
@@ -158,12 +185,18 @@ impl EngineTask {
                 }
                 () = sleep_until(deadline) => self.tick().await,
             }
+            // The user turned the camera on and its preview closed with that:
+            // the end of the preview can arrive here before the order.
+            while self.camera_idles()
+                && let Ok(d) = inbox.try_recv()
+            {
+                self.directive(d).await;
+            }
             self.share_screen().await;
             self.camera().await;
             self.share_sounds().await;
+            self.read_streams();
         }
-        inbox.close();
-        self.shutdown().await;
     }
 
     // ── Outputs ─────────────────────────────────────────────────────────────
@@ -331,6 +364,7 @@ impl EngineTask {
         if self.current(&owner) {
             return;
         }
+        self.last = Some(owner);
         if let Some(old) = self.call.as_ref().map(|c| c.owner) {
             self.end();
             self.emit(old, VoiceOutputKind::Error(VoiceError::Superseded))
@@ -347,8 +381,15 @@ impl EngineTask {
                 .failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
                 .await;
         };
-        let decode = self.connector.video_formats().await;
-        let encoders = self.connector.encoders().await;
+        // The first call loads the graphics driver for both, which can take
+        // seconds: side by side, and closing the app does not wait for it.
+        let formats =
+            futures_util::future::join(self.connector.video_formats(), self.connector.encoders());
+        let (decode, encoders) = tokio::select! {
+            biased;
+            () = self.stop.cancelled() => return,
+            found = formats => found,
+        };
         let machine = match E2eeMachine::new(security, decode, crate::e2ee::SystemKeys) {
             Ok(m) => m,
             Err(why) => {
@@ -374,13 +415,11 @@ impl EngineTask {
             was_live: false,
             lost_at: None,
             listen_only: false,
-            camera_allowed: true,
-            screen_allowed: true,
+            rights: ShareRights::default(),
             video: CallVideo::new(security.me, encoders),
             camera: CallCamera::default(),
             screen: CallScreen::default(),
             sounds: CallSounds::default(),
-            sounds_allowed: true,
             shares: CallShares::default(),
             mic_bitrate: None,
             // Fail safe: nothing is captured or heard until the client
@@ -412,10 +451,12 @@ impl EngineTask {
         self.camera.close().await;
         while let Some(done) = self.work.join_next().await {
             if let Ok(Done::Joined {
-                result: Ok(live), ..
+                place,
+                result: Ok(live),
+                ..
             }) = done
             {
-                self.close_room(live.room);
+                self.close_room(place, live.room);
             }
         }
         self.readers.shutdown().await;

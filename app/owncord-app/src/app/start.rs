@@ -9,7 +9,7 @@ use feat_settings::{
     KeptSecret, SettingsActions, Shortcuts, SignInNotice, WhatsNew, bad_ending::BadEnding,
 };
 use gpui::{AnyView, App, AppContext as _, Entity, Subscription, Task};
-use owncord_bridge::{Quit, Wake};
+use owncord_bridge::{Quit, Wake, spawn_tokio};
 use owncord_client::event_log::{Event, EventLog};
 use owncord_client::last_run::{LeftRun, RunWatch};
 use owncord_client::platform::{InstanceLock, PlatformEventSender, PlatformEvents};
@@ -107,8 +107,8 @@ pub(super) fn models(
     keep.tasks.extend(followed);
     alerts::install_silent(cx);
     let (queue, weak) = (client.alerts(), models.downgrade());
-    // A queued alert wakes the pump too; draining after the turn finds
-    // the view models holding that turn's deltas.
+    // A queued alert wakes the pump too; draining once no deltas are
+    // left over finds the view models holding what it is about.
     let drain = move |cx: &mut App| {
         if let Some(models) = weak.upgrade() {
             alerts::drain(&queue, &models, cx);
@@ -135,6 +135,7 @@ pub(super) fn models(
         ViewModels::follow_levels(&models, cx),
         ViewModels::follow_layout(&models, cx),
     ]);
+    crate::follow::server_choices::follow(&models, cx);
     models
 }
 
@@ -185,11 +186,16 @@ pub(super) fn actions(
     keep: &mut Keep,
     cx: &mut App,
 ) -> Actions {
-    let save_notice = base
-        .persistence
-        .disk()
-        .map(|(_, writer)| crate::follow::save_notice::follow(writer.unsaved(), cx));
-    keep.tasks.extend(save_notice);
+    let persistence = &base.persistence;
+    keep.watchers.extend(crate::follow::saved_files::follow(
+        persistence.problems(),
+        models,
+        cx,
+    ));
+    let mut unsaved = vec![base.client.unsent_unwritten()];
+    unsaved.extend(persistence.disk().map(|(_, writer)| writer.unsaved()));
+    keep.tasks
+        .extend(crate::follow::save_notice::follow(unsaved, cx));
     let connect = ClientConnect::new(base.client.clone(), &base.persistence);
     let settings = Rc::new(ClientSettings {
         client: base.client.clone(),
@@ -338,5 +344,10 @@ pub(super) fn desktop(
     }
     let ([idle_poll, idle_voice], idle_keys) = crate::desktop::idle::start(base.client.clone(), cx);
     keep.watchers.push(idle_keys);
-    keep.tasks.extend([dispatch, idle_poll, idle_voice]);
+    let network = spawn_tokio(cx, base.client.clone().follow_network());
+    let network = cx.spawn(async move |_| {
+        network.await.ok();
+    });
+    keep.tasks
+        .extend([dispatch, idle_poll, idle_voice, network]);
 }

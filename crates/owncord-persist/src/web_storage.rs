@@ -161,10 +161,7 @@ pub fn read_web_store(
     store: &WebStore,
     prefix: &str,
 ) -> Result<BTreeMap<String, String>, PersistError> {
-    let scratch = tempfile::tempdir().map_err(|source| PersistError::Io {
-        file: "temporary folder".to_owned(),
-        source,
-    })?;
+    let scratch = scratch_folder().map_err(io("temporary folder"))?;
     let mut out = Entries::new(prefix);
     match store {
         WebStore::Chromium(dir) => {
@@ -188,6 +185,17 @@ pub fn read_web_store(
         }
     }
     Ok(out.map)
+}
+
+/// A folder for the copy that only this user can enter: the store's own
+/// folder keeps others out, and the system's temporary one does not.
+fn scratch_folder() -> std::io::Result<tempfile::TempDir> {
+    #[cfg(unix)]
+    return tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir();
+    #[cfg(not(unix))]
+    tempfile::tempdir()
 }
 
 struct Entries<'a> {
@@ -298,17 +306,18 @@ fn read_chromium_db(dir: &Path, out: &mut Entries<'_>) -> Result<(), PersistErro
         let Some(rest) = key.strip_prefix(b"_") else {
             continue;
         };
-        let Some(split) = rest.iter().position(|b| *b == 0) else {
+        let mut parts = rest.splitn(2, |b| *b == 0);
+        let (Some(origin), Some(name)) = (parts.next(), parts.next()) else {
             continue;
         };
-        let origin = String::from_utf8_lossy(&rest[..split]);
+        let origin = String::from_utf8_lossy(origin);
         let host = origin
             .strip_prefix("http://")
             .or_else(|| origin.strip_prefix("https://"));
         if host != Some(CHROMIUM_ORIGIN_HOST) {
             continue;
         }
-        if let (Some(k), Some(v)) = (chromium_text(&rest[split + 1..]), chromium_text(&value)) {
+        if let (Some(k), Some(v)) = (chromium_text(name), chromium_text(&value)) {
             out.offer(k, v);
         }
     }
@@ -367,6 +376,13 @@ mod tests {
             .join("tests")
             .join("fixtures")
             .join(name)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_this_user_can_enter_the_copys_folder() {
+        let folder = scratch_folder().unwrap();
+        assert!(owncord_platform::is_owner_only(folder.path()).unwrap());
     }
 
     fn utf16(s: &str) -> Vec<u8> {

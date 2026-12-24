@@ -64,6 +64,20 @@ impl MessageWindow {
         }
     }
 
+    /// The row that stands for row `ix`: the line of its run while it is
+    /// folded away, else itself.
+    pub fn drawn_row(&self, ix: usize) -> usize {
+        match self.fold_at(ix) {
+            Fold::Hidden => self.run_at(ix).start,
+            _ => ix,
+        }
+    }
+
+    /// The next row after `ix` that is drawn.
+    pub fn next_drawn(&self, ix: usize) -> Option<usize> {
+        (ix + 1..self.rows.len()).find(|i| self.fold_at(*i) != Fold::Hidden)
+    }
+
     /// Whether `user`'s words are hidden here.
     pub fn is_blocked(&self, user: UserId) -> bool {
         self.folds.blocked.binary_search(&user).is_ok()

@@ -11,9 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    App, AppContext as _, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window,
-};
+use gpui::{App, AppContext as _, Context, SharedString, Subscription, Task, WeakEntity, Window};
 pub(super) use owncord_client::device_codes::add_phone::AddPhoneApi;
 use owncord_client::device_codes::add_phone::{
     AddPhoneError, PhoneCode, PhoneNews, PhoneRequestId, PhoneSeen, is_device_number,
@@ -103,15 +101,6 @@ impl AccountPage {
         self.close_form(window, cx);
         self.finish(Row::Phone, Key::AddPhoneDone, cx);
         self.load(Part::Devices, window, cx);
-    }
-
-    /// The Add a phone form shown, if any (tests).
-    #[must_use]
-    pub fn add_phone_form(&self) -> Option<Entity<AddPhoneForm>> {
-        match &self.form {
-            Some(Form::AddPhone(form)) => Some(form.clone()),
-            _ => None,
-        }
     }
 }
 

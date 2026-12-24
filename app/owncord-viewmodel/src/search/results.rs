@@ -17,9 +17,10 @@ use owncord_client::types::{
 };
 
 pub use owncord_text::search::Preview;
+use owncord_text::{RichText, replace_invites};
 
 /// Fewest characters (trimmed) a query needs before it is sent.
-const MIN_QUERY_CHARS: usize = 2;
+pub const MIN_QUERY_CHARS: usize = 2;
 
 /// Whether `query` is long enough to search.
 pub fn is_searchable(query: &str) -> bool {
@@ -276,18 +277,39 @@ fn regroup(hits: &mut [SearchHit]) {
     hits.sort_by_key(|h| first.iter().position(|c| *c == h.channel_id));
 }
 
-/// The preview a result row shows for a hit's message `content` (markup):
-/// its plain text cut to a window around the first matched word. Each
-/// spoiler reads as the word `spoiler`.
-pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
-    owncord_text::search::preview(&plain_line(content, spoiler), terms)
+/// The preview a result row shows for a hit's words ([`plain_line`]): cut to
+/// a window around the first matched word.
+pub fn hit_preview(line: &str, terms: &[String]) -> Preview {
+    owncord_text::search::preview(line, terms)
 }
 
-/// `content` (markup) as one line of words: no markup, a space for a line
-/// break, and the word `spoiler` for each spoiler. Mentions stay tokens.
-pub fn plain_line(content: &str, spoiler: &str) -> String {
+/// What stands in a line of words for a part of a message that it does not
+/// show.
+#[derive(Debug, Clone, Copy)]
+pub struct StandIns<'a> {
+    /// For each spoiler.
+    pub spoiler: &'a str,
+    /// For a pasted invite; `None` shows it as it was sent.
+    pub invite: Option<&'a str>,
+}
+
+impl<'a> From<&'a str> for StandIns<'a> {
+    fn from(spoiler: &'a str) -> Self {
+        let invite = None;
+        Self { spoiler, invite }
+    }
+}
+
+/// `content` (markup) as one line of words ([`one_plain_line`]).
+pub fn plain_line(content: &str, words: StandIns<'_>) -> String {
+    one_plain_line(&owncord_text::parse(content), words)
+}
+
+/// `rich` as one line of words: no markup, a space for a line break, and
+/// `words` for what does not show. Mentions stay tokens.
+pub fn one_plain_line(rich: &RichText, words: StandIns<'_>) -> String {
     // One line of words: a line break reads as a space.
-    plain_lines(content, spoiler)
+    shown_words(rich, words)
         .chars()
         .map(|c| if breaks_line(c) { ' ' } else { c })
         .collect()
@@ -301,23 +323,32 @@ pub fn breaks_line(c: char) -> bool {
     )
 }
 
-/// [`plain_line`] with the line breaks kept.
-pub fn plain_lines(content: &str, spoiler: &str) -> String {
-    let rich = owncord_text::parse(content);
+/// [`plain_line`] with the line breaks kept, and one between a heading, a
+/// list item, a quote and what follows it.
+pub fn plain_lines(content: &str, words: StandIns<'_>) -> String {
+    shown_words(&owncord_text::parse(content), words)
+}
+
+fn shown_words(rich: &RichText, words: StandIns<'_>) -> String {
     let mut shown = String::new();
-    let mut at = 0;
     let mut last = None;
-    for run in rich.runs().iter().filter(|r| r.spoiler.is_some()) {
-        let range = run.range.start as usize..run.range.end as usize;
-        if last != run.spoiler {
-            shown.push_str(rich.text().get(at..range.start).unwrap_or(""));
-            shown.push_str(spoiler);
-            last = run.spoiler;
+    for block in rich.blocks() {
+        if !shown.is_empty() && !shown.ends_with('\n') {
+            shown.push('\n');
         }
-        at = range.end;
+        for run in rich.block_runs(block) {
+            match run.spoiler {
+                None => shown.push_str(rich.run_text(run)),
+                Some(_) if last == run.spoiler => {}
+                Some(_) => shown.push_str(words.spoiler),
+            }
+            last = run.spoiler.or(last);
+        }
     }
-    shown.push_str(rich.text().get(at..).unwrap_or(""));
-    shown
+    match words.invite {
+        Some(word) => replace_invites(&shown, word).into_owned(),
+        None => shown,
+    }
 }
 
 /// When `hit` was sent, in `tz`; `None` when the server's time does not

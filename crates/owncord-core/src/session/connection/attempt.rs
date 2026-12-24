@@ -1,48 +1,26 @@
 //! One connection attempt: sign in, run until it ends, and say how it ended.
 
+use super::heard::{Heard, Probe};
 use super::socket::{auth_text, reader_task, writer_task};
-use crate::error::TerminalReason;
 use crate::session::{
-    AttemptCtx, AttemptId, CseqTracker, Inbound, Live, Outbound, READER_QUEUE, RESTART_GRACE,
-    SessionCommand, Socket, SubAction, Task, VoiceSignal, WRITER_QUEUE, bump, write,
+    AttemptCtx, AttemptEnd, AttemptId, CseqTracker, DropCause, Inbound, Live, Outbound,
+    READER_QUEUE, RESTART_GRACE, SessionCommand, Socket, SubAction, Task, VoiceSignal,
+    WRITER_QUEUE, bump, write,
 };
 use owncord_proto::PROTOCOL_EPOCH;
 use owncord_proto::payloads::{Auth, Ping};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until};
 
-pub(in crate::session) enum AttemptEnd {
-    /// The socket dropped or failed; `healthy` says how long it was
-    /// authenticated.
-    Dropped { healthy: Option<Duration> },
-    /// `SERVER_BUSY` before `auth_ok`.
-    Busy(Duration),
-    /// A `cseq` gap or unreadable frame: redial now with `last_seq`.
-    GapResume,
-    /// `auth_ok` or `ready` did not decode: the connection is of no use.
-    Unreadable,
-    /// A terminal outcome.
-    Terminal(TerminalReason),
-    /// Teardown began: the writer is kept for the final frames.
-    Stopped,
-}
-
 #[derive(PartialEq, Eq)]
 pub(in crate::session) enum Phase {
     AwaitingAuth,
     Connected(Instant),
-}
-
-pub(in crate::session) fn healthy(ctx: &AttemptCtx) -> Option<Duration> {
-    match ctx.phase {
-        Phase::Connected(since) => Some(Instant::now().saturating_duration_since(since)),
-        Phase::AwaitingAuth => None,
-    }
 }
 
 pub(in crate::session) fn interval(period: Duration) -> Interval {
@@ -67,31 +45,32 @@ impl Task {
         let mut ctx = AttemptCtx {
             phase: Phase::AwaitingAuth,
             cseq: CseqTracker::default(),
-            base: now,
-            last_rx: Arc::new(AtomicU64::new(0)),
+            heard: Arc::new(Heard::new(now)),
             overflow: Arc::new(Notify::new()),
             overflowed: Arc::new(AtomicBool::new(false)),
             writer_failed: Arc::new(Notify::new()),
             auth_deadline: now + self.cfg.auth_reply,
-            gap_at: None,
-            wake_at: None,
-            wake_deadline: None,
+            gap: None,
+            lost: None,
+            probe: None,
             last_tick: now,
             last_tick_wall: self.clock.now_ms(),
+            clock_step: 0,
             expect_ready: false,
             source_unknown: false,
             asked_from: self.seq.last_seq(),
             replayed: false,
             voice_seqs: HashMap::new(),
+            unread_kinds: HashSet::new(),
         };
+        self.desk.roster_due = None;
         self.marks_held = true;
         let mut tasks = JoinSet::new();
         tasks.spawn(reader_task(
             reader,
             in_tx,
             cancel.clone(),
-            ctx.base,
-            Arc::clone(&ctx.last_rx),
+            Arc::clone(&ctx.heard),
             Arc::clone(&ctx.overflow),
             Arc::clone(&ctx.overflowed),
         ));
@@ -127,7 +106,8 @@ impl Task {
             auth_text(&auth).is_some_and(|text| live.out.try_send(Outbound::Secret(text)).is_ok());
         drop(auth);
         if !queued {
-            return (AttemptEnd::Dropped { healthy: None }, live);
+            let end = AttemptEnd::dropped(DropCause::WriteFailed, &ctx);
+            return self.attempt_over(end, live, &ctx);
         }
 
         let mut heartbeat = interval(self.cfg.heartbeat);
@@ -146,7 +126,7 @@ impl Task {
             };
             let connected = matches!(ctx.phase, Phase::Connected(_));
             let outbox_busy = !self.domain.outbox().is_empty();
-            self.follow_age_gates(connected.then_some(&live));
+            self.follow_access(connected.then_some(&live));
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
@@ -168,6 +148,7 @@ impl Task {
                 .flatten()
                 .map(|(at, _)| at);
             let warm_at = self.warm_next.filter(|_| self.warm_sink.is_some());
+            let gap_at = ctx.gap.map(|(at, _)| at);
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
             // sleep_until and Sender::reserve (which only loses its place in
@@ -183,14 +164,14 @@ impl Task {
                     if let Some(end) = self.drain_inbound(&mut in_rx, &live, &mut ctx) {
                         break end;
                     }
-                    break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                    break AttemptEnd::dropped(DropCause::ReaderFull, &ctx);
                 }
                 () = ctx.writer_failed.notified() => {
-                    break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                    break AttemptEnd::dropped(DropCause::WriteFailed, &ctx);
                 }
                 msg = in_rx.recv() => {
                     let Some(msg) = msg else {
-                        break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                        break AttemptEnd::dropped(DropCause::ReadFailed, &ctx);
                     };
                     if let Some(end) = self.on_inbound(msg, &live, &mut ctx) {
                         break end;
@@ -202,6 +183,7 @@ impl Task {
                             self.wake(&live, &mut ctx);
                         }
                     }
+                    Some(SessionCommand::CertForgotten) => break AttemptEnd::GapResume,
                     Some(c) => self.handle_command(c, connected.then_some(&live)),
                     None => break AttemptEnd::Stopped,
                 },
@@ -225,6 +207,8 @@ impl Task {
                     let wall = self.clock.now_ms();
                     let mono = now.saturating_duration_since(ctx.last_tick);
                     let wall_elapsed = Duration::from_millis(wall.saturating_sub(ctx.last_tick_wall));
+                    let moved = wall.cast_signed().saturating_sub_unsigned(ctx.last_tick_wall);
+                    Self::note_clock(&mut ctx, mono, moved);
                     ctx.last_tick = now;
                     ctx.last_tick_wall = wall;
                     let suspended = wall_elapsed.saturating_sub(mono) > self.cfg.wake_gap
@@ -232,7 +216,7 @@ impl Task {
                     if connected && suspended {
                         self.wake(&live, &mut ctx);
                     } else if connected && !write(&live, None, &Ping {}) {
-                        break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                        break AttemptEnd::dropped(DropCause::WriterFull, &ctx);
                     }
                 }
                 _ = ws_ping.tick() => {
@@ -241,11 +225,11 @@ impl Task {
                 _ = outbox_tick.tick(), if outbox_busy => self.outbox_tick(),
                 () = sleep_until(silence_at) => {
                     if Instant::now() >= self.silence_deadline(&ctx) {
-                        break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                        break AttemptEnd::dropped(DropCause::Silent, &ctx);
                     }
                 }
                 () = sleep_until(auth_at.unwrap_or(far)), if auth_at.is_some() => {
-                    break AttemptEnd::Dropped { healthy: None };
+                    break AttemptEnd::dropped(DropCause::NoAnswer, &ctx);
                 }
                 // Queued `mark_read`s, at most one batch a second.
                 () = sleep_until(mark_at.unwrap_or(far)), if mark_at.is_some() => {
@@ -284,7 +268,7 @@ impl Task {
                     let d = self.domain.expire_typing(Instant::now());
                     self.emit(d);
                 }
-                () = sleep_until(ctx.gap_at.unwrap_or(far)), if ctx.gap_at.is_some() => {
+                () = sleep_until(gap_at.unwrap_or(far)), if gap_at.is_some() => {
                     // Apply what was already read before resuming.
                     if let Some(end) = self.drain_inbound(&mut in_rx, &live, &mut ctx) {
                         break end;
@@ -295,16 +279,13 @@ impl Task {
         };
         // Frames read before a drop are valid: apply them before the next
         // auth is built (section 4.5 step 2). Not on teardown or terminal.
-        if matches!(end, AttemptEnd::Dropped { .. })
-            && let Some(e) = self.drain_inbound(&mut in_rx, &live, &mut ctx)
-        {
-            self.presence.connection_lost(Instant::now());
-            self.calls_disconnected();
-            return (e, live);
-        }
-        self.presence.connection_lost(Instant::now());
-        self.calls_disconnected();
-        (end, live)
+        let end = match end {
+            AttemptEnd::Dropped { .. } => self
+                .drain_inbound(&mut in_rx, &live, &mut ctx)
+                .unwrap_or(end),
+            end => end,
+        };
+        self.attempt_over(end, live, &ctx)
     }
 
     pub(in crate::session) fn drain_inbound(
@@ -324,22 +305,18 @@ impl Task {
     }
 
     pub(in crate::session) fn silence_deadline(&self, ctx: &AttemptCtx) -> Instant {
-        let last = ctx.base + Duration::from_millis(ctx.last_rx.load(Ordering::Acquire));
-        let silence = last + self.cfg.silence;
-        match (ctx.wake_at, ctx.wake_deadline) {
-            (Some(at), Some(d)) if last <= at => silence.min(d),
-            _ => silence,
-        }
+        let silence = ctx.heard.last() + self.cfg.silence;
+        let probe = ctx.probe.and_then(|p| p.waits_until(&ctx.heard));
+        probe.map_or(silence, |d| silence.min(d))
     }
 
-    /// A suspected wake: ping now, shorten the deadline to 15 s (never
-    /// extending one due sooner), and mark the next dials `wake`.
+    /// The connection may have died unseen (a wake, another network): asks for
+    /// a sign of life now and gives it 15 s (never extending a wait that
+    /// already runs), and marks the next dials `wake`.
     pub(in crate::session) fn wake(&mut self, live: &Live, ctx: &mut AttemptCtx) {
-        let now = Instant::now();
+        let deadline = Instant::now() + self.cfg.wake_deadline;
+        ctx.probe = Some(Probe::ask(ctx.probe, &ctx.heard, deadline));
         let _ = write(live, None, &Ping {});
-        let d = now + self.cfg.wake_deadline;
-        ctx.wake_deadline = Some(ctx.wake_deadline.map_or(d, |old| old.min(d)));
-        ctx.wake_at = Some(now);
         self.wake_next_dial = true;
     }
 
@@ -359,6 +336,7 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request,
                 code: None,
+                sent: true,
             });
         }
     }

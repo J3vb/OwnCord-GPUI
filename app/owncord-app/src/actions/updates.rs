@@ -13,24 +13,32 @@ use owncord_client::updater::{Offer, ServerEpoch, UpdateError, Updater, Verdict}
 use owncord_client::{AppPaths, ProfileStore, SavedServer};
 use owncord_services::follow_settings;
 use owncord_services::updates::{Ready, UpdateHost, init_updates};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{ServerList, ViewModels};
 
 struct Host {
     updater: Arc<Updater>,
     profiles: Arc<ProfileStore>,
+    servers: Entity<ServerList>,
 }
 
-fn epoch_of(server: &SavedServer) -> ServerEpoch {
+/// What is known of `server`, whose last sign-in `open` still runs.
+fn epoch_of(server: &SavedServer, open: bool) -> ServerEpoch {
     ServerEpoch {
+        key: server.key.clone(),
         name: server.shown_name().to_owned(),
         epoch: server.epoch.map(|(epoch, _)| epoch),
+        last_used: server.last_connected.filter(|_| !open),
     }
 }
 
 impl UpdateHost for Host {
     fn check(&self, asked: bool, cx: &mut App) -> Task<Result<Verdict, UpdateError>> {
         let updater = Arc::clone(&self.updater);
-        let servers: Vec<ServerEpoch> = self.profiles.list().iter().map(epoch_of).collect();
+        let shown = self.servers.read(cx).entries();
+        let open = |s: &SavedServer| shown.iter().any(|e| *e.key == *s.key && e.reached);
+        let servers: Vec<_> = (self.profiles.list().iter())
+            .map(|s| epoch_of(s, open(s)))
+            .collect();
         // Without an answer the app is closing.
         ask(cx, UpdateError::Network, async move {
             updater.check(&servers, asked).await
@@ -88,6 +96,7 @@ pub fn start(
     let host = Host {
         updater: Arc::new(updater),
         profiles: Arc::clone(&profiles),
+        servers: models.read(cx).servers.clone(),
     };
     Some(start_with(Rc::new(host), profiles, store, models, cx))
 }

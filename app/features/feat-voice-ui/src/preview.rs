@@ -18,10 +18,11 @@ use owncord_client::types::{
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, MenuSide, Text, Theme, UserText};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{CallExtra, ViewModels};
 
 use crate::actions::CallActions;
 use crate::follow::camera_on;
+use crate::view::focus::Back;
 use crate::view::surface::{Surface, Unseen, open_own};
 
 /// Which button opened the preview: it shows above that one.
@@ -41,6 +42,8 @@ struct Open {
     /// The call it was opened for: the camera goes to no other one.
     call: Option<(SessionId, ChannelId)>,
     surface: Entity<Surface>,
+    /// What had the focus before.
+    back: Back,
     _subscriptions: [Subscription; 2],
 }
 
@@ -151,9 +154,6 @@ impl CameraPreview {
     /// A camera button is pressed: the camera goes off, or the preview
     /// opens above the button, or closes again.
     pub fn press(&mut self, place: PreviewPlace, cx: &mut Context<Self>) {
-        if !self.models.read(cx).voice.read(cx).held() {
-            return;
-        }
         if camera_on(&self.models, cx) {
             self.actions.set_camera(false, cx);
             return;
@@ -162,7 +162,8 @@ impl CameraPreview {
             self.close(cx);
             return;
         }
-        if self.covered(place, cx) {
+        let off = (self.models.read(cx).voice.read(cx)).why_off(CallExtra::Camera);
+        if off.is_some() || self.covered(place, cx) {
             return;
         }
         let Some(window) = self.windows.get(&place).copied() else {
@@ -184,6 +185,10 @@ impl CameraPreview {
         let surface = open_own(view, &self.models, window, cx);
         let corners = Theme::of(cx).radius.md;
         surface.update(cx, |s, _| s.set_corners(corners));
+        let back = match self.open.take() {
+            Some(open) => open.back.hand_on(&self.focus, window, cx),
+            None => Back::take(&self.focus, window, cx),
+        };
         self.open = Some(Open {
             place,
             call: self.models.read(cx).voice.read(cx).place(),
@@ -193,15 +198,16 @@ impl CameraPreview {
                 cx.subscribe(&surface, |this, _, _: &Unseen, cx| this.close(cx)),
             ],
             surface,
+            back,
         });
         self.reload_cameras(cx);
-        window.focus(&self.focus, cx);
         cx.notify();
     }
 
     /// Closes the preview; the camera goes off with it.
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.open.take().is_some() {
+        if let Some(open) = self.open.take() {
+            open.back.give(&self.focus, cx);
             cx.notify();
         }
     }

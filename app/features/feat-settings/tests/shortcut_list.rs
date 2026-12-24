@@ -165,12 +165,12 @@ fn the_list_follows_the_voice_keys_and_scrolls(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let after = top(&mut vcx, "shortcut-Keyboard shortcuts").unwrap();
     assert!(after < first, "{after} {first}");
-    assert!(top(&mut vcx, "shortcut-Disconnect from voice").is_none());
+    assert!(top(&mut vcx, "shortcut-Leave call").is_none());
     vcx.simulate_keystrokes("home escape");
 
     let key = SettingValue::Int(0x48);
     fake.store.set(registry::DISCONNECT_KEY, key).unwrap();
     vcx.simulate_keystrokes("ctrl-/");
     assert!(shown(&mut vcx));
-    assert!(top(&mut vcx, "shortcut-Disconnect from voice").is_some());
+    assert!(top(&mut vcx, "shortcut-Leave call").is_some());
 }

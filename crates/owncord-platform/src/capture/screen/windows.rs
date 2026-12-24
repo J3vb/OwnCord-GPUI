@@ -242,6 +242,16 @@ fn monitor_of(source: SourceId) -> Option<HMONITOR> {
     }
 }
 
+/// Whether the source is a window that its app hid. One that is minimised or
+/// on another desktop still counts as visible.
+fn hidden(source: SourceId) -> bool {
+    let SourceId::Window { window, .. } = source else {
+        return false;
+    };
+    // SAFETY: a plain question; a dead window gives false.
+    !unsafe { IsWindowVisible(HWND(pointer(window))) }.as_bool()
+}
+
 /// The source as Windows' capture takes it, when it still is what was
 /// listed.
 fn item(source: SourceId) -> Result<GraphicsCaptureItem, ScreenProblem> {

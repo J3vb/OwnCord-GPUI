@@ -67,7 +67,8 @@ pub fn pick(command: TrayCommand, cx: &mut App) {
     }
 }
 
-/// Sets the status on the server that shows, as the user bar's menu does.
+/// Sets the status, as the user bar's menu does: for every server, through
+/// the one that shows.
 fn set_status(status: UserStatus, cx: &App) {
     let Some(items) = cx.try_global::<TrayItems>() else {
         return;
@@ -112,7 +113,7 @@ pub fn tell_once(cx: &mut App) {
 
 /// The tray's words, from the app text table.
 pub fn text() -> TrayText {
-    let raw = |key| Text::new(key).resolve().to_string();
+    let raw = |key| Text::new(key).template().to_owned();
     TrayText {
         item: |command| {
             let key = match command {

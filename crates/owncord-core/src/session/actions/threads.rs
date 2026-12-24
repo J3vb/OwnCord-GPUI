@@ -264,7 +264,11 @@ impl Task {
                     None => JumpLanding::Gone,
                 }
             }
-            Err(e) if e.status() == Some(404) => JumpLanding::Gone,
+            Err(e) if e.status() == Some(404) => {
+                let d = self.domain.thread_not_found(id);
+                self.emit(d);
+                JumpLanding::Gone
+            }
             Err(_) => JumpLanding::Failed,
         };
         if let Some(reply) = reply {
@@ -282,8 +286,14 @@ impl Task {
         since: u64,
     ) {
         if let Ok(page) = &result {
-            let d = self.domain.learn_posts(channel, query, page, since);
+            let open = self.subs.panes().thread;
+            let (d, missing) = self.domain.learn_posts(channel, query, page, since, open);
             self.emit(d);
+            // Archived or deleted while nothing was listening: its own read
+            // says which.
+            if let Some(open) = open.filter(|_| missing) {
+                self.read_thread(open, None);
+            }
         }
         let _ = reply.send(result);
     }

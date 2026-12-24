@@ -26,15 +26,16 @@
 "owncord-app" = ["owncord-client", "owncord-voice", "owncord-bridge", "owncord-viewmodel", "owncord-ui", "owncord-services", "feat-*"]
 "xtask" = []
 # Dev crates: anything below them (the crates/ production crates).
+"owncord-testutil" = []
 # owncord-client dev-depends on the fake server, so the fake server stays
 # below the client; client test helpers sit behind its `test-support` feature.
-"owncord-testserver" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core"]
+"owncord-testserver" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core", "owncord-testutil"]
 "owncord-realserver-tests" = ["owncord-proto", "owncord-core", "owncord-client", "owncord-transport", "owncord-voice-api"]
 "owncord-interop-tests" = ["owncord-proto", "owncord-core", "owncord-client", "owncord-transport", "owncord-voice-api", "owncord-voice", "owncord-platform"]
 "owncord-bench" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core", "owncord-client"]
 
 [dev_crates]
-names = ["owncord-testserver", "owncord-bench", "owncord-realserver-tests", "owncord-interop-tests"]
+names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-realserver-tests", "owncord-interop-tests"]
 
 # Third-party crates that only the listed workspace crates may name directly.
 # Keys are exact names, `prefix*` or `*suffix` globs; the most specific
@@ -87,6 +88,7 @@ names = ["owncord-testserver", "owncord-bench", "owncord-realserver-tests", "own
 "webview2*" = ["owncord-platform"]
 "gstreamer*" = ["owncord-platform"]
 "libc" = ["owncord-platform"]
+"backtrace" = ["owncord-platform"]
 "nix" = ["owncord-platform"]
 # Images: owncord-client only (D-18, IMG-1).
 "image*" = ["owncord-client"]

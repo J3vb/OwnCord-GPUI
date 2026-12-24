@@ -17,10 +17,11 @@ use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 use crate::SettingsActions;
 use crate::controls::{SetSwitch, on_off};
+use crate::fold::fold_line;
 use crate::pages::{Setting, row, section};
 use crate::release_notes::{self, REPO_URL, Release, is_release, release_url};
 use crate::search::marked;
-use crate::update_button::{failure_text, open_page, progress_text, tile};
+use crate::update_button::{failure_text, open_page, progress_text, strangers, take_label, tile};
 
 const CHECKS: Setting = Setting::noted(
     registry::UPDATE_CHECKS,
@@ -101,7 +102,7 @@ impl AboutPage {
         section(Key::AboutAppSection, [body.into_any_element()], cx)
     }
 
-    /// The offer, or what holds one back, then asking for one.
+    /// The offer, then asking for one.
     fn update_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(updates) = Updates::global(cx) else {
             let none = lines().child(muted(Key::UpdatesNone, cx));
@@ -110,16 +111,6 @@ impl AboutPage {
         let mut rows: Vec<AnyElement> = Vec::new();
         rows.extend(self.offer_row(cx));
         let u = updates.read(cx);
-        rows.extend(u.waits().map(|waits| {
-            let key = match waits.servers.len() {
-                1 => Key::AboutUpdateWaits,
-                _ => Key::AboutUpdateWaitsMany,
-            };
-            let text = Text::new(key)
-                .arg("version", waits.offer.version.to_string())
-                .arg("servers", waits.servers.join(", "));
-            note("about-update-waits", text, cx)
-        }));
         rows.extend(u.overdue().then(|| {
             let text = Text::new(Key::AboutUpdateOverdue);
             lines()
@@ -179,7 +170,7 @@ impl AboutPage {
         };
         let by_itself = offer.package.is_some();
         let label = if by_itself {
-            Key::UpdateNow
+            take_label(&offer)
         } else {
             Key::UpdateDownload
         };
@@ -222,7 +213,8 @@ impl AboutPage {
                         Key::UpdateSeeNew,
                         &offer.notes_url,
                         cx,
-                    )),
+                    ))
+                    .children((!progress.busy()).then(|| strangers(&offer, cx)).flatten()),
             )
             .child(
                 div()
@@ -252,40 +244,12 @@ impl AboutPage {
     }
 
     fn history_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
         let mut rows: Vec<AnyElement> = Vec::new();
         for (at, (release, open, focus)) in self.others.iter().enumerate() {
-            let arrow = if *open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            };
             let title = Text::new(Key::AboutVersion).arg("version", release.version.clone());
-            let line = div()
-                .id(("about-history", at))
-                .debug_selector(move || format!("about-history-{at}"))
-                .track_focus(focus)
-                .min_h(px(34.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .cursor_pointer()
-                .rounded(t.radius.sm)
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .when(focus.is_focused(window), |d| d.border_color(c.focus_ring))
-                .text_size(t.text.sm)
-                .text_color(c.text_normal)
-                .child(icon(arrow).size(px(14.)).text_color(c.text_muted))
+            let line = fold_line(format!("about-history-{at}"), *open, focus, window, cx)
                 .child(title.resolve())
-                .on_click(cx.listener(move |this, _, _, cx| this.unfold(at, cx)))
-                .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                        this.unfold(at, cx);
-                        cx.stop_propagation();
-                    }
-                }));
+                .on_click(cx.listener(move |this, _, _, cx| this.unfold(at, cx)));
             let notes = open.then(|| {
                 let id = format!("about-history-notes-{at}");
                 div()
@@ -346,7 +310,7 @@ impl AboutPage {
             .child(muted(Key::AboutNoticesDesc, cx))
             .child(
                 div()
-                    .flex()
+                    .max_w_full()
                     .debug_selector(|| "about-notices".into())
                     .child(notices),
             );
@@ -358,7 +322,7 @@ impl AboutPage {
 fn check_row(updates: &gpui::Entity<Updates>, cx: &App) -> AnyElement {
     let u = updates.read(cx);
     let answer = u.answer();
-    let nothing = u.offer().is_none() && u.waits().is_none();
+    let nothing = u.offer().is_none();
     let said = match answer {
         Answer::Checking => Some(Key::UpdatesChecking),
         Answer::Failed(_) => Some(Key::UpdatesFailed),

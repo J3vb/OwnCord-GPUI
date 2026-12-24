@@ -10,13 +10,13 @@ keys! {
     /// "PLAYING".
     PersonPlaying = "PLAYING";
     /// The voice row of somebody in no voice channel.
-    PersonNoVoice = "Not in a room";
+    PersonNoVoice = "Not in a voice channel";
     /// The playing row without a game.
     PersonNoGame = "Nothing right now";
     /// Closes the profile beside a direct message.
-    PersonPanelClose = "Close Profile";
+    PersonPanelClose = "Close profile";
     /// The top bar's button for it.
-    PersonPanelToggle = "Show User Profile";
+    PersonPanelToggle = "Show user profile";
     /// "ABOUT ME".
     PersonAbout = "ABOUT ME";
     /// The heading of the viewer's own note about someone.
@@ -27,6 +27,8 @@ keys! {
     PersonNoteNotRead = "Note not loaded. Open the profile again to try once more.";
     /// Under a note the server did not take.
     PersonNoteNotSaved = "Note not saved";
+    /// The profile closed before the server refused the note.
+    PersonNoteLost = "Couldn't save your note about {name}.";
     /// Under a note over the server's limit.
     PersonNoteTooLong = "A note can be at most {max} characters.";
     /// How long someone has been a member: "1 y 9 m".
@@ -61,8 +63,8 @@ keys! {
     PersonChangeRoles = "Change roles";
     /// The button on a profile with what is done less often.
     PersonMore = "More";
-    /// "Copy User ID".
-    PersonCopyId = "Copy User ID";
+    /// "Copy user ID".
+    PersonCopyId = "Copy user ID";
     /// Why Message and Call are grey without a connection.
     PersonOffline = "You are not connected to the server right now.";
     /// Why Message and Call are grey for a blocked person.
@@ -76,8 +78,8 @@ keys! {
     PersonBlocked = "Blocked {name}";
     /// "Unblocked {name}".
     PersonUnblocked = "Unblocked {name}";
-    /// "Failed to block user".
-    PersonBlockFailed = "Failed to block user";
-    /// "Failed to unblock user".
-    PersonUnblockFailed = "Failed to unblock user";
+    /// "Couldn't block this person. They can still message you. Try again.".
+    PersonBlockFailed = "Couldn't block this person. They can still message you. Try again.";
+    /// "Couldn't unblock this person. They are still blocked. Try again.".
+    PersonUnblockFailed = "Couldn't unblock this person. They are still blocked. Try again.";
 }

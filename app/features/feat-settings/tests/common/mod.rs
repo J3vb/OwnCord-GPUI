@@ -60,7 +60,12 @@ pub struct Fake {
     pub profile_hold: std::cell::Cell<bool>,
     pub dm: std::cell::Cell<DmPrivacy>,
     pub dm_unavailable: std::cell::Cell<bool>,
+    /// How long the server takes to change them.
+    pub dm_delay: std::cell::Cell<Duration>,
     pub blocked: RefCell<Vec<UserId>>,
+    /// The microphones, speakers and cameras that are connected.
+    pub devices: RefCell<Vec<DeviceInfo>>,
+    pub shares_screens: std::cell::Cell<bool>,
     /// The previews asked for; the n-th has id n.
     pub played: RefCell<Vec<AppSound>>,
     pub stopped: RefCell<Vec<u64>>,
@@ -135,17 +140,7 @@ impl SettingsActions for Actions {
         Arc::clone(&self.0.store)
     }
     fn audio_devices(&self, _: &mut App) -> Task<Vec<DeviceInfo>> {
-        let device = |id: &str, name: &str, kind| DeviceInfo {
-            id: DeviceId(Arc::from(id)),
-            name: Arc::from(name),
-            kind,
-            is_default: false,
-        };
-        Task::ready(vec![
-            device("mic-1", "Desk mic", DeviceKind::AudioInput),
-            device("out-1", "Headset", DeviceKind::AudioOutput),
-            device("cam-1", "Webcam", DeviceKind::Camera),
-        ])
+        Task::ready(self.0.devices.borrow().clone())
     }
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         Some(Box::new(Meter(Rc::clone(&self.0.level))))
@@ -155,7 +150,7 @@ impl SettingsActions for Actions {
         (Task::ready(cards), problem)
     }
     fn can_share_screens(&self) -> bool {
-        true
+        self.0.shares_screens.get()
     }
     fn camera_preview(&self, _: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| Preview(Rc::clone(&self.0.camera))).into()
@@ -171,17 +166,19 @@ impl SettingsActions for Actions {
     }
     fn update_profile(
         &self,
-        _: SessionId,
+        session: SessionId,
         changes: ProfileChanges,
         cx: &mut App,
     ) -> Task<Result<(), ProfileEditError>> {
+        fixtures::here(session);
         self.0.profile_saves.borrow_mut().push(changes);
         if self.0.profile_hold.get() {
             return cx.background_executor().spawn(std::future::pending());
         }
         Task::ready(self.0.profile_fails.borrow_mut().take().map_or(Ok(()), Err))
     }
-    fn dm_privacy(&self, _: SessionId, _: &mut App) -> Task<Result<DmPrivacy, PrivacyError>> {
+    fn dm_privacy(&self, session: SessionId, _: &mut App) -> Task<Result<DmPrivacy, PrivacyError>> {
+        fixtures::here(session);
         if self.0.dm_unavailable.get() {
             return Task::ready(Err(PrivacyError::Unavailable));
         }
@@ -189,20 +186,40 @@ impl SettingsActions for Actions {
     }
     fn set_dm_privacy(
         &self,
-        _: SessionId,
+        session: SessionId,
         value: DmPrivacy,
-        _: &mut App,
+        cx: &mut App,
     ) -> Task<Result<DmPrivacy, PrivacyError>> {
+        fixtures::here(session);
         if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
             return Task::ready(Err(e));
         }
         self.0.dm.set(value);
-        Task::ready(Ok(value))
+        let delay = self.0.dm_delay.get();
+        if delay.is_zero() {
+            return Task::ready(Ok(value));
+        }
+        let timer = cx.background_executor().timer(delay);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            Ok(value)
+        })
     }
-    fn blocked_users(&self, _: SessionId, _: &mut App) -> Task<Result<Vec<UserId>, PrivacyError>> {
+    fn blocked_users(
+        &self,
+        session: SessionId,
+        _: &mut App,
+    ) -> Task<Result<Vec<UserId>, PrivacyError>> {
+        fixtures::here(session);
         Task::ready(Ok(self.0.blocked.borrow().clone()))
     }
-    fn unblock(&self, _: SessionId, user: UserId, _: &mut App) -> Task<Result<(), PrivacyError>> {
+    fn unblock(
+        &self,
+        session: SessionId,
+        user: UserId,
+        _: &mut App,
+    ) -> Task<Result<(), PrivacyError>> {
+        fixtures::here(session);
         if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
             return Task::ready(Err(e));
         }
@@ -272,24 +289,28 @@ impl SettingsActions for Actions {
         self.0.all_clears.set(self.0.all_clears.get() + 1);
         Task::ready(!self.0.clear_fails.get())
     }
-    fn account(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
+    fn account(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0.account) as Arc<dyn AccountApi>)
     }
-    fn my_uploads(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
+    fn my_uploads(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0.uploads) as Arc<dyn UploadsApi>)
     }
 
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+    fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0.standing) as Arc<dyn StandingApi>)
     }
     fn picture(
         &self,
-        _: SessionId,
+        session: SessionId,
         id: &str,
         preview: bool,
         _: (u32, u32),
         _: &App,
     ) -> Option<Arc<RenderImage>> {
+        fixtures::here(session);
         (self.0.pictures.borrow_mut()).insert(id.to_owned(), preview);
         None
     }
@@ -341,6 +362,15 @@ pub fn session() -> SessionId {
     SessionId::new(3).unwrap()
 }
 
+pub fn device(id: &str, name: &str, kind: DeviceKind) -> DeviceInfo {
+    DeviceInfo {
+        id: DeviceId(Arc::from(id)),
+        name: Arc::from(name),
+        kind,
+        is_default: false,
+    }
+}
+
 /// The app: default settings, two blocked users, an account without
 /// two-factor or a recovery kit.
 pub fn fake() -> Fake {
@@ -357,7 +387,14 @@ pub fn fake() -> Fake {
             message_requests: true,
         }),
         dm_unavailable: std::cell::Cell::new(false),
+        dm_delay: std::cell::Cell::default(),
         blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
+        devices: RefCell::new(vec![
+            device("mic-1", "Desk mic", DeviceKind::AudioInput),
+            device("out-1", "Headset", DeviceKind::AudioOutput),
+            device("cam-1", "Webcam", DeviceKind::Camera),
+        ]),
+        shares_screens: std::cell::Cell::new(true),
         played: RefCell::default(),
         stopped: RefCell::default(),
         allowed: std::cell::Cell::default(),
@@ -479,6 +516,26 @@ pub fn click(vcx: &mut VisualTestContext, name: &'static str) {
     let b = bounds(vcx, name);
     vcx.simulate_click(b.center(), gpui::Modifiers::none());
     vcx.run_until_parked();
+}
+
+/// A double click at the place of `name`, whatever is there by the second
+/// press.
+pub fn double_click(vcx: &mut VisualTestContext, name: &'static str) {
+    reveal(vcx, name);
+    let position = bounds(vcx, name).center();
+    for click_count in [1, 2] {
+        vcx.simulate_event(gpui::MouseDownEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+        vcx.simulate_event(gpui::MouseUpEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+    }
 }
 
 pub fn open_now(vcx: &mut VisualTestContext, models: &Entity<ViewModels>) -> Option<SettingsTab> {

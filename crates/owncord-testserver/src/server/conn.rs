@@ -79,8 +79,9 @@ pub(super) async fn serve(
                         continue;
                     }
                     Some(Out::Close(code)) => {
-                        if let ServerConn::Tls(ws) = conn {
-                            (*ws).close(code).await;
+                        match conn {
+                            ServerConn::Tls(ws) => (*ws).close(code).await,
+                            ServerConn::Mem(m) => drop(m.tx.send(MemFrame::Close(code)).await),
                         }
                         server.remove(id);
                         return;
@@ -117,6 +118,7 @@ async fn recv(conn: &mut ServerConn) -> Option<Incoming> {
         ServerConn::Mem(m) => match m.rx.recv().await? {
             MemFrame::Text(t) => Some(Incoming::Text(t)),
             MemFrame::Ping => Some(Incoming::Ping),
+            MemFrame::Close(_) => None,
         },
         ServerConn::Tls(ws) => ws.recv().await.map(Incoming::Text),
     }

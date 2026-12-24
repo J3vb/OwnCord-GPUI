@@ -18,11 +18,14 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_core::{AlertSink, WallClock};
+use owncord_core::presence::PresenceChange;
+use owncord_core::{AlertSink, SessionCommand, WallClock};
+use owncord_proto::WsErrorCode;
+use owncord_proto::payloads::UserStatus;
 use owncord_testserver::MemConnector;
 use serde_json::json;
 
-use common::{Collect, Harness, panes, server};
+use common::{Collect, Harness, ME, panes, server};
 
 /// A session that offers its alerts to [`Collect`].
 trait AlertsHarness {
@@ -126,6 +129,23 @@ async fn activity_offers_only_entries_newer_than_the_channel_knew() {
     h.finish().await;
 }
 
+/// Followed threads are not counted by the channel list: what was last heard
+/// of each is remembered beside the others.
+#[tokio::test(start_paused = true)]
+async fn a_repeated_hint_for_one_of_two_untracked_ids_is_not_new() {
+    let mut h = Harness::new();
+    h.connected().await;
+    for (c, m) in [(98, 7), (99, 8), (98, 7), (98, 9)] {
+        let entry = json!({"channel_id": c, "message_id": m, "author_id": 2,
+            "mentions_you": false, "mentions_everyone": false});
+        h.unsequenced("channel_activity", json!({"channels": [entry]}));
+    }
+    h.until("the last hint", |h| h.alerts.activity().contains(&(98, 9)))
+        .await;
+    assert_eq!(h.alerts.activity(), [(98, 7), (99, 8), (98, 9)]);
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_mention_total_change_carries_the_previous_total() {
     let mut h = Harness::new();
@@ -142,5 +162,36 @@ async fn a_mention_total_change_carries_the_previous_total() {
         [(2, 0, 2), (2, 2, 1), (99, 0, 3)],
         "an unchanged total offers nothing; an untracked id (a thread) starts from 0"
     );
+    h.finish().await;
+}
+
+/// A custom status the server refuses is said, with the reason. Edge cases:
+/// a status alone and one that only came too soon say nothing.
+#[tokio::test(start_paused = true)]
+async fn a_refused_custom_status_is_said() {
+    let mut h = Harness::new();
+    h.connected().await;
+    let set = |h: &Harness, text: Option<&str>| {
+        h.handle
+            .command(SessionCommand::SetPresence(PresenceChange {
+                status: Some(UserStatus::Dnd),
+                custom_status: text.map(str::to_owned),
+                ..PresenceChange::default()
+            }))
+            .unwrap();
+    };
+    let sent = |h: &Harness| h.server.client_frames("presence_update").len();
+    h.server.script(|s| s.refuse_status = Some("TIMED_OUT"));
+    h.server.spend_presence_budget(ME);
+    set(&h, Some("lunch"));
+    h.until("too soon", |h| sent(h) == 1).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(h.alerts.refused(), [], "it waits for the next window");
+    h.until("refused", |h| !h.alerts.refused().is_empty()).await;
+    assert_eq!(h.alerts.refused(), [Some(WsErrorCode::TimedOut)]);
+    set(&h, None);
+    h.until("status alone", |h| sent(h) == 3).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(h.alerts.refused().len(), 1);
     h.finish().await;
 }

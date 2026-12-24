@@ -367,9 +367,10 @@ fn open_shell(
     cx: &mut App,
 ) -> Task<gpui::Result<(gpui::AnyWindowHandle, Entity<AppShell>)>> {
     let saved = models.read(cx).layout.read(cx).window();
-    let place = crate::window::place::opening(saved, size, MIN_WINDOW, cx);
+    let (place, display_id) = crate::window::place::opening(saved, size, MIN_WINDOW, cx);
     let options = WindowOptions {
         window_bounds: Some(place),
+        display_id,
         window_min_size: Some(MIN_WINDOW),
         app_id: Some(os::APP_ID.to_owned()),
         ..owncord_ui::chrome::window_options()
@@ -381,7 +382,9 @@ fn open_shell(
         cx.new(|cx| {
             crate::follow::appearance::follow_os(window, cx);
             crate::process::health::follow_window(window, cx);
+            crate::window::drawing::follow_window(window, cx);
             crate::window::place::follow(&m, window, cx);
+            crate::follow::time_format::follow_zone(&m, window, cx);
             crate::window::main::watch_focus(window, cx);
             AppShell::new(m, registry, window, cx).with_notices(notices)
         })

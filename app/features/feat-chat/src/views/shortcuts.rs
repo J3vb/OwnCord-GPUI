@@ -27,9 +27,11 @@ pub(super) fn on_actions<E: InteractiveElement>(el: E, cx: &Context<ServerShell>
             this.step_key(-1, true, w, cx);
         }))
         .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+            this.leave_floating(window, cx);
             this.focus_search(window, cx);
         }))
         .on_action(cx.listener(|this, _: &FocusMessageSearch, window, cx| {
+            this.leave_floating(window, cx);
             this.focus_message_search(window, cx);
         }))
         .on_action(cx.listener(|this, _: &MarkServerRead, window, cx| {
@@ -65,10 +67,11 @@ impl ServerShell {
             && self.focused_tray(window, cx).is_none()
     }
 
-    fn step_key(&mut self, step: isize, unread: bool, window: &Window, cx: &mut Context<Self>) {
+    fn step_key(&mut self, step: isize, unread: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.in_another_field(window, cx) {
             cx.propagate();
         } else {
+            self.leave_floating(window, cx);
             self.step(step, unread, cx);
         }
     }

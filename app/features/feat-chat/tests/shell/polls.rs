@@ -9,7 +9,7 @@ use owncord_client::types::{
 };
 
 /// The poll drawn in row 11, the last: `votes` per answer, `mine` picked.
-fn poll(votes: [u64; 3], mine: &[i64], multi: bool, ended: bool) -> Arc<MessageRow> {
+pub(super) fn poll(votes: [u64; 3], mine: &[i64], multi: bool, ended: bool) -> Arc<MessageRow> {
     let answer = |(answer_id, text): (i64, &str)| PollAnswer {
         answer_id,
         text: text.into(),
@@ -36,12 +36,17 @@ fn poll(votes: [u64; 3], mine: &[i64], multi: bool, ended: bool) -> Arc<MessageR
     Arc::new(r)
 }
 
-fn show(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, row: Arc<MessageRow>) {
+pub(super) fn show(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    row: Arc<MessageRow>,
+) {
     let window = WindowKey(ch(fixtures::GENERAL));
     apply(models, vcx, rev, DeltaKind::MessageReplaced { window, row });
 }
 
-fn vote(answers: &[i64]) -> PollAction {
+pub(super) fn vote(answers: &[i64]) -> PollAction {
     PollAction::Vote {
         message: row_id(11),
         answers: answers.to_vec(),
@@ -227,6 +232,72 @@ fn an_answer_takes_an_emoji_and_can_be_removed(cx: &mut TestAppContext) {
     );
 }
 
+/// More answers than there is room for: the one that gets the keyboard
+/// scrolls into view, a new one and one that Tab goes back to.
+#[gpui::test]
+fn the_answer_with_the_keyboard_is_in_view(cx: &mut TestAppContext) {
+    let (_shell, _, mut vcx) = open(cx, size(px(1280.), px(900.)));
+    // The keyboard comes and goes only in a window that has it.
+    vcx.update(|w, _| w.activate_window());
+    vcx.run_until_parked();
+    create(&mut vcx);
+    for _ in 0..7 {
+        click(&mut vcx, "poll-add");
+    }
+    vcx.run_until_parked();
+    let last = bounds(&mut vcx, "poll-answer-8");
+    assert!(last.bottom() <= bounds(&mut vcx, "poll-add").top());
+    let question = bounds(&mut vcx, "poll-question").bottom();
+    assert!(bounds(&mut vcx, "poll-answer-0").top() < question);
+    // Its emoji, and then the cross and the field of each one before it.
+    for _ in 0..24 {
+        vcx.simulate_keystrokes("shift-tab");
+        vcx.run_until_parked();
+    }
+    assert!(bounds(&mut vcx, "poll-answer-0").top() > question);
+}
+
+/// An answer's emoji can be picked with the keyboard, at its button and not
+/// where the pointer is.
+#[gpui::test]
+fn a_key_opens_the_emoji_of_an_answer(cx: &mut TestAppContext) {
+    let (_shell, _, mut vcx) = open(cx, size(px(1280.), px(900.)));
+    vcx.run_until_parked();
+    create(&mut vcx);
+    vcx.simulate_mouse_move(
+        gpui::point(px(1270.), px(10.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    super::row_keys::press(&mut vcx, "tab enter");
+    let (button, there) = (
+        bounds(&mut vcx, "poll-emoji-0"),
+        bounds(&mut vcx, "emoji-picker"),
+    );
+    assert_eq!(there.left(), button.left());
+}
+
+/// A click beside the window closes it only while nothing was typed; Escape
+/// closes it always.
+#[gpui::test]
+fn a_click_beside_a_started_poll_keeps_it(cx: &mut TestAppContext) {
+    let (_shell, _, mut vcx) = open(cx, size(px(1280.), px(900.)));
+    vcx.run_until_parked();
+    let beside = |vcx: &mut VisualTestContext| {
+        vcx.simulate_click(gpui::point(px(5.), px(450.)), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.debug_bounds("create-poll").is_some()
+    };
+    create(&mut vcx);
+    assert!(!beside(&mut vcx));
+    create(&mut vcx);
+    vcx.simulate_input("Lunch?");
+    assert!(beside(&mut vcx));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("create-poll").is_none());
+}
+
 /// The settings can take the row out of the "+".
 #[gpui::test]
 fn the_poll_row_can_be_hidden(cx: &mut TestAppContext) {
@@ -240,5 +311,15 @@ fn the_poll_row_can_be_hidden(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("plus").is_some());
     vcx.update(|_, cx| bar.set(cx));
     vcx.run_until_parked();
+    assert!(vcx.debug_bounds("plus").is_none(), "nothing left in it");
+}
+
+/// A box that takes no messages offers no poll either.
+#[gpui::test]
+fn a_locked_box_offers_no_poll(cx: &mut TestAppContext) {
+    let (_shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    vcx.run_until_parked();
+    bounds(&mut vcx, "plus");
+    posting(&models, &mut vcx, 2, (false, true), None);
     assert!(vcx.debug_bounds("plus").is_none(), "nothing left in it");
 }

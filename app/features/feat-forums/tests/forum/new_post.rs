@@ -6,7 +6,7 @@ use owncord_client::types::{ChannelId, PostOutcome, WsErrorCode};
 use owncord_client::uploads::PostFiles;
 use owncord_ui::toast;
 
-use super::sample::{Forum, HELP, IDEAS, ideas};
+use super::sample::{Forum, GENERAL, HELP, IDEAS, ideas};
 use super::tag;
 
 fn opened(cx: &mut TestAppContext) -> Forum {
@@ -60,21 +60,21 @@ fn what_is_missing_is_said(cx: &mut TestAppContext) {
     f.set_forum(board);
     f.click("forum-new-post");
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Give your post a title");
+    assert_eq!(f.error(), "Give your post a title.");
     f.vcx.simulate_input("Chairs");
     f.settle();
     assert_eq!(f.error(), "", "writing it takes the line away");
     f.vcx.simulate_keystrokes("enter");
-    assert_eq!(f.error(), "Pick at least one tag");
+    assert_eq!(f.error(), "Pick at least one tag.");
     f.click("new-post-tag-2");
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Write a message or attach a file");
+    assert_eq!(f.error(), "Write a message or attach a file.");
     f.files(PostFiles::Uploading);
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Wait for the uploads to finish");
+    assert_eq!(f.error(), "Wait for the uploads to finish.");
     f.files(PostFiles::Failed);
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Remove the file that failed, or try it again");
+    assert_eq!(f.error(), "Remove the file that failed, or try it again.");
     assert!(f.sent().is_empty());
 
     f.files(PostFiles::Ready(vec!["up-1".into()]));
@@ -114,9 +114,12 @@ fn a_refusal_shows_and_the_post_is_kept(cx: &mut TestAppContext) {
     f.click("new-post-message");
     f.vcx.simulate_input("Some");
     for (code, says) in [
-        (WsErrorCode::Forbidden, "You can't post in this forum"),
+        (WsErrorCode::Forbidden, "You can't post in this forum."),
         (WsErrorCode::RateLimited, "You're posting too fast"),
-        (WsErrorCode::Internal, "Couldn't create the post"),
+        (
+            WsErrorCode::Internal,
+            "Couldn't create the post. Your text is still here. Try again.",
+        ),
     ] {
         f.click("new-post-submit");
         f.answer(PostOutcome::Refused {
@@ -158,6 +161,54 @@ fn closing_it_drops_the_files(cx: &mut TestAppContext) {
     assert_eq!(f.ended(), [(false, 0)]);
 }
 
+/// A click on a notification shows another channel: the window stays with
+/// what was written, and the post goes to its own forum. The channel shown
+/// since stays on screen.
+#[gpui::test]
+fn another_channel_keeps_what_was_written(cx: &mut TestAppContext) {
+    let mut f = opened(cx);
+    f.vcx.simulate_input("Chairs");
+    f.click("new-post-tag-3");
+    f.click("new-post-message");
+    f.vcx.simulate_input("Some");
+    f.go(HELP);
+    assert!(f.seen("new-post") && f.seen("new-post-guidelines"));
+    f.click("new-post-submit");
+    let sent = f.sent();
+    assert_eq!((sent[0].channel.get(), &*sent[0].title), (IDEAS, "Chairs"));
+    assert_eq!(sent[0].tags, [tag(3)]);
+
+    // It sends while yet another one is shown, and the refusal is seen.
+    f.go(GENERAL);
+    assert!(f.seen("new-post"));
+    f.answer(PostOutcome::Refused {
+        code: Some(WsErrorCode::RateLimited),
+        retry_after: None,
+    });
+    assert!(f.error().starts_with("You're posting too fast"));
+    f.click("new-post-submit");
+    f.answer(created(70, &[]));
+    assert!(!f.seen("new-post"));
+    assert_eq!(f.open_post(), None);
+}
+
+/// Another server on screen keeps the window as well: it still knows the
+/// forum's tags. It goes with its session.
+#[gpui::test]
+fn another_server_keeps_what_was_written(cx: &mut TestAppContext) {
+    let mut f = opened(cx);
+    f.vcx.simulate_input("Chairs");
+    f.click("new-post-tag-1");
+    f.show_other_server();
+    assert!(f.seen("new-post") && f.seen("new-post-tag-1"));
+    f.files(PostFiles::Ready(vec!["up-1".into()]));
+    f.click("new-post-submit");
+    assert_eq!(f.sent()[0].tags, [tag(1)]);
+    f.answer(PostOutcome::NotSent);
+    f.end_session();
+    assert!(!f.seen("new-post"));
+}
+
 /// Who may not write in the forum gets no button and no hint of one.
 #[gpui::test]
 fn there_is_no_button_for_who_may_not_post(cx: &mut TestAppContext) {
@@ -169,4 +220,22 @@ fn there_is_no_button_for_who_may_not_post(cx: &mut TestAppContext) {
     assert!(f.seen("forum-empty") && !f.seen("forum-empty-hint"));
     f.may_post(true);
     assert!(f.seen("forum-new-post") && f.seen("forum-empty-hint"));
+}
+
+/// Losing the right to attach files while the post is written names the
+/// files, not the forum: without them the post goes.
+#[gpui::test]
+fn a_post_with_files_says_when_none_may_go(cx: &mut TestAppContext) {
+    let mut f = opened(cx);
+    f.vcx.simulate_input("Chairs");
+    f.click("new-post-message");
+    f.vcx.simulate_input("Who brings some?");
+    f.files(PostFiles::Ready(vec!["up-1".into()]));
+    f.may_attach(false);
+    f.click("new-post-submit");
+    assert_eq!(f.error(), "You can't attach files in this channel.");
+    assert!(f.sent().is_empty());
+    f.files(PostFiles::Ready(vec![]));
+    f.click("new-post-submit");
+    assert_eq!(f.sent().len(), 1);
 }

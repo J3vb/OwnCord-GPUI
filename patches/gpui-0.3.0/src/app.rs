@@ -1,3 +1,5 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `App::quit_mode`, `App::alive_entities`,
+// and the caller's line in the panic of `update_entity_erased`.
 use gpui_scheduler::Instant;
 use std::{
     any::{TypeId, type_name},
@@ -1368,6 +1370,16 @@ impl App {
     #[cfg(all(feature = "test-support", not(any(test, gpui_leak_detection))))]
     pub fn assert_no_new_leaks(&self, _snapshot: &LeakDetectorSnapshot) {}
 
+    /// How many entities of each type have a handle: nothing without leak
+    /// detection compiled in.
+    #[cfg(any(test, feature = "test-support", gpui_leak_detection))]
+    pub fn alive_entities(&self) -> std::collections::BTreeMap<&'static str, usize> {
+        #[cfg(any(test, gpui_leak_detection))]
+        return self.entities.alive();
+        #[cfg(not(any(test, gpui_leak_detection)))]
+        std::collections::BTreeMap::new()
+    }
+
     /// Quit the application gracefully.
     ///
     /// Native applications give handlers registered with [`Context::on_app_quit`]
@@ -2357,6 +2369,11 @@ impl App {
     /// By default, [`QuitMode::Default`] is used.
     pub fn set_quit_mode(&mut self, mode: QuitMode) {
         self.quit_mode = mode;
+    }
+
+    /// When the application quits by itself (G-769).
+    pub fn quit_mode(&self) -> QuitMode {
+        self.quit_mode
     }
 
     /// Sets whether the application participates in the system's foreground UI.
@@ -3602,17 +3619,19 @@ impl App {
     }
 
     #[inline(never)]
+    #[track_caller]
     fn update_entity_erased(
         &mut self,
         handle: &AnyEntity,
         entity_type: &str,
         update: &mut dyn FnMut(&mut dyn Any, &mut App),
     ) {
-        self.update(|cx| {
-            let mut lease = cx.entities.lease_erased(handle, entity_type);
-            update(lease.entity.as_deref_mut().unwrap(), cx);
-            cx.entities.end_lease_erased(handle.entity_id, lease);
-        });
+        // Not through `update`: a panic in a closure names the closure's line.
+        self.start_update();
+        let mut lease = self.entities.lease_erased(handle, entity_type);
+        update(lease.entity.as_deref_mut().unwrap(), self);
+        self.entities.end_lease_erased(handle.entity_id, lease);
+        self.finish_update();
     }
 
     #[inline(never)]

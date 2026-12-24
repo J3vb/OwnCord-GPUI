@@ -103,6 +103,18 @@ fn blocked_messages_in_a_row_fold_into_one_line() {
 }
 
 #[test]
+fn a_folded_row_is_stood_for_by_its_line() {
+    let mut w = win(&[7, SPAM, SPAM, SPAM, 7, SPAM, SPAM]);
+    assert_eq!([0, 1, 3, 4, 6].map(|i| w.drawn_row(i)), [0, 1, 1, 4, 5]);
+    assert_eq!(
+        [0, 1, 4, 5].map(|i| w.next_drawn(i)),
+        [Some(1), Some(4), Some(5), None]
+    );
+    w.toggle_run(key(11));
+    assert_eq!((w.drawn_row(3), w.next_drawn(1)), (3, Some(2)));
+}
+
+#[test]
 fn a_shown_run_takes_new_rows_in_at_both_ends() {
     let mut w = win(&[SPAM]);
     w.toggle_run(key(10));

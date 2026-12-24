@@ -7,9 +7,8 @@
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, KeyBinding, KeyDownEvent, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions, div,
-    prelude::FluentBuilder as _, px, rgb,
+    IntoElement, KeyBinding, ParentElement as _, Render, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, actions, div, prelude::FluentBuilder as _, px, rgb,
 };
 use owncord_services::ThemeDesk;
 use owncord_ui::{Key, Text};
@@ -111,12 +110,6 @@ impl KeepTheme {
             .when(focus.is_focused(window), |d| d.border_color(rgb(0xa3aaf8)))
             .cursor_pointer()
             .on_click(move |_, _, cx| act(cx))
-            .on_key_down(move |ev: &KeyDownEvent, _, cx| {
-                if ["enter", "space"].contains(&ev.keystroke.key.as_str()) {
-                    act(cx);
-                    cx.stop_propagation();
-                }
-            })
             .child(Text::new(label).resolve())
     }
 }

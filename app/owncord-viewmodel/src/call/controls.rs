@@ -39,36 +39,6 @@ pub enum Talk {
     Closed,
 }
 
-/// What the user's own microphone is doing, for its button: the first that
-/// applies, as the current client's `micControlState` orders them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OwnMic {
-    /// Muted by a moderator.
-    MutedByModerator,
-    /// In the AFK channel, where nobody speaks.
-    AfkLocked,
-    /// Muted by the user.
-    Muted,
-    /// Closed until the push-to-talk key goes down.
-    WaitsForKey,
-    /// The user's to speak with.
-    Open,
-}
-
-impl OwnMic {
-    /// Whether nothing the user presses opens it.
-    #[must_use]
-    pub fn locked(self) -> bool {
-        matches!(self, Self::MutedByModerator | Self::AfkLocked)
-    }
-
-    /// Whether speaking, or the push-to-talk key, is heard.
-    #[must_use]
-    pub fn is_users(self) -> bool {
-        matches!(self, Self::WaitsForKey | Self::Open)
-    }
-}
-
 /// The user's own mute and deafen (the user bar's buttons). They hold in
 /// and out of a call and carry into the next one (D-59).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

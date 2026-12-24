@@ -122,6 +122,77 @@ fn only_the_certificate_shown_is_trusted(cx: &mut TestAppContext) {
     assert!(nothing_pending(&s.backend));
 }
 
+#[derive(Default)]
+struct TakenBack(std::sync::Mutex<Vec<Arc<str>>>);
+
+impl owncord_client::platform::Notifier for TakenBack {
+    fn show(&self, _: owncord_client::platform::Notice) {}
+    fn withdraw(&self, _: &owncord_client::platform::NoticeTag) {}
+    fn withdraw_server(&self, server: &Arc<str>) {
+        self.0.lock().unwrap().push(Arc::clone(server));
+    }
+}
+
+/// Edge case: nobody signed in to it in this run.
+#[gpui::test]
+fn a_removed_server_takes_its_notices_along(cx: &mut TestAppContext) {
+    let s = setup(cx, FakeSteps::new(vec![], vec![]));
+    let taken = Arc::new(TakenBack::default());
+    let notifier = Arc::clone(&taken);
+    cx.update(|cx| crate::alerts::install(notifier, cx));
+    let key = s.backend.profiles.add("", "chat.example").unwrap();
+    cx.update(|cx| s.backend.forget_server("other.example", cx));
+    assert!(taken.0.lock().unwrap().is_empty(), "not in the list");
+    cx.update(|cx| s.backend.forget_server(&key, cx));
+    assert_eq!(*taken.0.lock().unwrap(), [Arc::from(key)]);
+}
+
+/// What the user chose for a server goes with it, and nothing else does.
+#[gpui::test]
+fn a_removed_server_takes_its_choices_along(cx: &mut TestAppContext) {
+    use owncord_client::notify::Level;
+    use owncord_client::types::ChannelId;
+
+    let s = setup(cx, FakeSteps::new(vec![], vec![]));
+    let volumes = Arc::new(owncord_client::PeerVolumeStore::default());
+    s.backend.client.set_peer_volumes(Arc::clone(&volumes));
+    let models = cx.update(|cx| {
+        cx.new(|cx| {
+            owncord_viewmodel::ViewModels::new(
+                cx,
+                owncord_viewmodel::TimeZone::UTC,
+                Rc::new(|_| {}),
+            )
+        })
+    });
+    cx.update(|cx| crate::follow::server_choices::follow(&models, cx));
+    let (levels, layout) = models.read_with(cx, |m, _| (m.notify_levels.clone(), m.layout.clone()));
+    let key = s.backend.profiles.add("", "chat.example").unwrap();
+    let (channel, user) = (ChannelId::new(3).unwrap(), UserId::new(7).unwrap());
+    let quiet = owncord_client::PeerSound {
+        muted: true,
+        ..owncord_client::PeerSound::DEFAULT
+    };
+    for server in [key.as_str(), "other.example"] {
+        levels.update(cx, |l, cx| {
+            l.set_server_level(server, Some(Level::All), cx);
+            l.mute(server, channel, None, cx);
+        });
+        layout.update(cx, |l, _| l.close_welcome(server, "Welcome!"));
+        volumes.server(server).set(user, quiet);
+    }
+    let kept = |server: &str, cx: &mut TestAppContext| {
+        let level = levels.read_with(cx, |l, _| {
+            l.choices().server_level(server).is_some() || !l.mutes(server).is_empty()
+        });
+        let closed = layout.read_with(cx, |l, _| l.welcome_closed(server, "Welcome!"));
+        [level, closed, !volumes.server(server).all().is_empty()]
+    };
+    cx.update(|cx| s.backend.forget_server(&key, cx));
+    assert_eq!(kept(&key, cx), [false; 3]);
+    assert_eq!(kept("other.example", cx), [true; 3]);
+}
+
 /// A certificate accepted while signed in is pinned as it was shown; a
 /// session that is gone by then is left alone.
 #[gpui::test]

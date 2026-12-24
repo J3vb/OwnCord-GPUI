@@ -52,6 +52,29 @@ fn the_list_moves_closes_and_completes_channels(cx: &mut TestAppContext) {
     assert!(sent.sends.borrow().is_empty());
 }
 
+/// Another word has other rows, so typing on goes back to the best match; a
+/// change that leaves the word alone keeps the row.
+#[gpui::test]
+fn typing_on_goes_back_to_the_first_row(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    let pick = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.message_box().read(cx).autocomplete_pick())
+    };
+    vcx.simulate_input("#");
+    vcx.simulate_keystrokes("down");
+    vcx.run_until_parked();
+    assert_eq!(pick(&mut vcx), Some(1));
+    // The caret goes round and comes back to the same word.
+    vcx.simulate_keystrokes("left right");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("down");
+    vcx.simulate_input("e");
+    vcx.run_until_parked();
+    assert!(rows(&shell, &mut vcx).is_some_and(|r| r.len() > 1));
+    assert_eq!(pick(&mut vcx), Some(0));
+}
+
 /// A pick after the caret left the token puts nothing in; `:` lists emoji.
 #[gpui::test]
 fn a_pick_away_from_the_token_does_nothing(cx: &mut TestAppContext) {

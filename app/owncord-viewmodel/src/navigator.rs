@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use owncord_client::types::{ChannelId, SessionId, VisiblePanes};
 
 use crate::direct::tabs::DmTabs;
-use crate::direct::view::DmView;
+use crate::direct::view::DirectTab;
 
 /// What the main pane shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -76,11 +76,14 @@ pub enum GonePlace {
     Group,
 }
 
+mod asked;
 mod connect;
 mod direct;
 mod panes;
 mod settings;
+mod sign_in;
 
+pub use asked::OnScreen;
 use connect::Wish;
 pub use connect::{ComeBack, OnConnect};
 
@@ -102,8 +105,8 @@ pub struct Navigator {
     moderation: bool,
     /// Open DM tabs per session: switching servers keeps each one's tabs.
     dm_tabs: HashMap<SessionId, DmTabs>,
-    /// The popup's size per session and the Direct panel's tab.
-    dm_view: DmView,
+    /// The Direct panel's tab last chosen.
+    direct_tab: DirectTab,
     open_dm: Option<ChannelId>,
     direct_open: bool,
     window_focused: bool,
@@ -146,13 +149,13 @@ impl Default for Navigator {
             popout: None,
             moderation: false,
             dm_tabs: HashMap::new(),
-            dm_view: DmView::default(),
+            direct_tab: DirectTab::default(),
             open_dm: None,
             direct_open: false,
             window_focused: false,
             main_at_bottom: true,
             dm_at_bottom: true,
-            thread_at_bottom: true,
+            thread_at_bottom: false,
             published: None,
             settings: None,
             wish: None,
@@ -271,7 +274,7 @@ impl Navigator {
     /// anything changed.
     pub fn move_call_view(&mut self, session: SessionId, channel: ChannelId) -> bool {
         let before = self.before.get(&session).copied();
-        let changed = self.open_channel(session, channel);
+        let changed = self.open_behind(session, channel);
         match before {
             Some(before) => self.before.insert(session, before),
             None => self.before.remove(&session),
@@ -286,11 +289,11 @@ impl Navigator {
             return false;
         };
         match self.before.get(&session).copied() {
-            Some(before) => self.open_channel(session, before),
+            Some(before) => self.open_behind(session, before),
             None => {
                 self.last_main.remove(&session);
                 self.main = Route::Server { session };
-                self.leave_channel();
+                self.behind_center(Self::leave_channel);
                 true
             }
         }
@@ -358,8 +361,8 @@ impl Navigator {
         }
         if shown && self.main_channel() == Some(channel) {
             self.main = Route::Server { session };
-            self.leave_channel();
-            self.main_at_bottom = true;
+            self.behind_center(Self::leave_channel);
+            self.main_at_bottom = !self.moderation;
             changed = true;
         }
         if self.before.get(&session) == Some(&channel) {
@@ -415,6 +418,15 @@ impl Navigator {
     /// Whether the DM popup shows the newest messages.
     pub fn dm_at_bottom(&self) -> bool {
         self.dm_at_bottom
+    }
+
+    /// The window closed (to the tray) and its views with it: nothing is
+    /// read until the views of the next one say what they show.
+    pub fn window_closed(&mut self) -> bool {
+        self.set_window_focused(false)
+            | self.set_main_at_bottom(false)
+            | self.set_dm_at_bottom(false)
+            | self.set_thread_at_bottom(false)
     }
 
     /// The DM popup is (or stopped being) scrolled to the bottom.

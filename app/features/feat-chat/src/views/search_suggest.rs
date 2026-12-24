@@ -5,6 +5,7 @@
 
 use owncord_services::Spot;
 use owncord_ui::dialog::popup;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,6 +20,7 @@ use owncord_ui::Avatar;
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::icon;
 use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_viewmodel::MIN_QUERY_CHARS;
 use owncord_viewmodel::search_suggest::{
     CaretToken, FilterSuggestion, caret_token, filter_suggestions,
 };
@@ -208,6 +210,22 @@ fn heading(text: SharedString, divided: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The line under the rows: what the keys do, or why Enter did not search.
+fn key_line(shell: &ServerShell, cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    let line = div().px(t.space.s3).text_size(t.text.xs);
+    if shell.search_short {
+        let least = Text::new(Key::SearchTooShort).arg("count", MIN_QUERY_CHARS.to_string());
+        line.debug_selector(|| "search-too-short".into())
+            .text_color(c.text_warning)
+            .child(least.resolve())
+    } else {
+        line.text_color(c.text_muted)
+            .child(Text::new(Key::SuggestKeys).resolve())
+    }
+}
+
 /// The list under the field, `None` while there is none.
 pub(crate) fn filter_list(
     shell: &ServerShell,
@@ -295,7 +313,7 @@ pub(crate) fn filter_list(
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Local)
-                .position(point(px(0.), px(32.)))
+                .position(point(px(0.), px(0.)))
                 .snap_to_window()
                 .child(
                     popup(&t)
@@ -310,21 +328,17 @@ pub(crate) fn filter_list(
                                 .id("filter-rows")
                                 .max_h(px(380.))
                                 .overflow_y_scroll()
-                                .track_scroll(&list.scroll)
                                 .flex()
                                 .flex_col()
-                                .children(children),
+                                .children(children)
+                                .with_bar_of(&list.scroll, Bar::List),
                         )
                         .child(
-                            div()
+                            key_line(shell, cx)
                                 .mt(t.space.s1)
                                 .pt(t.space.s2)
-                                .px(t.space.s3)
                                 .border_t_1()
-                                .border_color(c.border)
-                                .text_size(t.text.xs)
-                                .text_color(c.text_muted)
-                                .child(Text::new(Key::SuggestKeys).resolve()),
+                                .border_color(c.border),
                         ),
                 ),
         )

@@ -4,6 +4,9 @@
 pub mod appearance;
 pub mod notifications;
 pub(crate) mod save_notice;
+pub(crate) mod saved_files;
+pub(crate) mod server_choices;
+pub(crate) mod status_notice;
 pub mod streamer;
 pub mod text_images;
 pub mod theme_keep;

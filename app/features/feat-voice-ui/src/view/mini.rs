@@ -314,7 +314,12 @@ impl MiniPlayer {
     /// Back to the call, a window of its own, and the end of watching.
     fn buttons(&self, source: VideoSource, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let button = |id: &'static str, glyph, label: Key| {
-            (id, Button::icon(id, glyph, Text::new(label)).small())
+            (
+                id,
+                Button::icon(id, glyph, Text::new(label))
+                    .small()
+                    .on_dark(cx),
+            )
         };
         let me = cx.entity().downgrade();
         let back = move |_: &mut Window, cx: &mut App| {

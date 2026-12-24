@@ -23,17 +23,19 @@ use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture};
 use owncord_ui::components::status_label;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, tooltip};
+use owncord_ui::streamer;
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Avatar, Banner, Button, Key, OverlayHost, Text, Theme, UserText};
 use owncord_viewmodel::{Audience, Member, ViewModels};
 
+pub(crate) use self::place::GAP;
 use self::place::{EDGE, arrow, beside};
 use self::rows::{eyebrow, status_line};
 use crate::ProfileActions;
-use crate::layer::{Profiles, is_me, member};
+use crate::layer::{Profiles, connected, is_me, member};
 use crate::note::NoteField;
 
-const WIDTH: Pixels = px(320.);
+pub(crate) const WIDTH: Pixels = px(320.);
 /// The panel beside a direct message.
 const PANEL_WIDTH: Pixels = px(340.);
 const BANNER: Pixels = px(104.);
@@ -62,6 +64,8 @@ pub struct ProfileCard {
     shape: Shape,
     /// Nobody writes a note about themselves.
     note: Option<Entity<NoteField>>,
+    /// Whether the person's server was connected at the last look.
+    connected: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -79,8 +83,13 @@ impl ProfileCard {
         let note = (!is_me(models.read(cx), person, cx))
             .then(|| cx.new(|cx| NoteField::new(Rc::clone(&actions), person, window, cx)));
         let view = cx.entity_id();
-        let _subscriptions = ViewModels::follow(&models, Audience::Everything, view, cx);
+        let mut _subscriptions = ViewModels::follow(&models, Audience::Everything, view, cx);
+        let servers = models.read(cx).servers.clone();
+        _subscriptions.push(cx.observe_in(&servers, window, |this, _, window, cx| {
+            this.follow_connection(window, cx);
+        }));
         Self {
+            connected: connected(models.read(cx), person, cx),
             models,
             actions,
             layer,
@@ -107,9 +116,27 @@ impl ProfileCard {
         self.note.as_ref()
     }
 
+    /// Once the connection is back the note is read again.
+    fn follow_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = connected(self.models.read(cx), self.person, cx);
+        let before = std::mem::replace(&mut self.connected, now);
+        if now && !before {
+            self.read_note_again(window, cx);
+        }
+    }
+
+    pub(crate) fn read_note_again(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(note) = &self.note {
+            note.update(cx, |n, cx| n.ask(window, cx));
+        }
+    }
+
     pub(crate) fn closed(&mut self, cx: &mut Context<Self>) {
         if let Some(note) = &self.note {
-            note.update(cx, NoteField::closed);
+            let m = self.models.read(cx);
+            let name = member(m, self.person, cx).map_or_else(String::new, |p| p.name.to_string());
+            let name = UserText::new(name).0;
+            note.update(cx, |n, cx| n.closed(name, cx));
         }
     }
 
@@ -240,7 +267,7 @@ impl Render for ProfileCard {
                     .py(px(6.))
                     .rounded(t.radius.sm)
                     .bg(c.bg_tertiary)
-                    .child(words(status))
+                    .child(streamer::line(status, cx).0)
             }))
             .child(self.rows(member, list, &t, cx))
             .children(about.filter(filled).map(|about| {
@@ -250,7 +277,7 @@ impl Render for ProfileCard {
                     .flex_col()
                     .gap(px(4.))
                     .child(eyebrow(Key::PersonAbout, &t))
-                    .child(div().child(words(about)))
+                    .child(div().child(streamer::written(about, cx)))
             }))
             .children(self.note.clone().map(|note| {
                 div()

@@ -8,20 +8,18 @@ mod screens;
 mod services;
 mod start;
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Entity, Size, Task, px, size};
 use owncord_bridge::{RuntimeSlot, Tokio, Wake};
 use owncord_client::last_run::{LeftRun, RunWatch};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
-use owncord_client::types::WindowKey;
 use owncord_client::{Client, ClientHandle, PersistRoot, Persistence};
 use owncord_viewmodel::ViewModels;
 
 use crate::alerts::start_notifier;
 use crate::app::start::{Base, Keep};
-use crate::desktop::links::set_jump;
+use crate::desktop::thread_links::set_jumps;
 use crate::desktop::tray::start_tray;
 use crate::process::logging::Logs;
 use crate::window::main::{keep_reopening, open_main_window};
@@ -158,13 +156,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             events_tx.offer(first);
         }
         keep_reopening(config.window_size, &models, &registry, &notices, cx);
-        let jumper = base.client.clone();
-        let jump = move |session, channel, message, _: &mut App| {
-            if let Err(e) = jumper.jump_to_message(session, WindowKey(channel), message) {
-                tracing::debug!(error = %e, "jump not asked for");
-            }
-        };
-        set_jump(Rc::new(jump), cx);
+        set_jumps(&base.client, cx);
         if hidden {
             crate::window::main::start_hidden(cx);
         } else {

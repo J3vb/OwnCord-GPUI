@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): dark or light by the colours in use, not by the mode.
 //! A menu rendered natively by the operating system.
 //!
 //! Unlike [`crate::menu::PopupMenu`], which is drawn by GPUI and therefore
@@ -226,7 +227,7 @@ impl NativeMenu {
                 self.items,
                 cx.asset_source().clone(),
                 position,
-                cx.theme().is_dark(),
+                cx.theme().background.l < 0.5,
                 window,
                 cx,
             );

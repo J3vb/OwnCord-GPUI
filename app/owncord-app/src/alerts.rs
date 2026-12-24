@@ -2,7 +2,8 @@
 //! `docs/architecture-notes/platform.md` section 5, D-44).
 //!
 //! Sessions queue alert inputs in [`AlertQueue`]; the pump calls [`drain`]
-//! after each turn, when the view models already hold that turn's deltas.
+//! after a turn that left no deltas waiting, when the view models hold what
+//! the alerts are about.
 //! One [`AlertPolicy`] per signed-in session decides; a [`Notifier`] shows
 //! the popup, `sounds` plays the chime and the main window asks the OS for
 //! attention (the taskbar flash).
@@ -13,6 +14,7 @@
 
 mod call_notices;
 pub mod sounds;
+mod tokens;
 mod view;
 
 use std::collections::HashMap;
@@ -25,8 +27,10 @@ use owncord_client::AlertQueue;
 use owncord_client::notify::{ActivityEntry, Alert, AlertPolicy, Chime};
 use owncord_client::platform::{self as os, NoNotifier, NoticeTarget, NoticeWords, Notifier};
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{CallEvent, LiveAlert, SessionId, rich_of};
+use owncord_client::types::{CallEvent, LiveAlert, SessionId, WsErrorCode, rich_of};
+use owncord_ui::errors::refusal;
 use owncord_ui::text::{Key, Text};
+use owncord_ui::{Toast, ToastKind};
 use owncord_viewmodel::ViewModels;
 
 use crate::alerts::call_notices::CallNotices;
@@ -36,6 +40,8 @@ use crate::alerts::view::ModelView;
 /// words, the notifier and the timer for pending mention rises.
 pub struct Alerts {
     policies: HashMap<SessionId, AlertPolicy>,
+    /// The server of each signed-in session, to take its notices back.
+    servers: HashMap<SessionId, Arc<str>>,
     words: NoticeWords,
     notifier: Arc<dyn Notifier>,
     calls: CallNotices,
@@ -49,7 +55,7 @@ impl Global for Alerts {}
 /// `{author}`-style placeholders are filled by the notice builder, in one
 /// pass.
 pub fn notice_words() -> NoticeWords {
-    let raw = |key| Text::new(key).resolve().to_string();
+    let raw = |key| Text::new(key).template().to_owned();
     NoticeWords {
         in_place: raw(Key::NoticeInPlace),
         mentioned: raw(Key::NoticeMentioned),
@@ -62,6 +68,8 @@ pub fn notice_words() -> NoticeWords {
         attachment_other: raw(Key::NoticeAttachmentOther),
         streamer_title: raw(Key::NoticeStreamerTitle),
         streamer_body: raw(Key::NoticeStreamerBody),
+        streamer_call: raw(Key::NoticeStreamerCall),
+        streamer_missed_call: raw(Key::NoticeStreamerMissedCall),
         webhook_tagged: raw(Key::NoticeWebhookTagged),
         webhook_unknown: raw(Key::NoticeWebhookUnknown),
         calling: raw(Key::NoticeCalling),
@@ -80,6 +88,7 @@ pub fn open_label() -> String {
 pub fn install(notifier: Arc<dyn Notifier>, cx: &mut App) {
     cx.set_global(Alerts {
         policies: HashMap::new(),
+        servers: HashMap::new(),
         words: notice_words(),
         notifier,
         calls: CallNotices::default(),
@@ -111,6 +120,14 @@ pub(crate) fn tell(title: &str, body: &str, cx: &App) -> bool {
         .is_some_and(|a| a.notifier.tell(title, body))
 }
 
+/// Takes the notices of the server with `key` back: it left the saved list,
+/// with or without a sign-in.
+pub(crate) fn server_removed(key: &str, cx: &App) {
+    if let Some(alerts) = cx.try_global::<Alerts>() {
+        alerts.notifier.withdraw_server(&key.into());
+    }
+}
+
 /// Sessions that have a policy now.
 pub fn tracked_sessions(cx: &App) -> usize {
     cx.try_global::<Alerts>().map_or(0, |a| a.policies.len())
@@ -122,7 +139,7 @@ pub fn timer_armed(cx: &App) -> bool {
 }
 
 /// Runs what the queue holds through the policies and delivers the popups;
-/// call after each pump turn.
+/// call after a pump turn that left nothing waiting.
 pub fn drain(queue: &AlertQueue, models: &Entity<ViewModels>, cx: &mut App) {
     drain_at(queue, models, Instant::now(), cx);
 }
@@ -195,10 +212,19 @@ fn deliver(notifier: &dyn Notifier, alert: Alert, models: &Entity<ViewModels>, c
 
 impl Alerts {
     /// Drops the policies of sessions that are no longer signed in, with
-    /// their pending rises.
+    /// their pending rises, and takes the notices of their servers back,
+    /// those of an earlier run too.
     fn forget_ended(&mut self, models: &Entity<ViewModels>, cx: &App) {
-        let servers = models.read(cx).servers.read(cx);
-        self.policies.retain(|s, _| servers.entry(*s).is_some());
+        let open = models.read(cx).servers.read(cx);
+        self.policies.retain(|s, _| open.entry(*s).is_some());
+        for (_, server) in self.servers.extract_if(|s, _| open.entry(*s).is_none()) {
+            self.notifier.withdraw_server(&server);
+        }
+        for entry in open.entries() {
+            if let Some(session) = entry.session {
+                (self.servers.entry(session)).or_insert_with(|| Arc::clone(&entry.key));
+            }
+        }
     }
 
     fn handle(
@@ -250,6 +276,19 @@ impl Alerts {
             }
             LiveAlert::VoiceRoomWarning(w) => {
                 crate::voice::notices::room_warning(session, w, models, cx);
+                return;
+            }
+            LiveAlert::StatusRefused => {
+                crate::follow::status_notice::refused(session, models, cx);
+                return;
+            }
+            LiveAlert::CustomStatusRefused(code) => {
+                let own = [
+                    (WsErrorCode::TimedOut, Key::CustomStatusTimedOut),
+                    (WsErrorCode::NewMemberWait, Key::CustomStatusNewMember),
+                ];
+                let text = Text::new(refusal(*code, &own, Key::CustomStatusRefused));
+                Toast::new(ToastKind::Error, text).show(cx);
                 return;
             }
         };

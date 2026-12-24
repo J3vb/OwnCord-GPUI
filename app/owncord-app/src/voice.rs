@@ -4,6 +4,7 @@
 mod devices;
 pub mod dm_alerts;
 mod engine;
+mod identity_ask;
 pub mod notices;
 pub mod ring_keys;
 pub mod saved_controls;

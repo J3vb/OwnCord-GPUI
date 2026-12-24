@@ -17,9 +17,12 @@ use tokio::sync::mpsc;
 
 use crate::actions::chat::ClientChat;
 
-struct ClientForums {
-    client: ClientHandle,
-    chat: ClientChat,
+/// The production forum actions.
+pub struct ClientForums {
+    /// Where the actions go.
+    pub client: ClientHandle,
+    /// The actions shared with the chat.
+    pub chat: ClientChat,
 }
 
 impl ForumActions for ClientForums {

@@ -7,7 +7,7 @@ use gpui::{
 };
 use owncord_ui::components::{status_color, status_label};
 use owncord_ui::theme::{ThemeTokens, parse_hex};
-use owncord_ui::{Key, Text, UserText};
+use owncord_ui::{Key, Text, UserText, streamer};
 use owncord_viewmodel::profile::Joined;
 use owncord_viewmodel::{Member, MemberList, now_unix_ms};
 
@@ -64,15 +64,11 @@ impl ProfileCard {
                 div()
                     .flex()
                     .gap_x(px(4.))
-                    .child(
-                        div()
-                            .truncate()
-                            .child(UserText::new(game.name.to_string()).0),
-                    )
+                    .child(div().truncate().child(streamer::line(&game.name, cx).0))
                     .child(muted(format!("\u{00B7} {since}").into()).flex_none())
             }
             (None, Some(song)) => {
-                let song = UserText::new(song.title.to_string()).0;
+                let song = streamer::line(&song.title, cx).0;
                 let text = Text::new(Key::MemberListening).arg("song", song);
                 div().truncate().child(text.resolve())
             }

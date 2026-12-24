@@ -16,8 +16,12 @@ use crate::kit::{IconName, SliderField, icon};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
 
-/// The size of the box the picture is shown in.
+/// The size of the box the picture is shown in, where the window has room.
 const STAGE: (f32, f32) = (390., 280.);
+/// What a dialog has beside that box, and the room under or over it for the
+/// wheel to scroll a dialog that is higher than the window: on the box it
+/// zooms.
+const BESIDE: (f32, f32) = (50., 120.);
 /// The room kept around the frame.
 const ROOM: f32 = 14.;
 /// How far the picture zooms in, as a percentage of just filling the frame.
@@ -44,9 +48,9 @@ impl CropFrame {
         }
     }
 
-    /// Its size on the stage.
-    fn size(self) -> (f32, f32) {
-        let (w, h) = (STAGE.0 - 2. * ROOM, STAGE.1 - 2. * ROOM);
+    /// Its size on a stage of `stage`.
+    fn size(self, stage: (f32, f32)) -> (f32, f32) {
+        let (w, h) = (stage.0 - 2. * ROOM, stage.1 - 2. * ROOM);
         let ratio = self.ratio();
         if w / h > ratio {
             (h * ratio, h)
@@ -54,6 +58,15 @@ impl CropFrame {
             (w, w / ratio)
         }
     }
+}
+
+/// The box for the picture in a window of `area`.
+fn stage_in(area: (f32, f32)) -> (f32, f32) {
+    let side = |most: f32, area: f32, beside: f32| most.min(area - beside).max(4. * ROOM);
+    (
+        side(STAGE.0, area.0, BESIDE.0),
+        side(STAGE.1, area.1, BESIDE.1),
+    )
 }
 
 /// Where the frame stands on the picture.
@@ -118,6 +131,8 @@ impl Placing {
 pub struct CropView {
     picture: Arc<RenderImage>,
     frame: CropFrame,
+    /// The size of the box, as drawn last.
+    stage: (f32, f32),
     placing: Placing,
     zoom: SliderField,
     /// The pointer's last place while it drags.
@@ -156,6 +171,7 @@ impl CropView {
             Self {
                 picture,
                 frame,
+                stage: STAGE,
                 placing: Placing::new(width as f32, height as f32, frame.ratio()),
                 zoom,
                 drag: None,
@@ -175,7 +191,7 @@ impl CropView {
     }
 
     fn move_by(&mut self, by: (f32, f32), cx: &mut Context<Self>) {
-        self.placing = self.placing.moved(by, self.frame.size());
+        self.placing = self.placing.moved(by, self.frame.size(self.stage));
         cx.notify();
     }
 
@@ -248,8 +264,9 @@ impl CropView {
     fn stage(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = Theme::of(cx).colors;
         let part = self.part();
-        let frame = self.frame.size();
-        let at = ((STAGE.0 - frame.0) / 2., (STAGE.1 - frame.1) / 2.);
+        let stage = self.stage;
+        let frame = self.frame.size(stage);
+        let at = ((stage.0 - frame.0) / 2., (stage.1 - frame.1) / 2.);
         let shown = (frame.0 / part.width, frame.1 / part.height);
         let corner = |out: f32| match self.frame {
             CropFrame::Round => px(frame.0 / 2. + out),
@@ -282,8 +299,8 @@ impl CropView {
             .id("crop-stage")
             .debug_selector(|| "crop-stage".into())
             .relative()
-            .w(px(STAGE.0))
-            .h(px(STAGE.1))
+            .w(px(stage.0))
+            .h(px(stage.1))
             .flex_none()
             .overflow_hidden()
             .bg(c.bg_tertiary)
@@ -317,6 +334,8 @@ impl CropView {
 
 impl Render for CropView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let area = window.viewport_size();
+        self.stage = stage_in((f32::from(area.width), f32::from(area.height)));
         let t = *Theme::of(cx);
         let muted = t.colors.text_muted;
         let end = |size: f32| {
@@ -361,6 +380,15 @@ mod tests {
 
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.001
+    }
+
+    #[test]
+    fn the_box_leaves_a_small_window_some_room() {
+        assert_eq!(stage_in((1280., 800.)), STAGE);
+        assert_eq!(stage_in((640., 480.)), STAGE);
+        assert_eq!(stage_in((320., 240.)), (270., 120.));
+        let (w, h) = CropFrame::Round.size(stage_in((10., 10.)));
+        assert!(w > 0. && h > 0.);
     }
 
     #[test]

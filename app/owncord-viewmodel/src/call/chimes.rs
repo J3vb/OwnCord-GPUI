@@ -7,9 +7,11 @@
 //! `Client/src/features/voice/uiSounds.ts` and `connectionSounds.ts`: a join
 //! sounds when the call connects, never on the click; a switch to another
 //! channel sounds only there; push-to-talk ticks for the user's own presses
-//! only, never for a call that starts with the key up; a roster the server sent again as a whole
-//! makes no sound; a deafen owns its moment (the mute it implies is not
-//! heard), and while deafened nothing else is.
+//! only, never for a call that starts with the key up; whoever comes into the
+//! call is heard, but not who was there when the user joined; a leave out of
+//! a roster the server sent again as a whole makes no sound; a deafen owns
+//! its moment (the mute it implies is not heard), and while deafened nothing
+//! else is.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -33,6 +35,19 @@ pub const VIEWERS_SETTLE: Duration = Duration::from_secs(2);
 
 type Place = (SessionId, ChannelId);
 
+/// The others in the call's channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Others {
+    /// Who they are now.
+    pub users: Arc<BTreeSet<UserId>>,
+    /// Rises with each one who came in ([`RosterCounts::joins_in`]).
+    ///
+    /// [`RosterCounts::joins_in`]: owncord_client::types::RosterCounts::joins_in
+    pub joins: u64,
+    /// How often the server sent the roster again as a whole.
+    pub resyncs: u64,
+}
+
 /// The parts of the call an edge is measured on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallHeard {
@@ -43,9 +58,7 @@ pub struct CallHeard {
     /// The media connection is up.
     pub connected: bool,
     /// Everyone else in the call's channel.
-    pub others: Arc<BTreeSet<UserId>>,
-    /// How often the server sent the whole roster again.
-    pub resyncs: u64,
+    pub others: Others,
     /// Everyone in the channel who shares a screen, the user included.
     pub sharing: Arc<BTreeSet<UserId>>,
     /// Who watches the user's own screen; `None` while they share none.
@@ -115,7 +128,8 @@ impl VoiceSounds {
         let own = self.own_edge(&next, now);
         let back = self.link(&prev, &next, now);
         let tick = self.tick(&prev, &next);
-        if (next.connected && !prev.connected) || next.resyncs != prev.resyncs {
+        let resynced = next.others.resyncs != prev.others.resyncs;
+        if (next.connected && !prev.connected) || resynced {
             self.settling = Some(now + VIEWERS_SETTLE);
         }
         let settled = self.settling.is_none_or(|until| until <= now);
@@ -249,14 +263,15 @@ impl VoiceSounds {
     }
 }
 
-/// Someone else joined or left the channel the user stayed in.
+/// Someone else joined or left the channel the user stayed in. One who came
+/// and left between two looks is heard as a join. One nobody counted was
+/// there before the user.
 fn others_edge(prev: &CallHeard, next: &CallHeard) -> Option<AppSound> {
-    if next.place.is_none() || next.resyncs != prev.resyncs {
-        return None;
-    }
-    if next.others.difference(&prev.others).next().is_some() {
+    let (was, now) = (&prev.others, &next.others);
+    next.place?;
+    if now.joins != was.joins {
         Some(AppSound::Join)
-    } else if prev.others.difference(&next.others).next().is_some() {
+    } else if now.resyncs == was.resyncs && was.users.difference(&now.users).next().is_some() {
         Some(AppSound::Leave)
     } else {
         None
@@ -266,7 +281,7 @@ fn others_edge(prev: &CallHeard, next: &CallHeard) -> Option<AppSound> {
 /// A screen is shared, or no longer, in the channel the user stayed in.
 /// Somebody who joins or leaves while they share is only that.
 fn share_edge(prev: &CallHeard, next: &CallHeard) -> Option<AppSound> {
-    if next.resyncs != prev.resyncs {
+    if next.others.resyncs != prev.others.resyncs {
         None
     } else if next.sharing.difference(&prev.sharing).next().is_some() {
         Some(AppSound::StreamStart)
@@ -286,7 +301,10 @@ fn viewers_edge(prev: &CallHeard, next: &CallHeard) -> Option<AppSound> {
     let (before, now) = (prev.viewers.as_ref()?, next.viewers.as_ref()?);
     if now.difference(before).next().is_some() {
         Some(AppSound::ViewerJoin)
-    } else if before.difference(now).any(|u| next.others.contains(u)) {
+    } else if before
+        .difference(now)
+        .any(|u| next.others.users.contains(u))
+    {
         Some(AppSound::ViewerLeave)
     } else {
         None

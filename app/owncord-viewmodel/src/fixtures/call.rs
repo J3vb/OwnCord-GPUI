@@ -5,8 +5,9 @@ use std::sync::Arc;
 use gpui::{App, Entity};
 use owncord_client::types::{
     CallMedia, CallStatus, CallsView, CameraState, ChannelId, DeltaGroup, DeltaKind, EngineState,
-    IncomingCall, JoinAttempt, PeerSecurity, PeerTrust, RequestId, Rev, SessionId, SharedSound,
-    SoundShareState, SoundSource, Traffic, VoiceOwner, VoiceQuality, VoiceStateRow, VoiceWatching,
+    IncomingCall, JoinAttempt, PeerSecurity, PeerTrust, RequestId, Rev, RosterCounts, SessionId,
+    SharedSound, SoundShareState, SoundSource, Traffic, VoiceOwner, VoiceQuality, VoiceStateRow,
+    VoiceWatching,
 };
 
 use super::{LOUNGE, id, person_name, user};
@@ -38,7 +39,10 @@ pub fn lounge(
     let group = DeltaGroup::new(
         session,
         Rev(50),
-        vec![DeltaKind::VoiceRosterChanged { roster, resyncs: 0 }],
+        vec![DeltaKind::VoiceRosterChanged {
+            roster,
+            counts: RosterCounts::default(),
+        }],
     );
     models.update(cx, |m, cx| {
         m.apply_group(group, cx);
@@ -253,7 +257,10 @@ pub fn set_voice(
     let group = DeltaGroup::new(
         session,
         Rev(102),
-        vec![DeltaKind::VoiceRosterChanged { roster, resyncs: 0 }],
+        vec![DeltaKind::VoiceRosterChanged {
+            roster,
+            counts: RosterCounts::default(),
+        }],
     );
     models.update(cx, |m, cx| m.apply_group(group, cx));
 }

@@ -16,7 +16,8 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId, ThreadAction, ThreadRow};
 use owncord_ui::components::{ChannelGlyph, ChannelRowView};
 use owncord_ui::kit::{IconName, MenuItem, context_menu};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::streamer;
+use owncord_ui::{Key, Text, Theme};
 
 use super::channel_menu::MenuSource;
 use super::shell::ServerShell;
@@ -55,7 +56,7 @@ pub(super) fn keys(
     cx: &App,
 ) -> Vec<ElementId> {
     let threads = followed(shell, session, parent, cx);
-    let all = shell.all_threads.contains(&parent);
+    let all = shell.all_threads.contains(&(session, parent));
     let shown = if all { threads.len() } else { MAX_ROWS };
     let ids = threads.iter().take(shown).map(|t| thread_key(t.id).into());
     let more = (threads.len() > MAX_ROWS).then(|| more_key(parent).into());
@@ -75,7 +76,8 @@ pub(super) fn rows(
     let m = shell.models.read(cx);
     let threads = followed(shell, session, parent, cx);
     let (activity, open) = (m.activity.read(cx), m.navigator.read(cx).thread_panel());
-    let all = shell.all_threads.contains(&parent);
+    let list = (session, parent);
+    let all = shell.all_threads.contains(&list);
     let keys = &shell.channel_rows.keys;
     let shown = if all { threads.len() } else { MAX_ROWS };
     let mut out: Vec<AnyElement> = threads
@@ -86,7 +88,7 @@ pub(super) fn rows(
             let (unread, mentions) = activity.unread(session, id);
             let row = ChannelRowView::new(
                 thread_key(id),
-                UserText::new(t.name.to_string()),
+                streamer::line(&t.name, cx),
                 ChannelGlyph::Thread,
             )
             .active(open == Some(id))
@@ -127,8 +129,8 @@ pub(super) fn rows(
                 .child(label.resolve())
                 .on_click(move |_, _, cx| {
                     drop(me.update(cx, |s, cx| {
-                        if !s.all_threads.remove(&parent) {
-                            s.all_threads.insert(parent);
+                        if !s.all_threads.remove(&list) {
+                            s.all_threads.insert(list);
                         }
                         cx.notify();
                     }));

@@ -3,13 +3,13 @@
 
 use std::time::Duration;
 
-use owncord_client::TeardownKind;
+use owncord_client::{Registration, SignOutApi, TeardownKind, register};
 use owncord_core::{ConnectionState, DeltaKind, TerminalReason, WindowKey};
 use owncord_transport::test_support::TcpRelay;
 use owncord_voice_api::{CallOwnership, DisconnectReason, VoiceDirective};
 
 use crate::harness::{
-    Device, PASSWORD, Server, assert_strictly_increasing, password_sign_in, post, until,
+    Device, PASSWORD, Server, assert_strictly_increasing, password_sign_in, until,
 };
 
 /// Fan-out: two users on two clients. Each message is shown once on both;
@@ -337,10 +337,12 @@ async fn an_ended_session_says_why() {
     let server = Server::start().await;
     let t = server.transport(server.port).await;
     let (owner, invite) = server.set_up_owner(&t).await;
-    let account = serde_json::json!({
-        "username": "alice", "password": PASSWORD, "invite_code": invite,
-    });
-    post(&t, "/api/v1/auth/register", &account, None).await;
+    let alice = Registration {
+        username: "alice".to_owned(),
+        password: PASSWORD.into(),
+        invite: Some(invite.into()),
+    };
+    register(t.clone(), alice).await.unwrap();
     let general = {
         let list = t.get("/api/v1/channels", Some(&owner), None).await.unwrap();
         let list: serde_json::Value = serde_json::from_slice(&list).unwrap();
@@ -374,13 +376,8 @@ async fn an_ended_session_says_why() {
     })
     .await;
 
-    post(
-        &t,
-        "/api/v1/auth/logout",
-        &serde_json::json!({}),
-        Some(&token),
-    )
-    .await;
+    let sign_out: &dyn SignOutApi = &*t;
+    sign_out.logout(token).await.unwrap();
     until("one was signed out", || {
         ended(&one, TerminalReason::AuthFailed)
     })

@@ -5,9 +5,12 @@ use owncord_bridge::{Quit, QuitSteps, ShutdownPlan, spawn_tokio};
 use owncord_client::ClientHandle;
 use owncord_client::platform::{self as os, InstanceLock};
 
+/// How long after the start the link handler is looked at.
+const REGISTER_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Serves later launches (design note section 2) and, in release builds,
-/// registers this binary as the `owncord-next://` handler. Runs inside the
-/// runtime's context.
+/// registers this binary as the `owncord-next://` handler a little later.
+/// Runs inside the runtime's context.
 pub(super) fn serve_later_launches(
     lock: &InstanceLock,
     events: os::PlatformEventSender,
@@ -26,8 +29,13 @@ pub(super) fn serve_later_launches(
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
+        // detached: ends by itself; without it the next start repairs the entry.
         tokio::task::spawn_blocking(os::repair_login_entry);
+        // detached: ends by itself; without it the next start registers the handler.
         tokio::spawn(async move {
+            // The desktop's tool for it is a slow script: not beside the
+            // first window.
+            tokio::time::sleep(REGISTER_AFTER).await;
             match os::register_link_handler(&exe).await {
                 Ok(r) => tracing::debug!(?r, "link handler registration"),
                 Err(e) => tracing::warn!(error = %e, "could not register the link handler"),
@@ -40,8 +48,11 @@ pub(super) fn serve_later_launches(
 #[expect(clippy::exit, reason = "the orderly way out hangs")]
 pub(super) fn exit_after_hang() {
     tracing::error!("shutdown did not finish in time; exiting");
-    // The log has its own writer thread.
-    std::thread::park_timeout(crate::process::logging::FLUSH);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the last thing this process does; the log has its own writer thread"
+    )]
+    std::thread::sleep(crate::process::logging::FLUSH);
     std::process::exit(1);
 }
 

@@ -8,7 +8,7 @@ use gpui::{
 };
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::appeal_fits;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present, tell_if_closed};
 use owncord_ui::moderation_words::{appeal_refused, plain_line};
 use owncord_ui::{ComposerEditor, ComposerEvent, Key, OverlayHost, Text, Theme};
 
@@ -78,16 +78,16 @@ impl AppealDialog {
         self.error = None;
         let answer = (self.send)(text, cx);
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let why = answer.await.err().map(appeal_refused);
+            let told = this.update(cx, |this, cx| {
                 this.busy = false;
-                match answer {
-                    Ok(()) => this.close(cx),
-                    Err(e) => this.error = Some(appeal_refused(e)),
+                this.error = why;
+                if why.is_none() {
+                    this.close(cx);
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            cx.update(|cx| tell_if_closed(&told, why.map(Text::new), cx));
         })
         .detach();
     }

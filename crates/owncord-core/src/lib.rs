@@ -10,6 +10,8 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
 //! notes (tasks, queues, locks, ordering): `docs/architecture-notes/session.md`.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 pub mod accumulator;
 mod affordances;
 mod api;
@@ -23,6 +25,7 @@ pub mod outbox;
 pub mod posting;
 pub mod privacy_api;
 pub mod profile_api;
+mod reply;
 pub mod rows;
 pub mod search;
 pub mod session;
@@ -40,7 +43,9 @@ pub use channels_api::{
     ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace, ChannelsSource,
     NewChannel, NoChannels, RestChannels,
 };
-pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, Rev, WindowKey};
+pub use delta::{
+    Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, Rev, RosterCounts, WindowKey,
+};
 pub use dm_api::{DmSource, NoDms, RequestDecision, RestDms};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
@@ -59,18 +64,19 @@ pub use rows::{
     ModerationChanges, Opening, OutgoingCall, PollAnswerRow, PollRow, PostRank, PostRow,
     PresenceRow, Reaction, ReplyRef, ReplySnippet, RequestPreview, RequestRow, RequestSender,
     RingPhase, RoleRow, RowState, ServerPolicies, StickerRow, TimeLeft, UnreadRow, VoiceRoom,
-    VoiceRules, rich_of, warm_markup,
+    VoiceRules, is_sticker_text, rich_of, warm_markup,
 };
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
 };
 pub use session::{
     AlertMemory, AlertSink, AttemptId, Backoff, CallAction, CallEvent, CommandRoom,
-    ConnectionState, Connector, ForwardAction, FrameReader, FrameWriter, GroupDmOp, HeldFiles,
-    LeaveOutcome, LiveAlert, NewPost, OwnVideo, PollAction, PollDraft, PollProblem, PostOutcome,
-    ReplayGate, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionCounters,
-    SessionExit, SessionHandle, SessionParams, Socket, SubAction, Subscriptions, SystemClock,
-    TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WallClock, new_request_id,
+    ConnectionState, Connector, DropCause, ForwardAction, FrameReader, FrameWriter, GroupDmOp,
+    HeldFiles, LeaveOutcome, LiveAlert, NewPost, OwnVideo, PollAction, PollDraft, PollProblem,
+    PostOutcome, ReplayGate, SendTicket, ServerSession, SessionCommand, SessionConfig,
+    SessionCounters, SessionExit, SessionHandle, SessionParams, Socket, SubAction, Subscriptions,
+    SystemClock, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WallClock,
+    new_request_id,
 };
 pub use state::{
     BlockRead, BlockState, ListRead, RequestRead, RequestState, ServerState, emoji_by_shortcode,

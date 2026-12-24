@@ -15,7 +15,7 @@ fn a_box_where_the_viewer_may_not_post_is_locked(cx: &mut TestAppContext) {
     posting(&models, &mut vcx, 2, (false, true), None);
     assert_eq!(
         placeholder(&mut vcx),
-        "You don't have permission to send messages here"
+        "You don't have permission to send messages here."
     );
     assert!(vcx.debug_bounds("posting-reason").is_some());
     vcx.simulate_input("x");
@@ -56,7 +56,7 @@ fn a_timeout_locks_the_thread_too(cx: &mut TestAppContext) {
         [s.composer().placeholder(cx), thread]
     });
     for t in texts {
-        assert_eq!(t, "You can't send messages until 2100-01-01 00:00");
+        assert_eq!(t, "You can't send messages until 2100-01-01 00:00.");
     }
     vcx.simulate_input("gg");
     vcx.simulate_keystrokes("enter");

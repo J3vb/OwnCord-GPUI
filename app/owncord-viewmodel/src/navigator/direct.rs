@@ -137,9 +137,11 @@ impl Navigator {
     /// left the list loses its tab and its popup.
     pub fn observe_dms(&mut self, session: SessionId, list: &[(ChannelId, u32)]) -> bool {
         let mut changed = self.dm_tabs.entry(session).or_default().observe(list);
+        // One that is open but not listed yet keeps its tab.
         if self.session() == Some(session)
             && let Some(c) = self.open_dm
             && !list.iter().any(|(id, _)| *id == c)
+            && !self.dm_tabs().contains(&c)
         {
             self.open_dm = None;
             changed = true;
@@ -147,27 +149,14 @@ impl Navigator {
         changed
     }
 
-    /// The size the user gave the DM popup of the shown session, in whole
-    /// pixels; `None` while it has the default.
-    pub fn dm_popup_size(&self) -> Option<(u32, u32)> {
-        self.session().and_then(|s| self.dm_view.popup_size(s))
-    }
-
-    /// Remembers the DM popup's size on the shown session (`None` resets
-    /// it). Kept for the app run, not saved. Returns whether it changed.
-    pub fn set_dm_popup_size(&mut self, size: Option<(u32, u32)>) -> bool {
-        self.session()
-            .is_some_and(|s| self.dm_view.set_popup_size(s, size))
-    }
-
     /// The Direct panel's tab: the last one chosen.
     pub fn direct_tab(&self) -> DirectTab {
-        self.dm_view.direct_tab()
+        self.direct_tab
     }
 
     /// Chooses the Direct panel's tab. Returns whether it changed.
     pub fn set_direct_tab(&mut self, tab: DirectTab) -> bool {
-        self.dm_view.set_direct_tab(tab)
+        std::mem::replace(&mut self.direct_tab, tab) != tab
     }
 
     /// Opens or closes the Direct popup.

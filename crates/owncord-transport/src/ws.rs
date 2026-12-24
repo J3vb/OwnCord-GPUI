@@ -268,6 +268,7 @@ pub(crate) async fn dial(
 
 /// Tries each address in order, each with its own deadline, so an
 /// unreachable first address cannot use the whole connect budget.
+#[expect(clippy::disallowed_methods, reason = "TLS-1: this crate dials")]
 async fn dial_addrs(addrs: &[SocketAddr], per_addr: Duration) -> Result<TcpStream, TransportError> {
     let mut last = TransportError::Dns;
     for addr in addrs {

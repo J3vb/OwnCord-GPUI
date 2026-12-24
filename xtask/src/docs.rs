@@ -9,7 +9,7 @@
 mod entries;
 mod ids;
 mod links;
-mod text;
+pub mod text;
 mod words;
 
 use anyhow::{Context, Result};
@@ -27,7 +27,7 @@ const ENTRIES: &[(&str, &str)] = &[
 ];
 
 #[expect(clippy::expect_used, reason = "every pattern is a constant")]
-fn pattern(text: &str) -> Regex {
+pub fn pattern(text: &str) -> Regex {
     Regex::new(text).expect("a fixed pattern")
 }
 

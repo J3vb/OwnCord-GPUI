@@ -200,6 +200,26 @@ fn pinned_channels_come_first_and_leave_their_groups() {
     assert_eq!(t.first_text_channel(), ChannelId::new(1));
 }
 
+/// The sidebar is built for each drawing: a long list of pins costs no
+/// more than one look at each channel.
+#[test]
+fn many_channels_and_pins_are_sorted_in_one_pass() {
+    let named = |id| row(id, "c", ChannelKind::Text, Some((id, "Cat", id)), 0);
+    let mut t = ChannelTree::new();
+    t.apply(&Delta {
+        session_id: SessionId::new(1).unwrap(),
+        rev: Rev(1),
+        kind: DeltaKind::ChannelTreeChanged {
+            channels: (1..=20_000).map(named).collect(),
+        },
+    });
+    let far: Vec<i64> = (19_999..120_000).rev().collect();
+    let groups = t.sidebar(&pins(&far));
+    let first: Vec<i64> = groups[0].channels.iter().map(|c| c.id.get()).collect();
+    assert_eq!(first, [20_000, 19_999]);
+    assert_eq!(groups.len(), 20_001);
+}
+
 #[test]
 fn deltas_replace_remove_and_end() {
     let s = SessionId::new(1).unwrap();

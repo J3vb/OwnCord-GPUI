@@ -10,33 +10,34 @@
 //! being converted) land where they were meant to.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, DispatchPhase, DragMoveEvent,
-    ElementId, Entity, ExternalPaths, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
-    WeakEntity, Window, canvas, div, img, px, relative,
+    ElementId, Entity, ExternalPaths, FocusHandle, Hitbox, HitboxBehavior, InteractiveElement as _,
+    IntoElement, MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, WeakEntity, Window, canvas, div, img, px, relative,
 };
-use owncord_client::types::{MAX_MESSAGE_CHARS, ReplyTo, UploadPolicy};
+use owncord_client::types::{MAX_MESSAGE_CHARS, PostingLock, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
     LONG_TEXT_FILE, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
-    UploadItem, UploadState, are_files, is_spoiler_name, plain_name, takes_long_text,
+    UploadItem, UploadState, is_spoiler_name, plain_name, takes_long_text,
 };
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
+use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::files::{FileKind, kind_of_name};
-use owncord_viewmodel::{DraftKey, ViewModels};
+use owncord_viewmodel::{DraftKey, ViewModels, now_unix_ms};
 
 use super::chat_bar::{ChatBar, Place, note_place};
 use super::composer_ring::ComposerRing;
 use super::message_box::MessageBox;
 use super::shell::ServerShell;
 use super::voice_bar::VoiceBar;
+use crate::{SendAnswer, SendRejected};
 use owncord_services::GifDesk;
 use owncord_services::attach::{
     Pasted, add_files, failure_text, megabytes, pasted, picture_file, too_many,
@@ -106,7 +107,13 @@ pub(crate) fn gate(models: &Entity<ViewModels>, at: DraftKey, cx: &App) -> Gate 
     let refused = if policy.max_upload_bytes == 0 {
         Some(Key::AttachServerDisabled)
     } else if can_attach == Some(false) {
-        Some(Key::AttachNotAllowed)
+        let lock = m.posting_lock(at.session, channel, now_unix_ms(), cx);
+        let waits = matches!(lock, Some(PostingLock::NewMember { .. }));
+        Some(if waits {
+            Key::AttachNewMember
+        } else {
+            Key::AttachNotAllowed
+        })
     } else {
         None
     };
@@ -118,14 +125,16 @@ pub(crate) fn gate(models: &Entity<ViewModels>, at: DraftKey, cx: &App) -> Gate 
 }
 
 /// What became of the files when a message was sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileSend {
     /// There are none: send the text as an ordinary message.
     NoFiles,
     /// They cannot go out now; the tray says why. Keep the text.
     Kept,
-    /// The text went with them.
-    Sent,
+    /// The client did not take the message. Keep the text.
+    Refused(SendRejected),
+    /// The text went with them. A message the outbox does not take after all
+    /// leaves its files in the draft again.
+    Sent(SendAnswer),
 }
 
 /// Percent done; `None` before the first byte could go.
@@ -204,7 +213,8 @@ pub struct UploadTray {
     pub(super) buttons: Place,
     /// Whether there was anything to send when it was last drawn.
     pub(super) was_ready: bool,
-    /// The box's own placeholder; with files it says what Enter does.
+    /// The box's own placeholder, or why it is locked; with files an open box
+    /// says what Enter does.
     placeholder: Text,
     had_files: bool,
     /// The policy the files were last held against.
@@ -282,7 +292,7 @@ impl UploadTray {
             at: None,
             buttons: Place::default(),
             was_ready: false,
-            placeholder: Text::new(Key::ComposerPlaceholder),
+            placeholder: Text::new(Key::ComposerPlaceholder).arg("channel", ""),
             had_files: false,
             policy: None,
             zone: cx.new(|_| DropZone {
@@ -318,7 +328,8 @@ impl UploadTray {
         cx.notify();
     }
 
-    /// Sets the box's placeholder for when it has no files.
+    /// Sets the box's placeholder for when it has no files, or the reason it
+    /// is locked.
     pub(crate) fn set_placeholder(
         &mut self,
         text: Text,
@@ -330,7 +341,7 @@ impl UploadTray {
     }
 
     fn place(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = if self.had_files {
+        let text = if self.had_files && !self.locked() {
             Text::new(Key::ComposerWithFiles)
         } else {
             self.placeholder.clone()
@@ -344,6 +355,11 @@ impl UploadTray {
             self.had_files = has;
             self.place(window, cx);
         }
+    }
+
+    /// Whether the viewer may not write here: nothing can be added then.
+    pub(super) fn locked(&self) -> bool {
+        self.composer.is_locked()
     }
 
     /// The files of the conversation shown.
@@ -366,6 +382,17 @@ impl UploadTray {
             Some(bar) => window.focus(&bar, cx),
             None => self.composer.focus(window, cx),
         }
+    }
+
+    /// Whether a voice message is in the place of the text.
+    pub(super) fn is_recording(&self, cx: &App) -> bool {
+        self.voice.read(cx).is_open()
+    }
+
+    /// What [`Self::focus_box`] gives the keyboard to.
+    pub(super) fn box_handle(&self, cx: &App) -> FocusHandle {
+        let bar = self.voice.read(cx).keyboard();
+        bar.unwrap_or_else(|| self.composer.focus_handle(cx))
     }
 
     /// Drops the voice message being recorded; whether there was one.
@@ -391,7 +418,6 @@ impl UploadTray {
         &mut self,
         text: &str,
         reply: Option<ReplyTo>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> FileSend {
         let Some((at, desk)) = self.at.zip(UploadDesk::get(cx)) else {
@@ -414,16 +440,8 @@ impl UploadTray {
         match desk.actions.send(at, text.to_owned(), reply) {
             Ok(taken) => {
                 desk.clear_notice(at, cx);
-                let text = text.to_owned();
-                cx.spawn_in(window, async move |this, cx| {
-                    if !taken.await {
-                        drop(this.update_in(cx, |t, window, cx| {
-                            t.put_back(at, &text, window, cx);
-                        }));
-                    }
-                })
-                .detach();
-                FileSend::Sent
+                let answer = async move { taken.await.map_err(SendRejected::from) };
+                FileSend::Sent(cx.background_executor().spawn(answer))
             }
             Err(SendRefusal::NoFiles) => FileSend::NoFiles,
             Err(SendRefusal::FailedFile) => {
@@ -439,44 +457,16 @@ impl UploadTray {
                 desk.refuse(at, too_many(), cx);
                 FileSend::Kept
             }
-            Err(SendRefusal::NoSession | SendRefusal::TooLong | SendRefusal::Busy) => {
-                FileSend::Kept
-            }
-        }
-    }
-
-    /// A message that was not taken after all: its text goes back in front
-    /// of what was typed since.
-    fn put_back(&mut self, at: DraftKey, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if text.is_empty() {
-            return;
-        }
-        let joined = |typed: &str| {
-            if typed.trim().is_empty() {
-                text.to_owned()
-            } else {
-                format!("{text}\n{typed}")
-            }
-        };
-        if self.at == Some(at) {
-            let all = joined(&self.composer.value(cx));
-            // An insert leaves the caret at the end (G-466).
-            self.composer.set_value("", window, cx);
-            self.composer.insert(&all, window, cx);
-        } else {
-            let drafts = self.models.read(cx).drafts.clone();
-            drafts.update(cx, |d, _| {
-                let mut draft = d.take(at);
-                draft.text = joined(&draft.text);
-                d.set(at, draft);
-            });
+            Err(SendRefusal::NoSession) => FileSend::Refused(SendRejected::NoSession),
+            Err(SendRefusal::Busy) => FileSend::Refused(SendRejected::Busy),
+            Err(SendRefusal::TooLong) => FileSend::Refused(SendRejected::Refused),
         }
     }
 
     /// The shortcut of Upload: the file window, where files may be attached.
     pub(super) fn pick_with_key(&mut self, cx: &mut Context<Self>) {
         let refused = (self.at).is_none_or(|at| gate(&self.models, at, cx).refused.is_some());
-        if !refused && UploadDesk::get(cx).is_some() {
+        if !refused && !self.locked() && UploadDesk::get(cx).is_some() {
             self.pick(cx);
         }
     }
@@ -514,17 +504,18 @@ impl UploadTray {
     }
 
     fn drop_paths(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(at) = self.at {
+        if let Some(at) = self.at.filter(|_| !self.locked()) {
             // Enter sends them.
-            self.composer.focus(window, cx);
+            self.focus_box(window, cx);
             take(&self.models, at, files_at(paths.paths().to_vec()), cx);
         }
     }
 
     /// Takes the files or the picture of a paste; `false` leaves it to the
     /// message box.
-    fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(at) = self.at.filter(|_| UploadDesk::get(cx).is_some()) else {
+    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        let desk = UploadDesk::get(cx).is_some() && !self.locked();
+        let Some(at) = self.at.filter(|_| desk) else {
             return false;
         };
         match pasted(item) {
@@ -533,10 +524,9 @@ impl UploadTray {
                 return text.is_some_and(|t| self.paste_long_text(t, cx));
             }
             Some(Pasted::Files(paths)) => take(&self.models, at, files_at(paths), cx),
-            Some(Pasted::Addresses(paths, text)) => {
-                self.paste_addresses(at, paths, text, window, cx);
+            Some(Pasted::Picture(image)) => {
+                take(&self.models, at, vec![picture_file(image)], cx);
             }
-            Some(Pasted::Picture(image)) => self.paste_image(at, image, cx),
         }
         true
     }
@@ -548,6 +538,7 @@ impl UploadTray {
         };
         let gate = gate(&self.models, at, cx);
         gate.refused.is_none()
+            && !self.locked()
             && takes_long_text(bytes, &gate.policy)
             && desk.actions.draft(at).len() < MAX_ATTACHMENTS
     }
@@ -581,48 +572,6 @@ impl UploadTray {
         after > MAX_MESSAGE_CHARS && self.attach_text(text, cx)
     }
 
-    /// Attaches what `text` names if all of it are files here, else pastes
-    /// the text.
-    fn paste_addresses(
-        &self,
-        at: DraftKey,
-        paths: Vec<PathBuf>,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let checked = cx
-            .background_executor()
-            .spawn(async move { are_files(&paths).then_some(paths) });
-        cx.spawn_in(window, async move |this, cx| {
-            let files = checked.await;
-            drop(this.update_in(cx, |t, window, cx| match files {
-                Some(paths) => take(&t.models, at, files_at(paths), cx),
-                None if t.at == Some(at) => t.composer.insert(&text, window, cx),
-                None => {
-                    let drafts = t.models.read(cx).drafts.clone();
-                    drafts.update(cx, |d, _| {
-                        let mut draft = d.take(at);
-                        draft.text.push_str(&text);
-                        d.set(at, draft);
-                    });
-                }
-            }));
-        })
-        .detach();
-    }
-
-    /// Attaches a pasted picture.
-    fn paste_image(&self, at: DraftKey, image: gpui::Image, cx: &mut Context<Self>) {
-        let file = (cx.background_executor()).spawn(async move { picture_file(image) });
-        let models = self.models.clone();
-        cx.spawn(async move |_, cx| {
-            let file = file.await;
-            cx.update(|cx| take(&models, at, vec![file], cx));
-        })
-        .detach();
-    }
-
     /// The id of one of this box's controls.
     pub(super) fn name(&self, part: &str) -> String {
         format!("{}{part}", self.pane.prefix())
@@ -635,7 +584,7 @@ impl UploadTray {
             return format!("@{title}").into();
         }
         if let Some(t) = m.threads.read(cx).get(at.session, at.channel) {
-            return t.name.to_string().into();
+            return streamer::line(&t.name, cx).0;
         }
         let name = m
             .shown_tree()
@@ -739,8 +688,12 @@ impl UploadTray {
         let c = t.colors;
         let name = self.name("upload-tray");
         let mut out = div()
+            .id(SharedString::from(name.clone()))
             .debug_selector(move || name.clone())
             .w_full()
+            // Two rows of tiles, and then it scrolls.
+            .max_h(px(2. * TILE) + t.space.s3 + t.space.s3 + t.space.s2)
+            .overflow_y_scroll()
             .px(t.space.s3)
             .pt(t.space.s3)
             .pb(t.space.s2)
@@ -755,7 +708,7 @@ impl UploadTray {
         for (ix, file) in files.iter().enumerate() {
             out = out.child(self.tile(at, desk, ix, file, gate, cx));
         }
-        Some(out.into_any_element())
+        Some(out.with_bar(Bar::List).into_any_element())
     }
 
     fn tile(
@@ -841,7 +794,8 @@ impl UploadTray {
             );
         let toggle = matches!(kind, FileKind::Image | FileKind::Video).then(|| {
             let (actions, file) = (Arc::clone(&desk.actions), file.id);
-            owncord_ui::pressable(div().id(id("spoiler")), cx)
+            let ring = if spoiler { c.on_accent } else { c.focus_ring };
+            owncord_ui::pressable_on(div().id(id("spoiler")), ring)
                 .debug_selector(selector("spoiler"))
                 .absolute()
                 .top(px(4.))
@@ -864,7 +818,7 @@ impl UploadTray {
         });
         let remove = {
             let (actions, file) = (Arc::clone(&desk.actions), file.id);
-            owncord_ui::pressable(div().id(id("remove")), cx)
+            owncord_ui::pressable_on(div().id(id("remove")), c.on_fill)
                 .debug_selector(selector("remove"))
                 .absolute()
                 .top(px(-8.))
@@ -955,7 +909,8 @@ impl Render for UploadTray {
         let gate = gate(&self.models, at, cx);
         let plus = self.plus_button(&gate, cx);
         // Where the viewer may not post, the reason is all the box says.
-        let ring = (!self.composer.is_locked()).then(|| {
+        let locked = self.locked();
+        let ring = (!locked).then(|| {
             div()
                 .h(px(28.))
                 .mr(px(4.))
@@ -964,7 +919,8 @@ impl Render for UploadTray {
                 .child(self.ring.clone())
         });
         self.was_ready = self.ready(cx);
-        let mic = (ChatBar::get(cx).voice && !self.composer.is_locked())
+        // A recording is a file.
+        let mic = (ChatBar::get(cx).voice && !locked && gate.refused.is_none())
             .then(|| VoiceBar::button(&self.voice, cx))
             .flatten();
         let buttons: Vec<_> = mic
@@ -978,12 +934,9 @@ impl Render for UploadTray {
         let start = if plus.is_some() { BUTTON } else { 0. };
         let room = (px(start), px(end));
         let me: WeakEntity<Self> = cx.entity().downgrade();
-        let field = self
-            .composer
-            .render_with(id, room, move |item, window, cx| {
-                me.update(cx, |t, cx| t.paste(item, window, cx))
-                    .unwrap_or(false)
-            });
+        let field = self.composer.render_with(id, room, move |item, _, cx| {
+            me.update(cx, |t, cx| t.paste(item, cx)).unwrap_or(false)
+        });
         div()
             .w_full()
             .flex()
@@ -997,11 +950,16 @@ impl Render for UploadTray {
                     .children(self.error_bar(at, &desk, &files, &gate, cx))
                     .children(self.tray(at, &desk, &files, &gate, cx))
             }))
-            .child(if self.voice.read(cx).is_open() {
+            .child(if self.is_recording(cx) {
                 self.voice.clone().into_any_element()
             } else {
                 div()
+                    .id(SharedString::from(self.name("message-field")))
                     .relative()
+                    // A narrow box cuts the reason short.
+                    .when(locked, |d| {
+                        d.tooltip(owncord_ui::kit::tooltip(self.placeholder.resolve()))
+                    })
                     .child(field)
                     .children(plus.map(|b| {
                         let at = div().absolute().left(px(4.)).bottom(px(5.));
@@ -1077,7 +1035,7 @@ impl DropZone {
         let tray = tray.read(cx);
         let at = tray.at?;
         let gate = gate(&tray.models, at, cx);
-        gate.refused.is_none().then(|| {
+        (gate.refused.is_none() && !tray.locked()).then(|| {
             (
                 Text::new(Key::DropToUpload).arg("target", tray.target(at, cx)),
                 Text::new(Key::DropLimits)

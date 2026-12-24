@@ -244,13 +244,15 @@ impl ChannelTree {
     /// all of its channels are pinned.
     pub fn sidebar(&self, pins: &SidebarPins) -> Cow<'_, [ChannelGroup]> {
         let order = self.session.map_or(&[][..], |s| pins.channels(s));
-        let all = || self.groups.iter().flat_map(|g| &g.channels);
-        let mut pinned: Vec<Arc<ChannelRow>> = Vec::new();
-        for id in order {
-            if let Some(c) = all().find(|c| c.id == *id) {
-                pinned.push(Arc::clone(c));
+        let place: HashMap<ChannelId, usize> =
+            order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let mut pinned: Vec<Option<Arc<ChannelRow>>> = vec![None; order.len()];
+        for c in self.groups.iter().flat_map(|g| &g.channels) {
+            if let Some(at) = place.get(&c.id).and_then(|i| pinned.get_mut(*i)) {
+                *at = Some(Arc::clone(c));
             }
         }
+        let pinned: Vec<Arc<ChannelRow>> = pinned.into_iter().flatten().collect();
         if pinned.is_empty() {
             return Cow::Borrowed(&self.groups);
         }
@@ -265,7 +267,7 @@ impl ChannelTree {
             channels: g
                 .channels
                 .iter()
-                .filter(|c| !order.contains(&c.id))
+                .filter(|c| !place.contains_key(&c.id))
                 .cloned()
                 .collect(),
         });
@@ -281,20 +283,20 @@ impl ChannelTree {
         let at = (groups.iter())
             .position(|g| matches!(g.key, GroupKey::Category(_) | GroupKey::Named(_)))
             .unwrap_or(groups.len());
-        let mut rest = groups.split_off(at);
+        let mut rest: Vec<Option<ChannelGroup>> = groups.drain(at..).map(Some).collect();
+        let held: HashMap<GroupKey, usize> = (rest.iter().flatten().enumerate())
+            .map(|(i, g)| (g.key.clone(), i))
+            .collect();
         for c in self.categories() {
             let key = GroupKey::Category(c.id);
-            let held = rest.iter().position(|g| g.key == key);
-            groups.push(match held {
-                Some(i) => rest.remove(i),
-                None => ChannelGroup {
-                    key,
-                    name: Some(Arc::clone(&c.name)),
-                    channels: Vec::new(),
-                },
-            });
+            let group = held.get(&key).and_then(|i| rest.get_mut(*i)?.take());
+            groups.push(group.unwrap_or_else(|| ChannelGroup {
+                key,
+                name: Some(Arc::clone(&c.name)),
+                channels: Vec::new(),
+            }));
         }
-        groups.extend(rest);
+        groups.extend(rest.into_iter().flatten());
         groups
     }
 

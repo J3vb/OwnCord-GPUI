@@ -4,6 +4,7 @@ pub(crate) mod results;
 pub mod suggest;
 
 pub use results::{
-    FilterChip, HitGroup, Preview, SearchResults, SearchStatus, SearchTicket, breaks_line,
-    filter_chips, hit_preview, hit_time, is_searchable, plain_line, plain_lines, remove_filter,
+    FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SearchResults, SearchStatus, SearchTicket,
+    StandIns, breaks_line, filter_chips, hit_preview, hit_time, is_searchable, one_plain_line,
+    plain_line, plain_lines, remove_filter,
 };

@@ -1,5 +1,6 @@
 //! Puts the sample session into the view models.
 
+use crate::fixtures::shows;
 use gpui::{App, Entity};
 use owncord_client::types::{AttemptId, ConnectionState, InboxState, SessionId};
 
@@ -8,8 +9,9 @@ use super::{ready, user};
 use crate::models::ViewModels;
 
 /// Applies the sample to `models`, signed in as `owl` (user 1) on
-/// `chat.example:8443`, with three people in Lounge.
+/// `chat.example:8443`, with three people in Lounge, and shows it.
 pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &mut App) {
+    shows(session);
     models.update(cx, |m, cx| {
         m.servers.update(cx, |s, _| {
             s.signed_in("chat.example:8443", "chat.example:8443", session);

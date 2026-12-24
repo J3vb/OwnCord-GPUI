@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app::{AppSink, AppSinkCallbacks};
-use gstreamer_video::{VideoFormat, VideoFrameExt, VideoFrameRef, VideoInfo};
+use gstreamer_video::{VideoColorRange, VideoFormat, VideoFrameExt, VideoFrameRef, VideoInfo};
 
 use super::{CameraDevice, CameraError, CameraFrame, CameraRequest, Chroma, Mode, pick_mode};
 
@@ -382,12 +382,13 @@ fn show(sample: &gst::Sample, take: &mut dyn FnMut(CameraFrame<'_>)) -> Option<(
         v_stride: stride(2)?,
     };
     let size = (info.width(), info.height());
-    take(CameraFrame::new(
-        size,
-        frame.plane_data(0).ok()?,
-        stride(0)?,
-        chroma,
-    )?);
+    let picture = CameraFrame::new(size, frame.plane_data(0).ok()?, stride(0)?, chroma)?;
+    take(CameraFrame {
+        // A decoded JPEG keeps its range: `videoconvert` passes I420 on as it
+        // is, whatever colours the caps after it name.
+        full_range: info.colorimetry().range() == VideoColorRange::Range0_255,
+        ..picture
+    });
     Some(())
 }
 
@@ -465,11 +466,30 @@ mod tests {
     }
 
     fn drawn(size: (u32, u32), pictures: i32) -> gst::Element {
+        drawn_as("white", "YUY2", size, pictures)
+    }
+
+    fn drawn_as(
+        pattern: &str,
+        format: &str,
+        (width, height): (u32, u32),
+        pictures: i32,
+    ) -> gst::Element {
         start().unwrap();
+        // As most USB cameras give it: half the colour lines, full range.
+        let (raw, end) = match format {
+            "JPEG" => (
+                "RGB",
+                " ! videoconvert \
+                 ! capsfilter caps=\"video/x-raw,format=Y42B,colorimetry=(string)1:4:0:0\" \
+                 ! jpegenc",
+            ),
+            raw => (raw, ""),
+        };
         let text = format!(
-            "videotestsrc is-live=true num-buffers={pictures} pattern=white \
-             ! capsfilter caps=\"video/x-raw,format=YUY2,width={},height={},framerate=30/1\"",
-            size.0, size.1
+            "videotestsrc is-live=true num-buffers={pictures} pattern={pattern} \
+             ! capsfilter caps=\"video/x-raw,format={raw},width={width},height={height},\
+             framerate=30/1\"{end}"
         );
         gst::parse::bin_from_description(&text, true)
             .unwrap()
@@ -500,6 +520,31 @@ mod tests {
         };
         assert!((1..=3).contains(&seen), "{seen}");
         assert_eq!(end, CameraError::Gone);
+    }
+
+    /// Most USB cameras give JPEG above 640 by 480.
+    #[test]
+    fn a_jpeg_camera_says_that_its_pictures_have_the_full_range() {
+        for (format, pattern, brightness, full) in [
+            ("JPEG", "white", 250..=255, true),
+            ("JPEG", "black", 0..=5, true),
+            ("YUY2", "white", 230..=240, false),
+            ("YUY2", "black", 11..=21, false),
+        ] {
+            let source = drawn_as(pattern, format, (320, 240), -1);
+            let mut reader = Reader {
+                running: Pipeline::play(&source, None).unwrap(),
+                plain: None,
+            };
+            let mut seen = None;
+            let came = reader.next(Duration::from_secs(10), &mut |frame| {
+                seen = Some((frame.y[0], frame.full_range));
+            });
+            assert_eq!(came, Ok(true));
+            let (y, range) = seen.unwrap();
+            assert!(brightness.contains(&y), "{format} {pattern}: {y}");
+            assert_eq!(range, full, "{format}");
+        }
     }
 
     #[test]

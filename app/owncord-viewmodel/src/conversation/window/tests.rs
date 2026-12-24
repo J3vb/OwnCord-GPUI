@@ -136,6 +136,27 @@ fn at(id: i64, author: i64, ts: &str) -> Arc<MessageRow> {
 }
 
 #[test]
+fn another_time_zone_moves_the_days() {
+    let mut w = MessageWindow::new(W, TimeZone::fixed(jiff::tz::offset(1)));
+    w.apply(&d(DeltaKind::MessagesAppended {
+        window: W,
+        rows: vec![
+            at(12, 7, "2026-12-16T22:58:00Z"),
+            at(13, 7, "2026-12-16T23:01:00Z"),
+        ],
+    }));
+    let days = |w: &MessageWindow| -> Vec<_> {
+        let day = |r: &WindowRow| (r.starts_day, r.local_time.unwrap().day());
+        w.rows().iter().map(day).collect()
+    };
+    assert_eq!(days(&w), [(true, 16), (true, 17)]);
+    w.take_changes();
+    w.set_tz(&TimeZone::UTC);
+    assert_eq!(days(&w), [(true, 16), (false, 16)]);
+    assert_eq!(w.take_changes(), [ListChange::Changed { range: 0..2 }]);
+}
+
+#[test]
 fn a_new_local_day_gets_a_divider_and_a_new_group() {
     let tz = TimeZone::fixed(jiff::tz::offset(1));
     let mut w = MessageWindow::new(W, tz);
@@ -169,6 +190,55 @@ fn a_new_local_day_gets_a_divider_and_a_new_group() {
         ],
         "the old first row loses its divider in place"
     );
+}
+
+/// A message that failed yesterday stands under today's. Edge case:
+/// today's rows above it go, and it heads the list.
+#[test]
+fn an_unsent_message_of_an_earlier_day_gets_no_divider() {
+    let mut w = win();
+    let days = |w: &MessageWindow| -> Vec<bool> { w.rows().iter().map(|r| r.starts_day).collect() };
+    let (_, failed) = echo(9, 0);
+    let mut failed = (*failed).clone();
+    failed.timestamp = Arc::from("2026-12-15T10:00:00Z");
+    w.apply(&d(DeltaKind::WindowSnapshot {
+        window: W,
+        rev: Rev(1),
+        rows: Arc::from(vec![at(1, 7, "2026-12-16T10:00:00Z"), Arc::new(failed)]),
+        stale: false,
+    }));
+    let mut model = Vec::new();
+    replay(&mut model, &mut w);
+    w.apply(&d(DeltaKind::MessagesAppended {
+        window: W,
+        rows: vec![at(2, 7, "2026-12-16T11:00:00Z")],
+    }));
+    assert_eq!(days(&w), [true, false, false]);
+    w.apply(&d(DeltaKind::MessageRemoved {
+        window: W,
+        key: MessageKey::Server(MessageId::new(1).unwrap()),
+    }));
+    assert_eq!(days(&w), [true, true]);
+    replay(&mut model, &mut w);
+}
+
+/// Edge case: the message is not among the loaded rows.
+#[test]
+fn a_deleted_message_is_known_as_deleted_without_its_row() {
+    let mut w = win();
+    w.apply(&d(DeltaKind::MessagesAppended {
+        window: W,
+        rows: vec![msg(5, 7, 0)],
+    }));
+    w.take_changes();
+    let old = MessageId::new(1).unwrap();
+    let gone = d(DeltaKind::MessageRemoved {
+        window: W,
+        key: MessageKey::Server(old),
+    });
+    assert!(w.apply(&gone), "a view that shows it hears of it");
+    assert!(w.was_deleted(old) && w.take_changes().is_empty());
+    assert!(!w.apply(&gone));
 }
 
 #[test]

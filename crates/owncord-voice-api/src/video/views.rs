@@ -12,7 +12,7 @@ use super::{Arrived, Key, Picture, PictureSize, Shared, VideoSource, VideoState,
 use super::VideoStage;
 
 /// Opens views on the pictures of the call.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct VideoViews(pub(super) Arc<Shared>);
 
 impl VideoViews {
@@ -63,8 +63,8 @@ impl VideoViews {
 /// One place on the screen that shows a source; dropping it closes it.
 #[derive(Debug)]
 pub struct VideoView {
-    shared: Arc<Shared>,
-    id: u64,
+    pub(super) shared: Arc<Shared>,
+    pub(super) id: u64,
     wake: Arc<Notify>,
 }
 

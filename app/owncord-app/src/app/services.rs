@@ -37,6 +37,7 @@ pub(super) fn start(
     consent.set_profiles(Arc::clone(&persistence.profiles));
     owncord_services::init_external_content(consent, cx);
     owncord_services::init_trusted_sites(Arc::clone(&persistence.trusted_sites), cx);
+    crate::actions::certificates::init(persistence, handle.clone(), cx);
     owncord_services::init_clips(
         handle.clip_fetch(),
         std::sync::Arc::new(crate::voice::ClipDevice),
@@ -58,10 +59,11 @@ pub(super) fn start(
         crate::follow::text_images::follow(handle.settings(), models.downgrade(), cx),
     ];
     crate::follow::streamer::start(handle.settings(), &models, cx);
-    let about = (handle.clone(), logs.dir.clone());
+    let about = (handle.clone(), Arc::clone(&persistence.profiles));
+    let dir = logs.dir.clone();
     owncord_services::init_support(
         Rc::new(move |tests| {
-            crate::actions::settings::report_parts(&about.0, about.1.clone(), tests)
+            crate::actions::settings::report_parts(&about.0, &about.1, dir.clone(), tests)
         }),
         left.flatten(),
         cx,

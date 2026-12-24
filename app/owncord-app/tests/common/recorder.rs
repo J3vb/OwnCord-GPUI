@@ -1,6 +1,6 @@
 //! A stand-in for the system's notices and for the sound output.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use owncord_client::platform::{Notice, NoticeTag, NoticeTarget, Notifier};
 use owncord_client::sounds::{AppSound, Playback, SoundOut};
@@ -12,6 +12,8 @@ pub struct Recorder {
     pub notices: Mutex<Vec<Notice>>,
     /// The notices taken down.
     pub withdrawn: Mutex<Vec<NoticeTag>>,
+    /// The servers whose notices were taken down.
+    pub servers: Mutex<Vec<Arc<str>>>,
     /// Whether it can say something about the app itself.
     pub up: bool,
     /// What the app said while it could.
@@ -36,6 +38,9 @@ impl Notifier for Recorder {
     }
     fn withdraw(&self, tag: &NoticeTag) {
         self.withdrawn.lock().unwrap().push(tag.clone());
+    }
+    fn withdraw_server(&self, server: &Arc<str>) {
+        self.servers.lock().unwrap().push(Arc::clone(server));
     }
     fn tell(&self, _: &str, body: &str) -> bool {
         if self.up {

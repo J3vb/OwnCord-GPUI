@@ -35,12 +35,14 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
 
 - Left column (400 px, `12161b`): heading SERVERS, one row per saved server:
   square server icon with a status dot, name, address, a line with online
-  count and response time, an Auto-login marker, a row menu (edit, auto-login,
-  remove). Warnings ("Server update needed") use yellow text. Add server at
+  count and response time, an "Auto connect" marker, a row menu (Auto connect,
+  edit, remove). Warnings ("Server update needed") use yellow text. Add server at
   the bottom.
 - Right: the OC gradient monogram (the current client's logo), OwnCord, the
   tagline, then server address, username, password, Remember password, Auto
-  connect, Sign in (accent), the register and account-recovery links.
+  connect, Sign in (accent), the register and account-recovery links. At a new
+  server Auto connect is ticked and Remember password is not (D-537).
+- In a window under 800 px the list folds into a row over the form (UI-179).
 - Picking a row fills the form; a row with a remembered password signs in at
   once. Removing a server confirms first and never touches the account on the
   server.
@@ -57,7 +59,10 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
   or an 11-character recovery code (`000000 or XXXXX-XXXXX`).
 - A 6-digit code submits by itself 0.4 s after the last digit, as a recovery
   code typed without its dash can start with six digits; a recovery code
-  submits with Enter or Verify. Back to sign in returns to the form.
+  submits with Enter or Verify. Spaces in a code do not count. Back to sign in
+  returns to the form.
+- The text names the server that asks. The server list stays in use: another
+  server, or adding one, ends the step.
 - A wrong code keeps the step. When the server dropped the sign-in the code
   belongs to (too late, or too many wrong codes), the form comes back and says
   so.
@@ -148,6 +153,8 @@ shows the full date and time.
 - Ctrl+K focuses the field for jumping; Ctrl+F focuses it with message search
   selected. Both keep their current-client meaning. Message results open in
   the right panel.
+- The row that searches the messages comes after the places, whatever they
+  are. When no place matches it is the only one, so Enter searches.
 - With nothing typed, the places shown before come first, then what is
   unread, so Ctrl+K and Enter goes back.
 
@@ -160,7 +167,7 @@ shows the full date and time.
   as an overlay over the chat's right edge.
 - Below 900 px: the sidebar leaves the layout behind a menu button at the left
   of the top bar; a held call shrinks to a strip in the bottom bar (dot,
-  channel, lock, timer, leave); search becomes an icon; DM tabs give way to the
+  channel, lock, timer, what is shared (UI-184), leave); search becomes an icon; DM tabs give way to the
   Direct button.
 
 ## UI-11 Voice panel
@@ -170,6 +177,9 @@ shows the full date and time.
 As in layout D: row 1 Voice connected and the call timer; row 2 channel name,
 Secured chip and ping; row 3 camera, screen share, music and leave (red).
 Mic and deafen stay on the user bar. No participant tiles.
+Signed in to more than one server, a small line under the channel name shows
+the icon and name of the call's server, as drawn in UI-62; the narrow strip
+says it in its tooltip.
 The screen share button is there where the system can share a screen; it and
 the music button are orange while something is shared (UI-157, UI-160).
 
@@ -184,13 +194,13 @@ Direct button; a tab or a pick in the Direct panel opens the conversation in a
 minimise and close. One popup expanded at a time.
 
 Status: built as drawn: tabs, "+N" menu, Direct button, the panel with its
-Chats and People tabs (People: the server's members but you; "Online", "All",
+DMs and People tabs (People: the server's members but you; "Online", "All",
 "In voice" and "Playing" chips with counts; a search by name or username; the
 voice channel a person is in, in green, with a "Join" button unless you are in
 it; a click on the row or on "Message" opens or creates the DM), the popup, a click away or Esc minimises it, and it can be
 resized (380 x 470 by default, from its top edge, left edge or top-left
 corner, or with the arrow keys on a focused edge; Home or a double click resets; kept per server
-for the app run). No call button until DM calls exist. The Requests tab (D-136, a port of the
+across restarts). No call button until DM calls exist. The Requests tab (D-136, a port of the
 current client's message requests inbox) is the panel's third tab: the waiting
 requests with the sender, the held message as plain text and when, two lines on
 what a request is and what the choices do, a line while the list is read, could
@@ -203,12 +213,12 @@ the DM in the main chat.
 
 Groups (D-133, also a port of the current client): a group's events are one-line
 rows (icon, sentence, time); with a group in the main pane the right panel lists
-its people (you first, a crown on the owner, Add People, the owner's "…" menu
-per member); a right click on a tab or a Chats row offers Rename Group and Leave
-Group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
+its people (you first, a crown on the owner, Add people, the owner's "…" menu
+per member); a right click on a tab or a DMs row offers Rename group and Leave
+group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
 Direct panel's header opens the new message picker (D-134): search, the
 server's members but you, one pick opens the DM, two to nine create a group (UI-55)
-(the name field and "Create Group DM (n)" appear with the second pick); a
+(the name field and "Create group DM (n)" appear with the second pick); a
 refusal shows in the dialog.
 
 ## UI-13 Member list
@@ -226,7 +236,7 @@ members in a voice channel.
 ![UI-14](design/14A-userbar-as-today.png)
 
 Avatar with presence, name and status, then mic, deafen and settings. A click
-on the avatar or name opens the status menu: Online, Idle, Do Not Disturb,
+on the avatar or name opens the status menu: Online, Idle, Do not disturb,
 Invisible (with their one-line notes), Set a custom status, Edit profile, Copy
 user ID, Sign out.
 
@@ -281,6 +291,7 @@ time, so the current client is also the reference for any state not drawn.
   control on the right, a hairline between rows, at least 42 px tall. A single
   choice is a squared segmented control. Changes apply at once.
 - A tab ships only when its settings work (no dead UI).
+- In a narrow window the nav folds into a row: UI-186.
 
 ## UI-16 Edit profile
 
@@ -352,7 +363,8 @@ time, so the current client is also the reference for any state not drawn.
 - Top bar: author, file name, size and dimensions; zoom out, zoom level, zoom
   in, fit; copy, save, open original in the browser, close.
 - Previous and next arrows, a thumbnail strip with "3 of 5". Wheel or +/-
-  zooms, drag pans, arrow keys step, Esc closes.
+  zooms, drag pans, arrow keys step. Esc and a click beside the picture close
+  it.
 
 ## UI-23 Uploads
 
@@ -362,7 +374,7 @@ time, so the current client is also the reference for any state not drawn.
 - A tray above the message box with 96 px tiles: thumbnail or file icon, name,
   a round remove button, a spoiler toggle on images, a progress bar while
   uploading.
-- An error bar above the tray: "File too large: <name> exceeds <n> MB limit"
+- An error bar above the tray: "<name> is too large. The limit on this server is <n> MB."
   with Remove and dismiss.
 - Dragging files over the chat shows a dashed accent drop zone, "Drop to upload
   to #channel", with the server's limits. Pasting an image or copied file adds
@@ -381,17 +393,18 @@ time, so the current client is also the reference for any state not drawn.
 
 - Hover bar at the row's top right: three quick reactions, React, Edit (own) or
   Reply (others'), Pin, Delete, More; each shows only when allowed.
-- Right-click or More opens the menu: Add Reaction, Reply, Edit, Forward,
-  Create Thread; Copy Text, Mark Unread, Pin Message; Delete Message, Report
-  Message (red); Copy Message ID.
+- Right-click or More opens the menu: Add reaction, Reply, Edit, Forward,
+  Create thread; Copy text, Mark as unread, Pin message; Delete message, Report
+  message (red); Copy message ID.
 
 ## UI-26 Replies
 
 ![UI-26](design/26A-reply-line.png)
 
 - Above a reply: a curved connector, a 16 px avatar, the author and the first
-  line of the original. A click jumps to it. A deleted or unloaded original
-  reads "Original message was deleted" in italics.
+  line of the original. A click jumps to it. A deleted original reads
+  "Original message was deleted" in italics; one that is not loaded reads
+  "Go to the original message", and a click still jumps to it.
 - The message box shows "Replying to <name>" with an @ ping toggle and a cancel
   button (Esc).
 
@@ -439,7 +452,7 @@ time, so the current client is also the reference for any state not drawn.
   picture shows the older place): name, Follow, close; the starter message, the
   reply count, the replies and its own message box.
 - The starter message shows a chip: thread name, reply count and last
-  activity. Create Thread asks for a name (100 characters) in a small dialog.
+  activity. Create thread asks for a name (100 characters) in a small dialog.
 
 ## UI-32 Search results
 

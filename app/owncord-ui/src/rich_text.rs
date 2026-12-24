@@ -13,6 +13,9 @@
 //! `.msg-codeblock`). GPUI text runs have no padding or corner radius, so
 //! chips are a tinted run without the 2 px side padding (G-225).
 
+mod invites;
+mod tip;
+
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
@@ -34,6 +37,7 @@ use owncord_text::{
     TimestampStyle, is_bidi_control, is_zero_width,
 };
 
+use crate::row_focus::{focus_ring, pressable_if, stops};
 use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
@@ -41,6 +45,11 @@ use owncord_viewmodel::emoji_catalog::count_emoji;
 use crate::fonts::MONO_FONT;
 use crate::text::{Key, Text, UserText};
 use crate::theme::Theme;
+
+mod chips;
+mod links;
+pub(crate) use chips::{chip_colors, spoiler_bar};
+use links::{closed_spoilers, follow_spoilers, stops_of, with_layers};
 
 /// What the renderer looks up. Every method answers from the live stores;
 /// `None` means "does not resolve" and the run shows its fallback.
@@ -68,19 +77,30 @@ pub trait Resolve {
     fn username(&self, _id: UserId) -> Option<SharedString> {
         None
     }
+    /// Whether the user streams, so no server's address may show. One that
+    /// does not know hides it.
+    fn streaming(&self) -> bool {
+        true
+    }
     /// What a pasted invite for the server `host` reads as.
     fn invite(&self, host: Option<&LinkHost>) -> SharedString {
-        match host {
-            Some(host) => Text::new(Key::InviteJoinServer)
-                .arg("server", host.as_str().to_owned())
-                .resolve(),
-            None => Text::new(Key::InviteJoin).resolve(),
-        }
+        invite_text(host.filter(|_| !self.streaming()))
     }
     /// The server emoji `:shortcode:` names; `None` when it names none, or
     /// its picture will not load, and the text shows as typed.
     fn custom_emoji(&self, _shortcode: &str) -> Option<EmojiPicture> {
         None
+    }
+}
+
+/// What a pasted invite for the server `host` reads as, or one whose server
+/// is not known or must not show.
+pub fn invite_text(host: Option<&LinkHost>) -> SharedString {
+    match host {
+        Some(host) => Text::new(Key::InviteJoinServer)
+            .arg("server", host.as_str().to_owned())
+            .resolve(),
+        None => Text::new(Key::AddMenuJoin).resolve(),
     }
 }
 
@@ -223,16 +243,16 @@ pub fn link_to_open(rich: &RichText, ix: u32, trusted: impl Fn(&str) -> bool) ->
     match check_link(&link.target, link.form, trusted) {
         None => LinkOpen::Refused,
         Some(check) if check.confirm => {
-            let text = (link.form == LinkForm::Masked).then(|| label(rich, ix));
-            let other = text.as_ref().is_some_and(|text| {
-                let plain: String = text.chars().filter(|c| !is_hidden(*c)).collect();
-                let turned = text.contains(is_bidi_control);
+            let masked = link.form == LinkForm::Masked;
+            let other = masked && {
+                let mut plain = label(rich, ix, None);
+                plain.retain(|c| !is_bidi_control(c) && !is_zero_width(c));
                 names_other_site(&plain, &check.host)
-                    // Marks can turn the text around in the message.
-                    || (turned
-                        && names_other_site(&plain.chars().rev().collect::<String>(), &check.host))
+            };
+            let says = masked.then(|| {
+                let hidden = Text::new(Key::SpoilerHidden).resolve();
+                label(rich, ix, Some(&hidden)).replace(is_bidi_control, "")
             });
-            let says = text.map(|text| text.replace(is_bidi_control, ""));
             let doubt = check.doubt.or(other.then_some(LinkDoubt::OtherSite));
             LinkOpen::Confirm(Box::new(Leaving {
                 link: check,
@@ -244,13 +264,8 @@ pub fn link_to_open(rich: &RichText, ix: u32, trusted: impl Fn(&str) -> bool) ->
     }
 }
 
-/// Whether `c` draws nothing itself.
-fn is_hidden(c: char) -> bool {
-    is_bidi_control(c) || is_zero_width(c)
-}
-
-/// The text of link `ix`, on one line.
-fn label(rich: &RichText, ix: u32) -> String {
+/// The text of link `ix`, on one line; `hidden` stands for each spoiler in it.
+fn label(rich: &RichText, ix: u32, hidden: Option<&str>) -> String {
     let within = |mut link: Option<u32>| {
         while let Some(at) = link.filter(|at| *at != ix) {
             link = usize::try_from(at)
@@ -259,8 +274,16 @@ fn label(rich: &RichText, ix: u32) -> String {
         }
         link.is_some()
     };
-    let runs = rich.runs().iter().filter(|r| within(r.link));
-    let text: String = runs.map(|r| rich.run_text(r)).collect();
+    let mut text = String::new();
+    let mut spoiler = None;
+    for run in rich.runs().iter().filter(|r| within(r.link)) {
+        match hidden.filter(|_| run.spoiler.is_some()) {
+            Some(hidden) if spoiler != run.spoiler => text.push_str(hidden),
+            Some(_) => {}
+            None => text.push_str(rich.run_text(run)),
+        }
+        spoiler = run.spoiler;
+    }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -398,6 +421,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
         .map(|b| {
             let mut text = String::new();
             let mut spans = Vec::new();
+            let code = matches!(b.kind, BlockKind::CodeBlock { .. });
             for run in rich.block_runs(b) {
                 let emoji = match &run.kind {
                     RunKind::CustomEmoji { shortcode } => r.custom_emoji(shortcode),
@@ -405,6 +429,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                 };
                 let (shown, chip, action) = match emoji {
                     Some(_) => (EMOJI_PLACE.into(), None, None),
+                    None if code => (rich.run_text(run).to_owned().into(), None, None),
                     None => resolve_run(rich, run, mentions, r),
                 };
                 if shown.is_empty() {
@@ -415,7 +440,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                 let title = if emoji.is_some() {
                     Some(user_text(rich.run_text(run).to_owned()))
                 } else {
-                    tip(rich, run, &shown, action.as_ref(), r)
+                    tip::of(rich, run, &shown, action.as_ref(), r)
                 };
                 let action = action.or(run.link.map(RichAction::Link));
                 spans.push(Span {
@@ -456,7 +481,7 @@ fn resolve_run(
     m: &Mentions,
     r: &dyn Resolve,
 ) -> (SharedString, Option<Chip>, Option<RichAction>) {
-    let raw = || SharedString::from(rich.run_text(run).to_owned());
+    let raw = || invites::run_text(rich, run, r);
     // As the current client (J3vb/OwnCord `Client/src/features/messaging/
     // content/contentMentions.ts`): the server's mention lists decide what
     // pings; a name nobody can resolve is plain text.
@@ -544,37 +569,6 @@ fn resolve_run(
     }
 }
 
-/// What hovering a run says, where that is more than the run shows: the
-/// address behind a link's words, a member's username, the full date.
-fn tip(
-    rich: &RichText,
-    run: &Run,
-    shown: &str,
-    action: Option<&RichAction>,
-    r: &dyn Resolve,
-) -> Option<SharedString> {
-    let link = run.link.and_then(|ix| rich.links().get(ix as usize));
-    if let Some(link) = link.filter(|l| l.form == LinkForm::Masked) {
-        return Some(user_text(link.target.to_string()));
-    }
-    let to = |key, id| {
-        r.channel_label(id)
-            .map(|label| Text::new(key).arg("channel", label).resolve())
-    };
-    match (&run.kind, action) {
-        (RunKind::Timestamp { unix, .. }, _) => {
-            Some(r.timestamp(*unix, TimestampStyle::LongDateTime))
-        }
-        (_, Some(RichAction::User(id))) => r
-            .username(*id)
-            .map(|name| user_text(format!("@{name}")))
-            .filter(|name| **name != *shown),
-        (_, Some(RichAction::Channel(id))) => to(Key::ChannelGoTo, *id),
-        (_, Some(RichAction::Message { channel, .. })) => to(Key::MessageJumpIn, *channel),
-        _ => None,
-    }
-}
-
 fn user_text(s: String) -> SharedString {
     UserText::new(s).0
 }
@@ -596,6 +590,8 @@ pub struct RichTextView {
     on_action: Option<OnAction>,
     on_press: Option<OnPress>,
     jumbo: bool,
+    /// Whether Tab stops at the links.
+    stops: bool,
 }
 
 impl RichTextView {
@@ -621,6 +617,7 @@ impl RichTextView {
             on_action: None,
             on_press: None,
             jumbo: false,
+            stops: stops(),
         }
     }
 
@@ -689,6 +686,7 @@ impl RenderOnce for RichTextView {
             on_action: self.on_action,
             on_press: self.on_press,
             jumbo: self.jumbo,
+            stops: self.stops,
         };
         let blocks = self.blocks;
         div()
@@ -706,6 +704,8 @@ struct Ctx {
     on_action: Option<OnAction>,
     on_press: Option<OnPress>,
     jumbo: bool,
+    /// Whether Tab stops at the links.
+    stops: bool,
 }
 
 /// The block orders one body can use: one for each block it may have.
@@ -718,6 +718,10 @@ pub fn selected_in(order: u64, window: &mut Window, cx: &mut App) -> Option<Stri
     let blocks = first..first.saturating_add(BLOCK_ORDERS);
     crate::selectable::selected_in(&blocks, window, cx)
 }
+
+/// How much of the text's colour the ground of code has. The colours of the
+/// theme's surfaces are too near the chat's, in Midnight the same.
+const CODE_GROUND: f32 = 0.1;
 
 /// How long a code block's button says "Copied!".
 const COPIED_FOR: Duration = Duration::from_secs(2);
@@ -762,7 +766,7 @@ impl Ctx {
             order.saturating_mul(BLOCK_ORDERS).saturating_add(block),
             b.text.clone(),
             layout,
-            Theme::of(cx).colors.accent.opacity(0.35),
+            Theme::of(cx).colors.selection(),
             child,
         )
         .copied_as(copied)
@@ -815,7 +819,8 @@ fn quoted(
 fn block(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let base = t.text.lg;
+    // As large as the text around it: the compact look has smaller text.
+    let base = window.text_style().font_size.to_pixels(window.rem_size());
     match &b.kind {
         BlockKind::Heading(level) => {
             let scale = match level {
@@ -900,6 +905,7 @@ fn code_block(
             format!("{name}-{ix}").into(),
         )
     };
+    let ring = focus_ring(cx);
     // The click whose "Copied!" still shows.
     let copied = window.use_keyed_state(child_id("code-copied"), cx, |_, _| None::<Task<()>>);
     let label = if copied.read(cx).is_some() {
@@ -907,9 +913,10 @@ fn code_block(
     } else {
         Key::CodeCopy
     };
-    let code = StyledText::new(b.text.clone());
+    let shown = invites::code(b, cx);
+    let code = StyledText::new(shown.text.clone());
     let layout = code.layout().clone();
-    let code = ctx.finish(ix, b, layout, code, Vec::new(), cx);
+    let code = ctx.finish(ix, &shown, layout, code, Vec::new(), cx);
     div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),
@@ -924,7 +931,7 @@ fn code_block(
                     std::sync::Arc::new(ctx.id.clone()),
                     format!("code-body-{ix}").into(),
                 ))
-                .bg(c.bg_tertiary)
+                .bg(c.text_normal.opacity(CODE_GROUND))
                 .border_1()
                 .border_color(c.border)
                 .rounded(t.radius.md)
@@ -946,16 +953,12 @@ fn code_block(
                     .left(px(10.))
                     .font_family(MONO_FONT)
                     .text_size(t.text.xxs)
-                    .text_color(c.text_micro)
+                    .text_color(c.text_muted)
                     .child(UserText::new(lang.to_uppercase()).0),
             )
         })
         .child(
-            div()
-                .id(ElementId::NamedChild(
-                    std::sync::Arc::new(ctx.id.clone()),
-                    format!("code-copy-{ix}").into(),
-                ))
+            pressable_if(ctx.stops, div().id(child_id("code-copy")), cx)
                 .absolute()
                 .top(px(4.))
                 .right(px(4.))
@@ -967,8 +970,10 @@ fn code_block(
                 .border_color(c.border)
                 .rounded(t.radius.sm)
                 .text_color(c.text_muted)
-                .invisible()
-                .group_hover(group, |s| s.visible())
+                // Not invisible, which Tab would pass by.
+                .opacity(0.)
+                .group_hover(group, |s| s.opacity(1.))
+                .focus_visible(move |s| s.opacity(1.).shadow(ring))
                 .hover(|s| s.bg(c.bg_hover).text_color(c.text_normal))
                 .cursor_pointer()
                 .debug_selector(move || {
@@ -1003,6 +1008,12 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
     let c = t.colors;
     let style = window.text_style();
     let normal = ctx.color.unwrap_or(c.text_normal);
+    let id = ElementId::NamedChild(
+        std::sync::Arc::new(ctx.id.clone()),
+        format!("text-{ix}").into(),
+    );
+    let (closed, hover) = closed_spoilers(b, &ctx.revealed, &id, window, cx);
+    let hovered = hover.as_ref().and_then(|h| *h.read(cx));
     let runs: Vec<TextRun> = b
         .spans
         .iter()
@@ -1019,29 +1030,15 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             if s.style.contains(Style::CODE) {
                 font.family = MONO_FONT.into();
             }
+            if s.chip == Some(Chip::Mention { me: true }) {
+                font.weight = FontWeight::SEMIBOLD;
+            }
             let (mut color, mut background) = match s.chip {
-                Some(Chip::Mention { me: true }) => {
-                    font.weight = FontWeight::SEMIBOLD;
-                    (c.yellow, Some(c.yellow.opacity(0.28)))
-                }
-                Some(Chip::Mention { me: false }) => (c.text_link, Some(c.accent.opacity(0.3))),
-                Some(Chip::Channel) => (c.text_link, Some(c.accent.opacity(0.26))),
-                Some(Chip::MessageLink | Chip::Invite) => {
-                    (c.text_link, Some(c.accent.opacity(0.18)))
-                }
-                Some(Chip::Role { me, color }) => {
-                    let role = color.unwrap_or(if me { c.yellow } else { c.text_link });
-                    let bg = if me {
-                        c.yellow.opacity(0.28)
-                    } else {
-                        color.unwrap_or(c.accent).opacity(0.25)
-                    };
-                    (mix(role, c.text_normal, 0.65), Some(bg))
-                }
-                Some(Chip::Timestamp) => (normal, Some(c.modifier_hover)),
-                Some(Chip::Edited) => (c.text_muted, None),
+                Some(chip) => chip_colors(chip, normal, cx),
                 None if s.link => (c.text_link, None),
-                None if s.style.contains(Style::CODE) => (normal, Some(c.bg_tertiary)),
+                None if s.style.contains(Style::CODE) => {
+                    (normal, Some(c.text_normal.opacity(CODE_GROUND)))
+                }
                 None => (normal, None),
             };
             if let Some(id) = s.spoiler {
@@ -1049,7 +1046,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
                     background = Some(c.text_normal.opacity(0.1));
                 } else {
                     color = gpui::transparent_black();
-                    background = Some(c.bg_tertiary);
+                    background = Some(spoiler_bar(hovered == Some(id), &c));
                 }
             }
             TextRun {
@@ -1087,19 +1084,17 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         .filter_map(|s| Some((s.range.clone(), s.title.clone()?)))
         .collect();
     let Some(on_action) = ctx.on_action.clone().filter(|_| !clickable.is_empty()) else {
-        return ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx);
+        let text = with_layers(text, emoji.into_iter().collect());
+        return ctx.finish(ix, b, layout, text, titles, cx);
     };
     let press = ctx.on_press.clone().map(|f| (f, clickable.clone()));
+    let mut layers: Vec<AnyElement> = emoji.into_iter().collect();
+    if ctx.stops {
+        layers.extend(stops_of(&id, &clickable, &layout, &on_action, window, cx));
+    }
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
     let selectable = ctx.order.is_some();
-    let text = InteractiveText::new(
-        ElementId::NamedChild(
-            std::sync::Arc::new(ctx.id.clone()),
-            format!("text-{ix}").into(),
-        ),
-        text,
-    )
-    .on_click(ranges, move |i, window, cx| {
+    let text = InteractiveText::new(id, text).on_click(ranges, move |i, window, cx| {
         if selectable && ends_a_selection(window, cx) {
             return;
         }
@@ -1107,8 +1102,12 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             on_action(a.clone(), window, cx);
         }
     });
+    let text = match hover {
+        None => text,
+        Some(hover) => follow_spoilers(text, hover, closed),
+    };
     let Some((on_press, targets)) = press else {
-        return ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx);
+        return ctx.finish(ix, b, layout, with_layers(text, layers), titles, cx);
     };
     let pressed = layout.clone();
     let text = div()
@@ -1121,15 +1120,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             }
         })
         .child(text);
-    ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx)
-}
-
-/// `text` with the emoji pictures over it.
-fn with_layer(text: impl IntoElement, layer: Option<AnyElement>) -> AnyElement {
-    match layer {
-        None => text.into_any_element(),
-        Some(layer) => div().relative().child(text).child(layer).into_any_element(),
-    }
+    ctx.finish(ix, b, layout, with_layers(text, layers), titles, cx)
 }
 
 /// The server emoji of `b`, painted where the laid-out text keeps their
@@ -1302,16 +1293,36 @@ mod tests {
             Some((Some("bank.com".to_owned()), Some(LinkDoubt::OtherSite)))
         );
         // Characters that do not show do not hide a name.
-        for (text, says) in [
-            ("[\u{202e}moc.knab](https://a.example/)", "moc.knab"),
-            ("[b\u{200b}ank.com](https://a.example/)", "b\u{200b}ank.com"),
-        ] {
-            let doubt = Some(LinkDoubt::OtherSite);
-            assert_eq!(ask(text), Some((Some(says.to_owned()), doubt)));
-        }
+        assert_eq!(
+            ask("[b\u{200b}ank.com](https://a.example/)"),
+            Some((
+                Some("b\u{200b}ank.com".to_owned()),
+                Some(LinkDoubt::OtherSite)
+            ))
+        );
+        // Nothing turns the text around: it is drawn as the question has it.
+        assert_eq!(
+            ask("[\u{202e}moc.knab](https://a.example/)"),
+            Some((Some("moc.knab".to_owned()), None))
+        );
+        // What a spoiler hides stays hidden, and still counts as a name.
+        let hidden = Text::new(Key::SpoilerHidden).resolve();
+        assert_eq!(
+            ask("[who ||**the** butler|| did it](https://a.example/)"),
+            Some((Some(format!("who {hidden} did it")), None))
+        );
+        assert_eq!(
+            ask("[||bank.com||](https://a.example/)"),
+            Some((Some(hidden.to_string()), Some(LinkDoubt::OtherSite)))
+        );
         assert_eq!(
             ask("https://me@a.example/"),
             Some((None, Some(LinkDoubt::UserName)))
+        );
+        // An address that reads as another one than it opens.
+        assert_eq!(
+            ask("https://a.example/\u{202e}gro.knab//:sptth"),
+            Some((None, Some(LinkDoubt::LookAlike)))
         );
         assert_eq!(ask("https://a.example/"), None);
         let trusted = owncord_text::parse("[docs](https://a.example/)");
@@ -1375,6 +1386,9 @@ mod tests {
     struct Members;
 
     impl Resolve for Members {
+        fn streaming(&self) -> bool {
+            false
+        }
         fn user(&self, id: UserId) -> Option<SharedString> {
             (id.get() == 1).then(|| "Owl".into())
         }
@@ -1491,7 +1505,14 @@ mod tests {
             panic!("{action:?}");
         };
         assert_eq!(invite.code.as_str(), "abc123");
-        assert_eq!(shown("owncord://invite/abc123").0, "Join with an invite");
+        assert_eq!(
+            shown("owncord://invite/abc123").0,
+            "Join with an invite link"
+        );
+        // Who draws it without saying that nobody streams names no server.
+        let rich = owncord_text::parse("owncord://invite/ABC123?host=chat.example");
+        let line = one_line(&rich, &NoResolve);
+        assert_eq!(line, "Join with an invite link");
         let odd = format!("owncord://invite/abc123?host={}", "a".repeat(600));
         assert!(matches!(shown(&odd), (text, None) if text == odd));
     }

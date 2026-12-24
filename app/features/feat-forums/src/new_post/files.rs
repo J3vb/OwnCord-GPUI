@@ -1,14 +1,12 @@
 //! The files of the post: the button that picks them, pasting, and the chip
 //! of each.
 
-use std::path::PathBuf;
-
 use gpui::{
     AnyElement, App, ClipboardItem, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, SharedString, Styled as _, Window, div, px,
+    ParentElement as _, PathPromptOptions, SharedString, Styled as _, div, px,
 };
 use owncord_client::types::UploadPolicy;
-use owncord_client::uploads::{UploadFile, UploadItem, UploadState, are_files, plain_name};
+use owncord_client::uploads::{UploadFile, UploadItem, UploadState, plain_name};
 use owncord_services::attach::{Pasted, add_files, failure_text, pasted, picture_file};
 use owncord_services::uploads::{UploadDesk, files_at};
 use owncord_ui::dialog::error_line;
@@ -22,13 +20,22 @@ impl NewPostDialog {
         self.models.read(cx).policies(self.session).upload.clone()
     }
 
-    fn can_attach(&self, cx: &App) -> bool {
-        UploadDesk::get(cx).is_some()
-            && self.policy(cx).max_upload_bytes > 0
-            && self.channel(cx).and_then(|c| c.can_attach) != Some(false)
+    /// Why no file may go with the post now, in the words of the message box.
+    pub(super) fn attach_refused(&self, cx: &App) -> Option<Key> {
+        if self.policy(cx).max_upload_bytes == 0 {
+            Some(Key::AttachServerDisabled)
+        } else if self.channel(cx).and_then(|c| c.can_attach) == Some(false) {
+            Some(Key::AttachNotAllowed)
+        } else {
+            None
+        }
     }
 
-    fn files(&self, cx: &App) -> Vec<UploadItem> {
+    fn can_attach(&self, cx: &App) -> bool {
+        UploadDesk::get(cx).is_some() && self.attach_refused(cx).is_none()
+    }
+
+    pub(super) fn files(&self, cx: &App) -> Vec<UploadItem> {
         UploadDesk::get(cx).map_or_else(Vec::new, |desk| desk.actions.draft(self.at()))
     }
 
@@ -65,48 +72,16 @@ impl NewPostDialog {
 
     /// Takes pasted files and pictures; `false` leaves the paste to the
     /// message.
-    pub(super) fn paste(
-        &self,
-        item: &ClipboardItem,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn paste(&self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         if self.sending || !self.can_attach(cx) {
             return false;
         }
         match pasted(item) {
             None => return false,
             Some(Pasted::Files(paths)) => self.take(files_at(paths), cx),
-            Some(Pasted::Addresses(paths, text)) => self.paste_addresses(paths, text, window, cx),
-            Some(Pasted::Picture(image)) => {
-                let file = (cx.background_executor()).spawn(async move { picture_file(image) });
-                cx.spawn(async move |this, cx| {
-                    let file = file.await;
-                    this.update(cx, |d, cx| d.take(vec![file], cx))
-                })
-                .detach();
-            }
+            Some(Pasted::Picture(image)) => self.take(vec![picture_file(image)], cx),
         }
         true
-    }
-
-    fn paste_addresses(
-        &self,
-        paths: Vec<PathBuf>,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let here =
-            (cx.background_executor()).spawn(async move { are_files(&paths).then_some(paths) });
-        cx.spawn_in(window, async move |this, cx| {
-            let here = here.await;
-            this.update_in(cx, |d, window, cx| match here {
-                Some(paths) => d.take(files_at(paths), cx),
-                None => d.message.insert(&text, window, cx),
-            })
-        })
-        .detach();
     }
 
     fn file_chip(&self, file: &UploadItem, cx: &mut Context<Self>) -> AnyElement {
