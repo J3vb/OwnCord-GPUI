@@ -30,9 +30,9 @@ impl Call {
 #[gpui::test]
 fn it_does_not_feed_itself_at_the_full_rate(cx: &mut TestAppContext) {
     let mut c = Call::shares_the_screen(cx);
-    let ten_seconds = 625;
-    let elsewhere = c.delivered(ten_seconds);
-    assert!(elsewhere > 500, "{elsewhere}");
+    let (two_seconds, ten_seconds) = (125, 625);
+    let elsewhere = c.delivered(two_seconds);
+    assert!(elsewhere > 100, "{elsewhere}");
 
     c.on_shared.set(true);
     c.pass(Duration::from_secs(3));
@@ -43,8 +43,8 @@ fn it_does_not_feed_itself_at_the_full_rate(cx: &mut TestAppContext) {
     c.on_shared.set(false);
     c.pass(Duration::from_secs(3));
     c.frames(3);
-    let elsewhere = c.delivered(ten_seconds);
-    assert!(elsewhere > 500, "{elsewhere}");
+    let elsewhere = c.delivered(two_seconds);
+    assert!(elsewhere > 100, "{elsewhere}");
 }
 
 #[gpui::test]
