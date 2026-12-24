@@ -480,9 +480,17 @@ async fn files_up_and_down() {
         .await
         .unwrap()
         .unwrap();
-    alice.wait_delivered(general, "with a file").await;
-    let attachment = alice.with_content(general, "with a file")[0].attachments[0].clone();
-    let path = attachment.url.clone().expect("a delivered file has a url");
+    // The acknowledgement makes the row delivered; its file gets an address
+    // with the message the server sends to everyone (G-851).
+    let mut found = None;
+    until("the file with its address", || {
+        let rows = alice.with_content(general, "with a file");
+        let file = rows.first().and_then(|r| r.attachments.first().cloned());
+        found = file.and_then(|f| f.url.clone().map(|url| (f, url)));
+        found.is_some()
+    })
+    .await;
+    let (attachment, path) = found.unwrap();
 
     let reply = h.media_fetch().fetch(sid, path, 1024).await.unwrap();
     assert_eq!(&reply.bytes[..], &bytes[..]);
