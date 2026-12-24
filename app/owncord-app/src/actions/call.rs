@@ -25,19 +25,22 @@ pub(crate) const CAN_SHARE_SCREENS: bool = cfg!(any(windows, target_os = "linux"
 
 /// The production call actions; what the shell does too goes through its
 /// own actions.
-struct ClientCall(ClientHandle, ClientChat);
+struct ClientCall {
+    client: ClientHandle,
+    chat: ClientChat,
+}
 
 impl CallActions for ClientCall {
     fn videos(&self) -> VideoViews {
-        self.0.video()
+        self.client.video()
     }
 
     fn store(&self) -> Arc<SettingsStore> {
-        self.0.settings()
+        self.client.settings()
     }
 
     fn cameras(&self, cx: &mut App) -> Task<Vec<DeviceInfo>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         cx.background_executor().spawn(async move {
             let mut all = client.audio_devices();
             all.retain(|d| d.kind == DeviceKind::Camera);
@@ -50,14 +53,14 @@ impl CallActions for ClientCall {
     }
 
     fn desktop_picks(&self) -> Option<ScreenSource> {
-        self.0.desktop_picks_screen()
+        self.client.desktop_picks_screen()
     }
 
     fn shareable_screens(
         &self,
         cx: &mut App,
     ) -> Task<Result<Vec<ShareableScreen>, ScreenShareProblem>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         (cx.background_executor()).spawn(async move { client.shareable_screens() })
     }
 
@@ -68,7 +71,7 @@ impl CallActions for ClientCall {
         each: EachPreview,
         cx: &mut App,
     ) -> Task<()> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         let (send, mut taken) = tokio::sync::mpsc::channel(4);
         cx.background_executor()
             .spawn(async move {
@@ -94,45 +97,45 @@ impl CallActions for ClientCall {
     }
 
     fn previews_show(&self) -> bool {
-        self.0.screen_previews_show()
+        self.client.screen_previews_show()
     }
 
     fn share_screen(&self, share: Option<ScreenShare>, sound: bool, _: &mut App) {
-        self.0.share_screen(share, sound);
+        self.client.share_screen(share, sound);
     }
 
     fn sound_apps(&self, cx: &mut App) -> Task<Result<Vec<SoundApp>, SoundShareProblem>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         (cx.background_executor()).spawn(async move { client.sound_apps() })
     }
 
     fn share_music(&self, app: Option<SoundAppId>, _: &mut App) {
-        (self.0).share_sound(SharedSound::Music, app.map(SoundTarget::App));
+        (self.client).share_sound(SharedSound::Music, app.map(SoundTarget::App));
     }
 
     fn listen_to_music(&self, user: Option<UserId>, _: &mut App) {
-        self.0.listen_to_music(user);
+        self.client.listen_to_music(user);
     }
 
     fn sound_volume(&self, session: SessionId, of: SoundSource, _: &App) -> u16 {
-        self.0.shared_sound(session, of).heard().percent()
+        self.client.shared_sound(session, of).heard().percent()
     }
 
     fn set_sound_volume(&self, session: SessionId, of: SoundSource, percent: u16, _: &mut App) {
         let volume = PeerVolume::new(percent);
-        (self.0).set_shared_sound(session, of, volume.into());
+        (self.client).set_shared_sound(session, of, volume.into());
     }
 
     fn set_camera(&self, on: bool, _: &mut App) {
-        self.0.set_voice_camera(on);
+        self.client.set_voice_camera(on);
     }
 
     fn set_watching(&self, users: Vec<UserId>, _: &mut App) {
-        self.0.set_voice_watching(users);
+        self.client.set_voice_watching(users);
     }
 
     fn set_voice_control(&self, control: VoiceControl, cx: &mut App) {
-        self.1.set_voice_control(control, cx);
+        self.chat.set_voice_control(control, cx);
     }
 
     fn key_down(&self, event: &KeyDownEvent, cx: &mut App) -> bool {
@@ -144,11 +147,11 @@ impl CallActions for ClientCall {
     }
 
     fn leave(&self, session: SessionId, cx: &mut App) {
-        self.1.leave_voice(session, cx);
+        self.chat.leave_voice(session, cx);
     }
 
     fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App) {
-        self.1.open_dm(session, user, cx);
+        self.chat.open_dm(session, user, cx);
     }
 
     fn show_main_window(&self, cx: &mut App) {
@@ -192,7 +195,14 @@ pub fn parts(
     chat: ClientChat,
     cx: &mut App,
 ) -> CallParts {
-    let ui = feat_voice_ui::init(models, Rc::new(ClientCall(client.clone(), chat)), cx);
+    let ui = feat_voice_ui::init(
+        models,
+        Rc::new(ClientCall {
+            client: client.clone(),
+            chat,
+        }),
+        cx,
+    );
     CallParts {
         view: ui.view,
         preview: ui.preview,

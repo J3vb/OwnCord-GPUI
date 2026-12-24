@@ -1,4 +1,4 @@
-//! Saved servers: moving, removing, logging out and importing.
+//! Saved servers: moving, removing and logging out.
 
 use super::*;
 
@@ -184,56 +184,4 @@ fn a_closed_server_stays_saved_and_a_removed_one_goes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(s.backend.client.live_sign_ins() == 0);
     assert!(s.backend.saved_servers().is_empty());
-}
-
-#[test]
-fn import_rows_mark_each_offered_server() {
-    let server = |key: &str| SavedServer {
-        key: key.into(),
-        address: key.into(),
-        name: key.into(),
-        username: String::new(),
-        last_connected: None,
-        accounts: Vec::new(),
-        unremoved: Vec::new(),
-        remembered: None,
-        auto_login: false,
-        external_content: None,
-        own_name: String::new(),
-        icon: None,
-        epoch: None,
-    };
-    let offered = [server("a"), server("b"), server("c")];
-    let done = import_rows(&offered, &["a".into()], &["b".into()]);
-    let states: Vec<_> = done
-        .rows
-        .iter()
-        .map(|(s, st)| (s.key.to_string(), *st))
-        .collect();
-    assert_eq!(
-        states,
-        vec![
-            ("a".into(), ImportRowState::AlreadyHere),
-            ("b".into(), ImportRowState::Imported),
-            ("c".into(), ImportRowState::Skipped),
-        ]
-    );
-    assert_eq!(done.count(ImportRowState::Imported), 1);
-}
-
-#[test]
-fn only_pin_issues_mark_the_import_short() {
-    assert!(!pins_missed(&[]));
-    assert!(!pins_missed(&[(
-        ImportPart::Servers,
-        ImportIssue::Unreadable
-    )]));
-    assert!(pins_missed(&[(
-        ImportPart::CertPins,
-        ImportIssue::Unreadable
-    )]));
-    assert!(pins_missed(&[(
-        ImportPart::PeerPins,
-        ImportIssue::NotSaved
-    )]));
 }

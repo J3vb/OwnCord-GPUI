@@ -5,20 +5,22 @@
 //! notices, toasts, server icons and the import.
 
 mod faces;
+mod import;
+mod steps;
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use feat_connect::{
-    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportRowState, ImportServer, LaunchTask,
-    NoteToast, RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote,
-    SignInRequest, SignedInfo, StepFailure, StepTask,
+    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportServer, LaunchTask, NoteToast,
+    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest,
+    StepFailure, StepTask,
 };
 use gpui::{App, Entity, SharedString, WeakEntity};
 use owncord_bridge::{ask, spawn_tokio};
 use owncord_client::account::AccountHooks;
-use owncord_client::flow::{SecretStore, SignInSteps, SignIns, Step, StepResult};
-use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
+use owncord_client::flow::{SecretStore, SignInSteps, SignIns, StepResult};
+use owncord_client::import::ImportTarget;
 use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_icons::ServerIcons;
@@ -29,6 +31,9 @@ use owncord_client::{
 };
 use owncord_ui::ServerPictures;
 use owncord_viewmodel::ServerList;
+
+use crate::actions::connect::import::Import;
+use crate::actions::connect::steps::{backend_step, cert_prompt};
 
 /// Runs `step` on the runtime and tells the user what it found about the
 /// server `name`.
@@ -82,10 +87,7 @@ pub struct ClientConnect {
     /// Where account folders live (warm start, pictures); `None` keeps
     /// none.
     paths: Option<AppPaths>,
-    /// Where an import goes; `None` turns the import off (tests).
-    import: Option<ImportTarget>,
-    /// What the last offer read from the current client.
-    found: Arc<Mutex<Option<Found>>>,
+    import: Import,
     /// The certificate [`ConnectBackend::certificate`] last asked about.
     offered: Arc<Mutex<Option<PendingCert>>>,
 }
@@ -111,8 +113,7 @@ impl ClientConnect {
             notices,
             client,
             paths,
-            import: Some(import),
-            found: Arc::default(),
+            import: Import::to(import),
             offered: Arc::default(),
         }
     }
@@ -132,8 +133,7 @@ impl ClientConnect {
             notices: Arc::from([]),
             client,
             paths: None,
-            import: None,
-            found: Arc::default(),
+            import: Import::default(),
             offered: Arc::default(),
         }
     }
@@ -229,37 +229,6 @@ impl ClientConnect {
         ask(cx, FailureKind::Session.into(), async move {
             step.await.map(backend_step)
         })
-    }
-}
-
-fn backend_step(step: Step) -> BackendStep {
-    match step {
-        Step::Connected(done, notes) => BackendStep::Connected(SignedInfo {
-            session: done.session,
-            server: done.server.into(),
-            user_name: done.user_name.map(Into::into),
-            user: done.user,
-            last_channel: done.last_channel,
-            notes,
-            drafts: done.drafts,
-            waiting: done.waiting,
-        }),
-        Step::NeedsTotp => BackendStep::NeedsTotp,
-        Step::Certificate(p) => BackendStep::Certificate(cert_prompt(&p)),
-        Step::SigningOut => BackendStep::SigningOut,
-        Step::Busy(wait) => BackendStep::Busy(wait),
-        Step::Registrations(r) => BackendStep::Registrations(r),
-        Step::PendingApproval => BackendStep::PendingApproval,
-        Step::OpenAlready(key) => BackendStep::OpenAlready(key.into()),
-        Step::NotConnected(kind) => BackendStep::NotConnected(kind),
-    }
-}
-
-fn cert_prompt(p: &PendingCert) -> CertPrompt {
-    CertPrompt {
-        host: SharedString::from(p.server_key().as_str().to_owned()),
-        fingerprint: SharedString::from(p.fingerprint().to_owned()),
-        previous: p.previous().map(|v| SharedString::from(v.to_owned())),
     }
 }
 
@@ -473,45 +442,19 @@ impl ConnectBackend for ClientConnect {
     }
 
     fn import_offer(&self, cx: &mut App) -> gpui::Task<Vec<ImportServer>> {
-        if self.import.is_none() {
-            return gpui::Task::ready(Vec::new());
-        }
-        let slot = Arc::clone(&self.found);
-        cx.background_executor().spawn(async move {
-            let found = ImportSource::discover()
-                .map(|s| s.read())
-                .unwrap_or_default();
-            let offer = found.servers.iter().map(import_server).collect();
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
-            offer
-        })
+        self.import.offer(cx)
     }
 
     fn import_answered(&self) -> bool {
-        self.import.as_ref().is_none_or(ImportTarget::answered)
+        self.import.answered()
     }
 
     fn import_now(&self, cx: &mut App) -> Option<ImportDone> {
-        let target = self.import.as_ref()?;
-        let found = self
-            .found
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()?;
-        let before: Vec<String> = self.profiles.list().into_iter().map(|s| s.key).collect();
-        let report = target.apply(&found);
-        crate::follow::notifications::levels_changed(cx);
-        self.client.peer_volumes_imported();
-        let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
-        done.pins_missed = pins_missed(&report.issues);
-        done.settings = report.settings;
-        Some(done)
+        self.import.run(&self.profiles, &self.client, cx)
     }
 
     fn decline_import(&self) {
-        if let Some(target) = &self.import {
-            target.decline();
-        }
+        self.import.decline();
     }
 
     fn check_health(&self, address: &str, cx: &mut App) -> gpui::Task<ServerHealth> {
@@ -528,44 +471,6 @@ impl ConnectBackend for ClientConnect {
             }
             health
         })
-    }
-}
-
-fn import_server(s: &SavedServer) -> ImportServer {
-    ImportServer {
-        key: SharedString::from(s.key.clone()),
-        name: SharedString::from(s.name.clone()),
-        address: SharedString::from(s.address.clone()),
-    }
-}
-
-/// Whether any certificate or voice pins were not read or not kept.
-fn pins_missed(issues: &[(ImportPart, ImportIssue)]) -> bool {
-    issues
-        .iter()
-        .any(|(part, _)| matches!(part, ImportPart::CertPins | ImportPart::PeerPins))
-}
-
-/// Each offered server and what the import did with it: added, already
-/// saved before, or neither (the list was full or not saved this run).
-fn import_rows(offered: &[SavedServer], before: &[String], added: &[String]) -> ImportDone {
-    let rows = offered
-        .iter()
-        .map(|s| {
-            let state = if added.contains(&s.key) {
-                ImportRowState::Imported
-            } else if before.contains(&s.key) {
-                ImportRowState::AlreadyHere
-            } else {
-                ImportRowState::Skipped
-            };
-            (import_server(s), state)
-        })
-        .collect();
-    ImportDone {
-        rows,
-        pins_missed: false,
-        settings: 0,
     }
 }
 

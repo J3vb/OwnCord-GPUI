@@ -17,11 +17,14 @@ use tokio::sync::mpsc;
 
 use crate::actions::chat::ClientChat;
 
-struct ClientForums(ClientHandle, ClientChat);
+struct ClientForums {
+    client: ClientHandle,
+    chat: ClientChat,
+}
 
 impl ForumActions for ClientForums {
     fn store(&self) -> Arc<SettingsStore> {
-        self.0.settings()
+        self.client.settings()
     }
 
     fn load_posts(
@@ -31,7 +34,7 @@ impl ForumActions for ClientForums {
         query: ThreadQuery,
         cx: &mut App,
     ) -> Task<Option<ThreadPage>> {
-        self.1.load_threads(session, forum, query, cx)
+        self.chat.load_threads(session, forum, query, cx)
     }
 
     fn create_post(
@@ -39,17 +42,19 @@ impl ForumActions for ClientForums {
         session: SessionId,
         post: NewPost,
     ) -> Option<mpsc::Receiver<PostOutcome>> {
-        (self.0.create_post(session, post))
+        (self.client.create_post(session, post))
             .inspect_err(|e| tracing::warn!(error = %e, "post not sent"))
             .ok()
     }
 
     fn post_files(&self, session: SessionId, forum: ChannelId, again: bool) -> PostFiles {
-        self.0.uploads().post_files(session, forum, again)
+        self.client.uploads().post_files(session, forum, again)
     }
 
     fn end_post(&self, session: SessionId, forum: ChannelId, keep: bool, skipped: &[String]) {
-        self.0.uploads().end_post(session, forum, keep, skipped);
+        self.client
+            .uploads()
+            .end_post(session, forum, keep, skipped);
     }
 
     fn save_settings(
@@ -59,7 +64,7 @@ impl ForumActions for ClientForums {
         settings: ForumSettings,
         cx: &mut App,
     ) -> Task<Result<(), ForumSettingsError>> {
-        let answer = self.0.save_forum_settings(session, forum, settings);
+        let answer = self.client.save_forum_settings(session, forum, settings);
         let answer = ask(cx, ForumSettingsError::Failed, answer);
         cx.background_spawn(async move {
             (answer.await).inspect_err(|e| tracing::warn!(error = %e, "forum settings not saved"))
@@ -74,7 +79,14 @@ pub fn content(
     chat: ClientChat,
     cx: &mut App,
 ) -> ContentParts {
-    parts(models, Rc::new(ClientForums(client.clone(), chat)), cx)
+    parts(
+        models,
+        Rc::new(ClientForums {
+            client: client.clone(),
+            chat,
+        }),
+        cx,
+    )
 }
 
 /// [`content`] over `actions`.

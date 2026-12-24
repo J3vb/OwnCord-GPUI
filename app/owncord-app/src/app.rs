@@ -250,12 +250,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             .disk()
             .map(|(_, writer)| crate::follow::save_notice::follow(writer.unsaved(), cx));
         let connect = ClientConnect::new(handle.clone(), &persistence);
-        let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
-            handle.clone(),
-            connect.clone(),
-            models.downgrade(),
-            logs.clone(),
-        ));
+        let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings {
+            client: handle.clone(),
+            connect: connect.clone(),
+            models: models.downgrade(),
+            logs: logs.clone(),
+        });
         let chat = Rc::new(ClientChat {
             client: handle.clone(),
             connect: connect.clone(),
