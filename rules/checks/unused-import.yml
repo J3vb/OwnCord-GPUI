@@ -1,0 +1,8 @@
+id: unused-import
+language: rust
+severity: error
+message: "`use x as _` for a crate hides that the crate is not used. Take the dependency out."
+files: ["app/**", "crates/**", "tests/**", "xtask/**"]
+rule:
+  kind: use_declaration
+  regex: "^use [a-z][a-z0-9_]* as _;$"

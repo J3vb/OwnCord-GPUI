@@ -15,24 +15,45 @@ mod list;
 mod measure;
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
+use serde::Deserialize;
 
 use crate::source;
 use crate::workspace::Workspace;
 use list::{Key, List};
 
-/// Lines of a production file, without its `#[cfg(test)] mod` blocks.
-const FILE_LINES: usize = 500;
-/// Lines of a test file.
-const TEST_FILE_LINES: usize = 1500;
-/// Lines of code in a production function, without blank lines and comments.
-const FN_LINES: usize = 100;
-/// Ways through a production function: every `if`, loop, `&&`, `||`, guard,
-/// `let else` and match arm longer than a line.
-const FN_BRANCHES: usize = 20;
-/// How deep blocks and closures nest in a production function.
-const FN_DEPTH: usize = 4;
+/// The limits. A pull request that raises one is stopped like one that raises
+/// any other budget (`ratchet`).
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Limits {
+    /// Lines of a production file, without its `#[cfg(test)] mod` blocks.
+    file_lines: usize,
+    /// Lines of a test file, and of the inline test modules of another file.
+    test_file_lines: usize,
+    /// Lines of code in a production function, without blank lines and comments.
+    function_lines: usize,
+    /// Ways through a production function: every `if`, loop, `&&`, `||`, guard,
+    /// `let else` and match arm longer than a line.
+    function_branches: usize,
+    /// How deep blocks and closures nest in a production function.
+    function_depth: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Budgets {
+    code_size: Limits,
+}
+
+#[expect(clippy::expect_used, reason = "the file is part of the program")]
+static LIMITS: LazyLock<Limits> = LazyLock::new(|| {
+    serde_json::from_str::<Budgets>(include_str!("../../budgets.json"))
+        .expect("budgets.json holds `code-size`")
+        .code_size
+});
 
 const LIST: &str = "xtask/limits.toml";
 
@@ -49,11 +70,11 @@ pub enum Kind {
 impl Kind {
     fn limit(self) -> usize {
         match self {
-            Kind::File => FILE_LINES,
-            Kind::TestFile => TEST_FILE_LINES,
-            Kind::Lines => FN_LINES,
-            Kind::Branches => FN_BRANCHES,
-            Kind::Depth => FN_DEPTH,
+            Kind::File => LIMITS.file_lines,
+            Kind::TestFile => LIMITS.test_file_lines,
+            Kind::Lines => LIMITS.function_lines,
+            Kind::Branches => LIMITS.function_branches,
+            Kind::Depth => LIMITS.function_depth,
         }
     }
 
@@ -104,11 +125,14 @@ fn measure_all(ws: &Workspace) -> Result<BTreeMap<Key, Over>> {
                 over.insert(key, Over { size, file });
             }
         };
-        let lines = measure::file_lines(file, test);
-        add(if test { Kind::TestFile } else { Kind::File }, "", lines);
+        let lines = measure::file_lines(file);
         if test {
+            add(Kind::TestFile, "", lines);
             continue;
         }
+        let tests = measure::inline_test_lines(file);
+        add(Kind::File, "", lines - tests);
+        add(Kind::TestFile, "", tests);
         for (name, function) in measure::functions(file)? {
             add(Kind::Lines, &name, function.lines);
             add(Kind::Branches, &name, function.branches);
@@ -125,11 +149,20 @@ fn read_list(ws: &Workspace) -> Result<List> {
 
 pub fn run(ws: &Workspace) -> Result<Vec<String>> {
     let (over, list) = (measure_all(ws)?, read_list(ws)?);
-    let spare = list::spare(&over, &list);
-    if spare > 0 {
-        println!("{LIST}: {spare} row(s) can go or go down (`cargo xtask update-lists`)");
+    let mut problems = list::problems(&over, &list);
+    let gone = list::gone(&over, &list);
+    if problems.is_empty() {
+        let spare = list::spare(&over, &list);
+        if spare > 0 {
+            println!("{LIST}: {spare} row(s) can go or go down (`cargo xtask update-lists`)");
+        }
+    } else if !gone.is_empty() {
+        let gone = gone.join(", ");
+        problems.push(format!(
+            "if one of them is a file or function that moved, `cargo xtask update-lists` moves its row; these are gone: {gone}"
+        ));
     }
-    Ok(list::problems(&over, &list))
+    Ok(problems)
 }
 
 /// Writes the list again. It returns the rows it refuses to loosen, and then
@@ -138,7 +171,7 @@ pub fn run(ws: &Workspace) -> Result<Vec<String>> {
 pub fn update(ws: &Workspace) -> Result<Vec<String>> {
     let new = List::of(&measure_all(ws)?);
     if ws.path(LIST).exists() {
-        let looser = list::looser(&read_list(ws)?, &new);
+        let looser = list::looser(&read_list(ws)?, &new, |_| true);
         if !looser.is_empty() {
             return Ok(looser);
         }
@@ -155,5 +188,13 @@ pub fn compare(ws: &Workspace, revision: &str) -> Result<Vec<String>> {
         return Ok(Vec::new());
     };
     let base = List::parse(&text).with_context(|| format!("parsing {LIST} at {revision}"))?;
-    Ok(list::looser(&base, &read_list(ws)?))
+    let changed = source::changed(ws, revision)?;
+    let touched = |place: &str| {
+        let below = |file: &String| {
+            let rest = file.strip_prefix(place);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        changed.iter().any(below)
+    };
+    Ok(list::looser(&base, &read_list(ws)?, touched))
 }

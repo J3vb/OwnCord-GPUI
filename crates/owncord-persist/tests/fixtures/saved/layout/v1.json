@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "window": { "x": -8, "y": 20, "width": 1280, "height": 800, "maximized": true },
+  "members_hidden": true,
+  "hide_muted": true,
+  "tray_told": true,
+  "recent_emoji": ["wave"],
+  "skin_tone": 3,
+  "thread_width": 420,
+  "shown_server": "chat.example:8443",
+  "tabs": [
+    { "server": "chat.example:8443" },
+    { "folder": { "id": 1, "name": "Friends", "color": 2, "servers": ["public.example"] } }
+  ],
+  "servers": {
+    "chat.example:8443": {
+      "folded": ["3"],
+      "dm_tabs": [21],
+      "dm_user": 7,
+      "stickers": [5],
+      "sticker_user": 7,
+      "welcome_closed": "Welcome!"
+    }
+  }
+}

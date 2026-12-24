@@ -1,0 +1,11 @@
+id: client-handle
+language: rust
+severity: error
+message: A screen gets what it needs through a trait of its own, not from the whole client.
+note: Only owncord-services and owncord-app hold a ClientHandle (docs/architecture.md section 2.4).
+files: ["app/**"]
+ignores: ["app/owncord-services/**", "app/owncord-app/**"]
+rule:
+  any:
+    - { kind: type_identifier, regex: "^ClientHandle$" }
+    - { kind: identifier, regex: "^ClientHandle$" }

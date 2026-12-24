@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use owncord_proto::UserId;
-use owncord_proto::payloads::{VoiceE2eeAnnounceIn, VoiceStateRow};
+use owncord_proto::payloads::{VoiceE2eeAnnounceIn, VoiceStateRow, VoiceWatching};
 use tokio::sync::mpsc::error::TrySendError;
 
 use crate::session::{Task, VOICE_PARKED, VoiceSignal, bump};
@@ -49,6 +49,48 @@ impl Task {
             if changed && let Some(a) = self.domain.voice_key_of(user) {
                 self.voice(VoiceSignal::Announce(a));
             }
+        }
+    }
+
+    /// Tells the orchestrator when somebody watches or hears something else.
+    pub(in crate::session) fn signal_watching(&mut self) {
+        let watching = self.domain.voice_watching();
+        if watching != self.watching {
+            self.watching = Arc::clone(&watching);
+            self.voice(VoiceSignal::Watching(watching));
+        }
+    }
+
+    /// Takes what a `voice_roster` says of who watches what.
+    pub(in crate::session) fn watching_of_roster(&mut self, watching: Vec<VoiceWatching>) {
+        if std::mem::take(&mut self.watching_anew) {
+            self.domain.forget_voice_watching();
+        }
+        for w in watching {
+            self.domain.apply_voice_watching(w);
+        }
+        self.signal_watching();
+    }
+
+    /// Tells the orchestrator when the server's video limit changed.
+    pub(in crate::session) fn signal_video_cap(&mut self) {
+        let cap = self.domain.server().policies().max_video_bitrate;
+        if cap != self.video_cap {
+            self.video_cap = cap;
+            self.voice(VoiceSignal::VideoCap(cap));
+        }
+    }
+
+    pub(in crate::session) fn signal_resumed(&mut self) {
+        if let Some(me) = self.domain.me().map(|m| m.id) {
+            let after_restart = std::mem::take(&mut self.restart_recovery);
+            self.watching_anew = true;
+            let away = self.away();
+            self.voice(VoiceSignal::Resumed {
+                me,
+                after_restart,
+                away,
+            });
         }
     }
 

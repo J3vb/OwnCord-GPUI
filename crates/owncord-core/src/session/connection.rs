@@ -17,6 +17,7 @@ pub use seq::{CseqTracker, SeqState, SeqVerdict};
 
 mod attempt;
 mod dial;
+mod heard;
 mod socket;
 mod teardown;
 

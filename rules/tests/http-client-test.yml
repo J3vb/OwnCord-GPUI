@@ -1,0 +1,8 @@
+id: http-client
+valid:
+  - "let c = reqwest::Client::builder().no_proxy().redirect(Policy::none()).build();"
+  - "let c = reqwest::Client::builder().redirect(Policy::none()).timeout(t).no_proxy().build();"
+invalid:
+  - "let c = reqwest::Client::new();"
+  - "let c = reqwest::Client::builder().no_proxy().build();"
+  - "let c = Client::builder().redirect(Policy::none()).build();"

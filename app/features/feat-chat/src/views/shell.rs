@@ -512,10 +512,7 @@ impl ServerShell {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             cx.new(|cx| super::voice::VoicePanelView::new(look, models, chat, cx))
         });
-        let own_face = {
-            let shell = cx.entity().downgrade();
-            cx.new(|cx| super::own_face::OwnFace::new(shell, &models, cx))
-        };
+        let own_face = super::own_face::OwnFace::of(&models, cx);
         let ping = {
             let models = models.clone();
             cx.new(|cx| super::ping::PingView::new(models, cx))

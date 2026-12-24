@@ -83,8 +83,9 @@ unused-allowed-license = "warn"
 private = { ignore = true }
 
 [bans]
-# Report duplicate versions; known duplicates (G-013) are listed when they
-# arrive, then this becomes "deny".
+# Some 60 crates come in two versions, nearly all through gpui-kit and livekit
+# (G-013), which we pin. So a second version is reported, and refused only for
+# the large ones below.
 multiple-versions = "warn"
 wildcards = "deny"
 # Workspace path dependencies carry no version; allowed because every crate is
@@ -99,6 +100,17 @@ deny = [
     { crate = "git2", reason = "no libgit2 in the client" },
     { crate = "gtk", reason = "no GTK: tray via ksni (G-014)" },
     { crate = "gtk-sys", reason = "no GTK: tray via ksni (G-014)" },
+    { crate = "aws-lc-sys", deny-multiple-versions = true, reason = "a second copy adds megabytes (D-552)" },
+    { crate = "gstreamer", deny-multiple-versions = true, reason = "a second copy does not share types (D-552)" },
+    { crate = "h2", deny-multiple-versions = true, reason = "a second copy adds megabytes (D-552)" },
+    { crate = "hyper", deny-multiple-versions = true, reason = "a second copy adds megabytes (D-552)" },
+    { crate = "icu_provider", deny-multiple-versions = true, reason = "a second copy brings its data along (D-552)" },
+    { crate = "image", deny-multiple-versions = true, reason = "a second copy has decoders without our limits (IMG-3)" },
+    { crate = "libsqlite3-sys", deny-multiple-versions = true, reason = "a second copy does not link (D-552)" },
+    { crate = "rustls", deny-multiple-versions = true, reason = "one TLS stack (TLS-6)" },
+    { crate = "symphonia", deny-multiple-versions = true, reason = "a second copy adds megabytes (D-552)" },
+    { crate = "tokio", deny-multiple-versions = true, reason = "a second copy is a second runtime (D-552)" },
+    { crate = "wgpu", deny-multiple-versions = true, reason = "a second copy adds megabytes (D-552)" },
 ]
 
 # The rustls `ring` provider is banned (D-05, G-015). Kept next to the crate

@@ -69,26 +69,6 @@ impl Task {
         }
     }
 
-    /// Notes when the server was last heard. Not before this attempt told the
-    /// orchestrator that it is back, which counts the absence from here; nor
-    /// just after the PC slept, when a frame can still be from before that.
-    fn note_heard(&mut self, ctx: &AttemptCtx) {
-        let now = self.clock.now_ms();
-        let since_tick = Duration::from_millis(now.saturating_sub(ctx.last_tick_wall));
-        let awake = since_tick <= self.cfg.heartbeat + self.cfg.wake_gap
-            && (ctx.wake_at).is_none_or(|at| at.elapsed() >= self.cfg.wake_deadline);
-        if awake && !self.marks_held {
-            self.heard_ms = Some(now);
-        }
-    }
-
-    /// How long the server was not heard, time asleep included.
-    fn away(&self) -> Duration {
-        self.heard_ms.map_or(Duration::ZERO, |heard| {
-            Duration::from_millis(self.clock.now_ms().saturating_sub(heard))
-        })
-    }
-
     pub(super) fn on_frame(
         &mut self,
         text: &str,
@@ -309,48 +289,6 @@ impl Task {
         self.game
             .server_shows(self.domain.server().policies().shows_games());
         self.flush_game(live);
-    }
-
-    /// Tells the orchestrator when somebody watches or hears something else.
-    pub(super) fn signal_watching(&mut self) {
-        let watching = self.domain.voice_watching();
-        if watching != self.watching {
-            self.watching = Arc::clone(&watching);
-            self.voice(VoiceSignal::Watching(watching));
-        }
-    }
-
-    /// Takes what a `voice_roster` says of who watches what.
-    fn watching_of_roster(&mut self, watching: Vec<VoiceWatching>) {
-        if std::mem::take(&mut self.watching_anew) {
-            self.domain.forget_voice_watching();
-        }
-        for w in watching {
-            self.domain.apply_voice_watching(w);
-        }
-        self.signal_watching();
-    }
-
-    /// Tells the orchestrator when the server's video limit changed.
-    pub(super) fn signal_video_cap(&mut self) {
-        let cap = self.domain.server().policies().max_video_bitrate;
-        if cap != self.video_cap {
-            self.video_cap = cap;
-            self.voice(VoiceSignal::VideoCap(cap));
-        }
-    }
-
-    pub(super) fn signal_resumed(&mut self) {
-        if let Some(me) = self.domain.me().map(|m| m.id) {
-            let after_restart = std::mem::take(&mut self.restart_recovery);
-            self.watching_anew = true;
-            let away = self.away();
-            self.voice(VoiceSignal::Resumed {
-                me,
-                after_restart,
-                away,
-            });
-        }
     }
 
     /// Step 8: revalidate stale windows. DMs always arrive, so after a
