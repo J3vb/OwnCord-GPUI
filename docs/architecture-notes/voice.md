@@ -132,7 +132,7 @@ the engine's, as it needs state.
 
 ## Key-holder machine (D-55)
 
-- `owncord_voice::e2ee::E2eeMachine` is a port of the current client's key
+- `e2ee::E2eeMachine` in `owncord-voice` is a port of the current client's key
   exchange with no LiveKit, no async and no clock: the engine passes each
   `Input` with the current instant, carries out the returned `Action`s in
   order (`Send` a frame, `SetKey` / `SendWith` a slot, `ClearKeys`,
