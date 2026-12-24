@@ -13,17 +13,17 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::ChannelError;
 use owncord_client::types::{CategoryId, ChannelKind, ChannelOp, NewChannel, SessionId};
 use owncord_ui::components::{CategoryHeader, ChannelGlyph, ChannelRowView};
 use owncord_ui::dialog::{buttons, close_later, error_line, present};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem};
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, UserText};
-use owncord_viewmodel::{ChannelDraft, ChannelGroup, ChannelTree, GroupKey, ViewModels};
+use owncord_viewmodel::{ChannelDraft, ChannelGroup, ChannelTree, GroupKey, Right, ViewModels};
 
 use super::channel_fields::{MAX_NAME_CHARS, label};
 use super::channel_menu::MenuSource;
 use super::panels::glyph;
+use super::refused::{channel_change, close_without, keep_changed};
 use crate::ChatActions;
 
 /// Most characters in a channel's topic.
@@ -122,11 +122,19 @@ impl CreateChannel {
                 FieldEvent::Submit => this.submit(cx),
                 FieldEvent::Changed => this.typed(cx),
             };
-            let subs = vec![
+            let mut subs = vec![
                 name.subscribe(window, cx, on),
                 topic.subscribe(window, cx, on),
                 cx.observe(&tree, |_, _, cx| cx.notify()),
             ];
+            let (models, right) = (&source.models, Right::MANAGE_CHANNELS);
+            subs.extend(close_without(
+                models,
+                source.session,
+                right,
+                Self::close,
+                cx,
+            ));
             Self {
                 models: source.models.clone(),
                 chat: Rc::clone(&source.chat),
@@ -156,6 +164,8 @@ impl CreateChannel {
     fn typed(&mut self, cx: &mut Context<Self>) {
         let name = self.name.value(cx);
         self.error.take_if(|e| e.1 != name);
+        let typed = !name.is_empty() || !self.topic.value(cx).is_empty();
+        keep_changed(&self.host, typed, cx);
         cx.notify();
     }
 
@@ -214,7 +224,10 @@ impl CreateChannel {
                 d.busy = false;
                 match result {
                     Ok(()) => d.close(cx),
-                    Err(e) => d.error = Some((Text::new(refusal(e)), typed)),
+                    Err(e) => {
+                        let why = channel_change(e, Key::ChannelCreateFailed);
+                        d.error = Some((Text::new(why), typed));
+                    }
                 }
                 cx.notify();
             })
@@ -417,15 +430,6 @@ fn name_example(kind: ChannelKind) -> Text {
         ChannelKind::Voice => Key::ChannelNameVoice,
         _ => Key::ChannelNameText,
     })
-}
-
-/// What to say when the server refused the new channel.
-fn refusal(error: ChannelError) -> Key {
-    match error {
-        ChannelError::NameTaken => Key::ChannelNameTaken,
-        ChannelError::RateLimited => Key::ErrorRateLimited,
-        _ => Key::ChannelCreateFailed,
-    }
 }
 
 fn group_header(group: &ChannelGroup) -> Option<CategoryHeader> {

@@ -14,7 +14,6 @@ use gpui::{
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::ChannelError;
 use owncord_client::types::{
     CategoryId, ChannelCategory, ChannelChanges, ChannelId, ChannelKind, ChannelOp,
     ChannelPassword, ChannelRow,
@@ -30,6 +29,7 @@ use super::channel_menu::MenuSource;
 use super::content::ForumSettings;
 use super::create_channel::{MAX_TOPIC_CHARS, category_button};
 use super::panels::glyph;
+use super::refused::{channel_change, close_without, keep_changed};
 
 /// The server's caps.
 const MAX_VIDEO: u32 = 99;
@@ -179,6 +179,20 @@ impl EditChannel {
                 .into();
             subs.push(cx.observe_in(&tree, window, |this, _, window, cx| {
                 this.follow(window, cx);
+            }));
+            let (models, right) = (&source.models, Right::MANAGE_CHANNELS);
+            subs.extend(close_without(
+                models,
+                source.session,
+                right,
+                Self::close,
+                cx,
+            ));
+            // Whatever was changed, a field or a choice, draws the dialog.
+            subs.push(cx.observe_self(|this, cx| {
+                let same = |c: ChannelChanges| c == ChannelChanges::default();
+                let changed = !this.changes(cx).is_ok_and(same);
+                keep_changed(&this.source.overlay.downgrade(), changed, cx);
             }));
             Self {
                 source: source.clone(),
@@ -422,7 +436,10 @@ impl EditChannel {
                 d.busy = false;
                 match result {
                     Ok(()) => d.leave(window, cx),
-                    Err(e) => d.error = Some(Text::new(refusal(e))),
+                    Err(e) => {
+                        let why = channel_change(e, Key::ChannelUpdateFailed);
+                        d.error = Some(Text::new(why));
+                    }
                 }
                 cx.notify();
             })
@@ -725,15 +742,6 @@ impl EditChannel {
             let field = self.password.render_password("edit-password-field".into());
             d.child(div().mt(t.space.s2).child(field))
         })
-    }
-}
-
-/// What to say when the server refused the settings.
-fn refusal(error: ChannelError) -> Key {
-    match error {
-        ChannelError::NameTaken => Key::ChannelNameTaken,
-        ChannelError::RateLimited => Key::ErrorRateLimited,
-        _ => Key::ChannelUpdateFailed,
     }
 }
 

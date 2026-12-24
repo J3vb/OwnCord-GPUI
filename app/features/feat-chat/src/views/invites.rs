@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, FocusHandle,
-    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Point,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::invites::{Invite, InviteCall};
 use owncord_client::moderation::ModerationError;
@@ -25,6 +25,7 @@ use owncord_viewmodel::time::now_unix;
 
 use super::channel_fields::label;
 use super::channel_menu::MenuSource;
+use super::refused::{close_without, invite_change};
 
 /// The hours a link can last; 0 is for good.
 const HOURS: [u32; 7] = [1, 6, 12, 24, 168, 720, 0];
@@ -68,6 +69,14 @@ impl MenuSource {
                 sure: None,
                 revoking: BTreeSet::new(),
                 copy: cx.focus_handle(),
+                scroll: ScrollHandle::new(),
+                _subs: close_without(
+                    &self.models,
+                    self.session,
+                    Right::MANAGE_INVITES,
+                    Invites::close,
+                    cx,
+                ),
             };
             dialog.load(cx);
             dialog
@@ -101,6 +110,9 @@ struct Invites {
     revoking: BTreeSet<i64>,
     /// The button that copies the link on top.
     copy: FocusHandle,
+    /// The list of links.
+    scroll: ScrollHandle,
+    _subs: [gpui::Subscription; 2],
 }
 
 /// "3 days", "1 hour".
@@ -162,16 +174,17 @@ fn copy(link: &str, cx: &mut App) {
     Toast::new(ToastKind::Success, Text::new(Key::InviteCopied)).show(cx);
 }
 
-/// Says that `what` failed, or that it was too often.
+/// Says that `what` failed, or why.
 fn failed(what: Key, error: ModerationError, cx: &mut App) {
-    let why = match error {
-        ModerationError::RateLimited => Key::ErrorRateLimited,
-        _ => what,
-    };
-    Toast::new(ToastKind::Error, Text::new(why)).show(cx);
+    Toast::new(ToastKind::Error, Text::new(invite_change(error, what))).show(cx);
 }
 
 impl Invites {
+    fn close(&self, cx: &mut Context<Self>) {
+        let host = self.source.overlay.downgrade();
+        close_later(&host, cx.entity_id(), self.window, cx);
+    }
+
     /// The user's name to sign in with, as the server names who made a link.
     fn me(&self, cx: &App) -> String {
         let m = self.source.models.read(cx);
@@ -250,7 +263,8 @@ impl Invites {
         cx.notify();
     }
 
-    /// Links the user just made: the server does not say by whom.
+    /// Links the user just made, at the top as the server lists them. It does
+    /// not say by whom.
     fn add(&mut self, mut new: Vec<Invite>, cx: &App) {
         let me = self.me(cx);
         for i in &mut new {
@@ -259,7 +273,8 @@ impl Invites {
             }
         }
         if let Links::Known { all, .. } = &mut self.links {
-            all.extend(new);
+            all.splice(0..0, new);
+            self.scroll.set_offset(Point::default());
         }
     }
 
@@ -557,7 +572,6 @@ impl Invites {
                         div()
                             .text_size(t.text.sm)
                             .text_color(c.text_muted)
-                            .truncate()
                             .child(about(invite, state, true)),
                     ),
             )
@@ -628,6 +642,7 @@ impl Invites {
                         .id("invite-list")
                         .max_h(px(240.))
                         .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
                         .children(
                             (others.iter().enumerate())
                                 .map(|(at, i)| self.row(i, at == 0, now, cx)),

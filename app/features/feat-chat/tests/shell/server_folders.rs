@@ -117,6 +117,10 @@ fn a_folder_lists_its_servers_and_has_a_menu(cx: &mut TestAppContext) {
     right_click(&mut vcx, "server-folder-1");
     keys(&mut vcx, "down enter");
     bounds(&mut vcx, "rename-folder-dialog");
+    vcx.simulate_input(&"a".repeat(33));
+    keys(&mut vcx, "enter");
+    bounds(&mut vcx, "rename-folder-dialog");
+    vcx.simulate_keystrokes("ctrl-a");
     vcx.simulate_input("Hobby");
     keys(&mut vcx, "enter");
     assert!(vcx.debug_bounds("rename-folder-dialog").is_none());

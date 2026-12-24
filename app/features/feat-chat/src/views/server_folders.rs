@@ -9,10 +9,11 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DragMoveEvent, ElementId,
-    Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use owncord_client::layout::MAX_FOLDER_NAME_CHARS;
 use owncord_client::types::SessionId;
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::{buttons, close_later, frame, present};
@@ -26,7 +27,9 @@ use owncord_viewmodel::{
     FOLDER_COLORS, FolderSlot, ServerEntry, Side, TabEdit, TabItem, TabSlot, ViewModels, arranged,
 };
 
+use super::channel_fields::label;
 use super::chrome::open_server;
+use super::refused::keep_changed;
 use super::server_menu::tab_items;
 use super::shell::ServerShell;
 use super::tabs::TabMode;
@@ -542,6 +545,8 @@ pub(crate) struct RenameFolderDialog {
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
     folder: u32,
+    /// Its name as the dialog opened.
+    was: String,
     field: TextField,
     _field_events: gpui::Subscription,
 }
@@ -557,12 +562,15 @@ impl RenameFolderDialog {
         let host = shell.overlay.clone();
         let me = cx.entity().downgrade();
         let field = TextField::new(Text::new(Key::FolderUnnamed), false, window, cx);
-        field.set_value(name, window, cx);
+        field.set_value(name.clone(), window, cx);
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
-            let sub = field.subscribe(window, cx, |this: &mut Self, ev, _, cx| {
-                if ev == FieldEvent::Submit {
-                    this.submit(cx);
+            let sub = field.subscribe(window, cx, |this: &mut Self, ev, _, cx| match ev {
+                FieldEvent::Submit => this.submit(cx),
+                FieldEvent::Changed => {
+                    let changed = *this.field.value(cx) != *this.was;
+                    keep_changed(&this.host, changed, cx);
+                    cx.notify();
                 }
             });
             Self {
@@ -570,6 +578,7 @@ impl RenameFolderDialog {
                 host: host.downgrade(),
                 window: handle,
                 folder,
+                was: name,
                 field,
                 _field_events: sub,
             }
@@ -578,7 +587,16 @@ impl RenameFolderDialog {
         dialog.update(cx, |d, cx| d.field.focus_all(window, cx));
     }
 
+    /// How many characters the name has.
+    fn length(&self, cx: &App) -> usize {
+        self.field.value(cx).trim().chars().count()
+    }
+
     fn submit(&mut self, cx: &mut Context<Self>) {
+        // The counter is red.
+        if self.length(cx) > MAX_FOLDER_NAME_CHARS {
+            return;
+        }
         let edit = TabEdit::Rename(self.folder, self.field.value(cx).to_string());
         close_later(&self.host, cx.entity_id(), self.window, cx);
         self.shell.update(cx, |s, cx| s.edit_tabs(&edit, cx)).ok();
@@ -590,16 +608,10 @@ impl Render for RenameFolderDialog {
         let t = *Theme::of(cx);
         let me = cx.entity().downgrade();
         let (host, window, view) = (self.host.clone(), self.window, cx.entity_id());
+        let count = (self.length(cx), MAX_FOLDER_NAME_CHARS);
         frame(&t, Text::new(Key::FolderRename))
             .debug_selector(|| "rename-folder-dialog".into())
-            .child(
-                div()
-                    .mb(t.space.s2)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::FolderNameLabel).resolve().to_uppercase()),
-            )
+            .child(label(&t, Key::FolderNameLabel, Some(count)).mb(t.space.s2))
             .child(self.field.render("rename-folder-input".into()))
             .child(buttons(
                 &t,

@@ -7,7 +7,6 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
-use owncord_client::ChannelError;
 use owncord_client::types::{ChannelId, ChannelOp};
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
 use owncord_ui::kit::{IconName, MenuItem};
@@ -15,6 +14,7 @@ use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 
 use super::channel_fields::{MAX_NAME_CHARS, MAX_USERS, label, limit};
 use super::channel_menu::MenuSource;
+use super::refused::{channel_change, keep_changed};
 
 impl MenuSource {
     /// "Edit Room" for the user's own temporary room `channel`.
@@ -63,7 +63,12 @@ impl EditRoom {
         let dialog = cx.new(|cx| {
             let on = |this: &mut Self, ev, _: &mut Window, cx: &mut Context<Self>| match ev {
                 FieldEvent::Submit => this.submit(cx),
-                FieldEvent::Changed => cx.notify(),
+                FieldEvent::Changed => {
+                    let typed = (this.name.value(cx), this.users.value(cx));
+                    let changed = *typed.0 != *this.was.0 || *typed.1 != this.was.1.to_string();
+                    keep_changed(&this.source.overlay.downgrade(), changed, cx);
+                    cx.notify();
+                }
             };
             let subs = vec![
                 name.subscribe(window, cx, on),
@@ -142,22 +147,13 @@ impl EditRoom {
                 d.busy = false;
                 match result {
                     Ok(()) => d.close(cx),
-                    Err(e) => d.error = Some(Text::new(refusal(e))),
+                    Err(e) => d.error = Some(Text::new(channel_change(e, Key::RoomUpdateFailed))),
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
-    }
-}
-
-/// What to say when the server refused the change.
-fn refusal(error: ChannelError) -> Key {
-    match error {
-        ChannelError::NameTaken => Key::ChannelNameTaken,
-        ChannelError::RateLimited => Key::ErrorRateLimited,
-        _ => Key::RoomUpdateFailed,
     }
 }
 

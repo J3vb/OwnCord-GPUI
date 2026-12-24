@@ -181,7 +181,8 @@ fn links_are_made_and_ended(cx: &mut TestAppContext) {
         max_uses: 1,
     };
     assert_eq!(sent.invites.take(), [made]);
-    assert!(shown(&mut vcx, "invite-5"));
+    let (new, old) = (bounds(&mut vcx, "invite-5"), bounds(&mut vcx, "invite-2"));
+    assert!(new.bottom() <= old.top(), "the new one is on top");
 
     sent.invite_wait.set(Duration::ZERO);
     click(&mut vcx, "invite-revoke-2");

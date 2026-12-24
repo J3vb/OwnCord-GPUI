@@ -28,7 +28,7 @@ use owncord_viewmodel::{
 };
 
 use super::shell::ServerShell;
-use super::status_menu::custom_status_text;
+use super::status_menu::{CUSTOM_STATUS_MAX, custom_status_text, one_line};
 
 /// The green time on a voice channel's row, its own view: it draws itself
 /// again each second, all of them on the same one.
@@ -77,6 +77,13 @@ pub(crate) struct EditingStatus {
     channel: ChannelId,
     field: TextField,
     _subscriptions: [Subscription; 2],
+}
+
+impl EditingStatus {
+    /// Whether the text is longer than a status can be.
+    fn too_long(&self, cx: &App) -> bool {
+        one_line(&self.field.value(cx)).chars().count() > CUSTOM_STATUS_MAX
+    }
 }
 
 /// The voice rows' state in the shell.
@@ -203,10 +210,9 @@ impl ServerShell {
         let field = TextField::new(Text::new(Key::RoomStatusPlaceholder), false, window, cx);
         field.set_value(info.status.to_string(), window, cx);
         field.focus(window, cx);
-        let submit = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| {
-            if ev == FieldEvent::Submit {
-                this.commit_room_status(window, cx);
-            }
+        let submit = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
+            FieldEvent::Submit => this.commit_room_status(window, cx),
+            FieldEvent::Changed => cx.notify(),
         });
         let blur = field.on_blur(window, cx, |this: &mut Self, _, cx| {
             this.rooms.editing = None;
@@ -222,7 +228,7 @@ impl ServerShell {
     }
 
     fn commit_room_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(e) = self.rooms.editing.take() else {
+        let Some(e) = self.rooms.editing.take_if(|e| !e.too_long(cx)) else {
             return;
         };
         let status = custom_status_text(&e.field.value(cx));
@@ -388,8 +394,18 @@ pub(super) fn status_line(
                         .mr(t.space.s2)
                         .pb(px(3.))
                         .text_size(t.text.xs)
-                        .text_color(c.text_muted)
-                        .child(Text::new(Key::RoomStatusHint).resolve()),
+                        .map(|d| {
+                            if e.too_long(cx) {
+                                let most = CUSTOM_STATUS_MAX.to_string();
+                                let text = Text::new(Key::StatusTooLong).arg("max", most);
+                                d.debug_selector(|| "voice-room-status-long".into())
+                                    .text_color(c.text_danger)
+                                    .child(text.resolve())
+                            } else {
+                                d.text_color(c.text_muted)
+                                    .child(Text::new(Key::RoomStatusHint).resolve())
+                            }
+                        }),
                 )
                 .into_any_element(),
         );

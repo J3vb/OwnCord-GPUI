@@ -93,6 +93,8 @@ keys! {
     ChannelPreviewLands = "Lands last in its group. Drag it in the tree to move it.";
     /// The server did not make it.
     ChannelCreateFailed = "Failed to create channel";
+    /// A change to a channel or a category that is not there any more.
+    ChangeGone = "It was deleted, or you no longer have access to it";
     /// The menu entry that opens the settings of a channel (UI-110).
     ChannelEdit = "Edit Channel";
     /// A part of them, on the left.
