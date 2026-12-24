@@ -68,9 +68,10 @@ pub use session::{
     AlertMemory, AlertSink, AttemptId, Backoff, CallAction, CallEvent, CommandRoom,
     ConnectionState, Connector, ForwardAction, FrameReader, FrameWriter, GroupDmOp, HeldFiles,
     LeaveOutcome, LiveAlert, NewPost, OwnVideo, PollAction, PollDraft, PollProblem, PostOutcome,
-    ReplayGate, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionCounters,
-    SessionExit, SessionHandle, SessionParams, Socket, SubAction, Subscriptions, SystemClock,
-    TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WallClock, new_request_id,
+    ReplayGate, SelfState, SendTicket, ServerSession, SessionCommand, SessionConfig,
+    SessionCounters, SessionExit, SessionHandle, SessionParams, Socket, SubAction, Subscriptions,
+    SystemClock, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WallClock,
+    new_request_id,
 };
 pub use state::{
     BlockRead, BlockState, ListRead, RequestRead, RequestState, ServerState, emoji_by_shortcode,

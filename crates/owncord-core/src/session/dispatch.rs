@@ -899,6 +899,7 @@ impl Task {
                     retry_after,
                 });
             }
+            self.self_state_refused(req, code, retry_after);
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
                 let (video, request, _) = self.video_frames.remove(at);
                 self.voice(VoiceSignal::VideoRefused {

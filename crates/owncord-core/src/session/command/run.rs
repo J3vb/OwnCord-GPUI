@@ -2,7 +2,7 @@
 
 use crate::outbox::Delivery;
 use crate::session::{
-    Live, MAX_PINGS, OwnVideo, SessionCommand, Task, VoiceFrame, bump, new_request_id,
+    Live, MAX_PINGS, OwnVideo, SelfState, SessionCommand, Task, VoiceFrame, bump, new_request_id,
     random_bytes, write,
 };
 use crate::state::{JumpStart, PageDir};
@@ -287,8 +287,12 @@ impl Task {
                     VoiceFrame::Offer(o) => write(l, Some(new_request_id()), o),
                     VoiceFrame::Speak(s) => write(l, Some(new_request_id()), s),
                     VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
-                    VoiceFrame::Mute(m) => write(l, Some(new_request_id()), m),
-                    VoiceFrame::Deafen(d) => write(l, Some(new_request_id()), d),
+                    VoiceFrame::Mute(m) => {
+                        write(l, Some(self.self_state_request(SelfState::Muted)), m)
+                    }
+                    VoiceFrame::Deafen(d) => {
+                        write(l, Some(self.self_state_request(SelfState::Deafened)), d)
+                    }
                     VoiceFrame::Video {
                         video,
                         request,
