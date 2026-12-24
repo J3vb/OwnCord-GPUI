@@ -2322,7 +2322,8 @@ pub(crate) fn put_in_tab(
     });
     models.update(cx, |m, cx| m.signed_in(info.session, cx));
     // After the switch: leaving a server clears the messages about it.
-    let (notes, name) = (info.notes, name.to_owned());
+    let notes = info.notes;
+    let name = streamer::server_text(&info.server, name, cx);
     cx.defer(move |cx| {
         for note in notes {
             note.toast(&name).show(cx);

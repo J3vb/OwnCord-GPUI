@@ -85,3 +85,45 @@ fn streamer_mode_covers_what_lets_someone_in(cx: &mut TestAppContext) {
     });
     assert!(vcx.update(|_, cx| code.is_masked(cx) && invite.is_masked(cx)));
 }
+
+/// A server that goes by its address is covered in the notes of a sign-in and
+/// where a launch needs the user.
+#[gpui::test]
+fn streamer_mode_covers_an_address_in_a_notice(cx: &mut TestAppContext) {
+    let host = "chat.example.org";
+    let Some(Ok(BackendStep::Connected(mut home))) = signed_in_to("home.example.org", 1) else {
+        panic!()
+    };
+    home.notes = vec![SignInNote::PasswordNotSaved];
+    let home = Some(Ok(BackendStep::Connected(home)));
+    let asks = Some(Ok(BackendStep::NeedsTotp));
+    let fake = launching(
+        &["home.example.org", host],
+        [("home.example.org", 0, home), (host, 0, asks)],
+    );
+    owncord_ui::testing::init(cx);
+    cx.update(|cx| owncord_ui::streamer::set(true, cx));
+    let (_view, _, mut vcx) = open(cx, fake);
+    vcx.run_until_parked();
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    let said: Vec<_> = said.iter().map(|t| t.message.clone()).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(!said.iter().any(|t| t.contains("example")), "{said:?}");
+}
+
+/// An import names a server by its address when it has no other name.
+#[gpui::test]
+fn streamer_mode_covers_an_address_in_an_import(cx: &mut TestAppContext) {
+    for (name, covered) in [("chat.example.org", true), ("Friends", false)] {
+        let fake = Rc::new(Fake::default());
+        let offer = offered("chat.example.org", name);
+        fake.offer.borrow_mut().push(offer);
+        let (_view, _, mut vcx) = open(cx, fake);
+        vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("import-card").is_some());
+        let cover = vcx.debug_bounds("server-name-cover");
+        assert_eq!(cover.is_some(), covered, "{name}");
+        vcx.update(|_, cx| owncord_ui::streamer::set(false, cx));
+    }
+}
