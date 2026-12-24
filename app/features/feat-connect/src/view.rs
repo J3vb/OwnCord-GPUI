@@ -26,6 +26,7 @@ use owncord_ui::chrome::TopBar;
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::import_card::{self, ImportCard};
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
     Button, ButtonKind, CertificateCard, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OnChoice,
     OverlayHost, Reveal, ServerIcon, Text, TextField, Theme, Toast, ToastKind, UserText,
@@ -46,10 +47,12 @@ use crate::recover::RecoverDialog;
 use crate::register::RegisterDialog;
 use crate::servers::ServerDialog;
 use certificate_question::CertificateQuestion;
+use narrow::Room;
 
 mod certificate_question;
 mod code_step;
 mod login_choices;
+mod narrow;
 mod way_back;
 
 actions!(
@@ -94,6 +97,8 @@ pub struct ConnectView {
     looked_up: String,
     servers: Vec<SavedServer>,
     selected: Option<String>,
+    /// Whether the list folded over the form of a narrow window is open.
+    list_open: bool,
     /// The Remember password and Auto connect tick boxes, and whether the
     /// user set them for the server in the form.
     boxes: KeepChoice,
@@ -214,6 +219,7 @@ impl ConnectView {
             looked_up: String::new(),
             servers,
             selected: None,
+            list_open: false,
             boxes: KeepChoice {
                 remember: false,
                 auto_login: true,
@@ -369,6 +375,7 @@ impl ConnectView {
     /// may have changed meanwhile (an import in Settings, Log out).
     fn shown_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.way_back_kept.set(false);
+        self.list_open = false;
         self.servers = self.backend.saved_servers();
         if self.import_card == ImportCard::Offer && self.backend.import_answered() {
             self.import_card = ImportCard::Hidden;
@@ -510,6 +517,7 @@ impl ConnectView {
             self.password.focus(window, cx);
         }
         self.selected = Some(server.key);
+        self.list_open = false;
         cx.notify();
     }
 
@@ -644,6 +652,8 @@ impl ConnectView {
     /// the form. A sign-in to another server ends.
     fn click_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.in_use(cx);
+        self.list_open = false;
+        cx.notify();
         if self.show_open_server(Some(key), cx) || !self.go_on_with(key, window, cx) {
             return;
         }
@@ -1439,10 +1449,9 @@ impl ConnectView {
         apply_signed_in(info, &self.models, &self.servers, cx);
     }
 
-    fn field<F: IntoElement>(&self, label: Key, field: F, cx: &App) -> impl IntoElement + use<F> {
+    fn field<F: IntoElement>(&self, label: Key, field: F, cx: &App) -> gpui::Div {
         let t = Theme::of(cx);
         div()
-            .mb(t.space.s4)
             .child(
                 div()
                     .mb(px(6.))
@@ -1456,7 +1465,7 @@ impl ConnectView {
 
     fn code_field(&self, cx: &App) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
-        div()
+        let code = div()
             .mb(t.space.s4)
             .child(
                 div()
@@ -1478,7 +1487,8 @@ impl ConnectView {
                     .text_size(t.text.xs)
                     .text_color(t.colors.text_muted)
                     .child(Text::new(Key::TotpHint).resolve()),
-            )
+            );
+        self.reveal.part("code", code, cx)
     }
 
     fn error_banner(&self, cx: &App) -> Option<AnyElement> {
@@ -1593,34 +1603,30 @@ impl ConnectView {
             )
     }
 
-    fn server_row(&self, server: &SavedServer, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let active = self.selected.as_deref() == Some(server.key.as_str());
-        let name = server.shown_name().to_owned();
-        let shown = UserText::new(name.clone()).0;
-        // A server without a name goes by its address.
-        let shown = if name == server.key {
+    /// The name of a saved server; one without a name goes by its address.
+    fn row_name(server: &SavedServer, cx: &App) -> AnyElement {
+        let name = server.shown_name();
+        let shown = UserText::new(name.to_owned()).0;
+        if name == server.key {
             streamer::cover(shown, cx)
         } else {
             shown.into_any_element()
-        };
-        let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let (auto, change) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let [k1, k2, k3, k4] = std::array::from_fn(|_| server.key.clone());
-        let auto_on = server.auto_login;
-        let id = SharedString::from(format!("server-{}", server.key));
-        let launching = (self.models.read(cx).servers.read(cx)).is_launching(&server.key);
-        let line = if launching {
-            Some(Text::new(Key::Connecting).resolve())
-        } else {
-            self.health_line(&server.key)
-        };
-        let m = self.models.read(cx);
-        let last = last_line(server, m.times.read(cx), m.tz());
-        let last_key = server.key.clone();
-        let key = server.key.clone();
-        let (dot, line_color) = match self.health.get(&server.key).filter(|_| !launching) {
+        }
+    }
+
+    /// How a saved server is: the colour of its dot, the line about it and
+    /// the colour of that.
+    fn row_health(
+        &self,
+        server: &SavedServer,
+        cx: &App,
+    ) -> (Option<gpui::Hsla>, Option<SharedString>, gpui::Hsla) {
+        let c = Theme::of(cx).colors;
+        if (self.models.read(cx).servers.read(cx)).is_launching(&server.key) {
+            let line = Text::new(Key::Connecting).resolve();
+            return (None, Some(line), c.text_muted);
+        }
+        let (dot, color) = match self.health.get(&server.key) {
             Some(ServerHealth::Up { latency, .. }) if *latency < SLOW_ANSWER => {
                 (Some(c.green), c.text_muted)
             }
@@ -1634,6 +1640,85 @@ impl ConnectView {
             Some(ServerHealth::Unreachable) => (Some(c.red), c.text_danger),
             None => (None, c.text_muted),
         };
+        (dot, self.health_line(&server.key), color)
+    }
+
+    /// The icon of a saved server with its dot.
+    fn row_icon(
+        server: &SavedServer,
+        size: gpui::Pixels,
+        dot: Option<gpui::Hsla>,
+        cx: &App,
+    ) -> gpui::Div {
+        let t = Theme::of(cx);
+        div()
+            .flex_none()
+            .relative()
+            .child(
+                ServerIcon::new(server.key.clone(), server.shown_name().to_owned(), size)
+                    .radius(t.radius.md),
+            )
+            .when_some(dot, |d, dot| {
+                d.child(
+                    div()
+                        .absolute()
+                        .right(px(-3.))
+                        .bottom(px(-3.))
+                        .size(px(12.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(t.colors.bg_secondary)
+                        .bg(dot),
+                )
+            })
+    }
+
+    /// The menu button of a saved server.
+    fn row_menu(&self, server: &SavedServer, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let me = cx.entity().downgrade();
+        let (auto, change, ask) = (me.clone(), me.clone(), me);
+        let [k1, k2, k3] = std::array::from_fn(|_| server.key.clone());
+        let auto_on = server.auto_login;
+        let auto = self.can_auto_connect(&server.key, cx).then(|| {
+            let label = if auto_on {
+                Key::ServersAutoLoginOff
+            } else {
+                Key::ServersAutoLoginOn
+            };
+            MenuItem::new(Text::new(label), move |_, cx| {
+                auto.update(cx, |v, cx| v.set_server_auto_login(&k1, !auto_on, cx))
+                    .ok();
+            })
+        });
+        let edit = MenuItem::new(Text::new(Key::ServersEdit), move |window, cx| {
+            change
+                .update(cx, |v, cx| v.open_edit_server(&k2, window, cx))
+                .ok();
+        });
+        let remove = MenuItem::new(Text::new(Key::ServersRemove), move |window, cx| {
+            ask.update(cx, |v, cx| v.ask_remove_server(&k3, window, cx))
+                .ok();
+        });
+        Button::icon(
+            gpui::ElementId::Name(format!("server-{}-menu", server.key).into()),
+            IconName::EllipsisVertical,
+            Text::new(Key::ServersMenu),
+        )
+        .disabled(self.flow.is_busy())
+        .with_menu(auto.into_iter().chain([edit, remove.danger()]).collect())
+    }
+
+    fn server_row(&self, server: &SavedServer, cx: &Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let active = self.selected.as_deref() == Some(server.key.as_str());
+        let pick = cx.entity().downgrade();
+        let auto_on = server.auto_login;
+        let id = SharedString::from(format!("server-{}", server.key));
+        let m = self.models.read(cx);
+        let last = last_line(server, m.times.read(cx), m.tz());
+        let [k1, key, last_key] = std::array::from_fn(|_| server.key.clone());
+        let (dot, line, line_color) = self.row_health(server, cx);
         owncord_ui::pressable(div().id(gpui::ElementId::Name(id.clone())), cx)
             .debug_selector({
                 let id = id.clone();
@@ -1658,28 +1743,7 @@ impl ConnectView {
                 pick.update(cx, |v, cx| v.click_server(&k1, window, cx))
                     .ok();
             })
-            .child(
-                div()
-                    .flex_none()
-                    .relative()
-                    .child(
-                        ServerIcon::new(server.key.clone(), name.clone(), px(40.))
-                            .radius(t.radius.md),
-                    )
-                    .when_some(dot, |d, dot| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .right(px(-3.))
-                                .bottom(px(-3.))
-                                .size(px(12.))
-                                .rounded_full()
-                                .border_2()
-                                .border_color(c.bg_secondary)
-                                .bg(dot),
-                        )
-                    }),
-            )
+            .child(Self::row_icon(server, px(40.), dot, cx))
             .child(
                 div()
                     .flex_1()
@@ -1697,7 +1761,7 @@ impl ConnectView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(t.text.md)
                                     .text_color(c.header_primary)
-                                    .child(shown),
+                                    .child(Self::row_name(server, cx)),
                             )
                             .when(auto_on, |d| {
                                 d.child(
@@ -1742,54 +1806,14 @@ impl ConnectView {
                         )
                     }),
             )
-            .child(
-                Button::icon(
-                    gpui::ElementId::Name(SharedString::from(format!("{id}-menu"))),
-                    IconName::EllipsisVertical,
-                    Text::new(Key::ServersMenu),
-                )
-                .disabled(self.flow.is_busy())
-                .with_menu(
-                    self.can_auto_connect(&server.key, cx)
-                        .then(|| {
-                            let label = if auto_on {
-                                Key::ServersAutoLoginOff
-                            } else {
-                                Key::ServersAutoLoginOn
-                            };
-                            MenuItem::new(Text::new(label), move |_, cx| {
-                                auto.update(cx, |v, cx| v.set_server_auto_login(&k3, !auto_on, cx))
-                                    .ok();
-                            })
-                        })
-                        .into_iter()
-                        .chain([
-                            MenuItem::new(Text::new(Key::ServersEdit), move |window, cx| {
-                                change
-                                    .update(cx, |v, cx| v.open_edit_server(&k4, window, cx))
-                                    .ok();
-                            }),
-                            MenuItem::new(Text::new(Key::ServersRemove), move |window, cx| {
-                                ask.update(cx, |v, cx| v.ask_remove_server(&k2, window, cx))
-                                    .ok();
-                            })
-                            .danger(),
-                        ])
-                        .collect(),
-                ),
-            )
+            .child(self.row_menu(server, cx))
             .into_any_element()
     }
 
-    fn server_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let rows: Vec<AnyElement> = self
-            .servers
-            .iter()
-            .map(|s| self.server_row(s, cx))
-            .collect();
+    /// The offer to import from the current client, or what came of it.
+    fn import_part(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let me = cx.entity().downgrade();
-        let card = match &self.import_card {
+        match &self.import_card {
             ImportCard::Hidden => None,
             ImportCard::Offer => {
                 let (later, now) = (me.clone(), me.clone());
@@ -1812,10 +1836,43 @@ impl ConnectView {
                 };
                 Some(import_card::done(done, close, cx))
             }
-        };
-        let show_link = self.import_card == ImportCard::Hidden && !self.import_offer.is_empty();
+        }
+    }
+
+    /// The link that brings the offer back.
+    fn import_link(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let hidden = self.import_card == ImportCard::Hidden && !self.import_offer.is_empty();
+        (hidden && !self.flow.is_busy()).then(|| {
+            let me = cx.entity().downgrade();
+            let open = move |_: &mut Window, cx: &mut App| {
+                me.update(cx, |v, cx| v.open_import(cx)).ok();
+            };
+            import_card::link(open, cx)
+        })
+    }
+
+    fn add_button(&self, cx: &Context<Self>) -> Button {
+        let me = cx.entity().downgrade();
+        Button::new(
+            "add-server",
+            ButtonKind::Secondary,
+            Text::new(Key::ServersAdd),
+        )
+        .disabled(self.flow.is_busy())
+        .on_click(move |window, cx| {
+            me.update(cx, |v, cx| v.open_add_server(window, cx)).ok();
+        })
+    }
+
+    fn server_panel(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let rows: Vec<AnyElement> = self
+            .servers
+            .iter()
+            .map(|s| self.server_row(s, cx))
+            .collect();
+        let card = self.import_part(cx);
         let empty = rows.is_empty() && card.is_none();
-        let add = cx.entity().downgrade();
         div()
             .id("server-panel")
             .flex_none()
@@ -1853,33 +1910,25 @@ impl ConnectView {
                                 .text_color(t.colors.text_muted)
                                 .child(Text::new(Key::ServersEmpty).resolve()),
                         )
-                    }),
+                    })
+                    .with_bar(Bar::List),
             )
             .child(
                 div()
                     .p(t.space.s4)
-                    .child(
-                        Button::new(
-                            "add-server",
-                            ButtonKind::Secondary,
-                            Text::new(Key::ServersAdd),
-                        )
-                        .full_width()
-                        .disabled(self.flow.is_busy())
-                        .on_click(move |window, cx| {
-                            add.update(cx, |v, cx| v.open_add_server(window, cx)).ok();
-                        }),
-                    )
-                    .when(show_link && !self.flow.is_busy(), |d| {
-                        let open = move |_: &mut Window, cx: &mut App| {
-                            me.update(cx, |v, cx| v.open_import(cx)).ok();
-                        };
-                        d.child(import_card::link(open, cx))
-                    }),
+                    .child(self.add_button(cx).full_width())
+                    .children(self.import_link(cx)),
             )
     }
 
-    fn sign_in_form(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn sign_in_form(&self, room: Room, cx: &Context<Self>) -> AnyElement {
+        let space = Theme::of(cx).space;
+        // Between the fields, and around the tick boxes.
+        let gap = if room == Room::Wide {
+            space.s4
+        } else {
+            space.s3
+        };
         let label = match self.flow.stage() {
             _ if self.flow.is_retrying() => Key::ServerBusyRetrying,
             Stage::SigningIn | Stage::Trusting => Key::SigningIn,
@@ -1887,69 +1936,65 @@ impl ConnectView {
             _ => Key::SignInTitle,
         };
         let busy = self.flow.is_busy();
+        let part = |id: &'static str, el: gpui::Div| self.reveal.part(id, el, cx);
+        let host = self.field(Key::HostLabel, self.host.render("host".into()), cx);
+        let username = self.username.render("username".into());
+        let username = self.field(Key::UsernameLabel, username, cx);
+        let password = self.password.render_password("password".into());
+        let password = self.field(Key::PasswordLabel, password, cx);
+        let submit = Button::new("sign-in", ButtonKind::Primary, Text::new(label))
+            .large()
+            .full_width()
+            .loading(busy)
+            .disabled(self.sign_in_blocked())
+            .on_click({
+                let me = cx.entity().downgrade();
+                move |window, cx| {
+                    me.update(cx, |v, cx| v.submit(window, cx)).ok();
+                }
+            });
+        let choices = div().child(self.login_choices_row(busy, cx));
+        // The password shows with the button under it, where both fit.
+        let password = div()
+            .child(password.mb(gap))
+            .child(part("choices", choices).mb(gap))
+            .child(part("sign-in", div().child(submit)));
+        let links = div().child(self.account_links(cx));
         div()
             .id("sign-in-form")
-            .child(self.logo(cx))
+            .when(room == Room::Wide, |d| d.child(self.logo(cx)))
             .children(self.notice_banners(cx))
             .children(self.deleted_banner(cx))
             .children(self.error_banner(cx))
-            .child(self.field(Key::HostLabel, self.host.render("host".into()), cx))
-            .child(self.field(
-                Key::UsernameLabel,
-                self.username.render("username".into()),
-                cx,
-            ))
-            .child(self.field(
-                Key::PasswordLabel,
-                self.password.render_password("password".into()),
-                cx,
-            ))
-            .child(self.login_choices_row(busy, cx))
-            .child(
-                Button::new("sign-in", ButtonKind::Primary, Text::new(label))
-                    .large()
-                    .full_width()
-                    .loading(busy)
-                    .disabled(self.sign_in_blocked())
-                    .on_click({
-                        let me = cx.entity().downgrade();
-                        move |window, cx| {
-                            me.update(cx, |v, cx| v.submit(window, cx)).ok();
-                        }
-                    }),
-            )
-            .child(self.account_links(cx))
+            .child(part("host", host).mb(gap))
+            .child(part("username", username).mb(gap))
+            .child(part("password", password))
+            .child(part("links", links))
             .into_any_element()
     }
 
     /// The app's settings, before any sign-in too (UI-154).
-    fn settings_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let space = Theme::of(cx).space.s3;
+    fn settings_button(&self, cx: &Context<Self>) -> gpui::Div {
         let navigator = self.models.read(cx).navigator.clone();
-        div()
-            .debug_selector(|| "connect-settings".into())
-            .absolute()
-            .top(space)
-            .right(space)
-            .child(
-                Button::icon(
-                    "connect-settings",
-                    IconName::Settings,
-                    Text::new(Key::Settings),
-                )
-                .on_click(move |_, cx| {
-                    navigator.update(cx, |n, cx| {
-                        if n.reopen_settings() {
-                            cx.notify();
-                        }
-                    });
-                }),
+        div().debug_selector(|| "connect-settings".into()).child(
+            Button::icon(
+                "connect-settings",
+                IconName::Settings,
+                Text::new(Key::Settings),
             )
+            .on_click(move |_, cx| {
+                navigator.update(cx, |n, cx| {
+                    if n.reopen_settings() {
+                        cx.notify();
+                    }
+                });
+            }),
+        )
     }
 
     /// The ways in without a password: register and recover. While a sign-in
     /// runs Cancel takes their place, so nothing on the form moves.
-    fn account_links(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn account_links(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         let off = self.flow.is_busy() || self.sign_in_blocked();
         let link = |id: &'static str, key: Key| {
@@ -1960,6 +2005,8 @@ impl ConnectView {
                 owncord_ui::pressable(el, cx)
             };
             el.debug_selector(move || id.into())
+                .max_w_full()
+                .text_center()
                 .text_size(t.text.sm)
                 .text_color(t.colors.text_link)
                 .underline()
@@ -2004,7 +2051,7 @@ impl ConnectView {
             .children(cancel)
     }
 
-    fn login_choices_row(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn login_choices_row(&self, busy: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         let saved = self.uses_saved_password(cx);
         let me = cx.entity().downgrade();
@@ -2027,7 +2074,6 @@ impl ConnectView {
             .flex()
             .flex_col()
             .gap(t.space.s2)
-            .mb(t.space.s4)
             .when(saved, |d| {
                 d.child(
                     div()
@@ -2040,6 +2086,7 @@ impl ConnectView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(t.space.s4)
                     .when(busy, |d| d.opacity(0.5))
                     .child(tick(
@@ -2064,7 +2111,7 @@ impl ConnectView {
 
     /// Under the tick boxes while something is to be remembered and there
     /// is no keychain: the question what to do, or where it is kept.
-    fn store_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn store_note(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let t = Theme::of(cx);
         let c = t.colors;
         match self.store? {
@@ -2146,7 +2193,7 @@ impl ConnectView {
         )
     }
 
-    fn totp_form(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn totp_form(&self, cx: &Context<Self>) -> AnyElement {
         let t = Theme::of(cx);
         let busy = self.flow.stage() == &Stage::Verifying;
         let label = if busy {
@@ -2213,6 +2260,47 @@ impl ConnectView {
                                 .ok();
                         }),
                 ),
+            )
+            .into_any_element()
+    }
+}
+
+impl ConnectView {
+    /// The saved servers beside the form.
+    fn wide_page(&self, content: AnyElement, cx: &Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let form = div()
+            .id("connect-panel")
+            .size_full()
+            .overflow_y_scroll()
+            // As high as the panel or as its content: the top stays in
+            // reach either way.
+            .child(
+                div()
+                    .min_h_full()
+                    .p(px(40.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().w_full().max_w(t.layout.form_width).child(content)),
+            )
+            .with_bar_of(self.reveal.scroll(), Bar::Page);
+        let settings = (self.settings_button(cx))
+            .absolute()
+            .top(t.space.s3)
+            .right(t.space.s3);
+        div()
+            .size_full()
+            .flex()
+            .child(self.server_panel(cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(form)
+                    .child(settings),
             )
             .into_any_element()
     }
@@ -2345,18 +2433,17 @@ fn last_line(server: &SavedServer, times: &TimeFormats, tz: &TimeZone) -> Shared
 }
 
 impl Render for ConnectView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Theme::of(cx);
-        let (bg, fg, bar_bg, bar_h, form_w) = (
-            t.colors.bg_primary,
-            t.colors.text_normal,
-            t.colors.bg_tertiary,
-            t.layout.top_bar_height,
-            t.layout.form_width,
-        );
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let room = Room::of(window);
         let content = match self.flow.stage() {
             Stage::Totp | Stage::Verifying => self.totp_form(cx),
-            _ => self.sign_in_form(cx),
+            _ => self.sign_in_form(room, cx),
+        };
+        let page = if room == Room::Wide {
+            self.wide_page(content, cx)
+        } else {
+            self.narrow_page(room, content, cx)
         };
         div()
             .id("connect-screen")
@@ -2367,48 +2454,16 @@ impl Render for ConnectView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(bg)
-            .text_color(fg)
+            .bg(t.colors.bg_primary)
+            .text_color(t.colors.text_normal)
             .child(
                 TopBar::new()
-                    .h(bar_h)
-                    .bg(bar_bg)
+                    .h(t.layout.top_bar_height)
+                    .bg(t.colors.bg_tertiary)
                     .child(div().flex_1())
                     .children(owncord_ui::chrome::in_top_bar(cx)),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(self.server_panel(cx))
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(
-                                div()
-                                    .id("connect-panel")
-                                    .size_full()
-                                    .overflow_y_scroll()
-                                    .track_scroll(self.reveal.scroll())
-                                    // As high as the panel or as its content:
-                                    // the top stays in reach either way.
-                                    .child(
-                                        div()
-                                            .min_h_full()
-                                            .p(px(40.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(div().w_full().max_w(form_w).child(content)),
-                                    ),
-                            )
-                            .child(self.settings_button(cx)),
-                    ),
-            )
+            .child(div().flex_1().min_h_0().flex().child(page))
             .when(self.overlay.read(cx).depth() > 0, |d| {
                 d.child(self.overlay.clone())
             })

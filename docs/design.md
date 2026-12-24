@@ -42,6 +42,7 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
   tagline, then server address, username, password, Remember password, Auto
   connect, Sign in (accent), the register and account-recovery links. At a new
   server Auto connect is ticked and Remember password is not (D-537).
+- In a window under 800 px the list folds into a row over the form (UI-170).
 - Picking a row fills the form; a row with a remembered password signs in at
   once. Removing a server confirms first and never touches the account on the
   server.

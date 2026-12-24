@@ -10,6 +10,7 @@ use gpui::{
 use owncord_client::platform::server_key_of;
 use owncord_client::{ProfileError, SavedServer};
 use owncord_ui::dialog::{card, title};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Reveal, Text, TextField, Theme};
 
 use crate::view::ConnectView;
@@ -54,10 +55,10 @@ pub(crate) fn frame(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .track_scroll(reveal.scroll())
                 // The first part's top margin counts only inside a box of
                 // its own (G-886); without, the end stays out of reach.
-                .child(div().flex().flex_col().children(body)),
+                .child(div().flex().flex_col().children(body))
+                .with_bar_of(reveal.scroll(), Bar::Page),
         )
         .child(buttons)
         .into_any_element()

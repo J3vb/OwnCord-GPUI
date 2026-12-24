@@ -34,6 +34,16 @@ keys! {
     ServersHeading = "Servers";
     /// The saved-server list is empty.
     ServersEmpty = "No saved servers yet — add one below.";
+    /// The same where Add Server stands beside it.
+    ServersNone = "No saved servers yet";
+    /// The folded list: how many servers it has besides the one it names.
+    ServersMore = "{count} more servers";
+    /// The same, for one.
+    ServersMoreOne = "1 more server";
+    /// The folded list while no server is picked: how many it has.
+    ServersSaved = "{count} saved";
+    /// Folds the opened list again.
+    ServersHide = "Hide";
     /// "Add Server".
     ServersAdd = "Add Server";
     /// Row menu and dialog title: change a saved server's name or address.

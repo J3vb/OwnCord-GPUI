@@ -41,6 +41,7 @@ pub mod scroll_bar;
 mod selectable;
 pub mod server_icon;
 pub mod server_marks;
+pub mod sign_in;
 mod span_tips;
 pub mod streamer;
 #[cfg(any(test, feature = "test-support"))]

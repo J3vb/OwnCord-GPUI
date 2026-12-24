@@ -2498,6 +2498,8 @@ mod code_step;
 mod form;
 #[path = "connect/login_choices.rs"]
 mod login_choices;
+#[path = "connect/narrow.rs"]
+mod narrow;
 #[path = "connect/refusals.rs"]
 mod refusals;
 #[path = "connect/server_list.rs"]
