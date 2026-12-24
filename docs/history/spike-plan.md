@@ -19,7 +19,7 @@ The Tauri client in J3vb/OwnCord is not touched.
 Out of scope: video, screen share, DMs, settings, updater, installers.
 
 The architecture (crate layers, threading, state model, security requirements,
-roadmap) is in `docs/architecture.md`. The window layout is option D
+roadmap) is in `docs/architecture/README.md`. The window layout is option D
 (decision D-27 there): one merged top bar, the channel tree with voice
 participants under their channel, the voice panel above the user bar, the
 member list on the right, and DM tabs with a Direct button at the bottom right.

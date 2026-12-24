@@ -1,4 +1,4 @@
-//! SEARCH MESSAGES under the JUMP TO list (`docs/design.md` UI-09): the row
+//! SEARCH MESSAGES under the JUMP TO list (`docs/design/UI-09.md`): the row
 //! that searches the messages for what is typed, by a click, the arrow keys
 //! or Ctrl+Enter, and the filters that start such a search.
 

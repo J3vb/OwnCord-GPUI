@@ -7,7 +7,7 @@
 //! Never: Never calls `owncord-client` commands: it renders view models and
 //! emits actions.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 
 pub mod avatar;
 pub mod backdrop;

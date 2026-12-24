@@ -4,7 +4,7 @@ Each block names the machine, OS and build it was measured with. Newest first.
 
 ## All budgets, before the first release (2026-12-23)
 
-The table of `docs/architecture.md` section 1, measured one by one. No
+The table of `docs/architecture/01-goals.md` section 1, measured one by one. No
 machine here has a graphics card, so everything is drawn by the processor;
 the numbers of a reference PC with one are still to come.
 
@@ -239,7 +239,7 @@ one yet. GPU time is not in these numbers and needs a reference machine.
 
 ## Voice interop test, real client stack (2026-12-17)
 
-`tests/interop` (D-58, `docs/architecture-notes/voice.md` "Interop test"):
+`tests/interop` (D-58, `docs/architecture/voice.md` "Interop test"):
 the real `owncord-client` session and voice orchestrator, `LiveKitEngine` and
 the pinned LiveKit signalling, on a synthetic audio device, against the
 current web client (Chrome for Testing 158.0.8127.88 through Playwright) on

@@ -1,6 +1,6 @@
 # Patched upstream crates
 
-Decision D-70 in `docs/architecture.md`. We ship a few upstream crates with
+Decision D-70 in `docs/decisions/`. We ship a few upstream crates with
 small changes until upstream has them. Each one is listed in
 [`patches.toml`](patches.toml) and vendored here as the released crate plus
 our change:

@@ -1,4 +1,4 @@
-//! The tray model (design note `docs/architecture-notes/platform.md`
+//! The tray model (design note `docs/architecture/platform.md`
 //! section 4): what the tray shows, independent of how the OS draws it.
 //! `owncord-platform::tray` draws a [`TrayMenu`] and reports clicks as
 //! `TrayCommand`s.

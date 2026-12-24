@@ -24,7 +24,7 @@ use crate::desktop::{quit, running};
 use crate::window::shell::AppShell;
 
 /// The smallest window the shell lays out: below 900 px wide it folds the
-/// sidebar away (`docs/design.md` UI-10).
+/// sidebar away (`docs/design/UI-10.md`).
 pub const MIN_WINDOW: Size<gpui::Pixels> = Size {
     width: px(640.),
     height: px(480.),

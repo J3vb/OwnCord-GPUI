@@ -58,7 +58,7 @@ jobs:
           path: ${{ runner.temp }}/out
           retention-days: 14
 
-  # The screen share test program (docs/screen-share.md section 9), apart from
+  # The screen share test program (docs/architecture/screen-share.md section 9), apart from
   # the app so that it does not wait for it.
   share-test:
     name: Screen share test program

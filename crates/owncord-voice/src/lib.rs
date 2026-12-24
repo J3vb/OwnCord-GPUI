@@ -8,7 +8,7 @@
 //!
 //! Never: No server WebSocket, no UI.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 
 #![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 

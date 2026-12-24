@@ -1,4 +1,4 @@
-//! The import card (`docs/design.md` UI-34): the current client's servers
+//! The import card (`docs/design/UI-34.md`): the current client's servers
 //! offered, and the result after an import. The sign-in screen and
 //! Settings > Advanced draw the same card, each with its own handlers.
 

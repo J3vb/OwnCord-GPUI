@@ -1,5 +1,5 @@
 //! The `owncord-next://` deep-link grammar (DL-1; design note
-//! `docs/architecture-notes/platform.md` section 3).
+//! `docs/architecture/platform.md` section 3).
 //!
 //! The routes are the current client's, under this client's own scheme
 //! (D-26):

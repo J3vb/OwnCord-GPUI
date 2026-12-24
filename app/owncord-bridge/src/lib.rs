@@ -7,8 +7,8 @@
 //!
 //! Never: No domain logic.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
-//! notes: `docs/architecture-notes/session.md`.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4. Concurrency
+//! notes: `docs/architecture/session.md`.
 //!
 //! Everything but [`Tokio`], [`spawn_tokio`], [`ask()`], [`run()`],
 //! [`follow()`] and [`Quit`] is executor-agnostic, so it is tested without a

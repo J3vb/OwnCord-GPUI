@@ -1,6 +1,6 @@
 name: Voice interop
 
-# E2EE voice interop with the current OwnCord client (docs/architecture.md
+# E2EE voice interop with the current OwnCord client (docs/architecture/12-testing.md
 # section 12, voice row; D-58). The real client stack (session, voice
 # orchestrator, LiveKitEngine with a synthetic audio device) runs as
 # `interop_peer` next to the current web client (Playwright, OwnCord's own

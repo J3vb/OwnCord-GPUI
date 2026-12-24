@@ -3,7 +3,7 @@ language: rust
 severity: error
 message: Nobody holds this task, so nobody sees it panic and nobody stops it.
 note: >-
-  Keep the handle or use a JoinSet (docs/architecture.md section 3.4). If it
+  Keep the handle or use a JoinSet (docs/architecture/03-runtime.md section 3.4). If it
   ends by itself, say so above it, "// detached: <what ends it, and what is
   missing when it panics>".
 files: ["app/**", "crates/**"]

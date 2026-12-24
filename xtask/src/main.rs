@@ -1,6 +1,6 @@
 //! Repository checks for OwnCord-GPUI (`cargo xtask <check>`).
 //!
-//! The rules come from `docs/architecture.md` section 2.4. Each check has a
+//! The rules come from `docs/architecture/02-crates.md` section 2.4. Each check has a
 //! pure core that the unit tests exercise and a thin driver that reads the
 //! workspace.
 

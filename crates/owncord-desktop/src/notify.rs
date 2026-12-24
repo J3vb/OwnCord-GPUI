@@ -1,5 +1,5 @@
 //! Notification text, tags and the `Notifier` seam (design note
-//! `docs/architecture-notes/platform.md` section 5, REN-8).
+//! `docs/architecture/platform.md` section 5, REN-8).
 //!
 //! The client decides *whether* to notify; this module decides *what the
 //! notice says*, always as bounded plain text, and names the adapter trait

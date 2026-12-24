@@ -1,5 +1,5 @@
 //! The order of the server tabs and the folders that hold several servers
-//! under one tab (`docs/design.md` UI-155): dragging a tab, a folder's tab
+//! under one tab (`docs/design/UI-155.md`): dragging a tab, a folder's tab
 //! with its list, and the menus that do the same without dragging. Which
 //! rows there are follows J3vb/OwnCord
 //! `Client/src/features/server-rail/serverRailMenus.ts` (AGPL-3.0).

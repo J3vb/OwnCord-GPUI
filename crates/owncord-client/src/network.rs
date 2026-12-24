@@ -1,6 +1,6 @@
 //! Tells every session when this computer has a network again, so none sits
 //! out a long wait before its next try, and a connection that died unseen
-//! is noticed soon (`docs/architecture.md` section 4.5, D-520).
+//! is noticed soon (`docs/architecture/04-state.md` section 4.5, D-520).
 
 use std::time::Duration;
 

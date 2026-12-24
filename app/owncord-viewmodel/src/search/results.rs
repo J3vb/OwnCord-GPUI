@@ -1,4 +1,4 @@
-//! Message search results (`docs/design.md` UI-09: results in the right
+//! Message search results (`docs/design/UI-09.md`: results in the right
 //! panel). A plain struct: the view starts a search, runs the request it is
 //! handed on the client and gives the reply back; replies of an older
 //! search are dropped. Hits are kept grouped by channel, each channel where

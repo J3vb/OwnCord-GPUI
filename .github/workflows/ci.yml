@@ -1,6 +1,6 @@
 name: CI
 
-# PR gate (docs/architecture.md sections 12 and 13). Branch protection needs
+# PR gate (docs/architecture/ sections 12 and 13). Branch protection needs
 # only `ci-ok`. No golden screenshots, MSRV or reproducibility jobs until the
 # first release (D-461).
 

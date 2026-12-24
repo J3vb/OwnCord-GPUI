@@ -1,5 +1,5 @@
 //! The form of an entry file (`docs/decisions/README.md`, section 16 of
-//! `docs/architecture.md`).
+//! `docs/architecture/README.md`).
 
 use super::text::File;
 use super::{ENTRIES, Problem};
@@ -17,11 +17,12 @@ fn gives(line: &str, field: &str) -> bool {
 
 /// The id an entry file is named after; `None` for another name.
 pub fn id(rel: &str) -> Option<&str> {
-    let (folder, family) = ENTRIES.iter().find(|(f, _)| rel.starts_with(f))?;
-    let id = rel.strip_prefix(folder)?.strip_suffix(".md")?;
-    let number = id.strip_prefix(family)?.strip_prefix('-')?;
-    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
-    digits.then_some(id)
+    ENTRIES.iter().find_map(|(folder, family)| {
+        let id = rel.strip_prefix(folder)?.strip_suffix(".md")?;
+        let number = id.strip_prefix(family)?.strip_prefix('-')?;
+        let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        digits.then_some(id)
+    })
 }
 
 pub fn problems(file: &File) -> Vec<Problem> {
@@ -41,8 +42,8 @@ pub fn problems(file: &File) -> Vec<Problem> {
         out.push((1, format!("make the first line `# {id} Short title`")));
     }
     let starting = |start: &str| file.prose().find(|(_, line)| line.starts_with(start));
-    match *family {
-        "D" if starting("Reason:").is_none() => {
+    match id.split('-').next().unwrap_or_default() {
+        "D" | "O" if starting("Reason:").is_none() => {
             out.push((1, "add a paragraph that starts with `Reason:`".to_owned()));
         }
         "G" => {

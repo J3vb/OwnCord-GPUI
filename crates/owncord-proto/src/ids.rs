@@ -1,4 +1,4 @@
-//! Id newtypes (docs/architecture.md section 4.2).
+//! Id newtypes (docs/architecture/04-state.md section 4.2).
 //!
 //! Wire ids are positive JSON integers that fit `i64`. Every id type refuses
 //! zero and negative values when decoded, so a reducer never meets an id that

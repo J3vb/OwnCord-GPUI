@@ -1,4 +1,4 @@
-//! How the server tabs fit the top bar (`docs/design.md` UI-08): every tab
+//! How the server tabs fit the top bar (`docs/design/UI-08.md`): every tab
 //! shows its icon and name while they fit; then the inactive tabs shrink to
 //! their icon (the active tab keeps its name); what still does not fit
 //! moves into a `+N` menu, kept in list order.

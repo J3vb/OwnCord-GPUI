@@ -2,7 +2,7 @@
 
 Question: do Chinese and Japanese IMEs compose and commit in a gpui-kit text
 input on Windows, Linux X11 (IBus, Fcitx5) and Linux Wayland? This decides the
-spike (`docs/history/spike-plan.md`, pass mark "IME"; `docs/architecture.md` section 14).
+spike (`docs/history/spike-plan.md`, pass mark "IME"; `docs/history/roadmap.md` section 14).
 
 Pins: `gpui =0.3.0`, `gpui_platform =0.3.0`, `gpui-kit =1.0.0` (default features
 off). The probe is its own Cargo package, not part of any workspace. Linux
