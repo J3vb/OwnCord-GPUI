@@ -1445,6 +1445,7 @@ impl ViewModels {
             roster,
             voice,
             self.me(session, cx),
+            &self.playing(session, cx),
         )
     }
 

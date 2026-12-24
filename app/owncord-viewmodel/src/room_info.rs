@@ -19,6 +19,8 @@ pub enum StreamKind {
     Screen,
     /// Their camera.
     Camera,
+    /// Their music.
+    Music,
 }
 
 /// The block's content.
@@ -44,8 +46,8 @@ pub struct RoomInfo {
     pub ping_ms: Option<u32>,
     /// Lost audio in whole percent; 0 under one.
     pub loss_percent: u16,
-    /// Who shows what: every screen, then every camera, by name. No name is
-    /// the user.
+    /// Who shows what: every screen, then every camera, then all music, by
+    /// name. No name is the user.
     pub streams: Vec<(StreamKind, Option<Arc<str>>)>,
 }
 
@@ -67,12 +69,13 @@ impl std::fmt::Debug for RoomInfo {
 }
 
 /// The room of `voice`'s call when it is a voice channel of `tree`'s server;
-/// `me` is the user there.
+/// `me` is the user there, and `playing` who shares music in it.
 pub(crate) fn room_info(
     tree: &ChannelTree,
     roster: &VoiceRoster,
     voice: &VoiceCall,
     me: Option<UserId>,
+    playing: &[UserId],
 ) -> Option<RoomInfo> {
     let (session, channel) = voice.place()?;
     let row = (tree.session() == Some(session))
@@ -100,6 +103,7 @@ pub(crate) fn room_info(
         let shown = [
             (StreamKind::Screen, r.screenshare),
             (StreamKind::Camera, r.camera),
+            (StreamKind::Music, playing.contains(&r.user_id)),
         ];
         streams.extend(
             shown
@@ -125,4 +129,53 @@ pub(crate) fn room_info(
         loss_percent: link.map_or(0, |l| l.loss_percent),
         streams,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use gpui::{AppContext as _, TestAppContext};
+    use owncord_client::types::{SessionId, SoundShareState};
+
+    use super::*;
+    use crate::{TimeZone, ViewModels, fixtures};
+
+    #[gpui::test]
+    fn music_is_listed_after_the_screens_and_cameras(cx: &mut TestAppContext) {
+        let session = SessionId::new(3).unwrap();
+        let models = cx.update(|cx| {
+            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            fixtures::load(&models, session, 5, cx);
+            fixtures::lounge(&models, session, 4, &[], &[], cx);
+            fixtures::call(&models, session, Duration::from_secs(5), cx);
+            models
+        });
+        let kinds = |cx: &mut TestAppContext| {
+            let info = models.read_with(cx, |m, cx| m.room_info(cx)).unwrap();
+            let streams = info.streams.into_iter();
+            streams
+                .map(|(kind, name)| (kind, name.is_none()))
+                .collect::<Vec<_>>()
+        };
+        assert!(kinds(cx).is_empty());
+
+        // Without a picture of anybody.
+        cx.update(|cx| fixtures::music(&models, SoundShareState::Off, &[2], &[], cx));
+        assert_eq!(kinds(cx), [(StreamKind::Music, false)]);
+
+        cx.update(|cx| {
+            fixtures::lounge(&models, session, 4, &[1], &[3], cx);
+            fixtures::music(&models, SoundShareState::On, &[], &[], cx);
+        });
+        assert_eq!(
+            kinds(cx),
+            [
+                (StreamKind::Screen, false),
+                (StreamKind::Camera, true),
+                (StreamKind::Music, true),
+            ]
+        );
+    }
 }
