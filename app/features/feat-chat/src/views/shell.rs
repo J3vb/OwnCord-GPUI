@@ -1585,7 +1585,8 @@ impl Render for ServerShell {
                                 )),
                         )
                     })
-                    .children(popout),
+                    .children(popout)
+                    .children(self.narrow_preview(fold, &t)),
             )
             .child(super::chrome::bottom_bar(self, fold, window, cx))
             .children(self.mini_player())

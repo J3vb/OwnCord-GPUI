@@ -1,6 +1,7 @@
 //! Windows of their own: one video, or the whole call.
 
 use owncord_client::CallStatus;
+use owncord_ui::{Key, Text, Toast, ToastKind, toast};
 
 use super::*;
 
@@ -77,6 +78,39 @@ fn a_video_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext) {
     click(&mut out, "pop-out-close");
     assert!(c.out().is_none());
     assert!(!c.grid(|g| g.popped(camera(2))));
+}
+
+/// A second window does not hide the first, and the place of one that closed
+/// is used again.
+#[gpui::test]
+fn each_pop_out_has_a_place_of_its_own(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    let main = c.vcx.update(|w, _| w.window_handle().window_id());
+    let pop = |c: &mut Call, n: i64, out: bool| {
+        let grid = c.vcx.update(|_, cx| c.models.read(cx).call_grid.clone());
+        c.vcx.update(|_, cx| {
+            grid.update(cx, |g, cx| {
+                g.pop_out(camera(n), out);
+                cx.notify();
+            });
+        });
+        c.vcx.run_until_parked();
+        let windows = c.vcx.windows();
+        let mut places: Vec<_> = (windows.into_iter())
+            .filter(|w| w.window_id() != main)
+            .map(|w| {
+                let bounds = w.update(&mut c.vcx, |_, w, _| w.bounds());
+                bounds.unwrap().origin
+            })
+            .collect();
+        places.sort_by(|a, b| f32::from(a.x).total_cmp(&f32::from(b.x)));
+        places
+    };
+    let first = pop(&mut c, 2, true)[0];
+    let step = point(px(25.), px(25.));
+    assert_eq!(pop(&mut c, 4, true), [first, first + step]);
+    pop(&mut c, 2, false);
+    assert_eq!(pop(&mut c, 2, true), [first, first + step]);
 }
 
 #[gpui::test]
@@ -181,11 +215,13 @@ fn the_whole_call_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext)
     click(&mut out, "camera-confirm");
     assert_eq!(c.asked(), [Asked::Camera(true)]);
 
+    // The main window may be closed to the tray.
     click(&mut out, "call-bring-back");
+    assert_eq!(c.asked(), [Asked::MainWindow]);
     assert!(c.out().is_none());
     assert!(c.vcx.update(|_, cx| c.models.read(cx).call_open(cx)));
 
-    // Closing it brings the call back as well.
+    // Closing it brings the call back as well, and leaves that window alone.
     c.vcx.update(|_, cx| {
         c.host.update(cx, |h, cx| {
             h.away = false;
@@ -194,9 +230,41 @@ fn the_whole_call_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext)
     });
     c.click("call-pop-out");
     let mut out = c.out().expect("the call's window");
+    c.asked();
     click(&mut out, "call-window-close");
+    assert_eq!(c.asked(), []);
     assert!(c.out().is_none());
     assert!(!c.grid(CallGrid::out));
+}
+
+/// What happens to the call is said where the call is: above its buttons, and
+/// not a second time in the main window.
+#[gpui::test]
+fn the_calls_own_window_says_what_happens_to_the_call(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    let say = |c: &mut Call| {
+        c.vcx.update(|_, cx| {
+            let text = Text::new(Key::CameraRefused);
+            Toast::new(ToastKind::Error, text).show_in_call(cx);
+        });
+        c.vcx.run_until_parked();
+        let main = c.vcx.update(|_, cx| toast::shown(cx).len());
+        c.vcx.update(|_, cx| toast::clear(cx));
+        main
+    };
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    assert_eq!(say(&mut c), 0);
+    let toast = out.debug_bounds("toast").expect("a toast");
+    let dock = out.debug_bounds("call-dock").unwrap();
+    assert!(toast.bottom() <= dock.top(), "{toast:?} over {dock:?}");
+    click(&mut out, "toast-close");
+    c.pass(Duration::from_secs(1));
+    assert!(out.debug_bounds("toast").is_none());
+
+    // With the call back in the main window it is said there.
+    click(&mut out, "call-bring-back");
+    assert_eq!(say(&mut c), 1);
 }
 
 /// The window goes by its own close button or the system's: the camera must

@@ -109,6 +109,7 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new(registry::SOUND_JOIN_LEAVE, Key::SettingsSoundJoinLeave),
     Setting::new(registry::SOUND_MUTE_DEAFEN, Key::SettingsSoundMuteDeafen),
     Setting::new(registry::SOUND_TALK, Key::VoiceKeyTalk),
+    Setting::new(registry::SOUND_STREAM, Key::SettingsSoundStream),
     Setting::new(registry::SOUND_CONNECTION, Key::SettingsSoundConnection),
 ];
 
@@ -122,6 +123,7 @@ fn tile_look(switch: SoundSwitch) -> (IconName, Key) {
         SoundSwitch::JoinLeave => (IconName::LogIn, Key::SettingsSoundJoinLeave),
         SoundSwitch::MuteDeafen => (IconName::MicOff, Key::SettingsSoundMuteDeafen),
         SoundSwitch::Talk => (IconName::Mic, Key::VoiceKeyTalk),
+        SoundSwitch::Stream => (IconName::Monitor, Key::SettingsSoundStream),
         SoundSwitch::Connection => (IconName::WifiOff, Key::SettingsSoundConnection),
     }
 }
