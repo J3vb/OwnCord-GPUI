@@ -5,14 +5,21 @@
 //! - [`SlowAccount`]: an account over a keychain that answers slowly.
 //! - [`FakeSignIn`]: sign-in results from an endpoint that accepts anything.
 //! - [`FakePictures`]: moving pictures in place of the voice engine's.
+//! - [`local_transport`] and [`local_sign_in`]: requests to a plain HTTP
+//!   server the test runs on this computer.
 
 mod account;
+mod local;
 #[cfg(test)]
 mod scratch;
 mod signin;
 
 pub use account::SlowAccount;
-pub use owncord_voice_api::{FakePictures, video_channel};
+pub use local::{local_sign_in, local_transport};
+pub use owncord_voice_api::{
+    FakePictures, FakeVoiceEngine, VoiceDirective, VoiceOutput, VoiceOutputKind, output_channel,
+    test_security, video_channel,
+};
 #[cfg(test)]
 pub(crate) use scratch::Scratch;
 pub use signin::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};

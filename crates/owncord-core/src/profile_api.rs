@@ -12,6 +12,7 @@ use secrecy::SecretString;
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
+use crate::reply;
 
 /// Cap for the reply body (the updated user object).
 const PROFILE_BODY_CAP: u64 = 64 * 1024;
@@ -74,11 +75,9 @@ pub const MAX_NOTE_CHARS: usize = 256;
 
 /// Reads `{"user_id": .., "note": ".."}`.
 fn note_from_body(body: &[u8]) -> Result<String, ApiError> {
-    let v: serde_json::Value = serde_json::from_slice(body).map_err(|_| ApiError::BadReply)?;
-    v.get("note")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or(ApiError::BadReply)
+    let what = "note";
+    let v = reply::read(what, body)?;
+    reply::field(what, &v, "note", |note| note.as_str().map(str::to_owned))
 }
 
 /// The profile routes.

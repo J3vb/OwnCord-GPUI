@@ -25,6 +25,7 @@ pub mod outbox;
 pub mod posting;
 pub mod privacy_api;
 pub mod profile_api;
+mod reply;
 pub mod rows;
 pub mod search;
 pub mod session;
@@ -68,11 +69,12 @@ pub use search::{
 };
 pub use session::{
     AlertMemory, AlertSink, AttemptId, Backoff, CallAction, CallEvent, CommandRoom,
-    ConnectionState, Connector, ForwardAction, FrameReader, FrameWriter, GroupDmOp, HeldFiles,
-    LeaveOutcome, LiveAlert, NewPost, OwnVideo, PollAction, PollDraft, PollProblem, PostOutcome,
-    ReplayGate, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionCounters,
-    SessionExit, SessionHandle, SessionParams, Socket, SubAction, Subscriptions, SystemClock,
-    TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WallClock, new_request_id,
+    ConnectionState, Connector, DropCause, ForwardAction, FrameReader, FrameWriter, GroupDmOp,
+    HeldFiles, LeaveOutcome, LiveAlert, NewPost, OwnVideo, PollAction, PollDraft, PollProblem,
+    PostOutcome, ReplayGate, SendTicket, ServerSession, SessionCommand, SessionConfig,
+    SessionCounters, SessionExit, SessionHandle, SessionParams, Socket, SubAction, Subscriptions,
+    SystemClock, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WallClock,
+    new_request_id,
 };
 pub use state::{
     BlockRead, BlockState, ListRead, RequestRead, RequestState, ServerState, emoji_by_shortcode,

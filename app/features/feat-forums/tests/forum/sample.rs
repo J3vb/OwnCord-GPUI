@@ -132,11 +132,12 @@ impl ForumActions for Fake {
 
     fn load_posts(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         query: ThreadQuery,
         cx: &mut App,
     ) -> Task<Option<ThreadPage>> {
+        fixtures::here(session);
         let archived = query.archived;
         self.asked.borrow_mut().push(query);
         // Without an answer of its own: the sample's, whole.
@@ -166,7 +167,12 @@ impl ForumActions for Fake {
         })
     }
 
-    fn create_post(&self, _: SessionId, post: NewPost) -> Option<mpsc::Receiver<PostOutcome>> {
+    fn create_post(
+        &self,
+        session: SessionId,
+        post: NewPost,
+    ) -> Option<mpsc::Receiver<PostOutcome>> {
+        fixtures::here(session);
         if self.posts.offline.get() {
             return None;
         }
@@ -175,23 +181,26 @@ impl ForumActions for Fake {
         Some(rx)
     }
 
-    fn post_files(&self, _: SessionId, _: ChannelId, again: bool) -> PostFiles {
+    fn post_files(&self, session: SessionId, _: ChannelId, again: bool) -> PostFiles {
+        fixtures::here(session);
         self.posts.again.borrow_mut().push(again);
         let files = self.posts.files.borrow().clone();
         files.unwrap_or(PostFiles::Ready(Vec::new()))
     }
 
-    fn end_post(&self, _: SessionId, _: ChannelId, keep: bool, skipped: &[String]) {
+    fn end_post(&self, session: SessionId, _: ChannelId, keep: bool, skipped: &[String]) {
+        fixtures::here(session);
         self.posts.ended.borrow_mut().push((keep, skipped.len()));
     }
 
     fn save_settings(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         settings: ForumSettings,
         _: &mut App,
     ) -> Task<Result<(), ForumSettingsError>> {
+        fixtures::here(session);
         self.posts.settings.borrow_mut().push(settings);
         Task::ready(self.posts.refusal.take().map_or(Ok(()), Err))
     }

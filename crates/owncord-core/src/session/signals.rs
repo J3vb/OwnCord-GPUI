@@ -1,6 +1,7 @@
 //! What a session tells the app and voice: connection state, voice signals and
 //! frames, counters and the exit.
 
+use super::DropCause;
 use crate::error::TerminalReason;
 use owncord_proto::payloads::{
     VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
@@ -10,8 +11,8 @@ use owncord_proto::payloads::{
 use owncord_proto::{ChannelId, RequestId, UserId, WsErrorCode};
 use owncord_transport::{PendingCert, Unreached};
 use secrecy::SecretString;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::watch;
 
 /// One connection attempt within a session (section 3.4).
@@ -416,6 +417,16 @@ pub struct SessionCounters {
     pub attempts: AtomicU64,
     /// `auth` frames sent with `wake: true`.
     pub wake_dials: AtomicU64,
+    /// Connections lost.
+    pub drops: AtomicU64,
+    pub(super) last_drop: Mutex<Option<DropCause>>,
+}
+
+impl SessionCounters {
+    /// Why the connection was lost the last time.
+    pub fn last_drop(&self) -> Option<DropCause> {
+        *(self.last_drop.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 pub(super) fn bump(c: &AtomicU64) {

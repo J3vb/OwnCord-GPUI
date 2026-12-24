@@ -84,10 +84,11 @@ struct Fetch(Arc<Files>);
 impl ClipFetch for Fetch {
     fn fetch_clip(
         &self,
-        _: SessionId,
+        session: SessionId,
         id: String,
         _: u64,
     ) -> BoxFuture<'static, Result<MediaReply, TransportError>> {
+        assert_eq!(session, self::session());
         let files = Arc::clone(&self.0);
         files.started.fetch_add(1, Ordering::SeqCst);
         let mut guard = Abandon(Arc::clone(&files), false);

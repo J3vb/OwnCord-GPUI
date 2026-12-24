@@ -50,7 +50,7 @@ pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
 pub use capped_rows::CappedRows;
 pub use certificate::{CertPrompt, CertificateCard};
 pub use components::{OnPerson, file_icon, opens_person};
-pub use confirm::{ConfirmDialog, OnChoice};
+pub use confirm::{ConfirmDialog, OnChoice, Question};
 pub use crop::{CropFrame, CropView};
 pub use destinations::DestinationRegistry;
 pub use edge::edge;

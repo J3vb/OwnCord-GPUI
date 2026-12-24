@@ -124,10 +124,12 @@ impl CallActions for Fake {
     fn listen_to_music(&self, user: Option<UserId>, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Listen(user));
     }
-    fn sound_volume(&self, _: SessionId, of: SoundSource, _: &App) -> u16 {
+    fn sound_volume(&self, session: SessionId, of: SoundSource, _: &App) -> u16 {
+        fixtures::here(session);
         self.music.volume_of(of)
     }
-    fn set_sound_volume(&self, _: SessionId, of: SoundSource, percent: u16, _: &mut App) {
+    fn set_sound_volume(&self, session: SessionId, of: SoundSource, percent: u16, _: &mut App) {
+        fixtures::here(session);
         self.music.set_volume_of(of, percent);
     }
     fn videos(&self) -> VideoViews {
@@ -163,7 +165,8 @@ impl CallActions for Fake {
     fn leave(&self, session: SessionId, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Leave(session));
     }
-    fn open_dm(&self, _: SessionId, user: UserId, _: &mut App) {
+    fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
+        fixtures::here(session);
         self.asked.borrow_mut().push(Asked::Dm(user));
     }
     fn show_main_window(&self, _: &mut App) {

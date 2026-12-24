@@ -24,7 +24,9 @@ impl ReadTracker {
             .gone
             .get(&channel)
             .is_some_and(|id| row.last_message == Some(*id));
-        if shown.is_none() && !gone {
+        // Nothing to show: unless a message is known to be on its way, there
+        // is none.
+        if shown.is_none() && !gone && row.last_message.is_some() {
             return None;
         }
         if let Some(shown) = shown

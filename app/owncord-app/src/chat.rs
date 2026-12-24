@@ -45,6 +45,14 @@ pub(crate) fn leave(models: &WeakEntity<ViewModels>, session: SessionId, cx: &mu
     }
 }
 
+/// The user's own mute or deafen, for the held call and every later one.
+pub(crate) fn control_voice(client: &ClientHandle, control: VoiceControl) {
+    match control {
+        VoiceControl::Mute(muted) => client.set_voice_muted(muted),
+        VoiceControl::Deafen(deafened) => client.set_voice_deafened(deafened),
+    }
+}
+
 fn failed(key: Key, cx: &mut App) {
     Toast::new(ToastKind::Error, Text::new(key)).show(cx);
 }
@@ -888,10 +896,7 @@ impl ChatActions for ClientChat {
     }
 
     fn set_voice_control(&self, control: VoiceControl, _cx: &mut App) {
-        match control {
-            VoiceControl::Mute(muted) => self.0.set_voice_muted(muted),
-            VoiceControl::Deafen(deafened) => self.0.set_voice_deafened(deafened),
-        }
+        control_voice(&self.0, control);
     }
 
     fn search(

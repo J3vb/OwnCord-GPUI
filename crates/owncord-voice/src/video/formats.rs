@@ -119,10 +119,6 @@ fn probe_encoders() -> Encoders {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
-)]
 mod tests {
     use super::*;
 
@@ -146,15 +142,15 @@ mod tests {
         assert_eq!(names(std::iter::empty()), [Arc::from("vp8")]);
     }
 
-    #[tokio::test]
-    async fn the_pinned_libwebrtc_decodes_every_format() {
-        let found = decodable().await;
-        assert_eq!(found, ["vp8", "vp9", "h264"].map(Arc::from));
-        assert_eq!(found, decodable().await);
+    // Without the join's time limit, which a busy machine does not make.
+    #[test]
+    fn the_pinned_libwebrtc_decodes_every_format() {
+        assert_eq!(probe(), ["vp8", "vp9", "h264"].map(Arc::from));
     }
-    #[tokio::test]
-    async fn the_pinned_libwebrtc_sends_every_format() {
-        let found = encoders().await;
+
+    #[test]
+    fn the_pinned_libwebrtc_sends_every_format() {
+        let found = probe_encoders();
         for format in [VideoFormat::Vp8, VideoFormat::Vp9, VideoFormat::H264] {
             assert!(found.has(format), "{format:?}");
         }

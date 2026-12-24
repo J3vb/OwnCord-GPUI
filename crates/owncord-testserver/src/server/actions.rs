@@ -65,33 +65,6 @@ impl State {
         );
     }
 
-    /// Every mark that is taken is answered, also one that moves nothing.
-    pub(super) fn mark_read(&mut self, conn: u64, p: &Value) {
-        let me = self.author(conn);
-        let channel = p["channel_id"].as_i64().unwrap_or(0);
-        let mid = p["message_id"].as_i64().unwrap_or(0);
-        let after = self.messages.get(&channel).into_iter();
-        let unread = after
-            .flat_map(|m| m.range(mid.saturating_add(1)..))
-            .filter(|(_, m)| m["user"]["id"].as_i64() != me)
-            .count();
-        let state = json!({"channel_id": channel, "last_read_message_id": mid,
-            "unread_count": unread, "mention_count": 0});
-        self.push(conn, frame("read_state", state, None, None, None));
-    }
-
-    pub(super) fn mark_unread(&mut self, conn: u64, p: &Value, id: Option<&str>) {
-        let channel = p["channel_id"].as_i64().unwrap_or(0);
-        let mid = p["message_id"].as_i64().unwrap_or(0);
-        let Some(list) = self.messages.get(&channel).filter(|m| m.contains_key(&mid)) else {
-            return self.refuse(conn, id, "NOT_FOUND");
-        };
-        let before = list.range(..mid).next_back().map_or(0, |(k, _)| *k);
-        let state = json!({"channel_id": channel, "last_read_message_id": before,
-            "unread_count": list.range(mid..).count(), "mention_count": 0});
-        self.push(conn, frame("read_state", state, None, None, None));
-    }
-
     pub(super) fn chat_delete(&mut self, conn: u64, p: &Value, id: Option<&str>) {
         let Some(user) = self.author(conn) else {
             return;
@@ -103,6 +76,10 @@ impl State {
         if msg["user"]["id"].as_i64() != Some(user) {
             return self.refuse(conn, id, "FORBIDDEN");
         }
+        self.delete(channel, mid);
+    }
+
+    fn delete(&mut self, channel: i64, mid: i64) {
         if let Some(m) = self.messages.get_mut(&channel) {
             m.remove(&mid);
             // Replies keep a redacted snippet, as the server reads them.
@@ -178,6 +155,12 @@ impl State {
 }
 
 impl FakeServer {
+    /// Deletes a message.
+    pub fn delete(&self, channel: i64, id: i64) {
+        self.lock().delete(channel, id);
+        self.touched();
+    }
+
     /// Another user's reaction change, as if sent from their client.
     pub fn react(&self, message: i64, user: i64, emoji: &str, add: bool) {
         self.lock().react(message, user, emoji, add);

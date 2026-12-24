@@ -14,6 +14,7 @@ use secrecy::SecretString;
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
+use crate::reply;
 
 /// Cap for a DM list reply: up to a few hundred summaries.
 const DM_LIST_BODY_CAP: u64 = 2 * 1024 * 1024;
@@ -229,13 +230,7 @@ fn summary_or_none(what: &'static str, body: &[u8]) -> Result<Option<DmSummary>,
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
-    owncord_proto::decode_json::<DmSummary>(what, text(body)?)
-        .map(Some)
-        .map_err(|_| ApiError::BadReply)
-}
-
-fn text(body: &[u8]) -> Result<&str, ApiError> {
-    std::str::from_utf8(body).map_err(|_| ApiError::BadReply)
+    reply::read(what, body).map(Some)
 }
 
 impl DmSource for RestDms {
@@ -246,8 +241,7 @@ impl DmSource for RestDms {
                 .transport
                 .get("/api/v1/dms", Some(&this.token), Some(DM_LIST_BODY_CAP))
                 .await?;
-            owncord_proto::decode_json::<DmList>("dm list", text(&body)?)
-                .map_err(|_| ApiError::BadReply)
+            reply::read("dm list", &body)
         })
     }
 
@@ -263,8 +257,7 @@ impl DmSource for RestDms {
                     Some(DM_SMALL_BODY_CAP),
                 )
                 .await?;
-            owncord_proto::decode_json::<OpenDmReply>("dm open", text(&body)?)
-                .map_err(|_| ApiError::BadReply)
+            reply::read("dm open", &body)
         })
     }
 
@@ -303,7 +296,8 @@ impl DmSource for RestDms {
                 .await?;
             // The 201 always carries the summary; without it the caller
             // could not name the new group.
-            summary_or_none("group dm create", &body)?.ok_or(ApiError::BadReply)
+            let what = "group dm create";
+            summary_or_none(what, &body)?.ok_or_else(|| reply::unusable(what, "it is empty"))
         })
     }
 
@@ -414,8 +408,7 @@ impl DmSource for RestDms {
                     Some(DM_LIST_BODY_CAP),
                 )
                 .await?;
-            owncord_proto::decode_json::<DmRequestList>("dm request list", text(&body)?)
-                .map_err(|_| ApiError::BadReply)
+            reply::read("dm request list", &body)
         })
     }
 

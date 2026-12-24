@@ -14,7 +14,7 @@ use owncord_core::{ApiError, DmSource};
 use owncord_proto::payloads::DmSummary;
 use serde_json::{Value, json};
 
-use super::{FakeServer, State, frame, rows};
+use super::{FakeServer, State, rows};
 
 /// A group holds at most this many members.
 const MAX_MEMBERS: usize = 10;
@@ -27,8 +27,6 @@ pub(super) struct Group {
     owner: i64,
     /// In join order.
     members: Vec<i64>,
-    last_message_id: Option<i64>,
-    last_message: String,
 }
 
 /// A refusal: the HTTP status and the API code.
@@ -65,21 +63,10 @@ impl State {
         }))
     }
 
-    /// Every group `viewer` is in, as they see them.
-    pub(super) fn group_summaries(&self, viewer: i64) -> Vec<Value> {
-        self.groups
-            .iter()
-            .filter(|(_, g)| g.members.contains(&viewer))
-            .filter_map(|(c, g)| {
-                let mut s = rows::listed_dm(self.group_summary(*c, viewer)?);
-                if let Some(id) = g.last_message_id {
-                    s["last_message_id"] = json!(id);
-                    s["last_message"] = json!(g.last_message);
-                    s["last_message_at"] = json!(rows::LATER);
-                }
-                Some(s)
-            })
-            .collect()
+    /// The users who are connected.
+    pub(super) fn users(&self) -> Vec<i64> {
+        let users = self.conns.values().filter_map(|c| c.account.as_ref());
+        users.map(|a| a.id).collect()
     }
 
     /// Sends `text` to every connection of any of `users`.
@@ -99,7 +86,7 @@ impl State {
     fn open_to(&mut self, channel: i64, users: &[i64]) {
         for u in users {
             if let Some(s) = self.group_summary(channel, *u) {
-                self.send_to(&[*u], &frame("dm_channel_open", s, None, None, None));
+                self.tell_dm(&[*u], "dm_channel_open", s);
             }
         }
     }
@@ -121,14 +108,7 @@ impl State {
         msg["timestamp"] = json!(rows::LATER);
         msg["kind"] = json!(kind);
         msg["group_event"] = event.clone();
-        self.messages
-            .entry(channel)
-            .or_default()
-            .insert(mid, msg.clone());
-        if let Some(g) = self.groups.get_mut(&channel) {
-            g.last_message_id = Some(mid);
-            g.last_message = text;
-        }
+        self.store_message(msg.clone());
         self.seq += 1;
         let seq = self.seq;
         let conns: Vec<u64> = self
@@ -187,10 +167,9 @@ impl State {
                 icon: String::new(),
                 owner: viewer,
                 members: members.clone(),
-                last_message_id: None,
-                last_message: String::new(),
             },
         );
+        self.note_opened(channel);
         self.open_to(channel, &members);
         self.group_summary(channel, viewer)
             .ok_or((404, Some("NOT_FOUND")))
@@ -289,15 +268,10 @@ impl State {
             g.members.retain(|m| *m != target);
             g.members.clone()
         };
-        self.send_to(
+        self.tell_dm(
             &[target],
-            &frame(
-                "dm_channel_close",
-                json!({ "channel_id": channel }),
-                None,
-                None,
-                None,
-            ),
+            "dm_channel_close",
+            json!({ "channel_id": channel }),
         );
         self.open_to(channel, &rest);
         let text = format!("user{viewer} removed user{target} from the group.");
@@ -375,15 +349,10 @@ impl State {
             }
             g.members.clone()
         };
-        self.send_to(
+        self.tell_dm(
             &[viewer],
-            &frame(
-                "dm_channel_close",
-                json!({ "channel_id": channel }),
-                None,
-                None,
-                None,
-            ),
+            "dm_channel_close",
+            json!({ "channel_id": channel }),
         );
         if rest.is_empty() {
             self.groups.remove(&channel);
@@ -411,10 +380,9 @@ impl FakeServer {
                 icon: String::new(),
                 owner,
                 members: members.to_vec(),
-                last_message_id: None,
-                last_message: String::new(),
             },
         );
+        st.note_opened(id);
         id
     }
 

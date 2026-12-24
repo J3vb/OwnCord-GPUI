@@ -82,6 +82,7 @@ mod popout;
 mod post_tags;
 pub(crate) mod posting;
 mod press_bar;
+mod questions;
 pub mod reaction_picker;
 pub(crate) mod reactors;
 pub(crate) mod rename_thread;

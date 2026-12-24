@@ -1,9 +1,9 @@
 //! What a frame from the server does.
 
 use super::{
-    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
-    new_request_id, server_frames, write,
+    AttemptCtx, AttemptEnd, ConnectionState, DropCause, Inbound, JOIN_REFUSAL_CODES, Live,
+    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode,
+    new_request_id, role_frames, server_frames, write,
 };
 use crate::delta::WindowKey;
 use crate::error::TerminalReason;
@@ -15,12 +15,12 @@ use owncord_proto::payloads::{
     ActivityEntry, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDeleted, ChatEdited, ChatForwardOk, ChatMessage, ChatPinned, ChatSendOk,
     DmChannelClose, DmChannelOpen, ErrorFrame, ForumPostCreateOk, MemberBan, MemberJoin,
-    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
-    PollCreateOk, PollEndOk, PollUpdate, PollVoteOk, Presence, PresenceBatch, ReactionUpdate,
-    ReadState, Ready, ReplaySource, RolesUpdate, ServerRestart, ThreadChanged, ThreadCreateOk,
-    ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate,
-    VoiceConfig, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft, VoiceMoved,
-    VoiceRosterFrame, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceWatching,
+    MemberTimeouts, MentionCount, MessageLinkPreviews, PollCreateOk, PollEndOk, PollUpdate,
+    PollVoteOk, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
+    ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted, ThreadFollowOk,
+    ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate, VoiceConfig, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeaking,
+    VoiceStateFrame, VoiceTokenFrame, VoiceWatching,
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
@@ -60,9 +60,10 @@ impl Task {
     ) -> Option<AttemptEnd> {
         match msg {
             Inbound::Activity => None,
-            Inbound::Closed | Inbound::Failed => Some(AttemptEnd::Dropped {
-                healthy: healthy(ctx),
-            }),
+            Inbound::Lost(cause) => {
+                ctx.lost = Some(cause);
+                Some(AttemptEnd::dropped(cause, ctx))
+            }
             Inbound::Text(text, _queued) => {
                 let read = AssertUnwindSafe(|| self.on_frame(&text, live, ctx));
                 catch_unwind(read).unwrap_or_else(|_| Some(self.frame_panicked(ctx)))
@@ -89,7 +90,7 @@ impl Task {
                 // asking for full state makes that explicit.
                 bump(&self.counters.cseq_gaps);
                 self.full_state_owed = true;
-                self.arm_gap(ctx);
+                self.arm_gap(ctx, DropCause::Gap);
             }
             let late = late_voice_frame(&env, seq, ctx);
             if self.seq.check(seq) == SeqVerdict::Duplicate && !late {
@@ -104,8 +105,8 @@ impl Task {
         self.dispatch(&env, live, ctx)
     }
 
-    pub(super) fn arm_gap(&mut self, ctx: &mut AttemptCtx) {
-        if ctx.gap_at.is_some() {
+    pub(super) fn arm_gap(&mut self, ctx: &mut AttemptCtx, why: DropCause) {
+        if ctx.gap.is_some() {
             return;
         }
         let now = Instant::now();
@@ -117,7 +118,8 @@ impl Task {
         }
         self.gap_streak = self.gap_streak.saturating_add(1);
         self.last_gap = Some(now);
-        ctx.gap_at = Some(now + gap_delay(&mut self.rng, self.gap_streak, self.cfg.gap_delay_unit));
+        let wait = gap_delay(&mut self.rng, self.gap_streak, self.cfg.gap_delay_unit);
+        ctx.gap = Some((now + wait, why));
     }
 
     pub(super) fn on_pre_auth(
@@ -629,6 +631,7 @@ impl Task {
                 let rejoined = o.0.is_group && !self.domain.is_open_dm(o.0.channel_id);
                 let d = self.domain.apply_dm_open(&o.0);
                 self.emit(d);
+                self.reread_dms();
                 // The server's fresh roster follows the open.
                 if rejoined && self.domain.forget_call(o.0.channel_id) {
                     self.roster_changed();
@@ -752,17 +755,6 @@ impl Task {
                 self.emit(d);
                 self.resignal_refilled(&fills);
             }),
-            ServerMsgType::MemberUpdate => decode(env).map(|u: MemberUpdate| {
-                let d = self
-                    .domain
-                    .members_mut()
-                    .apply_role_updates(std::slice::from_ref(&u));
-                self.emit(d);
-            }),
-            ServerMsgType::MemberUpdateBatch => decode(env).map(|b: MemberUpdateBatch| {
-                let d = self.domain.members_mut().apply_role_updates(&b.members);
-                self.emit(d);
-            }),
             ServerMsgType::UserUpdate => decode(env).map(|u: UserUpdate| {
                 let fills = self.domain.voice_identity_fills();
                 let d = self.domain.apply_user_update(&u);
@@ -798,15 +790,12 @@ impl Task {
                     .apply_typing(t.channel_id, t.user_id, Instant::now());
                 self.emit(d);
             }),
-            ServerMsgType::RolesUpdate => decode(env).map(|r: RolesUpdate| {
-                let d = self.domain.members_mut().set_roles(&r.roles);
-                self.emit(d);
-            }),
             ServerMsgType::MemberTimeouts => decode(env).map(|t: MemberTimeouts| {
                 let d = self.domain.members_mut().set_timeouts(&t.timeouts);
                 self.emit(d);
             }),
             k if calls::handles(k) => self.dispatch_call_frame(k, env),
+            k if role_frames::handles(k) => self.dispatch_role_frame(k, env),
             k if server_frames::handles(k) => {
                 let done = self.dispatch_server_frame(k, env);
                 self.follow_game_policy(live);

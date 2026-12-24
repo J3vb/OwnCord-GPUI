@@ -7,7 +7,7 @@ our change:
 
 | Crate | Version | Licence | Change |
 | --- | --- | --- | --- |
-| `gpui` | 0.3.0 | Apache-2.0 | `Window::set_content_zoom` for the Zoom level setting (D-224): the scale factor, the viewport, input positions and what the input method and window manager are told. A `list` keeps its row heights as estimates when its width changes, so a wheel over rows not yet redrawn does not land on the first one. A `.hover()` style on an element without an id redraws its view, which a cached view needs (G-784). A press ends the wait for a tooltip (G-841). `App::quit_mode` and `App::alive_entities`, for tests (G-769, D-555). `NativeView::from_web_view` on Windows, and scrolling over it reaches what is behind it (D-455) |
+| `gpui` | 0.3.0 | Apache-2.0 | `Window::set_content_zoom` for the Zoom level setting (D-224): the scale factor, the viewport, input positions and what the input method and window manager are told. A `list` keeps its row heights as estimates when its width changes, so a wheel over rows not yet redrawn does not land on the first one. A `.hover()` style on an element without an id redraws its view, which a cached view needs (G-784). A press ends the wait for a tooltip (G-841). `App::quit_mode` and `App::alive_entities`, for tests (G-769, D-555). The panic over an entity that is already being updated names the line that asked for it (G-341). `NativeView::from_web_view` on Windows, and scrolling over it reaches what is behind it (D-455) |
 | `gpui_platform_linux` | 0.3.0 | Apache-2.0 | IME on X11 and Wayland: the caret inside a composition, Escape under IBus 1.5.29, the candidate popup after a window move, the text-input-v3 caret (G-240 to G-243). A window is activated with the token the desktop gave for a click elsewhere (D-235). The installed fonts are read on a thread of their own at the start (D-581) |
 | `gpui-base` | 1.0.0 | Apache-2.0 | Draws the caret where the input method put it inside the marked text (G-244) |
 | `gpui-component` | 1.0.0 | Apache-2.0 | A context menu on an element with an id stays open when that element moves away from the place that was pressed, such as a message that a new one pushes up (G-575) |
@@ -44,7 +44,7 @@ upstream code.
   not in the package), so its change is checked by the app's tests and the
   IME runs. The zoom change in `gpui` is covered by
   `the_keys_zoom_the_window_and_clicks_still_land`, its hover redraw by the
-  shell tests (G-784). The card choice in `gpui_renderer_d3d11` needs a real
+  shell tests (G-784), the line of a panic by `owncord-app`'s `log_file` test. The card choice in `gpui_renderer_d3d11` needs a real
   graphics card and is checked by hand.
 - cargo-deny matches advisories against crates.io packages, so it does not
   see these path crates. The nightly advisory job puts the published versions

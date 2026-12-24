@@ -2,7 +2,7 @@
 //! how frames are read and queued.
 
 use crate::session::{
-    AUTH_FRAME_ROOM, FrameReader, FrameWriter, LeaveOutcome, Live, READER_QUEUE_BYTES,
+    AUTH_FRAME_ROOM, DropCause, FrameReader, FrameWriter, LeaveOutcome, Live, READER_QUEUE_BYTES,
 };
 use owncord_proto::payloads::{Auth, ClientPayload, ServerPayload};
 use owncord_proto::{ClientFrame, Envelope, RequestId};
@@ -20,8 +20,8 @@ pub(in crate::session) enum Inbound {
     /// A frame, holding its share of `READER_QUEUE_BYTES` until handled.
     Text(String, OwnedSemaphorePermit),
     Activity,
-    Closed,
-    Failed,
+    /// The last thing read: why nothing follows.
+    Lost(DropCause),
 }
 
 pub(in crate::session) enum Outbound {
@@ -68,8 +68,11 @@ pub(in crate::session) async fn reader_task(
                 (held.ok().map(|held| Inbound::Text(t, held)), false)
             }
             Ok(WsEvent::Activity) => (Some(Inbound::Activity), false),
-            Ok(WsEvent::Closed { .. }) => (Some(Inbound::Closed), true),
-            Err(_) => (Some(Inbound::Failed), true),
+            Ok(WsEvent::Closed { code }) => (Some(Inbound::Lost(DropCause::Closed { code })), true),
+            Err(e) => {
+                tracing::info!(error = %e, "reading from the server failed");
+                (Some(Inbound::Lost(DropCause::ReadFailed)), true)
+            }
         };
         if msg.is_none_or(|msg| tx.try_send(msg).is_err()) {
             overflowed.store(true, Ordering::Release);
@@ -119,7 +122,8 @@ pub(in crate::session) async fn writer_task(
             }
             None => return,
         };
-        if result.is_err() {
+        if let Err(e) = result {
+            tracing::info!(error = %e, "writing to the server failed");
             failed.notify_one();
             return;
         }
