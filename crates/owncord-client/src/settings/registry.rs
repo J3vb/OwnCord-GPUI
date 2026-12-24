@@ -76,8 +76,8 @@ pub enum SettingKind {
     Level(&'static [i64]),
     /// `Text`, one of these ids.
     Choice(&'static [&'static str]),
-    /// `Text`, an audio or video device id as the OS names it; empty follows
-    /// the OS default.
+    /// `Text`, the id or the name of an audio or video device as the OS gives
+    /// it; empty follows the OS default.
     Device,
     /// `Text`, a colour as `#rrggbb` in lower case; empty follows the
     /// theme.
@@ -245,6 +245,13 @@ pub const INPUT_DEVICE: &str = "voice.input_device";
 pub const OUTPUT_DEVICE: &str = "voice.output_device";
 /// `voice.camera_device`.
 pub const CAMERA_DEVICE: &str = "voice.camera_device";
+/// `voice.input_device_name`: what the picked one is called, for when it is
+/// not connected.
+pub const INPUT_DEVICE_NAME: &str = "voice.input_device_name";
+/// `voice.output_device_name`: the same.
+pub const OUTPUT_DEVICE_NAME: &str = "voice.output_device_name";
+/// `voice.camera_device_name`: the same.
+pub const CAMERA_DEVICE_NAME: &str = "voice.camera_device_name";
 /// `voice.input_volume` (percent).
 pub const INPUT_VOLUME: &str = "voice.input_volume";
 /// `voice.output_volume` (percent).
@@ -460,11 +467,16 @@ fn text(s: &'static str) -> SettingValue {
     SettingValue::Text(Arc::from(s))
 }
 
+fn device(key: &'static str, keywords: &'static [&'static str]) -> SettingDef {
+    let (group, kind) = (SettingGroup::Voice, SettingKind::Device);
+    def(key, group, kind, text(""), keywords)
+}
+
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
     use SettingGroup::{App, Appearance, Logs, Network, Notifications, TextImages, Voice};
-    use SettingKind::{Bool, Choice, Color, Device, Int, Level, Version};
+    use SettingKind::{Bool, Choice, Color, Int, Level, Version};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         vec![
@@ -566,21 +578,12 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 &["colour", "names", "usernames"],
             ),
-            def(
-                INPUT_DEVICE,
-                Voice,
-                Device,
-                text(""),
-                &["microphone", "mic"],
-            ),
-            def(
-                OUTPUT_DEVICE,
-                Voice,
-                Device,
-                text(""),
-                &["speakers", "headphones", "headset"],
-            ),
-            def(CAMERA_DEVICE, Voice, Device, text(""), &["webcam", "video"]),
+            device(INPUT_DEVICE, &["microphone", "mic"]),
+            device(OUTPUT_DEVICE, &["speakers", "headphones", "headset"]),
+            device(CAMERA_DEVICE, &["webcam", "video"]),
+            device(INPUT_DEVICE_NAME, &[]),
+            device(OUTPUT_DEVICE_NAME, &[]),
+            device(CAMERA_DEVICE_NAME, &[]),
             def(
                 INPUT_VOLUME,
                 Voice,
@@ -708,13 +711,7 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(false),
                 &["webcam", "video", "flip"],
             ),
-            def(
-                GRAPHICS_CARD,
-                Voice,
-                Device,
-                text(""),
-                &["gpu", "video", "hardware"],
-            ),
+            device(GRAPHICS_CARD, &["gpu", "video", "hardware"]),
             def(
                 CALL_PEOPLE,
                 Voice,

@@ -38,6 +38,8 @@ use super::shell::ServerShell;
 use super::voice::{phase_text, secured_chip, tone_color};
 use crate::ChatActions;
 
+mod fit;
+
 /// The panel's height before it was dragged.
 const DEFAULT_H: f32 = 224.;
 /// The least height that shows the avatars and the buttons, and what the two
@@ -48,9 +50,6 @@ const CAPTION_H: f32 = 48.;
 const CHAT_H: f32 = 250.;
 /// An arrow key on the handle.
 const STEP: f32 = 24.;
-/// How many people get a big avatar.
-const BIG: usize = 4;
-
 /// Where a panel is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallPlace {
@@ -760,11 +759,7 @@ impl CallPanel {
             Key::CallRingAgain,
             None,
             s.connected,
-            |this, cx| {
-                if let Some(s) = &this.shown {
-                    this.chat.ring_call(s.session, s.dm, cx);
-                }
-            },
+            Self::ring,
             cx,
         )
     }
@@ -832,7 +827,7 @@ impl CallPanel {
                 }
         );
         if again {
-            tail.insert(0, Self::ring_again(s, cx));
+            tail.insert(0, self.ring_in_row(s, cx));
         }
         div()
             .debug_selector(|| "call-row".into())
@@ -934,43 +929,6 @@ impl CallPanel {
             }))
             .child(div().flex_1())
             .when(folds, |d| d.child(self.fold_button(cx)))
-    }
-
-    fn stage(s: &Shown, shell: &WeakEntity<ServerShell>, cx: &App) -> gpui::Div {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let size = if s.people.len() > BIG { 48. } else { 72. };
-        div()
-            .debug_selector(|| "call-stage".into())
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .px(t.space.s4)
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .content_center()
-            .justify_center()
-            .gap(px(12.))
-            .overflow_hidden()
-            .children(s.people.iter().map(|p| {
-                div()
-                    .w(px(size + 52.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(face(p, size, c.bg_tertiary, (shell, s.session), cx))
-                    .child(
-                        div()
-                            .max_w_full()
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(p.label()),
-                    )
-            }))
     }
 
     /// The bottom edge, to drag, and the listeners that follow the pointer

@@ -3,6 +3,7 @@
 mod call;
 mod camera;
 mod encryption;
+mod failure;
 mod heard_sounds;
 mod microphone;
 mod publish_video;
@@ -18,15 +19,19 @@ mod timers;
 pub(super) use call::LiveRoom;
 #[cfg(test)]
 pub(super) use camera::OPEN_LIMIT;
+#[cfg(test)]
+pub(super) use failure::FAILURE_PAUSE;
 pub(super) use microphone::MAX_PUBLISH_TRIES;
 #[cfg(test)]
 pub(super) use rooms::{MAX_JOIN_TRIES, REJOIN_FOR, RESTORE_WAIT, STABLE_AFTER, rejoin_delay};
 #[cfg(test)]
 pub(super) use stats::STATS_EVERY;
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::FutureExt as _;
 use owncord_crypto::KeySlot;
 use owncord_voice_api::{
     CallSecurity, DeviceSelection, DisconnectReason, EngineState, KeyRole, VideoStage,
@@ -68,6 +73,8 @@ pub(super) struct EngineTask {
     audio: Arc<dyn AudioIo>,
     stop: CancellationToken,
     call: Option<Call>,
+    /// Whose call started last, to tell them of a failure. It may have ended.
+    last: Option<VoiceOwner>,
     /// Joins and closes in flight.
     work: JoinSet<Done>,
     /// Where rooms are not closed yet (joins of ended calls that still run
@@ -115,6 +122,7 @@ impl EngineTask {
             audio,
             stop,
             call: None,
+            last: None,
             work: JoinSet::new(),
             closing: Vec::new(),
             next_room: 0,
@@ -129,6 +137,20 @@ impl EngineTask {
     }
 
     pub(super) async fn run(mut self, mut inbox: mpsc::Receiver<VoiceDirective>) {
+        // A panic ends the call and not the engine: the next join works.
+        while AssertUnwindSafe(self.turns(&mut inbox))
+            .catch_unwind()
+            .await
+            .is_err()
+        {
+            self.recover().await;
+        }
+        inbox.close();
+        self.shutdown().await;
+    }
+
+    /// Does what comes, until the engine stops.
+    async fn turns(&mut self, inbox: &mut mpsc::Receiver<VoiceDirective>) {
         while !self.stop.is_cancelled() {
             let deadline = self.deadline();
             tokio::select! {
@@ -168,8 +190,6 @@ impl EngineTask {
             self.camera().await;
             self.share_sounds().await;
         }
-        inbox.close();
-        self.shutdown().await;
     }
 
     // ── Outputs ─────────────────────────────────────────────────────────────
@@ -337,6 +357,7 @@ impl EngineTask {
         if self.current(&owner) {
             return;
         }
+        self.last = Some(owner);
         if let Some(old) = self.call.as_ref().map(|c| c.owner) {
             self.end();
             self.emit(old, VoiceOutputKind::Error(VoiceError::Superseded))

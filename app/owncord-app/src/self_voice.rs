@@ -58,18 +58,15 @@ fn saved(store: &SettingsStore) -> SelfVoice {
 
 fn save(store: &SettingsStore, voice: &VoiceCall) {
     let controls = voice.controls();
-    let mut changes = vec![
+    // Also under a moderator's mute or deafen, which these do not hold.
+    for (key, on) in [
+        (registry::SELF_MUTED, controls.muted()),
         (registry::SELF_DEAFENED, controls.deafened()),
         (
             registry::MUTED_BEFORE_DEAFEN,
             controls.muted_before_deafen(),
         ),
-    ];
-    // Under a moderator's mute the saved one stays as it was.
-    if !voice.moderation().muted {
-        changes.push((registry::SELF_MUTED, controls.muted()));
-    }
-    for (key, on) in changes {
+    ] {
         // Unchanged values are not written again.
         if store
             .saved()
@@ -90,7 +87,7 @@ mod tests {
     use std::time::Instant;
 
     use gpui::{AppContext as _, TestAppContext};
-    use owncord_viewmodel::TimeZone;
+    use owncord_viewmodel::{Moderation, TimeZone};
 
     use super::*;
 
@@ -160,6 +157,31 @@ mod tests {
             let controls = models.read(cx).voice.read(cx).controls();
             assert!(controls.muted() && !controls.deafened());
         });
+    }
+
+    /// The mute came with the deafen and goes with it, also while a moderator
+    /// mutes the user: their microphone is open once that is lifted.
+    #[gpui::test]
+    fn an_undeafen_under_a_moderators_mute_leaves_no_mute_behind(cx: &mut TestAppContext) {
+        let store = Arc::new(SettingsStore::new());
+        let (models, _) = start(cx, &store);
+        let press = |cx: &mut TestAppContext| {
+            cx.update(|cx| models.update(cx, |m, cx| m.toggle_deafen(Instant::now(), cx)));
+            cx.run_until_parked();
+            cx.update(|cx| models.read(cx).voice.read(cx).controls())
+        };
+        assert!(press(cx).muted());
+        cx.update(|cx| {
+            models.read(cx).voice.clone().update(cx, |v, cx| {
+                v.set_moderation(Moderation {
+                    muted: true,
+                    deafened: false,
+                });
+                cx.notify();
+            });
+        });
+        assert!(!press(cx).muted());
+        assert!(!kept(&store, registry::SELF_MUTED));
     }
 
     fn import(store: &SettingsStore, muted: bool, deafened: bool) {

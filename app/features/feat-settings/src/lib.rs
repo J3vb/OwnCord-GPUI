@@ -15,6 +15,7 @@ pub mod appearance;
 pub mod bad_ending;
 pub mod camera;
 mod controls;
+mod devices;
 pub mod diagnostics;
 pub mod first_start;
 pub mod kept_secret;

@@ -406,6 +406,7 @@ impl CallView {
                     .child(
                         Button::icon("tile-more", IconName::Ellipsis, Text::new(Key::ActionMore))
                             .small()
+                            .on_dark(cx)
                             .with_menu_at(
                                 MenuSide::BelowEnd,
                                 move |cx| menu_of(&items, source, cx),
@@ -445,6 +446,7 @@ impl CallView {
             .child(
                 Button::icon(id, glyph, Text::new(label))
                     .small()
+                    .on_dark(cx)
                     .on_click(move |window, cx| {
                         me.update(cx, |v, cx| f(v, window, cx)).ok();
                     }),

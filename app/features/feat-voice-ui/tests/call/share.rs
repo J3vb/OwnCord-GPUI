@@ -242,6 +242,19 @@ fn the_picker_works_with_keys_alone(cx: &mut TestAppContext) {
     assert_eq!(c.asked(), []);
 }
 
+/// With the keyboard on a choice, Left and Right do not turn to the other
+/// list.
+#[gpui::test]
+fn the_arrows_on_a_choice_leave_the_list_alone(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    // Close, the two tabs, the screen, then the choices.
+    c.keys("tab tab tab tab tab tab right");
+    c.click("share-go");
+    let share = share(SCREEN, ShareMode::Detail, ShareQuality::High, 30);
+    assert_eq!(c.asked(), [Asked::Share(Some(share), true)]);
+}
+
 /// The pictures stay fresh while the picker is open, and only then.
 #[gpui::test]
 fn pictures_are_taken_for_as_long_as_somebody_picks(cx: &mut TestAppContext) {

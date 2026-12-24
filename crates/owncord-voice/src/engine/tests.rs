@@ -3,6 +3,7 @@
 mod camera;
 mod camera_switch;
 mod closing;
+mod engine_panic;
 mod harness;
 mod heard_sounds;
 mod joining;

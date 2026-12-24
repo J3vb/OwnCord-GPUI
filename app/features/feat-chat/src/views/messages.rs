@@ -1423,7 +1423,7 @@ fn chat_body(
             ),
     };
     match call {
-        Some(view) => super::call::call_pane(shell, view, chat, cx),
+        Some(view) => super::call::call_pane(shell, view, chat, window, cx),
         None => chat.flex_1().into_any_element(),
     }
 }

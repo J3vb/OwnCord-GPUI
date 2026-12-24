@@ -1419,6 +1419,8 @@ mod user_bar;
 mod viewer;
 #[path = "shell/voice.rs"]
 mod voice;
+#[path = "shell/voice_gate.rs"]
+mod voice_gate;
 #[path = "shell/voice_messages.rs"]
 mod voice_messages;
 #[path = "shell/voice_people.rs"]

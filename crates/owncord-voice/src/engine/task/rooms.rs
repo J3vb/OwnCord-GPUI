@@ -167,10 +167,13 @@ impl EngineTask {
             Done::ShareWithdrawn { id, sound } => self.share_withdrawn(id, sound),
             Done::Counted { id, counters } => self.counted(id, counters).await,
             Done::Joined { id, place, result } => {
+                // It runs no more: a call that ends now waits for no join.
                 let current = self
                     .call
-                    .as_ref()
-                    .is_some_and(|c| matches!(c.media, Media::Joining { id: j, .. } if j == id));
+                    .as_mut()
+                    .filter(|c| matches!(c.media, Media::Joining { id: j, .. } if j == id))
+                    .map(|c| c.media = Media::Idle)
+                    .is_some();
                 if !current {
                     // A join of an ended call: close what it made.
                     self.closed(place);

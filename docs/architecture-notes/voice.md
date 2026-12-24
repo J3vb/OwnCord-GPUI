@@ -235,10 +235,14 @@ the engine's, as it needs state.
   is awaited side by side (about 2 s at most, inside the 3 s shutdown
   budget of section 3.6); a room that finishes joining then is closed at
   once. A room stays with the engine until its close has finished, so a
-  close cut short (the task unwound with it in flight) starts again on
+  close cut short (the task was dropped with it in flight) starts again on
   the runtime. Dropping the engine stops the task the same way without waiting
-  for it. A joined room that is dropped without being closed (the task
-  panicked) starts its own close on the runtime.
+  for it. A joined room that is dropped without being closed (a panic in the
+  middle of a step) starts its own close on the runtime.
+- A panic in the task ends the call with `Error(Connect)` and
+  `Disconnected(ConnectionLost)`, so the client leaves it as it does a lost
+  one. The task goes on with its settings after 1 s, so that a fault that
+  shows at every turn keeps nothing busy, and the next join works.
 - Send slot on new tracks: livekit 0.13 makes a track's sender cryptor
   inside `publish_track`, starting at key index 0 (G-057). The room sets
   the send slot on every own cryptor on `LocalTrackPublished`, which
@@ -309,8 +313,9 @@ the engine's, as it needs state.
 - **Capture.** `owncord-platform::camera` lists and opens cameras (GStreamer
   on Linux, Media Foundation on Windows) and hands out borrowed I420 or NV12
   pictures. `camera.rs` runs one thread per capture (`Capture`): it scales a
-  picture to the chosen quality when it is larger, and gives it to the
-  publication, the user's own tile and the preview. The first picture may
+  picture to the chosen quality when it is larger, takes the full range of a
+  JPEG camera to that of video (G-862), and gives it to the publication, the
+  user's own tile and the preview. The first picture may
   take 10 s; after it, 2 s without one are logged. A new capture first waits
   for the threads of those before it, since most cameras open once, but 3 s at
   most: a driver that hangs holds up no other camera. The capture runs on

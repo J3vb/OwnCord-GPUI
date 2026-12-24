@@ -4,19 +4,19 @@
 //! The rules follow the current client (J3vb/OwnCord
 //! `Client/src-tauri/src/native_voice/camera.rs`, AGPL-3.0).
 
-use std::fmt;
+mod system;
+
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use livekit::webrtc::prelude::I420Buffer;
 pub use owncord_platform::camera::{CameraError, CameraFrame, CameraRequest, Chroma};
-use owncord_voice_api::{
-    CameraProblem, CameraQuality, DeviceId, DeviceInfo, DeviceKind, PictureSize,
-};
+use owncord_voice_api::{CameraProblem, CameraQuality, DeviceId, DeviceInfo, PictureSize};
 use tokio::sync::watch;
 
+pub use self::system::SystemCameras;
 use crate::outlets::{Outlets, PictureSink};
 use crate::video::TrackFrames;
 
@@ -64,116 +64,6 @@ pub trait CameraReader {
         wait: Duration,
         take: &mut dyn FnMut(CameraFrame<'_>),
     ) -> Result<bool, CameraError>;
-}
-
-/// How long the system is waited for.
-const LIST_WAIT: Duration = Duration::from_secs(3);
-
-/// The cameras the operating system knows.
-#[derive(Default)]
-pub struct SystemCameras {
-    known: Arc<(Mutex<Vec<DeviceInfo>>, Condvar)>,
-    asking: Arc<AtomicBool>,
-    /// The listing now asked for was already waited for in vain.
-    slow: AtomicBool,
-}
-
-/// Ends the listing, also one that panics.
-struct Asked {
-    known: Arc<(Mutex<Vec<DeviceInfo>>, Condvar)>,
-    asking: Arc<AtomicBool>,
-}
-
-impl Drop for Asked {
-    fn drop(&mut self) {
-        let _held = lock(&self.known.0);
-        self.asking.store(false, Ordering::Release);
-        self.known.1.notify_all();
-    }
-}
-
-impl fmt::Debug for SystemCameras {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SystemCameras").finish_non_exhaustive()
-    }
-}
-
-impl Cameras for SystemCameras {
-    fn list(&self) -> Vec<DeviceInfo> {
-        if !self.asking.swap(true, Ordering::AcqRel) {
-            self.slow.store(false, Ordering::Release);
-            let listing = Asked {
-                known: self.known.clone(),
-                asking: self.asking.clone(),
-            };
-            let asked = std::thread::Builder::new()
-                .name("oc-cameras".into())
-                .spawn(move || {
-                    if let Ok(found) = owncord_platform::camera::cameras() {
-                        *lock(&listing.known.0) = infos(found);
-                    }
-                });
-            if asked.is_err() {
-                self.asking.store(false, Ordering::Release);
-            }
-        }
-        let waited = self
-            .known
-            .1
-            .wait_timeout_while(lock(&self.known.0), LIST_WAIT, |_| {
-                self.asking.load(Ordering::Acquire) && !self.slow.load(Ordering::Acquire)
-            });
-        let (held, waited) = waited.unwrap_or_else(PoisonError::into_inner);
-        if waited.timed_out() {
-            self.slow.store(true, Ordering::Release);
-        }
-        held.clone()
-    }
-
-    fn open(&self, request: &CameraRequest) -> Result<Box<dyn CameraReader>, CameraError> {
-        let camera = owncord_platform::camera::Camera::open(request)?;
-        Ok(Box::new(SystemReader(camera)))
-    }
-}
-
-/// The first one is what opens without a choice. An infrared sensor, which
-/// logs people in by their face, is no choice beside a real camera (D-282),
-/// and cameras with the same name are numbered (the current client's
-/// `native/devices.ts`): V4L2 cuts a name at 31 characters.
-fn infos(mut found: Vec<owncord_platform::camera::CameraDevice>) -> Vec<DeviceInfo> {
-    if found.iter().any(|c| !c.infrared) {
-        found.retain(|c| !c.infrared);
-    }
-    let names: Vec<_> = found.iter().map(|c| c.name.clone()).collect();
-    let same = |name: &str, among: &[String]| among.iter().filter(|n| *n == name).count();
-    let device = |(i, c): (usize, owncord_platform::camera::CameraDevice)| {
-        let name = match same(&c.name, &names) {
-            0 | 1 => c.name.into(),
-            _ => {
-                let before = same(&c.name, names.get(..i).unwrap_or_default());
-                format!("{} ({})", c.name, before + 1).into()
-            }
-        };
-        DeviceInfo {
-            id: DeviceId(c.id.into()),
-            name,
-            kind: DeviceKind::Camera,
-            is_default: i == 0,
-        }
-    };
-    found.into_iter().enumerate().map(device).collect()
-}
-
-struct SystemReader(owncord_platform::camera::Camera);
-
-impl CameraReader for SystemReader {
-    fn next(
-        &mut self,
-        wait: Duration,
-        take: &mut dyn FnMut(CameraFrame<'_>),
-    ) -> Result<bool, CameraError> {
-        self.0.next(wait, take)
-    }
 }
 
 /// A user's words for `error`.
@@ -325,10 +215,6 @@ pub(crate) fn closed(threads: &[JoinHandle<()>]) -> bool {
         std::thread::park_timeout(Duration::from_millis(10));
     }
     true
-}
-
-fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
-    of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The capture thread's side.
@@ -517,6 +403,21 @@ fn copy(frame: &CameraFrame<'_>, out: &mut I420Buffer) {
                 }
             }
         }
+    }
+    if frame.full_range {
+        limit(y, 220, 4224);
+        limit(u, 225, 4096);
+        limit(v, 225, 4096);
+    }
+}
+
+/// Takes a plane from the range of JPEG, 0 to 255, to that of video, 16 to
+/// 235 or 240, which everybody who shows a picture of the call takes it for.
+/// `times` and `plus` are in 256ths and stay below 65536 for every value.
+fn limit(plane: &mut [u8], times: u16, plus: u16) {
+    for value in plane {
+        let [whole, _] = (u16::from(*value) * times + plus).to_be_bytes();
+        *value = whole;
     }
 }
 

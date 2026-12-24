@@ -208,6 +208,8 @@ pub struct ServerShell {
     pub(crate) room_info: Entity<super::room_info::RoomInfoView>,
     /// The held call in the bottom bar of the narrow layout.
     pub(crate) voice_strip: Entity<super::voice::VoicePanelView>,
+    /// The user's picture in the user bar.
+    pub(crate) own_face: Entity<super::own_face::OwnFace>,
     /// The top bar's ping.
     pub(crate) ping: Entity<super::ping::PingView>,
     /// The voice channels' timers and the status line being written (UI-65).
@@ -505,6 +507,10 @@ impl ServerShell {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             cx.new(|cx| super::voice::VoicePanelView::new(look, models, chat, cx))
         });
+        let own_face = {
+            let shell = cx.entity().downgrade();
+            cx.new(|cx| super::own_face::OwnFace::new(shell, &models, cx))
+        };
         let ping = {
             let models = models.clone();
             cx.new(|cx| super::ping::PingView::new(models, cx))
@@ -655,6 +661,7 @@ impl ServerShell {
             voice_panel,
             room_info,
             voice_strip,
+            own_face,
             ping,
             rooms: super::voice_rooms::Rooms::default(),
             in_air: None,
@@ -1280,13 +1287,10 @@ impl ServerShell {
         let voice = m.voice.read(cx);
         if self.call.is_some() && voice.held() && voice.place() == Some((session, channel)) {
             self.models.update(cx, |m, cx| m.open_call(cx));
-        } else if may_join(m, session, channel, cx) {
-            match super::posting::join_refusal(m, session, cx) {
-                Some(why) => {
-                    Toast::new(ToastKind::Info, why).show(cx);
-                }
-                None => self.chat.join_voice(session, channel, cx),
-            }
+        } else if !self.refuse_join(session, channel, cx)
+            && may_join(self.models.read(cx), session, channel, cx)
+        {
+            self.chat.join_voice(session, channel, cx);
         }
         cx.notify();
     }

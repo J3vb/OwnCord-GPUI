@@ -210,6 +210,25 @@ fn a_click_on_the_call_s_channel_opens_it_with_its_chat(cx: &mut TestAppContext)
     assert_eq!(o.pressed.music.get(), 1);
 }
 
+/// The name in the voice panel leads back to the call, a direct one's to its
+/// conversation.
+#[gpui::test]
+fn the_name_in_the_voice_panel_opens_the_call(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    click(&mut o.vcx, "voice-name");
+    assert_eq!(o.main(), Some(ch(fixtures::LOUNGE)));
+    assert!(o.shown("the-call"));
+    assert!(o.sent.voice.borrow().is_empty(), "no other join");
+    o.vcx.update(|_, cx| {
+        let dms = vec![fixtures::dm(70, "ann", 2, "hello")];
+        fixtures::set_dms(&o.models, session(), dms, cx);
+        fixtures::call_in(&o.models, session(), 70, std::time::Duration::ZERO, cx);
+    });
+    o.vcx.run_until_parked();
+    click(&mut o.vcx, "voice-name");
+    assert_eq!(o.main(), Some(ch(70)));
+}
+
 #[gpui::test]
 fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
     let mut o = in_call(cx, size(px(1440.), px(800.)));
@@ -234,6 +253,40 @@ fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
     o.vcx.simulate_mouse_move(from, None, none);
     let chat = bounds(&mut o.vcx, "call-chat-beside");
     assert_eq!(chat.size.width, px(420.));
+}
+
+/// The edge also takes the arrow keys; Home and a double click put the
+/// width back.
+#[gpui::test]
+fn the_edge_takes_keys_and_a_double_click(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    o.click_voice(fixtures::LOUNGE);
+    let none = gpui::Modifiers::none();
+    let at = bounds(&mut o.vcx, "call-chat-edge").center();
+    o.vcx.simulate_click(at, none);
+    assert_eq!(o.pressed.width.get(), None, "a press alone moves nothing");
+    let mut keys = |keys: &str| {
+        o.vcx.simulate_keystrokes(keys);
+        let drawn = bounds(&mut o.vcx, "call-chat-beside").size.width;
+        (drawn, o.pressed.width.get())
+    };
+    assert_eq!(keys("left left"), (px(352.), Some(352)));
+    assert_eq!(keys("shift-left"), (px(416.), Some(416)));
+    assert_eq!(keys("right"), (px(400.), Some(400)));
+    assert_eq!(keys("home"), (px(320.), Some(320)));
+    assert_eq!(keys("left"), (px(336.), Some(336)));
+    let at = bounds(&mut o.vcx, "call-chat-edge").center();
+    for click_count in [1, 2] {
+        o.vcx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: none,
+            click_count,
+            first_mouse: false,
+        });
+        o.vcx.simulate_mouse_up(at, gpui::MouseButton::Left, none);
+    }
+    assert_eq!(o.pressed.width.get(), Some(320));
 }
 
 #[gpui::test]

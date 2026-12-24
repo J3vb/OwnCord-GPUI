@@ -139,7 +139,7 @@ async fn a_panic_while_a_close_is_in_flight_still_closes_that_room() {
     let (a, b) = (owner(1), owner(2));
     h.start(a, KeyRole::Holder);
     h.settle().await;
-    let _slow = h.script.hold_close();
+    let slow = h.script.hold_close();
     h.start(b, KeyRole::Holder);
     h.settle().await;
     assert!(!h.script.log().contains(&Log::Close { room: 1 }));
@@ -148,6 +148,8 @@ async fn a_panic_while_a_close_is_in_flight_still_closes_that_room() {
         owner: b,
         muted: true,
     });
+    h.settle().await;
+    slow.send(()).unwrap();
     h.settle().await;
     assert!(h.script.log().contains(&Log::Close { room: 1 }));
     h.engine.close().await;

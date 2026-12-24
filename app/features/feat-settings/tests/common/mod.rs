@@ -93,6 +93,8 @@ pub struct Fake {
     pub keys: std::cell::OnceCell<Rc<FakeKeys>>,
     /// The camera; each preview holds a clone.
     pub camera: Rc<()>,
+    /// What is plugged in.
+    pub devices: RefCell<Vec<DeviceInfo>>,
     /// The graphics cards of the PC, and what is wrong with the picked one.
     pub cards: RefCell<(Vec<GraphicsCard>, Option<CardProblem>)>,
 }
@@ -131,17 +133,7 @@ impl SettingsActions for Actions {
         Arc::clone(&self.0.store)
     }
     fn audio_devices(&self, _: &mut App) -> Task<Vec<DeviceInfo>> {
-        let device = |id: &str, name: &str, kind| DeviceInfo {
-            id: DeviceId(Arc::from(id)),
-            name: Arc::from(name),
-            kind,
-            is_default: false,
-        };
-        Task::ready(vec![
-            device("mic-1", "Desk mic", DeviceKind::AudioInput),
-            device("out-1", "Headset", DeviceKind::AudioOutput),
-            device("cam-1", "Webcam", DeviceKind::Camera),
-        ])
+        Task::ready(self.0.devices.borrow().clone())
     }
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         Some(Box::new(Meter(Rc::clone(&self.0.level))))
@@ -329,6 +321,15 @@ pub fn session() -> SessionId {
     SessionId::new(3).unwrap()
 }
 
+pub fn device(id: &str, name: &str, kind: DeviceKind) -> DeviceInfo {
+    DeviceInfo {
+        id: DeviceId(Arc::from(id)),
+        name: Arc::from(name),
+        kind,
+        is_default: false,
+    }
+}
+
 /// The app: default settings, two blocked users, an account without
 /// two-factor or a recovery kit.
 pub fn fake() -> Fake {
@@ -371,6 +372,11 @@ pub fn fake() -> Fake {
         level: Rc::default(),
         keys: std::cell::OnceCell::new(),
         camera: Rc::default(),
+        devices: RefCell::new(vec![
+            device("mic-1", "Desk mic", DeviceKind::AudioInput),
+            device("out-1", "Headset", DeviceKind::AudioOutput),
+            device("cam-1", "Webcam", DeviceKind::Camera),
+        ]),
         cards: RefCell::default(),
     }
 }

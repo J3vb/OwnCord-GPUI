@@ -27,6 +27,8 @@ use super::connection_card::ConnectionCard;
 use super::ping::quality_look;
 use crate::ChatActions;
 
+mod link;
+
 /// What the panel shows apart from the timer, to redraw only on change.
 type Shown = Option<(
     VoicePanel,
@@ -570,15 +572,7 @@ impl Render for VoicePanelView {
                     .flex()
                     .items_center()
                     .gap(t.space.s2)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(t.text.md)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(name),
-                    )
+                    .child(self.call_link(name, cx))
                     .when(panel.secured, |d| {
                         d.child(secured_chip("voice-secured", cx))
                     })

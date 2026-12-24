@@ -120,6 +120,8 @@ pub(super) struct Script {
     slow_driver: Mutex<Option<Duration>>,
     pub(super) not_ready: AtomicBool,
     pub(super) refuse_keys: AtomicBool,
+    /// The SDK panics when it gets a key.
+    pub(super) keys_panic: AtomicBool,
     rooms: AtomicU64,
     plans: Mutex<VecDeque<Plan>>,
     closes: Mutex<VecDeque<oneshot::Receiver<()>>>,
@@ -316,6 +318,7 @@ struct FakeRoom {
 
 impl MediaRoom for FakeRoom {
     fn set_key(&self, slot: KeySlot, material: &[u8]) -> bool {
+        assert!(!self.script.keys_panic.load(Ordering::SeqCst), "sdk failure");
         self.script.push(Log::SetKey {
             room: self.room,
             slot,
