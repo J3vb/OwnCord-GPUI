@@ -1838,16 +1838,16 @@ are edited in place; no new rows are added.
 | D-16 | `keyring-core =1.1.0` with per-OS store crates; service `com.owncord.native` | Real backend guaranteed at compile time |
 | D-17 | No database in v1: versioned JSON documents for settings, profiles, pins, updater state and the structure-only warm snapshot; one sealed file for drafts and outbox | O-08 |
 | D-18 | Images fetched and decoded by `ImageStore` with format-specific decoders; GPUI never fetches | TLS-8 and limits apply; GPUI's `image` features cannot be narrowed |
-| D-19 | Notifications through own adapters (D-40); tray via `ksni` on Linux and `tray-icon` (`default-features = false`) on Windows (G-263); global keys via `global-hotkey` (Windows, X11) and the portal (Wayland) | Maintained; no GTK |
+| D-19 | (Replaced in part by D-303: global keys use no `global-hotkey`.) Notifications through own adapters (D-40); tray via `ksni` on Linux and `tray-icon` (`default-features = false`) on Windows (G-263); global keys via `global-hotkey` (Windows, X11) and the portal (Wayland) | Maintained; no GTK |
 | D-20 | `tracing` everywhere; `tracing-appender` non-blocking lossy writer; LiveKit/libwebrtc `log` bridged and capped at `warn` | One facade; tokens in signal URLs |
 | D-21 | Fluent catalogs with generated typed keys | Literal UI text impossible by type |
 | D-22 | Pinned toolchain for the app; MSRV checked for `crates/` library crates | GPUI tracks latest stable |
 | D-23 | One pinned OwnCord commit for schema, fixtures and `owncord-parse` | One bump, one review |
-| D-24 | cargo-packager for installers, own minisign updater, GitHub Releases manifest | Known trust model and formats |
+| D-24 | (Replaced in part by D-364: no cargo-packager.) cargo-packager for installers, own minisign updater, GitHub Releases manifest | Known trust model and formats |
 | D-25 | GPUI's optional git patches not adopted unless we hit the bug | No git dependencies without need |
 | D-26 | Side-by-side identity (`com.owncord.native`, `owncord-next://`) | Never break the current client's registrations |
 | D-27 | Main window layout = option D (maintainer decision, 2026-12-16): one merged top bar; channel tree with voice participants under their channel and a speaking ring; voice panel above the user bar with no participant tiles; member list on the right; DM tabs and a Direct button at the bottom right opening DM conversations beside the main channel | Closest to what users run today, call controls next to the channel list, one bar saves height |
-| D-28 | Libraries adopted instead of own code: `interprocess` (single-instance IPC), `quick_cache` with a weigher and pinning (image caches), `tempfile` (atomic writes), `tracing-appender` (log queue), `syntect` with a backtrack limit and size cap (highlighting), `emojis` (emoji data), `qrcode` (TOTP setup), `directories` (paths), `rtrb` (audio rings), `loom` (concurrency tests) | Maintained libraries; own code stays where none fits: the bridge (D-09), markup parser (D-11), updater (D-24) |
+| D-28 | (Replaced in part: D-41 needs no `interprocess`, and `syntect` was not added.) Libraries adopted instead of own code: `interprocess` (single-instance IPC), `quick_cache` with a weigher and pinning (image caches), `tempfile` (atomic writes), `tracing-appender` (log queue), `syntect` with a backtrack limit and size cap (highlighting), `emojis` (emoji data), `qrcode` (TOTP setup), `directories` (paths), `rtrb` (audio rings), `loom` (concurrency tests) | Maintained libraries; own code stays where none fits: the bridge (D-09), markup parser (D-11), updater (D-24) |
 | D-29 | Per-sign-in `SessionId` and synchronous gate-first teardown; call ownership with `VoiceOwner` | Late data and calls can never cross sign-ins or devices |
 | D-30 | The `last_seq` sent on resume is the applied watermark; a full resync starts a new seq epoch | Every sequenced frame is applied exactly once |
 | D-31 | Focus, thread slot, read marking and notification suppression are derived in core from `VisiblePanes` only | One owner for server subscriptions in a multi-pane layout |
@@ -1951,7 +1951,7 @@ was chosen in every case and is now binding.
 | --- | --- | --- | --- |
 | O-02 | Several servers live at once, and is B3 a gate? | Several live sessions, one `ServerSession` per profile, on condition that B3 holds; B3 is the gate for it (revised 2026-12-22; until then one live session and B3 non-gating) | Memory and test cost for unread marks and notices from every server |
 | O-03 | Coexistence and migration with the current client | Side by side; one-time import of profiles, pins, settings; new voice identity key | Peers see "new key" once vs copying a private key between apps |
-| O-04 | Installer and updater tooling | cargo-packager plus own updater; revisit Velopack if update size hurts | Known trust model vs delta updates |
+| O-04 | Installer and updater tooling | (Replaced in part by D-364: no cargo-packager.) cargo-packager plus own updater; revisit Velopack if update size hurts | Known trust model vs delta updates |
 | O-05 | Inline video attachment playback | Poster plus "open externally" until phase 4, then OS decoders behind one player interface | Smaller scope now vs parity gap until phase 4 |
 | O-06 | YouTube embeds | Thumbnail card that opens the browser (revised 2026-12-23: on Windows the video plays in its message, D-455) | No web view vs no in-app playback |
 | O-07 | Spell check in the composer | After parity, not a release blocker | Earlier release vs parity gap |

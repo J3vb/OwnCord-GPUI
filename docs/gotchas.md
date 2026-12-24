@@ -59,7 +59,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom: Linux idle-callback starvation or an EGL panic that GPUI's README says a patch fixes.
 - Cause: GPUI suggests `[patch.crates-io]` git forks of `calloop` and `khronos-egl`; Cargo ignores `[patch]` sections of dependencies.
 - Fix: only if we hit the bug, add the patch to our workspace `Cargo.toml`, allow the git source in `deny.toml` with a pinned rev, and record it here.
-- Date: 2026-12-16; Status: open (not adopted).
+- Date: 2026-12-16; Status: accepted (not adopted).
 
 ### G-009 tokio-tungstenite's rustls feature is internal
 - Symptom: the only rustls-without-provider feature is named `__rustls-tls`.
@@ -111,7 +111,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom (possible): duplicate symbol or link errors when the app links both, especially on Windows with `+crt-static`.
 - Cause: the prebuilt libwebrtc static library embeds BoringSSL; aws-lc-sys is also derived from BoringSSL. aws-lc-sys prefixes its symbols per version, which should prevent clashes, but this is unproven for our combination.
 - Fix: a link-probe CI job builds a binary with gpui-kit, livekit, rustls (aws-lc-rs) and rusqlite on both OS. If it fails: the ring provider for TLS only (deprecation allowed in one place with a tracking id) and RustCrypto (`p256`, `hkdf`, `aes-gcm`) for voice E2EE, never ring (see the ring ECDH entry below).
-- Date: 2026-12-16; Status: open.
+- Date: 2026-12-16; Status: resolved (the app links on both systems in every CI run).
 
 ### G-017 WebCrypto ECDSA signatures are P1363, not DER
 - Symptom: announce signatures from the current client fail to verify, or ours fail on their side.
@@ -163,31 +163,31 @@ Neutral, factual wording only: this repository is public.
 - Symptom: the screen-share portal dialog never appears or never returns on Wayland.
 - Cause: libwebrtc's PipeWire capturer completes xdg-desktop-portal D-Bus calls on a GLib main context; GPUI runs no GLib loop.
 - Fix: enable the `glib-main-loop` feature of `libwebrtc` (re-exported by `livekit`) on Linux when screen share lands; verify in a GPUI process.
-- Date: 2026-12-16; Status: open (phase 3).
+- Date: 2026-12-16; Status: resolved (Linux screen share is built another way, section 9.7).
 
 ### G-023 LiveKit on Windows needs a static CRT
 - Symptom: link failures for the `x86_64-pc-windows-msvc` target.
 - Cause: the prebuilt libwebrtc is built with the static CRT.
 - Fix: `.cargo/config.toml`: `[target.x86_64-pc-windows-msvc] rustflags = ["-C", "target-feature=+crt-static"]`, set for the whole workspace since `owncord-voice` links LiveKit. Verify GPUI links with it (link probe, Windows CI job). Cargo ignores `rustflags` from `.cargo/config.toml` when the `RUSTFLAGS` environment variable is set (also an empty one): a job or shell that sets it must add `-C target-feature=+crt-static` itself.
-- Date: 2026-12-16; Status: open (applied 2026-12-17; Windows CI to confirm).
+- Date: 2026-12-16; Status: resolved (the Windows CI job links the app).
 
 ### G-024 webrtc-sys downloads libwebrtc at build time
 - Symptom: builds fail without network; CI caches can hold unverified archives.
 - Cause: `webrtc-sys-build` downloads a prebuilt archive from the SDK's GitHub releases (tag tied to the crate version).
 - Fix: pin the archive and its SHA-256, provide it through `LK_CUSTOM_WEBRTC` from a verified download or cache; release jobs never restore caches. `scripts/webrtc-toolchain.sh` (used by CI on Linux and Windows) keeps the archive, checks its digest on every run and unpacks it afresh. A `webrtc-sys` bump needs both digests renewed.
-- Date: 2026-12-16; Status: fixed (Linux pinned 2026-12-17, Windows 2026-12-23).
+- Date: 2026-12-16; Status: resolved (Linux pinned 2026-12-17, Windows 2026-12-23).
 
 ### G-025 The LiveKit Rust SDK has no stereo publish option
 - Symptom: screen-share audio arrives mono.
 - Cause: the SDK does not set the stereo track feature, so the server negotiates mono Opus.
 - Fix: carry a small vendored patch adding a stereo publish option when screen-share audio lands; re-base it on every LiveKit bump; offer it upstream. Not needed for voice.
-- Date: 2026-12-16; Status: open (phase 3).
+- Date: 2026-12-16; Status: resolved (patched, D-291).
 
 ### G-026 Linux builds with libwebrtc need clang >= 21
 - Symptom: C++ glue fails to compile with the distribution's default clang.
 - Cause: the prebuilt libwebrtc uses its hermetic libc++ and needs a recent clang; on ubuntu-22.04 the LLVM `libunwind-14-dev` package conflicts with `libunwind-dev`.
 - Fix: install clang 21 from apt.llvm.org and remove the conflicting package first (toolchain script).
-- Date: 2026-12-16; Status: open (toolchain script to port).
+- Date: 2026-12-16; Status: resolved (`scripts/webrtc-toolchain.sh`).
 - Refs: webrtc-sys 0.4.0 `build.rs` compares the clang major with the floor of the archive's libc++ and stops with "requires clang 21 or later"; the link-probe workflow installs clang 21 from apt.llvm.org with the signing key pinned by fingerprint.
 
 ### G-610 `RoomEvent::ActiveSpeakersChanged` lists only part of who speaks
@@ -249,7 +249,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom (possible): tray menu or hotkey events never arrive on Windows.
 - Cause: both deliver through the message loop of the creating thread.
 - Fix: create them on the GPUI main thread, which runs a message loop; verify delivery in lane D.
-- Date: 2026-12-16; Status: open (verify).
+- Date: 2026-12-16; Status: resolved (the tray and the global keys are built, D-303).
 
 ### G-031 Stock GNOME has no tray
 - Symptom: no tray icon on default GNOME.
@@ -509,7 +509,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom: `cargo-packager` and its updater crate had no release for over a year at the time of the review.
 - Cause: slow upstream maintenance.
 - Fix: use cargo-packager only for producing installers (our own updater), re-check its health before the release phase; fallback is a hand-written `makensis` script.
-- Date: 2026-12-16; Status: open (re-check in phase 5).
+- Date: 2026-12-16; Status: resolved (cargo-packager is not used, D-364).
 
 ### G-042 Some documentation hosts are unreachable from sandboxed agent sessions
 - Symptom: docs.rs, gpui.rs and GitHub web pages fail to load during research.
@@ -1008,7 +1008,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom: under X11 with IBus, Escape during a pinyin composition clears IBus's candidate popup, but the app keeps the marked text, and the next Enter sends it.
 - Cause: the engine hides the preedit, and ibus-daemon queues that for the client's post-process step, but IBus 1.5.29's input context handles no queued "hide" there (1.5.32 adds it), so ibus-x11 never sends PreeditDraw or PreeditDone. The Escape press is taken; only its release comes back.
 - Fix: the patched `gpui_platform_linux` (D-70) watches, under IBus only, for the forwarded release of an Escape press it sent while composing, with no preedit update in between, and ends the composition then, on both sides (it resets the input context). Any draw, caret move, commit, done or focus change cancels the watch.
-- Date: 2026-12-17; Status: fixed in patches/.
+- Date: 2026-12-17; Status: resolved in patches/.
 - Refs: ibus 1.5.29 `src/ibusinputcontext.c`, `client/x11/main.c`; `patches/gpui_platform_linux-0.3.0/src/linux/x11/xim_handler.rs`.
 
 ### G-241 IBus over XIM always reports the caret at the end of the preedit
@@ -1022,21 +1022,21 @@ Neutral, factual wording only: this repository is public.
 - Symptom: after Left Left in a Fcitx5 composition, gpui drew the caret at the end (X11) or highlighted the start of the preedit (Wayland).
 - Cause: over XIM Fcitx5 sends caret 0 and marks the text before its cursor with REVERSE feedback; over text-input-v3 it sends `cursor_begin` 0 and `cursor_end` = cursor. gpui 0.3.0 used the XIM caret as is and passed the text-input-v3 span on as a selection. XIM PreeditDraw also counts in characters and can change a part of the text (`chg_first`, `chg_len`).
 - Fix: the patched `gpui_platform_linux` keeps a preedit buffer that applies each draw, converts characters to UTF-16, places the caret after a leading REVERSE run when the caret is 0, and on Wayland puts the caret at `cursor_end`.
-- Date: 2026-12-17; Status: fixed in patches/.
+- Date: 2026-12-17; Status: resolved in patches/.
 - Refs: XIM protocol PreeditDraw; wayland-protocols text-input-unstable-v3 `preedit_string`.
 
 ### G-243 The candidate popup stays behind when the window moves (X11)
 - Symptom: moving the window while composing left the candidate popup at the old place, sometimes even after the next key.
 - Cause: gpui 0.3.0 sent the caret spot (SpotLocation) only after a preedit update, so the input method drew the popup for the next key at the old place first. IBus 1.5.29's panel also moves a shown popup only on its next update, not on a new spot alone.
 - Fix: the patched `gpui_platform_linux` sends the spot again on a ConfigureNotify of the focused window while composing (only when its geometry changed). The popup is in place from the next key on.
-- Date: 2026-12-17; Status: fixed in patches/ (the popup still moves only with the next key under IBus).
+- Date: 2026-12-17; Status: resolved in patches/ (the popup still moves only with the next key under IBus).
 - Refs: ibus 1.5.29 `ui/gtk3/candidatepanel.vala` `set_cursor_location`.
 
 ### G-244 gpui-base draws the caret at the end of the marked text
 - Symptom: with the platform caret fixed, the composer still drew the caret after the last composed character.
 - Cause: gpui-base 1.0.0's input element replaced the caret with the end of the marked range whenever text was marked, ignoring the selection the input method set.
 - Fix: the patched `gpui-base` draws the caret at the input method's caret when it lies inside the marked text, else at its end.
-- Date: 2026-12-17; Status: fixed in patches/.
+- Date: 2026-12-17; Status: resolved in patches/.
 - Refs: `patches/gpui-base-1.0.0/src/input/base/element.rs` `ime_caret_offset`.
 
 ### G-245 GPUI cannot cancel the platform's composition
@@ -1099,7 +1099,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom: the strict Windows Japanese probe committed nothing on one run out of four, on a head whose earlier runs passed.
 - Cause: VK_KANJI toggles the IME, so the result depends on the mode the IME starts in, which is not the same on every fresh runner.
 - Fix: the script opens the IME and sets hiragana (native, full shape, roman: `0x19`) with `WM_IME_CONTROL` to the window's default IME window (`ImmGetDefaultIMEWnd`), which works across processes, reads it back and logs it; the Kanji key stays as a fallback. A failed scenario now prints the probe's last output lines in the job log, since artifacts are not always reachable.
-- Date: 2026-12-17; Status: fixed.
+- Date: 2026-12-17; Status: resolved.
 - Refs: `probes/ime/scripts/run-windows.ps1`.
 
 ## Session core
@@ -1243,28 +1243,28 @@ Neutral, factual wording only: this repository is public.
 - Symptom: on Windows, the search field, server tabs and member toggle in the top bar ignore clicks; Linux works.
 - Cause: the kit's title bar marks the whole bar as `WindowControlArea::Drag`, so Windows hit-tests every press there as `HTCAPTION`. gpui forwards the non-client press to the app and, unless a handler stops its propagation, lets the system start a window move, which swallows the release. A plain `on_click` never stops the press, so no click happens.
 - Fix: every clickable element in the bar is wrapped with `owncord_ui::chrome::TopBarControl::top_bar_control`, which stops left presses; empty bar still propagates and drags. `feat-chat` test `top_bar_controls_take_the_press` checks each control at the event dispatch level.
-- Date: 2026-12-19; Status: fixed.
+- Date: 2026-12-19; Status: resolved.
 - Refs: gpui_platform_windows 0.3.0 `src/events.rs` (`handle_hit_test_msg`, `handle_nc_mouse_down_msg`), gpui-kit 1.0.0 `src/title_bar.rs`.
 
 ### G-381 The B5 scroll gate trips on runner noise
 - Symptom: the Perf job's B5 gate (draw p99 <= 6 ms) failed on PRs that touch nothing on the scroll path: p99 7.32 then 6.47 ms on one PR, 5.41 to 6.05 ms on others, with p50 moving 2.8 to 4.3 ms together.
 - Cause: partly run-to-run noise on a shared GitHub runner under lavapipe, but mostly a real slowdown that had landed the same day and moved every run close to the gate (G-383).
 - Fix: the job runs the fling up to three times and passes on the first run under the gate (`.github/workflows/perf.yml`). Noise only adds time, so a real regression still fails all three.
-- Date: 2026-12-19; Status: fixed.
+- Date: 2026-12-19; Status: resolved.
 - Refs: `app/owncord-app/examples/scroll.rs` (`SCROLL_GATE_P99_MS`).
 
 ### G-382 The mute and unmute capture test timed out on Windows
 - Symptom: `capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once` timed out on a Windows runner waiting for the frame count after the unmute.
 - Cause: the device callback queued samples on the ring while muted, and the count after the unmute depended on when the sender thread drained them.
 - Fix: `CaptureFront::on_input` does not queue samples while muted (`crates/owncord-voice/src/audio/capture.rs`); test `samples_delivered_while_muted_are_not_sent_after_the_unmute`.
-- Date: 2026-12-19; Status: fixed.
+- Date: 2026-12-19; Status: resolved.
 - Refs: `crates/owncord-voice/src/audio/tests.rs`.
 
 ### G-383 A hidden hover bar on every message row made scrolling twice as slow
 - Symptom: B5 went from p50 1.4 and p99 2.3 ms to 2.8 and 5.0 ms on the same kind of runner host on 2026-12-19, and the scheduled runs on main failed. It looked like runner noise (G-381, G-468).
 - Cause: each visible message row built its hover bar (about eight buttons with tooltips and a menu) and hid it with `invisible()` until the row was hovered. An invisible element is still built, laid out and prepainted on every frame; only its paint is skipped.
 - Fix: `MessageRowView::toolbar` takes a builder, and an element over the row runs it only when the pointer is inside the row or the bar's own menu is open. On a 4-core container under lavapipe p50 went from 6.4 to 4.0 ms and p99 from 13.8 to 8.1 ms; on an Azure runner from about 4.2 and 7 ms to 2.4 and 4.0 ms. Build what shows on hover this way; don't hide it with `invisible()` in a list.
-- Date: 2026-12-22; Status: fixed.
+- Date: 2026-12-22; Status: resolved.
 - Refs: `app/owncord-ui/src/components.rs` (`HoverSlot`), `app/features/feat-chat/tests/shell.rs` (`only_the_hovered_row_builds_a_bar_and_its_menu_keeps_it`).
 
 ## Real-server scenarios
