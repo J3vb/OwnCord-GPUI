@@ -31,7 +31,10 @@ pub(crate) struct PicturePart {
     error: Option<Text>,
     dim: SliderField,
     blur: SliderField,
-    job: Task<()>,
+    /// Drawing the picture there is; each move of Blur starts it again.
+    drawing: Task<()>,
+    /// Picking and copying a new one, which nothing but closing may stop.
+    copying: Task<()>,
     _subs: [Subscription; 3],
 }
 
@@ -74,7 +77,8 @@ impl PicturePart {
             error: None,
             dim,
             blur,
-            job: Task::ready(()),
+            drawing: Task::ready(()),
+            copying: Task::ready(()),
             _subs: subs,
         };
         this.load(cx);
@@ -98,7 +102,8 @@ impl PicturePart {
 
     /// The editor closes.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
-        self.job = Task::ready(());
+        self.drawing = Task::ready(());
+        self.copying = Task::ready(());
         self.show(None, cx);
     }
 
@@ -114,7 +119,7 @@ impl PicturePart {
             return;
         };
         let load = (self.desk.read(cx)).load_picture(now.file.clone(), now.blur, cx);
-        self.job = cx.spawn(async move |this, cx| {
+        self.drawing = cx.spawn(async move |this, cx| {
             let image = load.await;
             this.update(cx, |this, cx| this.show(image, cx)).ok();
         });
@@ -130,7 +135,7 @@ impl PicturePart {
         });
         self.error = None;
         cx.notify();
-        self.job = cx.spawn(async move |this, cx| {
+        self.copying = cx.spawn(async move |this, cx| {
             let path = match chosen.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 Ok(Err(_)) => {
@@ -155,7 +160,7 @@ impl PicturePart {
         self.working = true;
         self.error = None;
         cx.notify();
-        self.job = cx.spawn(async move |this, cx| {
+        self.copying = cx.spawn(async move |this, cx| {
             let added = add.await;
             this.update(cx, |this, cx| {
                 this.working = false;
@@ -178,7 +183,7 @@ impl PicturePart {
 
     fn remove(&mut self, cx: &mut Context<Self>) {
         self.now = None;
-        self.job = Task::ready(());
+        self.drawing = Task::ready(());
         self.show(None, cx);
     }
 

@@ -22,6 +22,8 @@ keys! {
     SettingsSearchClear = "Clear search";
     /// The colour field's button: "Mix a colour".
     ColorMix = "Mix a colour";
+    /// Under a colour field that holds something else.
+    ColorWrong = "Six digits, such as #ff7a45";
     /// "Hue".
     ColorHue = "Hue";
     /// "Saturation".

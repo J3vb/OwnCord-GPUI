@@ -8,16 +8,16 @@ use gpui::{
     IntoElement as _, ParentElement as _, Pixels, Point, ScrollHandle, SharedString, Styled as _,
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::themes::{MAX_THEMES, SavedTheme};
+use owncord_client::themes::{MAX_THEMES, SavedTheme, ThemeError};
 use owncord_services::ThemeDesk;
-use owncord_services::themes::{css, tokens};
+use owncord_services::themes::{css, problem, tokens};
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Theme, Toast, ToastKind,
 };
 
 use crate::pages::section_with;
 use crate::search::marked;
-use crate::theme_editor::{EditorClosed, ThemeEditor};
+use crate::theme_editor::{EditorClosed, ThemeEditor, Unsaved};
 use crate::theme_picture::PicturePart;
 use crate::your_games::named;
 
@@ -30,27 +30,42 @@ pub struct OwnThemes {
     scroll: ScrollHandle,
     /// Where the page was before the editor opened.
     place: Point<Pixels>,
-    _changes: Option<Subscription>,
+    _subs: Vec<Subscription>,
 }
 
 impl OwnThemes {
     /// The list of the app's themes; dialogs show on `overlay`, and
-    /// `scroll` is the page's.
+    /// `scroll` is the page's. A theme the last window left unsaved is in
+    /// its editor again.
     pub(crate) fn new(
         overlay: Entity<OverlayHost>,
         scroll: ScrollHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let desk = ThemeDesk::get(cx);
-        let changes = desk.as_ref().map(|d| cx.observe(d, |_, _, cx| cx.notify()));
-        Self {
+        let mut subs = vec![cx.on_release(|this: &mut Self, cx| {
+            if let Some(kept) = this.editor().and_then(|e| e.read(cx).unsaved(cx)) {
+                cx.set_global(kept);
+            }
+        })];
+        subs.extend(desk.as_ref().map(|d| cx.observe(d, |_, _, cx| cx.notify())));
+        let mut this = Self {
             desk,
             overlay,
             editor: None,
             scroll,
             place: Point::default(),
-            _changes: changes,
+            _subs: subs,
+        };
+        if cx.has_global::<Unsaved>()
+            && let Some(desk) = this.desk.clone()
+        {
+            let kept = cx.remove_global::<Unsaved>();
+            let editor = cx.new(|cx| ThemeEditor::resume(desk, kept, window, cx));
+            this.show_editor(editor, cx);
         }
+        this
     }
 
     /// The open editor.
@@ -74,6 +89,10 @@ impl OwnThemes {
             return;
         };
         let editor = cx.new(|cx| ThemeEditor::new(desk, theme, window, cx));
+        self.show_editor(editor, cx);
+    }
+
+    fn show_editor(&mut self, editor: Entity<ThemeEditor>, cx: &mut Context<Self>) {
         let subs = [
             cx.observe(&editor, |_, _, cx| cx.notify()),
             cx.subscribe(&editor, |this, _, _: &EditorClosed, cx| {
@@ -104,19 +123,24 @@ impl OwnThemes {
         let store = self.desk.as_ref()?.read(cx).store().clone();
         let t = *Theme::of(cx);
         let (themes, active) = (store.list(), store.active().map(|a| a.id));
-        let note = |key| {
+        let note = |text: Text| {
             div()
                 .py(px(10.))
                 .text_size(t.text.xs)
                 .text_color(t.colors.text_muted)
-                .child(marked(Text::new(key).resolve(), cx))
+                .child(marked(text.resolve(), cx))
                 .into_any_element()
         };
-        let mut rows = vec![note(Key::OwnThemesDesc)];
+        let mut rows = vec![note(Text::new(Key::OwnThemesDesc))];
         if themes.is_empty() {
-            rows.push(note(Key::OwnThemesEmpty));
+            rows.push(note(Text::new(Key::OwnThemesEmpty)));
         }
         let full = themes.len() >= MAX_THEMES;
+        // Why New theme and Import take no click.
+        if full {
+            let why = note(problem(ThemeError::Full));
+            rows.push(named("own-themes-full", why).into_any_element());
+        }
         rows.extend(themes.into_iter().map(|theme| {
             let on = active.as_ref() == Some(&theme.id);
             self.row(theme, on, cx)

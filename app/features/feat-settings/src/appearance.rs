@@ -143,7 +143,7 @@ pub(crate) fn page(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     if let Some(editor) = view.own_themes.read(cx).editor().cloned() {
-        return editor.update(cx, |e, cx| e.sections(cx));
+        return editor.update(cx, |e, cx| e.sections(window, cx));
     }
     let tiles = view.theme_tiles(window, cx).into_any_element();
     let accent = accent_row(view, window, cx);
@@ -232,7 +232,7 @@ fn accent_row(
         .child(
             div()
                 .ml(px(8.))
-                .child(view.accent_field.render("settings-accent-hex", cx)),
+                .child(view.accent_field.render("settings-accent-hex", window, cx)),
         );
     div()
         .py(px(10.))

@@ -34,6 +34,15 @@ const COLORS: [(&str, &str, Key); PICKED.len()] = [
     (PICKED[7], "own-theme-links", Key::ThemeColorLinks),
 ];
 
+/// A theme left unsaved when the settings window went away without being
+/// left, as when it goes to the tray. It lives as long as the app.
+pub(crate) struct Unsaved {
+    start: SavedTheme,
+    draft: SavedTheme,
+}
+
+impl gpui::Global for Unsaved {}
+
 /// The editor is done: saved or cancelled.
 pub(crate) struct EditorClosed;
 
@@ -64,8 +73,42 @@ impl ThemeEditor {
             base: base_now(cx),
             ..SavedTheme::default()
         });
+        let this = Self::on(desk, start.clone(), start, window, cx);
+        this.name.focus(window, cx);
+        this
+    }
+
+    /// Goes on with the theme the last window left unsaved.
+    pub(crate) fn resume(
+        desk: Entity<ThemeDesk>,
+        kept: Unsaved,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::on(desk, kept.start, kept.draft, window, cx)
+    }
+
+    /// What was changed and not saved.
+    pub(crate) fn unsaved(&self, cx: &App) -> Option<Unsaved> {
+        self.dirty(cx).then(|| Unsaved {
+            start: self.start.clone(),
+            draft: SavedTheme {
+                name: self.name.value(cx).to_string(),
+                ..self.draft.clone()
+            },
+        })
+    }
+
+    fn on(
+        desk: Entity<ThemeDesk>,
+        start: SavedTheme,
+        mut draft: SavedTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let name = TextField::new(Text::new(Key::ThemeName), false, window, cx);
-        name.set_value(start.name.clone(), window, cx);
+        let typed = std::mem::replace(&mut draft.name, start.name.clone());
+        name.set_value(typed, window, cx);
         let mut subs = vec![
             name.subscribe(window, cx, |this: &mut Self, ev, window, cx| {
                 this.error = None;
@@ -90,15 +133,14 @@ impl ThemeEditor {
             })
             .collect();
         let picture =
-            cx.new(|cx| PicturePart::new(desk.clone(), start.picture.clone(), window, cx));
+            cx.new(|cx| PicturePart::new(desk.clone(), draft.picture.clone(), window, cx));
         subs.push(cx.observe(&picture, |this, picture, cx| {
             this.draft.picture = picture.read(cx).now().cloned();
             cx.notify();
         }));
-        name.focus(window, cx);
         let this = Self {
             desk,
-            draft: start.clone(),
+            draft,
             start,
             name,
             colors,
@@ -284,7 +326,7 @@ impl ThemeEditor {
     }
 
     /// The parts that scroll.
-    pub(crate) fn sections(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn sections(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = *Theme::of(cx);
         let cell = |&(name, id, label): &(&'static str, &'static str, Key)| {
             div()
@@ -295,13 +337,14 @@ impl ThemeEditor {
                 .gap(px(10.))
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_size(t.text.sm)
                         .text_color(t.colors.text_normal)
                         .child(Text::new(label).resolve()),
                 )
-                .children(self.colors.get(name).map(|f| f.render(id, cx)))
+                .children(self.colors.get(name).map(|f| f.render(id, window, cx)))
         };
         let rows: Vec<AnyElement> = COLORS
             .chunks(2)

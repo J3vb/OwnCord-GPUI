@@ -10,12 +10,14 @@
 
 mod common;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{bounds, click, open, open_tab};
+use common::{Actions, bounds, click, open, open_tab, press};
+use feat_settings::SettingsWindow;
 use gpui::{TestAppContext, VisualTestContext, px, size};
-use owncord_client::themes::{SavedTheme, ThemeStore};
+use owncord_client::themes::{MAX_THEMES, SavedTheme, ThemeStore};
 use owncord_services::ThemeDesk;
 use owncord_services::themes::{KEEP_SECONDS, css, tokens};
 use owncord_ui::theme::to_hex;
@@ -23,6 +25,15 @@ use owncord_viewmodel::SettingsTab;
 
 /// Appearance with one theme of the user's own; its id is `a`.
 fn page(cx: &mut TestAppContext) -> (Arc<ThemeStore>, VisualTestContext) {
+    let store = one_theme(cx);
+    let (_, _, mut vcx, models) = open(cx);
+    // The whole page in view: nothing to scroll under the sample chat.
+    vcx.simulate_resize(size(px(1280.), px(1800.)));
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    (store, vcx)
+}
+
+fn one_theme(cx: &mut TestAppContext) -> Arc<ThemeStore> {
     let store = Arc::new(ThemeStore::new(
         owncord_client::themes::ThemesFile {
             themes: vec![SavedTheme {
@@ -38,11 +49,7 @@ fn page(cx: &mut TestAppContext) -> (Arc<ThemeStore>, VisualTestContext) {
     ));
     let themes = Arc::clone(&store);
     cx.update(|cx| owncord_services::init_themes(themes, cx));
-    let (_, _, mut vcx, models) = open(cx);
-    // The whole page in view: nothing to scroll under the sample chat.
-    vcx.simulate_resize(size(px(1280.), px(1800.)));
-    open_tab(&mut vcx, &models, SettingsTab::Appearance);
-    (store, vcx)
+    store
 }
 
 fn left(vcx: &mut VisualTestContext) -> Option<u32> {
@@ -189,4 +196,73 @@ fn leaving_the_editor_with_changes_asks_first(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-unsaved-confirm");
     assert!(vcx.debug_bounds("own-theme-editor").is_none());
     assert_eq!(store.list()[0].name, "Evening plum");
+}
+
+/// Edge case: the window goes to the tray in the middle of a theme. Nothing
+/// was asked, so the theme is in its editor when the window comes back, as it
+/// was, and Cancel still asks nothing of the saved one.
+#[gpui::test]
+fn an_unfinished_theme_is_there_when_the_window_comes_back(cx: &mut TestAppContext) {
+    let store = one_theme(cx);
+    let (view, fake, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1280.), px(1800.)));
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    click(&mut vcx, "own-theme-edit-a");
+    typed(&mut vcx, "own-theme-name", "Plum");
+    typed(&mut vcx, "own-theme-chat", "#10201a");
+    drop(view);
+    let mut again = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, _| window.remove_window());
+        vcx.run_until_parked();
+        let (models, actions) = (models.clone(), Actions(fake.clone()));
+        let (_, new) = cx.add_window_view(|window, cx| {
+            SettingsWindow::new(models, Rc::new(actions), window, cx)
+        });
+        new.simulate_resize(size(px(1280.), px(1800.)));
+        new.run_until_parked();
+        new.clone()
+    };
+    let mut vcx = again(&mut vcx);
+    bounds(&mut vcx, "own-theme-editor");
+    click(&mut vcx, "own-theme-save");
+    let saved = store.list().remove(0);
+    assert_eq!((saved.id.as_str(), saved.name.as_str()), ("a", "Plum"));
+    assert_eq!(saved.colors.get("bg-primary").unwrap(), "#10201a");
+    // It was saved: nothing waits for the next window.
+    let mut vcx = again(&mut vcx);
+    assert!(vcx.debug_bounds("own-theme-editor").is_none());
+}
+
+/// Edge case: the list is full, so the two buttons take no click. The page
+/// says why until one is deleted.
+#[gpui::test]
+fn a_full_list_says_why_nothing_can_be_added(cx: &mut TestAppContext) {
+    let (store, mut vcx) = page(cx);
+    let name = "own-themes-full";
+    assert!(vcx.debug_bounds(name).is_none());
+    let copy = css(&store.list().remove(0));
+    while store.list().len() < MAX_THEMES {
+        store.import("Copy.css", &copy, "light", "").unwrap();
+    }
+    click(&mut vcx, "settings-tab-accessibility");
+    click(&mut vcx, "settings-tab-appearance");
+    bounds(&mut vcx, name);
+    click(&mut vcx, "own-theme-delete-a");
+    click(&mut vcx, "own-theme-delete-confirm");
+    assert!(vcx.debug_bounds(name).is_none());
+}
+
+/// Edge case: a colour field left with something else in it says what one
+/// looks like, not while it is still typed.
+#[gpui::test]
+fn a_wrong_colour_code_is_named_once_the_field_is_left(cx: &mut TestAppContext) {
+    let (_, mut vcx) = page(cx);
+    let problem = "settings-accent-hex-problem";
+    typed(&mut vcx, "settings-accent-hex", "#ff7");
+    assert!(vcx.debug_bounds(problem).is_none(), "still typing");
+    press(&mut vcx, "tab");
+    bounds(&mut vcx, problem);
+    typed(&mut vcx, "settings-accent-hex", "#ff7a45");
+    press(&mut vcx, "tab");
+    assert!(vcx.debug_bounds(problem).is_none());
 }

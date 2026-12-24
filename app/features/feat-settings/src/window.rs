@@ -200,7 +200,7 @@ impl SettingsWindow {
         let voice_keys = actions
             .voice_keys(cx)
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
-        let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), cx));
+        let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), window, cx));
         let your_games = cx.new(|_| YourGames::new());
         let mut subs = vec![
             cx.observe(&your_games, |_, _, cx| cx.notify()),

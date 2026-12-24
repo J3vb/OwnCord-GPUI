@@ -252,7 +252,7 @@ impl ProfilePage {
             .items_center()
             .gap(px(8.))
             .children(swatches)
-            .child(self.editor.banner_field.render("settings-banner-hex", cx))
+            .child((self.editor.banner_field).render("settings-banner-hex", window, cx))
     }
 
     fn field_label(label: Key, counter: Text, cx: &App) -> impl IntoElement + use<> {
