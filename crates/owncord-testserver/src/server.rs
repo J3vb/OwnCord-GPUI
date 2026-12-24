@@ -138,6 +138,8 @@ pub struct Script {
     pub silent_leaves: bool,
     /// Refuse a `call_ring` in these DMs with this error code.
     pub refuse_rings: Vec<(i64, &'static str)>,
+    /// Refuse every `presence_update` with this error code.
+    pub refuse_presence: Option<&'static str>,
     /// Refuse every voice moderation command with this error code.
     pub refuse_moderation: Option<&'static str>,
     /// The person to move is reconnecting: they are taken out of voice and
@@ -1266,6 +1268,11 @@ impl State {
         else {
             return;
         };
+        if let Some(code) = self.script.refuse_presence {
+            let refusal = json!({"code": code, "message": "refused"});
+            self.push(conn, frame("error", refusal, None, None, id));
+            return;
+        }
         let now = tokio::time::Instant::now();
         if self
             .presence_at

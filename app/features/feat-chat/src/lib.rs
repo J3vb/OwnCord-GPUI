@@ -414,8 +414,9 @@ pub trait ChatActions: 'static {
     /// it is read that far.
     fn mark_seen(&self, session: SessionId, channel: ChannelId, message: MessageId, cx: &mut App);
 
-    /// Makes `change` to the viewer's own status and custom status line in
-    /// `session`. The viewer's member row shows the status at once (UI-14).
+    /// Makes `change` to the viewer's own status, on every server, and to the
+    /// custom status line in `session`. The viewer's member row shows the
+    /// status at once (UI-14).
     fn set_presence(&self, session: SessionId, change: PresenceChange, cx: &mut App);
 
     /// Retry now (the offline banner): a session waiting to reconnect dials

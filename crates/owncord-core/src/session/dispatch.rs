@@ -871,6 +871,9 @@ impl Task {
         if let Some(req) = request {
             if self.presence.refused(req, code, Instant::now()) {
                 self.show_own_status();
+                if self.presence.take_refusal() {
+                    self.alert(LiveAlert::StatusRefused);
+                }
                 return None;
             }
             if self.game.refused(req, code) {

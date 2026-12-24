@@ -117,7 +117,8 @@ pub trait SettingsActions: 'static {
     /// each asks again.
     fn reset_external_content(&self, cx: &mut App);
 
-    /// Shows the user as `status` on `session`'s server.
+    /// Shows the user as `status` on every server; `session` is the one on
+    /// screen.
     fn set_status(&self, session: SessionId, status: UserStatus, cx: &mut App);
 
     /// Logs out of `session` after the user confirmed (UI-17).

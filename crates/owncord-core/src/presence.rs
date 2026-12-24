@@ -27,12 +27,17 @@
 //! time is up, also after a restart, unless another status came meanwhile,
 //! from here or from another device. The end of a custom status is the
 //! server's; this device only remembers it to show it.
+//!
+//! A status chosen on this computer is for every server, so it can also come
+//! from a choice made while this one was away (`chosen_status.rs`).
 
 use std::time::Duration;
 
 use owncord_proto::payloads::{PresenceUpdate, UserStatus};
 use owncord_proto::{RequestId, WsErrorCode};
 use tokio::time::Instant;
+
+use crate::chosen_status::ChosenStatus;
 
 /// The server's window plus a second of slack (it measures from receipt).
 pub const PRESENCE_GAP: Duration = Duration::from_secs(11);
@@ -60,6 +65,9 @@ pub struct PresenceChange {
     pub custom_status: Option<String>,
     /// When the server clears that custom status; `None` for never.
     pub clear_at_ms: Option<i64>,
+    /// When the status was chosen, which tells the choices made on this
+    /// computer apart; `None` for one that is for this server alone.
+    pub chosen_ms: Option<i64>,
 }
 
 /// A status that ends by itself.
@@ -139,6 +147,12 @@ pub struct PresenceOut {
     timer_before: Option<StatusTimer>,
     /// The end of the custom status, as far as this device knows.
     clears: Clears,
+    chosen: ChosenStatus,
+}
+
+/// Whether `w` brings a status the user chose.
+fn brings_choice(w: &Waiting) -> bool {
+    !w.auto && w.change.status.is_some()
 }
 
 fn merge(older: Waiting, newer: Waiting) -> Waiting {
@@ -155,8 +169,9 @@ fn merge(older: Waiting, newer: Waiting) -> Waiting {
                 older.change.clear_at_ms
             },
             custom_status: newer.change.custom_status.or(older.change.custom_status),
-            // Kept in `timer`, not in what is sent.
+            // Kept in `timer` and `chosen`, not in what is sent.
             until_ms: None,
+            chosen_ms: None,
             status: newer.change.status.or(older.change.status),
         },
     }
@@ -177,6 +192,38 @@ impl PresenceOut {
             timer,
             ..Self::default()
         }
+    }
+
+    /// The last run left the server with the choice `told`.
+    #[must_use]
+    pub fn told_before(self, told: Option<i64>) -> Self {
+        Self {
+            chosen: ChosenStatus::after(told),
+            ..self
+        }
+    }
+
+    /// The last choice of this computer the server took (kept over a
+    /// restart).
+    #[must_use]
+    pub fn told(&self, now: Instant) -> Option<i64> {
+        let sent = self.sent.as_ref().is_some_and(|s| {
+            let silent = s.status == UserStatus::Idle && now >= s.at + PRESENCE_GAP;
+            !s.answered && !silent && brings_choice(&s.waiting)
+        });
+        let waits = sent || self.pending.as_ref().is_some_and(brings_choice);
+        self.chosen.told(waits)
+    }
+
+    /// Whether nothing may pop up, chime or ring for this server.
+    #[must_use]
+    pub fn dnd(&self) -> bool {
+        self.own() == Some(UserStatus::Dnd) || self.chosen.quiet()
+    }
+
+    /// Whether to tell the user that the server refused what they chose.
+    pub fn take_refusal(&mut self) -> bool {
+        self.chosen.take_refusal()
     }
 
     /// The end of the status in force (kept over a restart).
@@ -202,13 +249,16 @@ impl PresenceOut {
     #[must_use]
     pub fn timer_at(&self, now: Instant, now_ms: i64) -> Option<Instant> {
         self.server?;
-        let left = self.timer?.until_ms.saturating_sub(now_ms).max(0);
+        let ends = self.timer.map(|t| t.until_ms).into_iter();
+        let until_ms = ends.chain(self.chosen.quiet_until()).min()?;
+        let left = until_ms.saturating_sub(now_ms).max(0);
         let left = Duration::from_millis(left.unsigned_abs());
         Some(now + left.min(TIMER_LOOK))
     }
 
     /// Goes back to Online when the time of the status in force is up.
     pub fn end_timer(&mut self, now_ms: i64) {
+        self.chosen.end_quiet(now_ms);
         if self.server.is_some() && self.timer.is_some_and(|t| t.until_ms <= now_ms) {
             self.set(PresenceChange {
                 status: Some(UserStatus::Online),
@@ -231,8 +281,15 @@ impl PresenceOut {
     }
 
     /// Queues `next`, merged into anything waiting: the newer status and the
-    /// newer custom status win, each on its own.
-    pub fn set(&mut self, next: PresenceChange) {
+    /// newer custom status win, each on its own. A choice the server took
+    /// before is left out: what it says now is newer.
+    pub fn set(&mut self, mut next: PresenceChange) {
+        if next.status.is_some() && !self.chosen.set(next.chosen_ms) {
+            next.status = None;
+            if next.custom_status.is_none() {
+                return;
+            }
+        }
         if let Some(s) = next.status {
             self.auto_idle = false;
             self.idle_chosen = s == UserStatus::Idle;
@@ -504,15 +561,26 @@ impl PresenceOut {
         self.clears = sent.cleared;
         let status = sent.waiting.change.status;
         let newest = status.is_some() && self.pending_status().is_none();
+        let chosen = !sent.waiting.auto;
+        let text = sent.waiting.change.custom_status.is_some();
         if code == Some(WsErrorCode::RateLimited) {
             self.last_sent = Some(now);
             if newest {
                 self.mine = status;
             }
-            if status.is_some() || sent.waiting.change.custom_status.is_some() {
+            if status.is_some() || text {
                 self.requeue(sent.waiting);
             }
-        } else if newest {
+            return true;
+        }
+        if chosen && (newest || text) {
+            self.chosen.tell();
+        }
+        if newest {
+            if chosen {
+                let until_ms = self.timer.map(|t| t.until_ms);
+                (self.chosen).refused(status == Some(UserStatus::Dnd), until_ms);
+            }
             self.mine = None;
             self.idle_chosen &= self.server == Some(UserStatus::Idle);
             self.timer = (self.timer_before.take()).filter(|t| self.server == Some(t.status));

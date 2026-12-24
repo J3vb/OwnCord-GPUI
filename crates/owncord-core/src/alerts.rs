@@ -32,6 +32,8 @@ pub enum LiveAlert {
     /// A voice channel is close to the largest room size (administrators
     /// only).
     VoiceRoomWarning(owncord_proto::payloads::VoiceRoomWarning),
+    /// The server refused the status the user chose, or the text with it.
+    StatusRefused,
 }
 
 /// Receives alert inputs from the session's reducer. Must not block: an

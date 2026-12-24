@@ -22,6 +22,7 @@ mod messages;
 mod moderation;
 mod polls;
 mod profile;
+mod status;
 mod voice;
 
 use std::collections::{HashMap, HashSet};
@@ -1131,6 +1132,7 @@ impl ClientHandle {
                 .voice
                 .register(id, session.handle(), params.identity_public_key, volumes);
             let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
+            let handle = session.handle();
             if let Some(server) = params.server {
                 // Visible to the engine before any join can name the session.
                 inner.servers.insert(id, server);
@@ -1162,6 +1164,7 @@ impl ClientHandle {
                     _filter_watch: filter_watch,
                 },
             );
+            status::hand_over(&inner.settings, &handle);
             if let Some(identity) = identity {
                 // Joins answer `VoiceNotReady` until the security is set.
                 identity.finish(Arc::clone(&inner.voice), id, inner.root.clone());
@@ -1412,29 +1415,6 @@ impl ClientHandle {
             self.call_status(),
             self.settings().voice().input,
         )
-    }
-
-    /// Makes `change` to the viewer's own status and custom status line in
-    /// `session`. Changes wait for the server's one-per-10-s budget;
-    /// the viewer's member row shows the new status at once, the line once
-    /// the server's `presence` comes back (UI-14).
-    /// [`UserStatus::Offline`] is not a choice and is ignored.
-    ///
-    /// # Errors
-    ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
-    pub fn set_presence(
-        &self,
-        session: SessionId,
-        mut change: PresenceChange,
-    ) -> Result<(), ClientError> {
-        change.status = change.status.filter(|s| *s != UserStatus::Offline);
-        if change.status.is_none() && change.custom_status.is_none() {
-            return Ok(());
-        }
-        Ok(self
-            .session_handle(session)?
-            .command(SessionCommand::SetPresence(change))?)
     }
 
     /// Reports whether the user is away (no input for the auto-idle delay)

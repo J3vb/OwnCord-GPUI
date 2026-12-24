@@ -428,6 +428,13 @@ pub const STREAMER_MODE: &str = "app.streamer_mode";
 pub const STREAMER_ON_SHARE: &str = "app.streamer_on_share";
 /// `app.streamer_on_obs`: it is on while a streaming program runs.
 pub const STREAMER_ON_OBS: &str = "app.streamer_on_obs";
+/// `app.status`: the status last chosen on this computer, for every server.
+/// No page shows it, nor the two below.
+pub const STATUS: &str = "app.status";
+/// `app.status_until`: when Online comes back, Unix ms; 0 is never.
+pub const STATUS_UNTIL: &str = "app.status_until";
+/// `app.status_chosen`: when it was chosen, Unix ms; 0 before the first.
+pub const STATUS_CHOSEN: &str = "app.status_chosen";
 /// `app.share_game`: others see which game the user plays.
 pub const SHARE_GAME: &str = "app.share_game";
 
@@ -1057,6 +1064,33 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["update", "upgrade", "version", "github"],
+            ),
+            def(
+                STATUS,
+                App,
+                Choice(&["online", "idle", "dnd", "invisible"]),
+                text("online"),
+                &[],
+            ),
+            def(
+                STATUS_UNTIL,
+                App,
+                Int {
+                    min: 0,
+                    max: i64::MAX,
+                },
+                SettingValue::Int(0),
+                &[],
+            ),
+            def(
+                STATUS_CHOSEN,
+                App,
+                Int {
+                    min: 0,
+                    max: i64::MAX,
+                },
+                SettingValue::Int(0),
+                &[],
             ),
             def(UPDATE_NOTICE, App, Bool, SettingValue::Bool(false), &[]),
             def(SEEN_VERSION, App, Version, text(""), &[]),

@@ -33,6 +33,7 @@ impl Task {
         let mut now = self.domain.warm_start(last);
         now.idle_chosen = self.presence.idle_chosen();
         now.status_timer = self.presence.timer();
+        now.status_told = self.presence.told(Instant::now());
         let failed = self.warm_failed.swap(false, Ordering::AcqRel);
         if !failed && self.warm_saved.as_ref() == Some(&now) {
             return None;

@@ -483,6 +483,7 @@ impl Task {
         let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
         let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
         let status_timer = seed.and_then(|s| s.status_timer);
+        let status_told = seed.and_then(|s| s.status_told);
         let mut domain = DomainState::new();
         if let Some(unsent) = p.unsent {
             domain.outbox_mut().restore(unsent);
@@ -564,7 +565,8 @@ impl Task {
             video_frames: Vec::new(),
             video_cap: 0,
             watching: Arc::default(),
-            presence: crate::presence::PresenceOut::new(idle_chosen, status_timer),
+            presence: crate::presence::PresenceOut::new(idle_chosen, status_timer)
+                .told_before(status_told),
             game: crate::game::GameOut::default(),
             typing_out: crate::typing::TypingOut::default(),
             pings: Vec::new(),

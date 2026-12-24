@@ -251,6 +251,10 @@ impl Alerts {
                 crate::call_alerts::room_warning(session, w, models, cx);
                 return;
             }
+            LiveAlert::StatusRefused => {
+                crate::status_notice::refused(session, models, cx);
+                return;
+            }
         };
         for alert in planned {
             deliver(self.notifier.as_ref(), alert, models, cx);

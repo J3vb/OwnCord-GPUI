@@ -884,6 +884,7 @@ impl DomainState {
             last_channel,
             idle_chosen: false,
             status_timer: None,
+            status_told: None,
         }
     }
 

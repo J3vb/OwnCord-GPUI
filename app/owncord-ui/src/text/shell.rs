@@ -57,7 +57,9 @@ keys! {
     /// Row: the status others see.
     StatusShowMeAs = "Show me as";
     /// Note under it.
-    StatusShowMeAsNote = "Do Not Disturb also silences desktop notifications";
+    StatusShowMeAsNote = "The same on every server. Do Not Disturb also silences desktop notifications";
+    /// A server did not take the status the user chose.
+    StatusRefused = "Your status could not be changed on {server}. Try again.";
     /// The note under Do Not Disturb.
     StatusDndNote = "You will not receive desktop notifications";
     /// The note under Invisible.

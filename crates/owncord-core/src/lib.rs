@@ -17,6 +17,7 @@ pub mod asset_api;
 pub mod blocks;
 pub mod calls;
 pub mod channels_api;
+mod chosen_status;
 pub mod connection;
 pub mod delta;
 pub mod dm_api;

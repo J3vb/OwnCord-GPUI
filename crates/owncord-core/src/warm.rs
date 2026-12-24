@@ -44,6 +44,9 @@ pub struct WarmStart {
     pub idle_chosen: bool,
     /// The viewer's status ends by itself.
     pub status_timer: Option<StatusTimer>,
+    /// The last status chosen on this computer that the server took
+    /// ([`crate::presence::PresenceOut::told`]).
+    pub status_told: Option<i64>,
 }
 
 /// Saves a session's [`WarmStart`].
@@ -191,6 +194,7 @@ impl WarmStart {
             idle_chosen: file.idle_chosen,
             status_timer: (file.status_timer.as_ref())
                 .and_then(|t| StatusTimer::new(UserStatus::from_wire(&t.status), t.until_ms)),
+            status_told: file.status_told,
         }
     }
 
@@ -234,6 +238,7 @@ impl WarmStart {
                 status: t.status.as_str().to_owned(),
                 until_ms: t.until_ms,
             }),
+            status_told: self.status_told,
         }
     }
 }
@@ -286,6 +291,7 @@ mod tests {
             last_channel: ChannelId::new(6),
             idle_chosen: true,
             status_timer: StatusTimer::new(UserStatus::Idle, 1_800_000_000_000),
+            status_told: Some(1_799_000_000_000),
         };
         assert_eq!(WarmStart::from_file(&warm.to_file()), warm);
     }
@@ -298,6 +304,7 @@ mod tests {
             last_channel: None,
             idle_chosen: false,
             status_timer: None,
+            status_told: None,
         }
         .to_file();
         let good = file.channels[0].clone();

@@ -150,7 +150,7 @@ impl Task {
     /// Emits `d` and the call state when it changed, then the events.
     pub(super) fn calls_changed(&mut self, mut d: Vec<DeltaKind>, events: Vec<CallEvent>) {
         let mut view = self.desk.calls.view();
-        view.dnd = self.presence.own() == Some(UserStatus::Dnd);
+        view.dnd = self.presence.dnd();
         if view != self.desk.shown {
             self.desk.shown = view.clone();
             d.push(DeltaKind::CallsChanged {

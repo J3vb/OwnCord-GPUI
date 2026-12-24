@@ -576,6 +576,10 @@ mod tests {
         registry::FORUM_GUIDELINES,
         // Set in the file only, for development servers.
         registry::ALLOW_PLAIN_LOOPBACK,
+        // The status menu's choice, and when it was made and ends.
+        registry::STATUS,
+        registry::STATUS_UNTIL,
+        registry::STATUS_CHOSEN,
         // What the first start and an update show once.
         registry::UPDATE_NOTICE,
         registry::SEEN_VERSION,

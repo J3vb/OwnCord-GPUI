@@ -36,6 +36,7 @@ mod server_faces;
 pub mod settings;
 pub mod shell;
 pub mod sounds;
+mod status_notice;
 pub mod streamer;
 pub mod text_images;
 pub mod theme_keep;
