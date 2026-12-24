@@ -1051,7 +1051,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: without the long-path opt-in, Windows limits a whole path to 260 characters (`MAX_PATH`), and the runner's temp folder is already deep; Linux limits only each name to 255 bytes.
 - Fix: the test sizes its name to the folder on Windows. A real save goes where the save dialog allowed it, which applies the same limit.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-persist/src/files/part_file.rs`.
+- Refs: `crates/owncord-persist/src/part_file.rs`.
 
 ### G-445 symphonia does not decode Opus, the voice message codec
 - Symptom: symphonia 0.6.1 reads Ogg and WebM files whose track is Opus (it names the codec and reports the encoder delay) but has no Opus decoder, so voice messages, which are Ogg or WebM Opus, would not play.
@@ -1144,7 +1144,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: `WriterHandle::write` only queues; a disk error shows up only from `flush` or `stop`. A write-behind task that has not queued yet when the app stops the writer gets `Closed`, and its change is lost.
 - Fix: the flusher waits on `flush` after each write and counts its error; `PeerPinStore::flush` queues the newest pins and waits, and the app calls it before stopping the writer. Any other write-behind store must do the same.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: `crates/owncord-persist/src/files/writer.rs`, `crates/owncord-client/src/voice_identity.rs` (`a_pin_written_just_before_exit_is_on_disk`, `a_failed_disk_write_is_counted`).
+- Refs: `crates/owncord-persist/src/writer.rs`, `crates/owncord-client/src/voice_identity.rs` (`a_pin_written_just_before_exit_is_on_disk`, `a_failed_disk_write_is_counted`).
 
 ### G-205 Asking core for a resync whenever the engine refuses one trades resyncs in a loop
 - Symptom: in the design of the recovery of call signals the voice engine refuses as busy, asking core for a resync on every refusal makes a refused resync ask for the next one: under paused tokio time a test never goes idle, and in the app the session task and the voice router stay busy for as long as the engine stays full.
@@ -1704,14 +1704,14 @@ Neutral, factual wording only: this repository is public.
 - Cause: the broker's Open Graph parser is ported from the current client on the html5ever 0.40 tokenizer API (`TokenSink::process_token(&self, ..)`, `BufferQueue` behind `&`), while the pinned `gpui-base` (D-01) still depends on html5ever 0.27, whose API differs.
 - Fix: depend on `html5ever = "0.40.1"` and accept the duplicates (`multiple-versions = "warn"`); only `owncord-transport` may name html5ever or markup5ever (`xtask/layers.toml`). Re-check on every gpui-kit bump, and drop the older line when gpui-base moves.
 - Date: 2026-12-19; Status: accepted (re-check per gpui-kit bump).
-- Refs: `Cargo.toml`, `crates/owncord-transport/src/broker/page.rs`, `xtask/layers.toml`.
+- Refs: `Cargo.toml`, `crates/owncord-transport/src/broker.rs`, `xtask/layers.toml`.
 
 ### G-449 `AtomicUsize::fetch_update` is deprecated on the pinned toolchain
 - Symptom: the ported byte budget fails `cargo clippy -- -D warnings` with "use of deprecated method `fetch_update`: renamed to `try_update`".
 - Cause: Rust 1.100 renamed the atomic `fetch_update` to `try_update`; the current client's code builds on an older toolchain.
 - Fix: call `try_update` with the same orderings and closure (as `owncord-testserver` already does).
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-transport/src/broker/cache.rs` (`ByteBudget::try_reserve`).
+- Refs: `crates/owncord-transport/src/broker.rs` (`ByteBudget::try_reserve`).
 
 ### G-450 `#[tokio::test(start_paused = true)]` does not build in owncord-transport
 - Symptom: the ported permit-deadline test fails to compile with "no method named `start_paused` found for struct `tokio::runtime::Builder`".
