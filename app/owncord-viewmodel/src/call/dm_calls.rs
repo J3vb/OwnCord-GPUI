@@ -160,6 +160,12 @@ impl DmCalls {
         self.rings().into_iter().next()
     }
 
+    /// Whether the call of the DM `channel` rings here.
+    pub fn rings_in(&self, session: SessionId, channel: ChannelId) -> bool {
+        let ring = self.of(session).and_then(|c| c.incoming.as_ref());
+        ring.is_some_and(|c| c.channel == channel)
+    }
+
     /// The calls that ring here, one per server at most, the newest first.
     pub fn rings(&self) -> Vec<(SessionId, &IncomingCall)> {
         let mut rings: Vec<_> = (self.sessions.iter())

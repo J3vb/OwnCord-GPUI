@@ -98,6 +98,14 @@ impl ViewModels {
         }
     }
 
+    /// Whether `channel` is one of `session`'s channels or direct messages,
+    /// as far as they are known.
+    pub fn knows_conversation(&self, session: SessionId, channel: ChannelId, cx: &App) -> bool {
+        let tree = self.tree_of(session, cx);
+        tree.is_some_and(|t| t.channel(channel).is_some())
+            || self.direct.read(cx).is_dm(session, channel)
+    }
+
     /// The member list of `session`, shown or not.
     pub fn members_of<'a>(&'a self, session: SessionId, cx: &'a App) -> Option<&'a MemberList> {
         if self.held == Some(session) {
@@ -105,5 +113,28 @@ impl ViewModels {
         } else {
             self.rest.get(&session).map(|r| &r.members)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::fixtures;
+
+    #[gpui::test]
+    fn a_conversation_is_known_on_its_own_server(cx: &mut TestAppContext) {
+        let [a, b] = [1, 2].map(|n| SessionId::new(n).unwrap());
+        let [general, dm] = [fixtures::GENERAL, 40].map(|n| ChannelId::new(n).unwrap());
+        cx.update(|cx| {
+            let models = fixtures::models(cx);
+            fixtures::load(&models, a, 1, cx);
+            fixtures::set_dms(&models, b, vec![fixtures::dm(40, "ann", 2, "hi")], cx);
+            let knows = |s, c| models.read(cx).knows_conversation(s, c, cx);
+            assert!(knows(a, general) && !knows(a, dm));
+            assert!(knows(b, dm), "not the one on screen");
+            assert!(!knows(b, general), "its channels are not here yet");
+        });
     }
 }

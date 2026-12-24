@@ -65,6 +65,13 @@ impl ViewModels {
         self.notify_levels.read(cx).muted(key, channel)
     }
 
+    /// Whether the user is on Do Not Disturb at `session`, by what the
+    /// session itself says: the member list may be another session's, or
+    /// hold a few rows only.
+    pub fn dnd(&self, session: SessionId, cx: &App) -> bool {
+        self.calls.read(cx).of(session).is_some_and(|c| c.dnd)
+    }
+
     /// `session`'s unread state as the user's mutes and levels leave it.
     pub fn unread_counts(&self, session: SessionId, cx: &App) -> UnreadCounts {
         self.activity.read(cx).counts(session, |channel| Quiet {
@@ -101,5 +108,31 @@ impl ViewModels {
                 }
             });
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use owncord_client::types::CallsView;
+
+    use super::*;
+    use crate::fixtures;
+
+    #[gpui::test]
+    fn do_not_disturb_is_one_servers(cx: &mut TestAppContext) {
+        let [a, b] = [1, 2].map(|n| SessionId::new(n).unwrap());
+        cx.update(|cx| {
+            let models = fixtures::models(cx);
+            assert!(!models.read(cx).dnd(a, cx), "nothing known");
+            let view = |dnd| CallsView {
+                dnd,
+                ..CallsView::default()
+            };
+            fixtures::set_calls(&models, a, view(true), cx);
+            fixtures::set_calls(&models, b, view(false), cx);
+            let m = models.read(cx);
+            assert!(m.dnd(a, cx) && !m.dnd(b, cx));
+        });
     }
 }

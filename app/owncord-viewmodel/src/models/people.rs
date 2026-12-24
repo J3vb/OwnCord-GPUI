@@ -13,28 +13,20 @@ use crate::people::rights::Rights;
 impl ViewModels {
     /// The user signed in on `session`.
     pub fn me(&self, session: SessionId, cx: &App) -> Option<UserId> {
-        self.servers
-            .read(cx)
-            .entries()
-            .iter()
-            .find(|e| e.session == Some(session))
-            .and_then(|e| e.user)
+        self.servers.read(cx).user(session)
     }
 
     /// The viewer's row in the member list on screen: the truth about their
     /// status (D-265).
     pub fn own_member<'a>(&self, cx: &'a App) -> Option<&'a Member> {
         let members = self.shown_members.read(cx);
-        let session = members.session()?;
-        let servers = self.servers.read(cx).entries();
-        let me = servers.iter().find(|e| e.session == Some(session))?.user?;
-        members.member(me)
+        members.member(self.me(members.session()?, cx)?)
     }
 
     /// What the signed-in user's roles allow on `session`'s server; nothing
     /// until its members and roles came.
     pub fn rights(&self, session: SessionId, cx: &App) -> Rights {
-        let me = self.servers.read(cx).user(session);
+        let me = self.me(session, cx);
         let list = self.members_of(session, cx);
         let (Some(me), Some(list)) = (me, list) else {
             return Rights::default();

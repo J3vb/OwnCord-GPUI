@@ -334,3 +334,20 @@ fn a_server_opens_where_the_user_was_before_a_call_that_ended() {
     n.open_server(s(1));
     assert_eq!(n.main_channel(), None);
 }
+
+/// A conversation shows in the main pane or the popup, on its own server
+/// only, and not under the settings or the Moderation Center.
+#[test]
+fn a_covered_conversation_does_not_show() {
+    let mut n = Navigator::new();
+    assert!(!n.shows(s(1), c(5)));
+    n.open_channel(s(1), c(5));
+    n.open_dm_popup(c(40));
+    assert!(n.shows(s(1), c(5)) && n.shows(s(1), c(40)));
+    assert!(!n.shows(s(1), c(6)) && !n.shows(s(2), c(5)));
+    n.open_settings(crate::SettingsTab::Account);
+    assert!(!n.shows(s(1), c(5)) && !n.shows(s(1), c(40)));
+    n.close_settings();
+    n.toggle_moderation();
+    assert!(!n.shows(s(1), c(5)) && n.shows(s(1), c(40)));
+}

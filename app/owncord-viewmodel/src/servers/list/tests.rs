@@ -170,3 +170,24 @@ fn only_a_connection_that_was_up_counts_as_lost() {
     l.signed_in("chat.example", "chat.example", SessionId::new(4).unwrap());
     assert_eq!(l.active().unwrap().lost, None);
 }
+
+/// Mentions and direct messages count; a signed-out server's do not, and
+/// the sum saturates.
+#[test]
+fn the_badge_counts_mentions_of_signed_in_servers_and_saturates() {
+    let ids = [1, 2, 3].map(|n| SessionId::new(n).unwrap());
+    let mut l = ServerList::new();
+    assert_eq!(l.unread_badge(), 0);
+    for (key, id) in ["a", "b", "c"].into_iter().zip(ids) {
+        l.signed_in(key, key, id);
+    }
+    l.set_unread(ids[0], true, 2);
+    l.set_unread(ids[1], true, 5);
+    l.set_unread(ids[2], true, 30);
+    l.set_direct(ids[2], 10);
+    assert_eq!(l.unread_badge(), 47);
+    l.session_ended(ids[2]);
+    assert_eq!(l.unread_badge(), 7, "signed out: not counted");
+    l.set_unread(ids[0], true, u32::MAX);
+    assert_eq!(l.unread_badge(), u32::MAX, "saturates");
+}

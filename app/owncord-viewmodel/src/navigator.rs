@@ -203,6 +203,14 @@ impl Navigator {
         self.main_channel().filter(|_| !self.moderation)
     }
 
+    /// Whether the user looks at `channel` of `session`: in the main pane or
+    /// the DM popup, with nothing over it.
+    pub fn shows(&self, session: SessionId, channel: ChannelId) -> bool {
+        self.session() == Some(session)
+            && self.settings.is_none()
+            && (self.main_channel_shown() == Some(channel) || self.open_dm == Some(channel))
+    }
+
     /// Where the main pane of `session` has been, the latest first.
     #[must_use]
     pub fn recent(&self, session: SessionId) -> &[ChannelId] {
