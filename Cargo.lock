@@ -7147,7 +7147,6 @@ dependencies = [
 name = "owncord-proto"
 version = "0.1.0"
 dependencies = [
- "owncord-testutil",
  "proptest",
  "secrecy",
  "serde",
@@ -7202,10 +7201,6 @@ dependencies = [
  "tokio",
  "tokio-util",
 ]
-
-[[package]]
-name = "owncord-testutil"
-version = "0.1.0"
 
 [[package]]
 name = "owncord-text"

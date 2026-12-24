@@ -1,13 +1,4 @@
-//! `owncord-testutil` (dev).
-//!
-//! Owns: test helpers shared by the workspace. Phase 0 ships the fixture
-//! locator; temp dirs, paused time and assertion helpers arrive with the
-//! first crates that need them (step 1).
-//!
-//! Never: a normal dependency of a production crate. It is used through
-//! `[dev-dependencies]` only (`cargo xtask check-deps` enforces this).
-//!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Finding and reading a recorded file under the crate's `fixtures/`.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -51,13 +42,6 @@ mod tests {
     use super::*;
 
     const DIR: &str = env!("CARGO_MANIFEST_DIR");
-
-    #[test]
-    fn finds_existing_fixture() {
-        let path = fixture_path(DIR, "sample.txt").unwrap();
-        assert!(path.ends_with("fixtures/sample.txt"));
-        assert_eq!(read_fixture(DIR, "sample.txt").unwrap().trim(), "fixture");
-    }
 
     #[test]
     fn refuses_paths_outside_fixtures() {

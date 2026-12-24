@@ -13,6 +13,9 @@
     reason = "G-071: helpers outside #[test] fns in an integration test; clippy.toml allows these in tests"
 )]
 
+#[path = "contract/fixtures.rs"]
+mod fixtures;
+
 use owncord_proto::payloads::{
     AppealStatus, Auth, AuthError, AuthOk, CallDecline, CallDeclined, CallIncoming, CallRing,
     ChannelActivity, ChannelCategories, ChannelCreate, ChannelDelete, ChannelUpdate,
@@ -63,7 +66,7 @@ fn fixtures() -> Vec<Frame> {
     let mut out = Vec::new();
     let mut counter = 0_i64;
     for name in names {
-        let text = owncord_testutil::read_fixture(DIR, &format!("epoch-2/{name}")).unwrap();
+        let text = fixtures::read_fixture(DIR, &format!("epoch-2/{name}")).unwrap();
         let mut doc: Value = serde_json::from_str(&text).unwrap();
         substitute(&mut doc, &mut counter);
         let journey = doc["journey"].as_str().unwrap().to_string();
