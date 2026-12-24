@@ -1,4 +1,4 @@
-//! `feat-settings` (L5): the settings window (`docs/design.md` UI-15), drawn
+//! `feat-settings` (L5): the settings window (`docs/design/UI-15.md`), drawn
 //! over the app while the navigator has it open. Its pages render from the
 //! settings registry (`owncord_client::settings::registry`) and change
 //! values through the client's `SettingsStore`; a change applies at once.

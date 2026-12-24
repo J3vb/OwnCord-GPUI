@@ -1,4 +1,4 @@
-//! The filter list under the message search field (`docs/design.md` UI-33):
+//! The filter list under the message search field (`docs/design/UI-33.md`):
 //! what fits the filter being typed, then the filter words with a hint. Up
 //! and Down move, Tab or a click completes, Enter searches the words as
 //! they are.

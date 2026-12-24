@@ -3,7 +3,7 @@
 //! `.form-logo`, `.form-label`, `.form-input`, `.btn-primary`,
 //! `.error-banner`, `.totp-*`) without the background animations, which
 //! would draw frames while idle (B7). The saved-server list and the logo
-//! follow `docs/design.md` UI-01, the code step UI-02 and the certificate
+//! follow `docs/design/UI-01.md`, the code step UI-02 and the certificate
 //! prompt UI-03.
 
 use std::hash::{BuildHasher as _, Hasher as _};

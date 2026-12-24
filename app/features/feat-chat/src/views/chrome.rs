@@ -1,6 +1,6 @@
 //! The top bar and the bottom bar of option D (section 10.1).
 //!
-//! The server tabs follow `docs/design.md` UI-08 (shrink to icons, then a
+//! The server tabs follow `docs/design/UI-08.md` (shrink to icons, then a
 //! `+N` menu); the search field is UI-09 (`super::search`). The DM tabs and
 //! the Direct button are `super::direct` (UI-12).
 

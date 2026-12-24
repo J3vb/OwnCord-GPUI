@@ -1,4 +1,4 @@
-//! The account recovery dialog (`docs/design.md` UI-45): the username, a
+//! The account recovery dialog (`docs/design/UI-45.md`): the username, a
 //! recovery kit secret or a credential from the server owner, and the new
 //! password. The server is the one in the sign-in form. Texts come from the
 //! current client (J3vb/OwnCord `Client/src/i18n/recover.ts`).

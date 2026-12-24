@@ -1,4 +1,4 @@
-//! The top bar's search field (`docs/design.md` UI-09): Ctrl+K focuses it,
+//! The top bar's search field (`docs/design/UI-09.md`): Ctrl+K focuses it,
 //! the JUMP TO list under it holds the open server's channels, the user's
 //! DMs there and the other servers, all of them until the user types; typing
 //! also finds people. Up and Down pick, Enter opens (a voice channel is

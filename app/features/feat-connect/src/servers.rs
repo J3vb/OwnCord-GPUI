@@ -1,4 +1,4 @@
-//! The saved-server dialogs of the sign-in screen (`docs/design.md` UI-01):
+//! The saved-server dialogs of the sign-in screen (`docs/design/UI-01.md`):
 //! Add Server, Edit Server and the remove confirmation. Texts come from the current
 //! client (J3vb/OwnCord `Client/src/i18n/connect.ts`, `servers.*`).
 
