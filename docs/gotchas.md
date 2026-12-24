@@ -1109,7 +1109,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: with the clock paused, tokio advances time whenever every task is idle. A task waiting for bytes on a real socket counts as idle, so the runtime jumps to the next timer before the kernel delivers the data.
 - Fix: timing tests (liveness, backoff, wake, `server_restart`, `SERVER_BUSY`) run over an in-memory socket (`owncord_testserver::MemConnector`, behind core's `Connector` trait); the real TLS path has its own test on the normal clock with no waits that depend on time.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
-- Refs: tokio 1.54 `time::pause` docs, `crates/owncord-testserver/tests/session.rs`.
+- Refs: tokio 1.54 `time::pause` docs, `crates/owncord-core/tests/session.rs`.
 
 ### G-121 cargo-deny reports ttf-parser unmaintained through gpui
 - Symptom: `cargo deny check` fails on RUSTSEC-2026-0192 once `owncord-bridge` depends on `gpui`.
@@ -1130,14 +1130,14 @@ Neutral, factual wording only: this repository is public.
 - Cause: paused time advances only when every task waits. A `select!` arm that is ready at once on every turn (as `watch::Receiver::changed` is once its sender is gone) keeps the task runnable, so the test's own `sleep` and deadlines never come due.
 - Fix: the session switches that arm off once the sender is gone (`panes_open`). When checking that such a test fails without its change, run the suite under an outer `timeout`; a hang there is the failure.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
-- Refs: `crates/owncord-core/src/session.rs`, `a_closed_panes_watch_does_not_stop_the_session` in `crates/owncord-testserver/tests/session.rs`.
+- Refs: `crates/owncord-core/src/session.rs`, `a_closed_panes_watch_does_not_stop_the_session` in `crates/owncord-core/tests/session/teardown.rs`.
 
 ### G-124 Aborting a task that owns a JoinSet looks like a join on a current-thread runtime
 - Symptom: a test meant to show that `ServerSession::finish` joins the session's reader and writer at its deadline also passed when the session task was only aborted.
 - Cause: dropping the aborted task's `JoinSet` schedules the inner tasks' cancellation, and on the current-thread test runtime they run before the waiter of the outer `JoinHandle`, so their sockets are gone by the time it checks. On a multi-thread runtime they may outlive the outer task.
 - Fix: the test also asserts what only the joining path keeps (the owed `voice_leave` reported in `SessionExit`); do not use socket counts alone to tell an abort from a join.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
-- Refs: tokio 1.54 `JoinSet` drop, `crates/owncord-testserver/tests/session.rs`.
+- Refs: tokio 1.54 `JoinSet` drop, `crates/owncord-core/tests/session/teardown.rs`.
 
 ### G-201 A queued persist write reports no disk failure, and dies with the writer
 - Symptom: in review, the peer pin flusher counted no failure on a full or read-only disk, and a pin stored just before exit could miss the file.
@@ -1474,7 +1474,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the accumulator merges by its table (section 4.4) as groups arrive: a later `UnreadChanged` of a channel replaces the earlier one and `ChannelRemoved` drops every earlier delta of that channel, so by the time the test reads, the seed's counters are gone from their group.
 - Fix: read a state that must hold before `ready` from a session whose connector never answers (`tests/warm.rs`, `Unreachable`), and check the state after `ready` separately.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-core/src/accumulator.rs` (`add`), `crates/owncord-testserver/tests/warm.rs`.
+- Refs: `crates/owncord-core/src/accumulator.rs` (`add`), `crates/owncord-core/tests/warm.rs`.
 
 ### G-524 A new struct field breaks code that only CI builds
 - Symptom: `missing field` errors in CI for `owncord-client` (lib) and `owncord-interop-tests` after a field was added to `AccountData`, although local clippy and tests passed.
