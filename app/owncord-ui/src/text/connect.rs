@@ -307,7 +307,7 @@ keys! {
         "Your password for {server} could not be saved on this PC. You will need it at the next sign-in.";
     /// The system keychain did not open.
     NoKeychain =
-        "Your system keychain is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. Voice calls need it too. Unlock it and sign in again.";
+        "Your system keychain is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. If it is locked, unlock it and sign in again.";
     /// A log out left something behind on this PC.
     LogOutNotRemoved =
         "You are logged out of {server}, but what this PC saved for the account could not all be removed. OwnCord tries again at the next start.";

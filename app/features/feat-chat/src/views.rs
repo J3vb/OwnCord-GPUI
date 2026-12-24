@@ -50,6 +50,7 @@ pub(crate) mod gif_thumb;
 pub(crate) mod group_dialogs;
 pub(crate) mod group_dm;
 pub(crate) mod identity;
+pub(crate) mod identity_ask;
 mod invites;
 mod keys;
 pub(crate) mod kind_row;

@@ -41,7 +41,6 @@ use super::rich::NameIndex;
 use super::search_panel::SearchMode;
 use super::upload_tray::{Pane, UploadTray};
 use super::voice::CallLook;
-use super::voice_password::VoicePasswordDialog;
 use crate::ChatActions;
 use crate::actions::{SHELL_CONTEXT, ToggleMembers};
 
@@ -226,7 +225,9 @@ pub struct ServerShell {
     /// The views that take the chat's place, drawn by other features.
     pub(crate) contents: super::content::ContentSlots,
     /// The voice channel password dialog, while it is up (UI-59).
-    voice_password: Option<WeakEntity<VoicePasswordDialog>>,
+    pub(super) voice_password: Option<WeakEntity<super::voice_password::VoicePasswordDialog>>,
+    /// The question where the user's key is kept, while it is up (UI-185).
+    pub(super) identity_ask: Option<WeakEntity<super::identity_ask::IdentityAskDialog>>,
     /// The open volume menu (UI-57).
     pub(crate) volume_menu: Option<Entity<super::volume_menu::VolumeMenu>>,
     /// The clock the press budget reads (tests move it).
@@ -531,15 +532,8 @@ impl ServerShell {
             this.room_of_call_changed(cx);
         }));
         subs.push(
-            cx.observe_in(&voice, window, |this: &mut Self, voice, window, cx| {
-                let up = this
-                    .voice_password
-                    .as_ref()
-                    .is_some_and(|d| d.upgrade().is_some());
-                if !up && voice.read(cx).password_ask().is_some() {
-                    let dialog = VoicePasswordDialog::open(this, window, cx);
-                    this.voice_password = Some(dialog.downgrade());
-                }
+            cx.observe_in(&voice, window, |this: &mut Self, _, window, cx| {
+                this.ask_for_join(window, cx);
             }),
         );
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
@@ -670,6 +664,7 @@ impl ServerShell {
             call: None,
             contents: super::content::ContentSlots::default(),
             voice_password: None,
+            identity_ask: None,
             volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
             unread_rev,

@@ -8,6 +8,7 @@
 //! (`formatDuration`) and `Client/src/features/channels/voiceChannelClick.ts`
 //! (a click on the channel the user is in does not join again).
 
+mod identity_ask;
 mod sharing;
 mod watch_next;
 mod why_off;
@@ -28,6 +29,7 @@ use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
 use crate::identity::CallIdentity;
 use crate::voice_sounds::CallView;
 
+pub use identity_ask::{IdentityAsk, JoinBy};
 pub use why_off::{CallExtra, WhyOff};
 
 /// One change of the user's own voice controls, sent to the client in
@@ -371,6 +373,8 @@ pub struct VoiceCall {
     talk: Talk,
     /// The password dialog, while it is up.
     password: Option<PasswordAsk>,
+    /// The question where the user's key is kept, while it is up.
+    identity_ask: Option<IdentityAsk>,
     /// Whose video goes on the stage once the call of their channel is held.
     watch_next: Option<(SessionId, ChannelId, UserId)>,
     /// The held call's pings.
@@ -576,6 +580,7 @@ impl VoiceCall {
         self.afk.remove(&session);
         self.video_limits.remove(&session);
         self.password.take_if(|p| p.session == session);
+        self.identity_ask.take_if(|a| a.session == session);
     }
 
     /// The name of `channel` in `session`, when its tree showed it.

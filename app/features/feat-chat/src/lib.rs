@@ -435,6 +435,11 @@ pub trait ChatActions: 'static {
         false
     }
 
+    /// The user said yes to `VoiceCall::identity_ask`: their key is kept in
+    /// a file from now on, and the join that waits goes on. The answer
+    /// reaches `VoiceCall::identity_answered`.
+    fn keep_identity_key(&self, _cx: &mut App) {}
+
     /// How this device plays `user` in calls on `session`'s server.
     fn peer_sound(&self, _session: SessionId, _user: UserId, _cx: &App) -> PeerSound {
         PeerSound::DEFAULT

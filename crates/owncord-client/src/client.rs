@@ -18,6 +18,7 @@ mod channels;
 mod dms;
 mod forums;
 mod forward;
+mod identity_key;
 mod messages;
 mod moderation;
 mod polls;

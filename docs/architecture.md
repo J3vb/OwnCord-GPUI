@@ -1064,7 +1064,8 @@ Requirements with stable IDs; PRs and tests cite them.
   TOTP data, identity private keys, room and frame keys, LiveKit tokens,
   unsent message text.
 - **KEY-4** No Secret Service available (D-486): default "do not remember" with an
-  explanation; an opt-in sealed-file fallback with a visible warning.
+  explanation; an opt-in sealed-file fallback with a visible warning, offered at
+  the sign-in and at the join of a call (D-516).
 - **KEY-5** `Secret<T>` (`secrecy` + `zeroize`) for every secret: redacted
   `Debug`, one `expose_secret()` site per use, zeroized on drop.
 - **KEY-6** Sign-out and forget remove keychain entries, memory copies, the

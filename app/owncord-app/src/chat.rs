@@ -24,7 +24,7 @@ use owncord_client::{
 };
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind};
-use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
+use owncord_viewmodel::{DmCallView, JoinBy, ViewModels, VoiceControl, call_channel};
 
 use crate::connect_backend::ClientConnect;
 
@@ -45,7 +45,7 @@ pub(crate) fn leave(models: &WeakEntity<ViewModels>, session: SessionId, cx: &mu
     }
 }
 
-fn failed(key: Key, cx: &mut App) {
+pub(crate) fn failed(key: Key, cx: &mut App) {
     Toast::new(ToastKind::Error, Text::new(key)).show(cx);
 }
 
@@ -59,7 +59,7 @@ fn not_queued(what: &str, error: ClientError, cx: &mut App) {
 }
 
 /// What to say about a join that was not sent.
-fn join_error(error: &ClientError) -> Key {
+pub(crate) fn join_error(error: &ClientError) -> Key {
     match error {
         ClientError::VoiceKey(IdentityError::Keychain) => Key::VoiceIdentityUnavailable,
         ClientError::VoiceKey(IdentityError::Unreadable) => Key::VoiceIdentityDamaged,
@@ -772,15 +772,17 @@ impl ChatActions for ClientChat {
 
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.0.join_voice(session, channel) {
-            tracing::warn!(error = %e, "voice join not sent");
-            failed(join_error(&e), cx);
+            self.join_not_sent(e, (session, channel), JoinBy::Channel, cx);
         }
+    }
+
+    fn keep_identity_key(&self, cx: &mut App) {
+        self.keep_key_and_join(cx);
     }
 
     fn answer_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.0.answer_dm_call(session, channel) {
-            tracing::warn!(error = %e, "call join not sent");
-            failed(join_error(&e), cx);
+            self.join_not_sent(e, (session, channel), JoinBy::Answer, cx);
         }
     }
 
@@ -826,15 +828,14 @@ impl ChatActions for ClientChat {
             cx,
             async move { client.start_dm_call(session, channel).await },
         );
-        let models = self.2.clone();
+        let (this, models) = (self.clone(), self.2.clone());
         let number = try_ring(&models, cx);
         cx.spawn(async move |cx| match call.await {
             Ok(Ok(outcome)) => {
                 cx.update(|cx| rang(&models, (session, channel), number, outcome, cx));
             }
             Ok(Err(e)) => {
-                tracing::warn!(error = %e, "DM call not started");
-                cx.update(|cx| failed(join_error(&e), cx));
+                cx.update(|cx| this.join_not_sent(e, (session, channel), JoinBy::Ring, cx));
             }
             Err(_) => {}
         })

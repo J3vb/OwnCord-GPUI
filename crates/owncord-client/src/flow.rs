@@ -10,6 +10,7 @@
 //! out").
 
 mod account_hooks;
+mod identity_key;
 mod sign_ins;
 mod steps;
 
@@ -460,7 +461,11 @@ impl SignInFlow {
         flow
     }
 
-    async fn over(pins: Arc<PinStore>, paths: Option<AppPaths>, system: Option<Keychain>) -> Self {
+    pub(crate) async fn over(
+        pins: Arc<PinStore>,
+        paths: Option<AppPaths>,
+        system: Option<Keychain>,
+    ) -> Self {
         let chosen = paths.as_ref().and_then(SealedFiles::chosen).map(Arc::new);
         let moved = match (&system, &chosen) {
             (Some(system), Some(files)) => Arc::clone(files).move_to(system).await,

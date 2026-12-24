@@ -69,6 +69,18 @@ keys! {
     /// A join refused because the keyring did not give the identity key.
     VoiceIdentityUnavailable =
         "Couldn't get your voice key from the system keyring. Unlock it, then join again.";
+    /// The dialog of a join on a computer without a password store (UI-185).
+    CallKeyTitle = "A key for your calls";
+    /// Why it asks.
+    CallKeyWhy =
+        "Calls are encrypted with a key of your own. This computer has no password store to keep it in.";
+    /// What can be done about it, and what that means.
+    CallKeyFile =
+        "OwnCord can keep it in a locked file instead. Anyone who can open your files could then open it.";
+    /// Its button that chooses the file; the join goes on.
+    CallKeyKeep = "Keep it in a file and join";
+    /// The file could not be made.
+    CallKeyFailed = "The file could not be made. Try again.";
     /// A join refused because the saved identity key does not parse.
     VoiceIdentityDamaged =
         "Your saved voice key is damaged. Remove this server and add it again to get a new one.";

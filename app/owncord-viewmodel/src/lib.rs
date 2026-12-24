@@ -131,9 +131,9 @@ pub use time::{
 pub use time_formats::{ClockCycle, DateOrder, TimeFormats};
 pub use visit::{OpenAt, UnreadBar, Visit};
 pub use voice::{
-    CallExtra, CallFailure, CallPing, CallQuality, Moderation, OwnMic, PanelPhase, PasswordAsk,
-    PasswordProblem, SelfVoice, Talk, VoiceCall, VoiceControl, VoicePanel, VoiceRoster, WhyOff,
-    format_call_timer,
+    CallExtra, CallFailure, CallPing, CallQuality, IdentityAsk, JoinBy, Moderation, OwnMic,
+    PanelPhase, PasswordAsk, PasswordProblem, SelfVoice, Talk, VoiceCall, VoiceControl, VoicePanel,
+    VoiceRoster, WhyOff, format_call_timer,
 };
 pub use voice_sounds::{CallView, VoiceSounds};
 

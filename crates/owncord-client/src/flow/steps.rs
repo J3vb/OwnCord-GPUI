@@ -3,8 +3,8 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use owncord_proto::UserId;
 use owncord_proto::payloads::ServerInfo;
+use owncord_proto::{SessionId, UserId};
 use owncord_transport::PendingCert;
 use secrecy::SecretString;
 
@@ -12,6 +12,7 @@ use super::{
     Connected, FlowError, Retry, SavedPassword, SecretStore, ServerHealth, SignInFlow, Target,
 };
 use crate::client::ClientHandle;
+use crate::error::ClientError;
 use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
 
 /// A boxed `Send` future.
@@ -128,6 +129,15 @@ pub trait SignInSteps: Send + Sync + 'static {
     /// See [`SignInFlow::keep_in_files`].
     fn keep_in_files(&self) -> StepFuture<'_, SecretStore> {
         self.secret_store()
+    }
+    /// See [`SignInFlow::identity_key`].
+    fn identity_key<'a>(
+        &'a self,
+        _client: &'a ClientHandle,
+        _session: SessionId,
+        _account: (&'a str, UserId),
+    ) -> StepFuture<'a, Result<(), ClientError>> {
+        Box::pin(std::future::ready(Err(ClientError::VoiceNotReady)))
     }
 }
 
@@ -285,5 +295,14 @@ impl SignInSteps for SignInFlow {
 
     fn keep_in_files(&self) -> StepFuture<'_, SecretStore> {
         Box::pin(SignInFlow::keep_in_files(self))
+    }
+
+    fn identity_key<'a>(
+        &'a self,
+        client: &'a ClientHandle,
+        session: SessionId,
+        account: (&'a str, UserId),
+    ) -> StepFuture<'a, Result<(), ClientError>> {
+        Box::pin(SignInFlow::identity_key(self, client, session, account))
     }
 }

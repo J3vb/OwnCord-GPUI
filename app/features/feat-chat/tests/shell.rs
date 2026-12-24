@@ -99,6 +99,8 @@ struct Sent {
     marks_read: RefCell<Vec<Vec<ChannelId>>>,
     /// Joins with a password, in order.
     password_joins: RefCell<Vec<(ChannelId, String)>>,
+    /// How often the user chose a file for their key.
+    keys_kept: Cell<usize>,
     /// How the people whose volume was changed play.
     peer_sounds: RefCell<HashMap<owncord_client::types::UserId, owncord_client::PeerSound>>,
     /// Sessions closed, removed or read, and certificates trusted, in order.
@@ -469,6 +471,9 @@ impl ChatActions for Chat {
         let password = password.expose_secret().to_owned();
         self.0.password_joins.borrow_mut().push((channel, password));
         true
+    }
+    fn keep_identity_key(&self, _: &mut App) {
+        self.0.keys_kept.set(self.0.keys_kept.get() + 1);
     }
     fn peer_sound(
         &self,
@@ -1359,6 +1364,8 @@ mod files;
 mod forward;
 #[path = "shell/gifs.rs"]
 mod gifs;
+#[path = "shell/identity_ask.rs"]
+mod identity_ask;
 #[path = "shell/input.rs"]
 mod input;
 #[path = "shell/invites.rs"]
