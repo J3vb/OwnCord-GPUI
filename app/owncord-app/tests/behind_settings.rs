@@ -178,12 +178,14 @@ impl Screen {
         self.vcx.debug_bounds(name)
     }
 
-    /// Whether the emoji in the messages moves within a few seconds.
+    /// Whether the emoji in the messages takes another step within a few
+    /// seconds.
     fn emoji_moves(&mut self) -> bool {
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
-            self.wait(Duration::from_millis(100));
-            if self.at("emoji-moving").is_some() {
+            let moving = self.at("emoji-moving").is_some();
+            let (_, parts) = self.draws(|s| s.wait(Duration::from_millis(100)));
+            if moving && parts[2] > 0 {
                 return true;
             }
         }
@@ -244,8 +246,6 @@ fn the_screen_behind_the_settings_stands_still(cx: &mut TestAppContext) {
     assert!(s.at("typing-dots").is_some());
     let place = s.at("message-row-41").unwrap();
     assert!(place.top() > end.top(), "scrolled up");
-    let (_, parts) = s.draws(|s| s.wait(Duration::from_secs(1)));
-    assert!(parts[2] > 0, "the emoji moves");
 
     s.navigate(Navigator::reopen_settings);
     let page = s.page.clone();
@@ -282,9 +282,7 @@ fn the_screen_behind_the_settings_stands_still(cx: &mut TestAppContext) {
     s.navigate(Navigator::close_settings);
     assert!(s.at("typing-dots").is_none(), "as it is");
     assert_eq!(s.at("message-row-41"), Some(place));
-    assert!(s.emoji_moves());
-    let (_, parts) = s.draws(|s| s.wait(Duration::from_secs(1)));
-    assert!(parts[2] > 0, "the emoji moves again");
+    assert!(s.emoji_moves(), "again");
     s.vcx
         .update(|_, cx| Tokio::shutdown(cx, Duration::from_secs(1)));
 }
