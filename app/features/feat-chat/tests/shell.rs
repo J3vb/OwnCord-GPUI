@@ -1409,6 +1409,8 @@ mod refused;
 mod reopen;
 #[path = "shell/search.rs"]
 mod search;
+#[path = "shell/search_results.rs"]
+mod search_results;
 #[path = "shell/shortcuts.rs"]
 mod shortcuts;
 #[path = "shell/slash.rs"]

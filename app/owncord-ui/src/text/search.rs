@@ -31,6 +31,10 @@ keys! {
     SearchCountMore = "{count}+ results";
     /// A channel group's header.
     SearchGroupHeader = "# {name} \u{b7} {count}";
+    /// The header over the hits of a direct message or a group.
+    SearchGroupDm = "@{name} \u{b7} {count}";
+    /// The header over the hits of a direct message that is not in the list.
+    SearchGroupClosedDm = "Direct message \u{b7} {count}";
     /// The line of a hit in a thread.
     SearchInThread = "in thread {name}";
     /// Stands for the words of a hit from a blocked user.

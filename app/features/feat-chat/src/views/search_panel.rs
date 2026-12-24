@@ -114,6 +114,16 @@ impl ServerShell {
         })
     }
 
+    /// The headings over the open panel's hits (tests).
+    pub fn search_headings(&self, cx: &App) -> Vec<SharedString> {
+        self.search_panel.as_ref().map_or_else(Vec::new, |p| {
+            let groups = p.results.groups();
+            (groups.iter())
+                .map(|g| group_heading(self, p.session, g, cx))
+                .collect()
+        })
+    }
+
     /// The top field's text (tests).
     pub fn search_text(&self, cx: &App) -> SharedString {
         self.search.value(cx)
@@ -251,8 +261,12 @@ impl ServerShell {
         let Some(p) = self.search_panel.as_mut() else {
             return;
         };
+        let picked = p.results.hits().get(p.pick).map(|h| h.message_id);
         if p.results.finish(ticket, reply) {
-            p.pick = p.pick.min(p.results.hits().len().saturating_sub(1));
+            // Older hits join the groups above, so the pick may have moved.
+            let hits = p.results.hits();
+            let at = picked.and_then(|id| hits.iter().position(|h| h.message_id == id));
+            p.pick = at.unwrap_or(0);
             cx.notify();
         }
     }
@@ -484,8 +498,12 @@ impl ServerShell {
             "down" => self.step_pick(1, cx),
             "up" => self.step_pick(-1, cx),
             "enter" => {
-                let at = self.search_panel.as_ref().map_or(0, |p| p.pick);
-                self.open_hit(at, window, cx);
+                // On one of the panel's buttons Enter is for the button.
+                let Some(p) = (self.search_panel.as_ref()).filter(|p| p.focus.is_focused(window))
+                else {
+                    return;
+                };
+                self.open_hit(p.pick, window, cx);
             }
             "escape" => self.close_search_panel(window, cx),
             _ => return,
@@ -972,6 +990,23 @@ fn retry_button(
         .into_any_element()
 }
 
+/// What stands over the hits of a channel or a DM.
+fn group_heading(
+    shell: &ServerShell,
+    session: SessionId,
+    group: &HitGroup,
+    cx: &App,
+) -> SharedString {
+    let title = super::dm_data::dm_title(shell.models.read(cx), session, group.channel, cx);
+    let heading = match title {
+        Some(title) => Text::new(Key::SearchGroupDm).arg("name", title.to_string()),
+        // Only a DM has no name; this one is not in the list any more.
+        None if group.name.is_empty() => Text::new(Key::SearchGroupClosedDm),
+        None => Text::new(Key::SearchGroupHeader).arg("name", group.name.clone()),
+    };
+    heading.arg("count", group.hits.len().to_string()).resolve()
+}
+
 /// The grouped hits and what sits under them.
 fn hit_list(
     shell: &ServerShell,
@@ -1010,12 +1045,7 @@ fn hit_list(
                 .text_size(t.text.xs)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.text_faint)
-                .child(
-                    Text::new(Key::SearchGroupHeader)
-                        .arg("name", group.name.clone())
-                        .arg("count", group.hits.len().to_string())
-                        .resolve(),
-                )
+                .child(group_heading(shell, panel.session, &group, cx))
                 .into_any_element(),
         );
         for i in group.hits.clone() {
