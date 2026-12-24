@@ -4,19 +4,18 @@ Status: baseline revised 2026-12-16 after the architecture and concurrency
 reviews; the full build is under way. Changes go through a PR that edits this
 file and adds a decision to section 15.
 
-This client is written in Rust with GPUI for Windows and Linux. It is planned to
-become the OwnCord desktop client, with the same features as the current
-desktop client except the items listed as non-goals. The spike in
-`docs/history/spike-plan.md` is phase 1 of the roadmap in section 14; its UI may be
-thrown away, its core may not.
+This client is written in Rust with GPUI for Windows and Linux. It is being
+built to become the OwnCord desktop client, with the same features as the
+current desktop client except the items listed as non-goals. Nearly all of them
+are built; `docs/parity.md` says what is missing. The plan of the spike that
+came before is in `docs/history/spike-plan.md`.
 
 This document is self-contained: requirement IDs (`TLS-1`, `KEY-5`, ...) are
-defined in section 7, budget IDs (`B1`..`B13`) in section 1. Two companion
-files are created in phase 0 and kept current from then on: `docs/parity.md`
-(every feature of the current desktop client and its status here) and
-`docs/gotchas.md` (every problem hit, section 16). The wire protocol reference
-is OwnCord's `docs/protocol.md` and `docs/api.md` at the pinned commit
-(section 5).
+defined in section 7, budget IDs (`B1`..`B13`) in section 1. Two companions are
+kept current: `docs/parity.md` (every feature of the current desktop client and
+its status here) and the gotchas (every problem hit, section 16). The wire
+protocol reference is OwnCord's `docs/protocol.md` and `docs/api.md` at the
+pinned commit (section 5).
 
 ---
 
@@ -25,7 +24,8 @@ is OwnCord's `docs/protocol.md` and `docs/api.md` at the pinned commit
 ### Goals
 
 1. Full feature parity with the current OwnCord desktop client, on Windows
-   10/11 x64 and Linux x64 (Wayland and X11), aarch64 later.
+   10/11 (x64, and ARM64 since the first release, D-364) and Linux x64 (Wayland
+   and X11); Linux on ARM later.
 2. Clearly lower memory, faster start, smoother scrolling and lower idle CPU
    than the current client on the same machine (budgets below).
 3. Security equal to or stricter than the current client in every area; secrets
@@ -84,9 +84,9 @@ is OwnCord's `docs/protocol.md` and `docs/api.md` at the pinned commit
 | B12 | Installed size | <= 110 MB (D-368) | > 130 MB |
 | B13 | UI cost of applying a batch of <= 100 events | <= 1 ms | > 4 ms |
 
-CI gates relative regressions and deterministic counters only (instruction
-counts, allocation bytes, frames drawn while idle); CI runners render with
-software Vulkan, so absolute frame timings are measured per release on the
+CI gates the draw time of the scroll program, p99: 8 ms on a pull request and
+6 ms in the nightly run (D-460). Its runners render in software, so the other
+timings are measured on release builds (`docs/measurements.md`) and on
 reference machines.
 
 ---
@@ -142,9 +142,9 @@ it receives typed, validated, bounded values (rule B-1).
 ### 2.2 Repository layout
 
 ```
-Cargo.toml                 workspace, [workspace.dependencies] with exact pins
+Cargo.toml                 workspace, [workspace.dependencies]
 rust-toolchain.toml        pinned toolchain (the app's toolchain)
-deny.toml  clippy.toml  .config/nextest.toml
+deny.toml  clippy.toml  .config/nextest.toml  .cargo/  .github/
 crates/                    no crate here depends on GPUI
   owncord-proto/           L0  wire types: generated constants + payload shapes + fixtures
   owncord-text/            L0  message markup parser -> RichText AST, link and unicode policy
@@ -153,112 +153,106 @@ crates/                    no crate here depends on GPUI
   owncord-transport/       L1  the only crate that opens network connections
   owncord-persist/         L1  atomic files, versioned documents, paths
   owncord-platform/        L1  thin OS adapters: the only crate with unsafe and OS API crates
-  owncord-desktop/         L2  safe logic over platform adapters (activity, PTT, tray model, ...)
+  owncord-desktop/         L2  safe logic over platform adapters (notifications, tray, games, idle, ...)
   owncord-core/            L2  session engine, REST API, domain state, outbox, subscriptions
   owncord-voice/           L2  implements VoiceEngine: LiveKit room, audio, video mailbox, E2EE
   owncord-client/          L3  facade: server sessions, settings store, voice orchestration, images
-  owncord-testutil/        dev helpers (must!, temp dirs, paused time, fixture loader)
+  owncord-testutil/        dev: fixture loader
   owncord-testserver/      dev: scripted fake server
   owncord-realserver-tests/ dev: scenarios against the real server at the pinned commit
-  owncord-bench/           dev: fixtures and benchmarks (10k messages, images, video)
+  owncord-bench/           dev: the message mix and the memory and tick counters of measurements
 app/                       GPUI and gpui-kit live only here
   owncord-bridge/          L4  tokio runtime global, spawn bridge, event pump, mailbox
   owncord-viewmodel/       L4  GPUI entities per domain, fed by deltas; Navigator/VisiblePanes
-  owncord-ui/              L4  gpui-kit facade, theme, i18n, shared components
+  owncord-ui/              L4  gpui-kit facade, theme, UI text, shared components
   owncord-services/        L4  what every feature shares and that fetches or saves (D-449)
   features/feat-*/         L5  one crate per feature area, owns its screens
   owncord-app/             L6  binary: shell, composition, OS integration, real voice engine
-xtask/                     repo checks (deps, unsafe, egress, clippy config, patches)
-fuzz/                      cargo-fuzz targets (own lockfile, excluded from workspace; markup's are in crates/owncord-text/fuzz)
+xtask/                     repo checks
+fuzz/                      cargo-fuzz targets (own lockfile; markup's are in crates/owncord-text/fuzz)
 tests/interop/             dev: voice interop test (real client stack + synthetic audio device vs the current web client)
 patches/                   patched third-party crates, only when unavoidable (section 9.8)
-scripts/                   update-protocol.sh, webrtc-toolchain.sh, realserver.sh, measure.sh and .ps1
-docs/                      this file, parity.md, gotchas, decisions, design, measurements, history
+packaging/                 installers, packages, release and licence notices
+probes/                    standalone probe programs, not part of the workspace
+scripts/                   protocol update, toolchain, real server, measurements
+docs/                      this file and the records; docs/README.md is the index
 ```
 
-Feature crates today: `feat-connect` (sign-in, servers, certificate prompts),
+Feature crates: `feat-connect` (sign-in, servers, certificate prompts),
 `feat-chat` (channel tree, messages, composer, and the DMs, threads, members,
 search and viewer screens), `feat-voice-ui` (the call surface and its video),
 `feat-settings`, `feat-profiles` (the profile card, the note on it and the
-menu of a person) and `feat-moderation` (reporting to the moderators). A new
-area gets its own crate when it grows too large for one of these.
+menu of a person), `feat-forums` (forum channels) and `feat-moderation` (the
+Moderation Center, reports, appeals, bans, purge, warnings and the join alarm).
+A new area gets its own crate when it grows too large for one of these.
+
+How the code inside a crate is laid out. New code follows this; older files
+move there step by step.
+
+1. A production file has at most 500 lines, not counting the test module at its
+   bottom. A test file has at most 1,500. A function has at most 100 lines, 20
+   branches and 4 levels of nesting. A folder holds at most 20 `.rs` files side
+   by side.
+2. The folder names the subject and the file names the part. No folder or file
+   is named after a technique such as views, parts, rows, helpers or utils.
+3. A subject has the same name in every layer.
+4. A module with files of its own is `foo.rs` beside `foo/`, not `foo/mod.rs`
+   (`tests/common/mod.rs` is the exception). `lib.rs` is an index: docs, `mod`,
+   `pub use` and the one entry function.
+5. Shared UI has one place. A control any app could have belongs to
+   `owncord-ui`'s kit. A part that knows OwnCord and that two features draw
+   belongs to `owncord-ui`'s shared components. A part one feature uses stays in
+   that feature, and moves up in the pull request that brings the second user.
+6. Features never name each other. What two of them need is in
+   `owncord-services` or `owncord-ui`.
+7. There is one way to reach the server for each kind of call. A call that reads
+   or changes what the session holds goes from the view through the feature's
+   trait to `ClientHandle` and the session. A plain call (D-445) goes from a
+   dialog through the client's `Arc<dyn XApi>`. Bytes go through a desk in
+   `owncord-services`.
+8. A feature reaches the app through one trait, `XActions`, in `src/actions.rs`
+   (a folder `src/actions/` when it is cut by subject). Key actions and
+   `bind_keys` are in `src/key_bindings.rs`. An answer is a
+   `Task<Result<T, E>>`: no callbacks, and no default method that does nothing.
+9. A feature has one entry: `register(..)` when it owns a route, `init(..)` when
+   the app places what it returns.
+10. A global has one owner: a private newtype in the file of its type, read with
+    `X::get(cx) -> Option<..>` and set once at the start.
+11. Tests are grouped by subject, in `tests/<subject>.rs` or
+    `tests/<program>/<subject>.rs`. Helpers are written once in
+    `tests/common/mod.rs`, and fakes once behind a `test-support` feature.
 
 ### 2.3 Crate responsibilities
 
-| Crate | Owns | Never does |
-| --- | --- | --- |
-| `owncord-proto` | `PROTOCOL_EPOCH`, `ClientMsgType`/`ServerMsgType`, enums and error codes generated from OwnCord's `protocol/schema.json`; id newtypes (`UserId`, `ChannelId`, `MessageId`, ...); payload structs (hand-written, fixture-tested); `Envelope` with a borrowed raw payload; vendored fixtures | I/O, async, logging of payloads |
-| `owncord-text` | Markup tokenizer and parser to `RichText` (flat runs + small block list), mentions, custom emoji tokens, timestamps, link classification (scheme allowlist, punycode display), bidi/zero-width/combining-mark sanitising, file-name sanitising, deep-link grammar | Rendering, network, backtracking regexes on user text |
-| `owncord-crypto` | ECDSA P-256 identity (P1363 signatures), ECDH P-256 with a reusable per-join private key, HKDF, AES-256-GCM offer wrap v1..v3, safety numbers, identity pin sets (via `owncord-parse`), sealing of local files, `Secret<T>` re-exports | Network, keychain access, LiveKit types |
-| `owncord-voice-api` | `trait VoiceEngine`, `VoiceDirective`, `VoiceInbound`, `VoiceOutput`, `VoiceOwner`, `CallOwnership`, device and stats value types; a `FakeVoiceEngine` behind a `test-support` feature | Any implementation |
-| `owncord-transport` | `ServerAddr`; rustls `CryptoProvider` install; TOFU `PinVerifier` and in-memory pin map; `PendingCert`; the connection factory (`Transport`): REST client with byte caps, split WS reader/writer, file download/upload streams, image fetch with origin checks, the process-global LiveKit WS/HTTP clients; the external-content broker client; the update-manifest client | Domain logic, UI, disk writes (pin persistence goes through an injected sink) |
-| `owncord-persist` | Data/cache/log directories (`directories`), atomic writes (`tempfile` + fsync + rename + dir fsync), versioned JSON documents with migrations, a sealed outbox/drafts file, a writer task with its own stop message, size-capped blob cache | Knowing what the data means, network |
-| `owncord-platform` | Thin adapters, the only crate allowed `unsafe` and OS API crates: keychain store, owner-only file permissions, single-instance lock and IPC (`interprocess`), deep-link registration, autostart entries, tray (`tray-icon`), global keys, idle time, cameras, screen and app sound capture, graphics card list, notifications, taskbar badge and attention, window requests, region format, Mark-of-the-Web, facts about this process and where the app is installed, YouTube's player in a web view (D-456). Planned: sealed-file key storage, process hardening, native crash records, media-session enumeration, realtime thread limits | Policy or domain logic; each adapter is a small trait implementation per OS |
-| `owncord-desktop` | Safe logic over the platform adapters: game and media activity detection rules, push-to-talk state machine, tray menu model, unread badge model, autostart entry content, window preferences, notification text building and escaping, crash log formatting, external-open URL policy | `unsafe`, OS API crates, network |
-| `owncord-core` | Per-server `ServerSession`: connection state machine (auth, resume, replay, gap detection, liveness, backoff), typed REST API (batching, rate limiting), domain state and reducers producing `Delta`s, subscriptions and staleness, focus and read derivation from `VisiblePanes`, outbox, history windows, permissions, capabilities, server clock | GPUI, LiveKit, audio devices, OS calls |
-| `owncord-voice` | `VoiceEngine` implementation: LiveKit `Room` per join attempt, E2EE key-holder state machine and key provider glue, audio capture (cpal, APM, RNNoise) and playout mixer, camera and screen capture, app-audio share, remote video into latest-frame mailboxes, stats | Server WebSocket, UI |
-| `owncord-client` | `Client` facade: session registry keyed by `SessionId`, profile store, sign-in flows, secrets (via platform), `SettingsStore` (authoritative settings), consent and streamer-mode gates, voice orchestration and call ownership, `Uploads` (files of unsent messages), `ImageStore` (fetch via transport, decode under limits, caches), notification policy, update checker; exposes `ClientHandle` commands and `ClientEvents`; `SlowAccount` and `FakeSignIn` behind a `test-support` feature | GPUI, LiveKit (it only knows `dyn VoiceEngine`) |
-| `owncord-bridge` | The tokio `Runtime` as a GPUI `Global` (`Option<Runtime>`), `spawn_tokio` returning GPUI tasks that abort on drop, the event pump and the coalescing mailbox, shutdown sequencing | Domain logic |
-| `owncord-viewmodel` | GPUI `Entity` per domain slice (section 4.7), applying `Delta`s; presentation-derived data per window (day dividers, author grouping, block filtering); `Navigator` and `VisiblePanes` | Widgets, layout |
-| `owncord-ui` | The only importer of `gpui-kit`; component facade, theme tokens and themes, i18n catalogs and `Text`, icons, overlay host, shared composite components (message list, rich text element, composer editor, avatar, member row), keymap and action registry | Talking to `owncord-client` commands (it renders view models and emits actions) |
-| `owncord-services` | The GPUI globals every feature shares: `Pictures`, `Downloads`, `Clips`, the uploads desk and the consent for other sites' content (D-449) | Screens; business rules |
-| `feat-*` | Screens and flows of one area: views, actions, route registrations | Depending on another `feat-*` crate, on `gpui-kit` directly, or on any `crates/` crate except through `owncord-client` re-exports |
-| `owncord-app` | `main`, process setup (single-instance check first, hardening, crash hooks, provider install, tracing, runtime), window, shell layout, destination table, `PlatformEvent` dispatch (tray, hotkey, deep links, notification clicks) through `owncord-client::platform`, constructs the real `owncord-voice` engine and hands it to the client | Feature logic |
+What a crate owns and what it never does is written at the top of its
+`src/lib.rs`. It is not repeated here. A feature crate never depends on another
+feature crate or on `gpui-kit`, and reaches the `crates/` only through what
+`owncord-client` re-exports.
 
 ### 2.4 Dependency rules (CI-enforced)
 
-Allowed direct dependencies between workspace crates. Anything not listed is
-refused. `client (types)` means re-exported types and `ClientHandle` only.
-
-| Crate | May depend on |
-| --- | --- |
-| `owncord-proto` | none |
-| `owncord-text` | proto |
-| `owncord-crypto` | proto |
-| `owncord-voice-api` | proto |
-| `owncord-transport` | proto |
-| `owncord-persist` | platform |
-| `owncord-platform` | proto |
-| `owncord-desktop` | proto, text, platform |
-| `owncord-core` | proto, text, crypto, transport, persist |
-| `owncord-voice` | proto, crypto, voice-api, transport, platform |
-| `owncord-client` | proto, text, crypto, voice-api, transport, persist, platform, desktop, core |
-| `owncord-bridge` | none |
-| `owncord-viewmodel` | text, client (types), bridge |
-| `owncord-ui` | text, client (types), bridge, viewmodel |
-| `owncord-services` | client (types), bridge, viewmodel, ui |
-| `feat-*` | client (types), bridge, viewmodel, ui, services |
-| `owncord-app` | client, voice, bridge, viewmodel, ui, services, every `feat-*` |
-| dev crates | anything below them, `dev-dependencies` only |
+The allowed direct dependencies are data in `xtask/layers.toml`, with the
+reasons as comments: which workspace crate may depend on which, and which
+third-party crates only some crates may name (network crates only
+`owncord-transport`, LiveKit only `owncord-voice`, `gpui-kit` only
+`owncord-ui`, OS APIs only `owncord-platform`). An edge between workspace
+crates that the file does not list is refused. App crates use only the types
+and `ClientHandle` that `owncord-client` re-exports; review checks this.
 
 Only `owncord-app` depends on `owncord-voice`, so libwebrtc is linked into the
 app binary, the voice crate's own tests and the interop test program
 (`owncord-interop-tests`, a dev crate under `tests/interop`, D-58), and nowhere
 else. Every client, view model, UI and feature test uses `FakeVoiceEngine`.
 
-Allowed direct third-party dependencies for the distinctive crates (only the
-listed workspace crates may name them):
-
-| Third-party crate | Only in |
-| --- | --- |
-| `gpui`, `gpui_platform` (same exact version as `gpui-kit` pins) | `owncord-bridge`, `owncord-viewmodel`, `owncord-ui`, `feat-*`, `owncord-app` |
-| `gpui-kit`, `gpui-component`, `gpui-base` | `owncord-ui` |
-| `reqwest`, `tokio-tungstenite`, `hyper*`, `rustls`, `rustls-platform-verifier`, `webpki-roots`, `livekit-net`, `html5ever`, `markup5ever` (D-159) | `owncord-transport` |
-| `livekit`, `libwebrtc`, `cpal`, `nnnoiseless` | `owncord-voice` |
-| `rtrb` | `owncord-voice`, `owncord-client` (long sound clips, D-494) |
-| `tempfile`, `directories` | `owncord-persist` |
-| `rusty-leveldb`, `rusqlite` | `owncord-persist` (reading the current client's webview storage for the import, D-183) |
-| `keyring-core` and store crates, `tray-icon`, `ksni`, `global-hotkey`, `ashpd`, `zbus`, `interprocess`, `windows`, `webview2-com` (YouTube's player, D-456), `libc`, `nix` | `owncord-platform` |
-| `image` and format decoder crates, `quick_cache` | `owncord-client` |
-| `minisign-verify`, `semver` (D-362) | `owncord-client` |
-| `aws-lc-rs` | `owncord-transport`, `owncord-crypto` |
+`cargo xtask all` runs the repo checks (`xtask/src/main.rs` names them).
+Besides those below, `check-clippy-config` holds `app/clippy.toml` a superset of
+the root `clippy.toml`, and `check-patches` checks the patched crates.
 
 Enforcement:
 
 1. `cargo xtask check-deps` reads `cargo metadata`, takes the direct
-   dependencies of each workspace member and fails on any edge outside the two
-   tables (the tables are data in `xtask/layers.toml`, kept equal to this
-   section). It also fails unless `cargo tree -i gpui` resolves exactly one
+   dependencies of each workspace member and fails on any edge that
+   `xtask/layers.toml` does not allow. It also fails unless `cargo tree -i gpui` resolves exactly one
    version, equal to the version `gpui-kit` pins.
 2. `cargo xtask check-egress` fails if `reqwest::Client`, `ClientBuilder`,
    `connect_async`, `TcpStream::connect`, `UdpSocket::bind`,
@@ -266,8 +260,7 @@ Enforcement:
    `owncord-transport` and the voice room module (TLS-1); if a web view is used
    outside `owncord-platform::player`, or that is opened outside the app's
    `youtube.rs` (D-456); and if an `img()`
-   call receives anything other than an `ImageStore` handle or a bundled asset
-   (IMG-7).
+   call is given a literal or `format!` text with a `scheme://` (IMG-7).
 3. `cargo xtask check-unsafe`: `unsafe` only in `owncord-platform`, which uses
    `#![deny(unsafe_op_in_unsafe_fn)]`, clippy `undocumented_unsafe_blocks` and
    `multiple_unsafe_ops_per_block`, and a `// SAFETY:` comment per block. All
@@ -278,7 +271,9 @@ Enforcement:
    pinned OwnCord repository.
 5. `clippy.toml` `disallowed-methods`: `tokio::sync::mpsc::unbounded_channel`,
    `std::sync::mpsc::channel`, `futures::channel::mpsc::unbounded`,
-   `Runtime::block_on`, `std::thread::sleep`, `image::load_from_memory*`,
+   `Runtime::block_on`, `Handle::block_on`, `futures::executor::block_on`,
+   `std::thread::sleep`, `image::load_from_memory*`, `PngDecoder::new`,
+   `WebPDecoder::new`,
    `image::ImageReader::with_guessed_format`, `gpui::App::set_http_client`;
    plus `std::fs::*` in `app/` crates. Exceptions use
    `#[expect(..., reason = "...")]` with a tracking id.
@@ -293,10 +288,10 @@ Enforcement:
 
 | Thread(s) | Runs | Rules |
 | --- | --- | --- |
-| GPUI main thread (foreground executor) | Input, layout, paint, entity updates, `cx.spawn` tasks | Never blocks; no `block_on`, no file or DNS I/O, no wire parsing, no markup parsing. One named exception: the Windows session-end handler (section 3.6) |
+| GPUI main thread (foreground executor) | Input, layout, paint, entity updates, `cx.spawn` tasks | Never blocks; no `block_on`, no file or DNS I/O, no wire parsing, no markup parsing. |
 | GPUI background executor | Small CPU jobs started from the UI (local fuzzy search) | `Send` futures only; never tokio I/O |
 | tokio multi-thread runtime, `worker_threads = min(4, cores)`, `max_blocking_threads = 32`, named `oc-rt-*` | Network tasks, sessions, reducers, REST, image fetch, voice signalling and E2EE | Never touches a GPUI type |
-| tokio blocking pool | file writer, keychain calls (with timeouts), image decode (semaphore `min(cores/2, 4)`) | Each use has a concurrency cap and a timeout |
+| tokio blocking pool | file writer, keychain calls (with timeouts), image decode (semaphore: one per core, at most 4; 2 when the count is unknown) | Each use has a concurrency cap and a timeout |
 | Video thread (one per process, `oc-video`) | I420 scale and convert for path B (section 9.6) | Never shares a lock with the UI |
 | libwebrtc threads | Media encode/decode, network | Owned by the SDK |
 | Audio callbacks (cpal) | Capture and playout | No locks shared with UI, no allocation, wait-free SPSC rings (`rtrb`), fixed-size buffers |
@@ -307,7 +302,7 @@ GPUI executors are not tokio; a tokio-reactor future polled on a GPUI executor
 panics or never wakes (`docs/gotchas.md`). The bridge is ours (no published
 crate supports gpui 0.3) and is small and heavily tested.
 
-- `Tokio::init(cx, runtime)`: stores `Option<Runtime>` in a GPUI `Global`. The
+- `Tokio::init(cx, slot)`: stores the `RuntimeSlot` in a GPUI `Global`. The
   runtime is built in `main` before GPUI starts.
 - `spawn_tokio(cx, fut) -> gpui::Task<Result<T, Cancelled>>`: spawns on tokio,
   awaits the `JoinHandle` on the GPUI background executor, aborts the tokio
@@ -342,9 +337,9 @@ queue for anything fed by the network, a device or a peer.
 | UI -> client commands | bounded 256 | `Busy` to the caller |
 | `VisiblePanes`, settings key groups | `tokio::sync::watch` | Latest value wins |
 | Outbound chat sends | outbox (section 4.6) + ported rate limiter | Send disabled with cooldown |
-| Core -> voice orchestration (`VoiceInbound`) and voice -> core (`VoiceOutput` frames) | bounded 256 each, ordered, lossless | On full: roster changes are rebuilt from a roster snapshot (`VoiceInbound::Resync`); signals a roster cannot carry (token, ready, resumed, moved, disconnected, join failed) wait in order for room (up to 16); past that they are dropped and the resync says so (`lost`), and the orchestrator ends a held call the roster no longer lists (9.2) and gives up an outstanding join with `voice_leave`; never dropped silently |
+| Core -> voice orchestration (`VoiceInbound`) and voice -> core (`VoiceOutput` frames) | bounded 256 each, ordered, lossless | On full: roster changes are rebuilt from a roster snapshot (`VoiceInboundEvent::Resync`); signals a roster cannot carry (token, ready, resumed, moved, disconnected, join failed) wait in order for room (up to 16); past that they are dropped and the resync says so (`lost`), and the orchestrator ends a held call the roster no longer lists (9.2) and gives up an outstanding join with `voice_leave`; never dropped silently |
 | Audio capture -> encoder, decode -> playout | SPSC ring, <= 200 ms | Drop oldest back to prime |
-| Video decode -> UI | one-slot mailbox per track subscription | Overwrite, count `frames_dropped_late` |
+| Video decode -> UI | one-slot mailbox per track subscription | Overwrite |
 | Image fetch/decode | work queue 256 with cancellation by visibility epoch | Drop lowest priority |
 | Logs | `tracing-appender` non-blocking, lossy | Drop with counter |
 
@@ -482,15 +477,16 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 
 - Ids are newtypes over `i64` from `owncord-proto`. `ServerKey` is the TLS-3
   host key; persistence and secrets are keyed by `(ServerKey, UserId)`.
-- Local echoes use `LocalId(client_message_id)` until reconciled.
+- A local echo is keyed by `MessageKey::Local(ClientMessageId)` until
+  reconciled.
 - Repeating strings (user names, role names, emoji names) are interned as
   `Arc<str>`.
 - The reducer computes only **server-truth** derived data: effective
   permissions per channel, member sort order, unread and mention counters.
 - **Presentation** data (day dividers in the local timezone, author grouping,
   density-dependent layout, block-list filtering) is computed per window in
-  `owncord-viewmodel` and invalidated by `theme_epoch`, the relevant settings,
-  timezone changes and block-list changes. Never in `render`.
+  `owncord-viewmodel` and invalidated by the relevant settings, timezone
+  changes and block-list changes. Never in `render`.
 
 ### 4.3 Event application
 
@@ -510,21 +506,13 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 - Every delta carries `session_id`, a per-session state revision `rev`, and the
   data itself: rows as `Arc<Row>`, never bare ids, so the UI never reads state
   newer than the delta.
-- Kinds include `MessagesAppended { window, rows }`,
-  `MessagesPrepended { window, rows }` (older history, rows oldest first;
-  every row new to the window and older than its first row),
-  `MessagesUnloaded { window, keys }` (rows that left the window without
-  being deleted: eviction past the cap, trim at the live edge),
-  `HistoryChanged { window, older, newer }` (history edges, 4.8),
-  `MessageReplaced { row }`,
-  `MessageRemoved { id }`, `EchoReconciled { local, row }`,
-  `WindowSnapshot { window, rev, rows, stale }`, `ChannelTreeChanged`,
-  `ChannelRemoved`, `UnreadChanged`, `MembersSnapshot`, `MemberChanged`,
-  `MemberRemoved`, `PresenceChanged`, `RolesChanged`, `TimeoutsChanged`,
-  `TypingChanged`, `VoiceRosterChanged`, `CallsChanged`, `VoiceRoomsChanged`,
-  `SessionEnded`. Member profile and
-  presence are separate rows (`MemberRow`, `PresenceRow`), so a status flip
-  never touches the profile; an unknown status text reads as offline.
+- The kinds are `DeltaKind` in `crates/owncord-core/src/delta.rs`, where each
+  variant says what it carries. A message delta names its window.
+  `MessagesPrepended` holds older history, oldest first, and only rows new to
+  the window. `MessagesUnloaded` is for rows that left the window without being
+  deleted. Member profile and presence are separate rows (`MemberRow`,
+  `PresenceRow`), so a status flip never touches the profile; an unknown status
+  text reads as offline.
 - Deltas from one source event form a group; groups are applied in source
   order and never split.
 - Merge table for the accumulator (per key; everything else keeps order):
@@ -677,24 +665,17 @@ Rules:
 ### 4.7 View models, navigation and visible panes
 
 The main window layout is option D (D-27, section 10.1). Navigation therefore
-models several visible conversations:
-
-```
-Navigator {
-  server: Option<ServerKey>,
-  main: Route,                       // channel, forum, search results, settings, ...
-  members: bool,                     // the member list shows
-  thread: Option<ChannelId>,         // the thread beside the chat (D-450)
-  popout: Option<(Popout, ChannelId)>, // pins or threads, over the chat
-  dm_tabs: OrderedSet<DmChannelId>,  // bottom-right tabs
-  open_dm: Option<DmChannelId>,      // the DM conversation popup shown beside main
-  direct_open: bool,                 // the Direct popup (DM list and requests)
-}
-```
+models several visible conversations. `Navigator`
+(`app/owncord-viewmodel/src/navigator.rs`) holds them: the main pane's `Route`
+(`Connect`, `Server { session }` or `Channel { session, channel }`) and, as
+fields beside it, what stands around it: the member list, the thread beside the
+chat (D-450), the pop-out of pins or threads, the DM tabs of each session, the
+open DM popup and the Direct popup.
 
 `Navigator` is the single writer. From it the view-model layer publishes
-`VisiblePanes { session_id, main_channel, thread, open_dm, window_focused,
-main_at_bottom, dm_at_bottom }` to the client over a `watch`. Core derives from
+`VisiblePanes` (defined in `crates/owncord-core/src/subscriptions.rs`: the
+session, the channels and popups on screen, the window's focus and which panes
+are scrolled to the bottom) to the client over a `watch`. Core derives from
 `VisiblePanes`, and nothing else does:
 
 - exactly one `channel_focus` (main channel, `read: false`) per change;
@@ -704,25 +685,12 @@ main_at_bottom, dm_at_bottom }` to the client over a `watch`. Core derives from
   its own `Seen` command (D-274);
 - notification suppression for visible panes while the window is focused.
 
-| Entity | Scope | Notifies on |
-| --- | --- | --- |
-| `ServerList` | app | profile add/remove/reorder, connection badge |
-| `ServerState` | session | connection state, self user, permissions, capabilities |
-| `ChannelTree` | session | structure changes, unread transitions, voice participants per channel |
-| `ReadState` | session | counters only |
-| `MessageWindow` | each open conversation (main, thread, DM popup) | deltas for that window, freshness |
-| `Members` | session | member and presence changes (rate-capped 10 Hz) |
-| `Typing` | channel | set changes (<= 1 Hz) |
-| `VoicePanel` | app | call ownership, timer, ping, secured state |
-| `Speaking` | session | speaking set (mailbox-fed, <= 10 Hz) |
-| `VideoTile` | one `VideoView` (section 9.6) | its view changed |
-| `ComposerDrafts` | app, one draft per `DraftKey` (sign-in, conversation) | nothing observes it: the composer parks and takes back its text, picked mentions and reply; sign-in seeds it with the drafts kept on disk (D-273); a session end drops that sign-in's drafts |
-| `Settings` | app | mirror of `SettingsStore`, per key group |
-| `Navigator` | app | navigation changes |
+The view models are GPUI entities, one per domain slice. `ViewModels` in
+`app/owncord-viewmodel/src/router.rs` lists them and routes each delta group to
+the ones it changes, which alone notify.
 
 Chatty signals live in their own small entities and are never fields of an
-entity the message list observes. Row views cache on `(message_id,
-edit_version, density, theme_epoch)`.
+entity the message list observes.
 
 ### 4.8 Subscriptions and freshness
 
@@ -831,8 +799,8 @@ reach participants whatever they focus.
 
 ### 4.9 Multi-server profiles
 
-- Profiles are a list of `ServerProfile { key, display, last_user,
-  last_known_epoch, order }`.
+- A profile is a `SavedServer` (`crates/owncord-client/src/profiles.rs`),
+  stored as a `ProfileEntry`.
 - Several `ServerSession`s are live at once, one per signed-in server, and one
   is shown (O-02, revised 2026-12-22, D-244; it holds only while B3 does).
   Switching servers signs nobody out. Servers that are not shown keep only
@@ -855,7 +823,8 @@ reach participants whatever they focus.
 | Shared pure parsers (pins, proxy host, voice URL, notify escaping) | OwnCord `Client/src-tauri/crates/owncord-parse` | git dependency |
 
 One commit pins all four: `crates/owncord-proto/schema/OWNCORD_COMMIT`; the
-`owncord-parse` `rev` must equal it (xtask check). At that commit the schema
+`owncord-parse` `rev` must equal it (`scripts/update-protocol.sh` writes
+both). At that commit the schema
 has 44 client-to-server and 78 server-to-client types.
 
 ### 5.2 Envelope and decoding
@@ -940,15 +909,16 @@ reply matched by envelope `id`) is taken from the delivery table in OwnCord's
 
 ### 5.6 Errors from the server
 
-- WS `error` frames carry `code` (generated `ws_codes`) and the request `id`;
-  the request's caller receives a typed `ApiError`. REST errors carry
-  `error` (generated `rest_codes`).
-- One mapping table in `owncord-ui::errors` turns each code into a user message
-  key and an action (retry, re-sign-in, update, none). Codes with dedicated
-  flows: `SERVER_BUSY` (silent wait), `RATE_LIMITED` (cooldown),
-  `REQUEST_TIMEOUT` (request failed, not applied), `SESSION_REPLACED`,
-  `protocol_epoch_unsupported`, `NOT_KEY_HOLDER` (voice state resync).
-- Unknown codes map to a generic message with the code shown for support.
+- WS `error` frames carry `code` (`WsErrorCode`, generated) and the request
+  `id`; the request's caller receives a typed error. REST errors carry `error`
+  (`RestErrorCode`, generated).
+- `owncord_ui::errors::refusal` picks the words for a server's code: the
+  action's own for that code, else the ones every action shares, else the
+  action's general sentence (D-444). The session logs the code of every error
+  frame. Codes with dedicated flows: `SERVER_BUSY` (silent wait),
+  `RATE_LIMITED` (cooldown), `REQUEST_TIMEOUT` (request failed, not applied),
+  `SESSION_REPLACED`, `protocol_epoch_unsupported`, `NOT_KEY_HOLDER` (voice
+  state resync).
 
 ---
 
@@ -960,17 +930,17 @@ Each crate has its own `thiserror` enum; errors are typed until the UI turns
 them into text. No `String` errors across crate boundaries; no `anyhow` outside
 `xtask` and tests.
 
-| Layer | Error | Notable variants |
+| Layer | Errors | Where |
 | --- | --- | --- |
-| proto | `DecodeError` | `{ kind, path, reason }` (no payload content) |
+| proto | `DecodeError` (no payload content) | `crates/owncord-proto/src/error.rs` |
 | text | none (parsers are total: bad input becomes plain text) | |
-| crypto | `CryptoError` | `BadFormat`, `BadSignature`, `UnpinnedKey`, `EpochRollback`, `Binding` |
-| transport | `TransportError` | `Dns`, `Connect`, `Timeout(phase)`, `PinRejected(PendingCert)`, `Tls`, `Http { status, api_code }`, `BodyTooLarge`, `Redirect`, `ForeignOrigin`, `Proxy`, `Io` |
-| persist | `PersistError` | `Io`, `Corrupt { file }`, `NewerVersion`, `Permissions` |
-| platform | `PlatformError` | `Unavailable(feature)`, `Denied`, `Timeout`, `Os { code }` |
-| core | `SessionError`, `ApiError` | `Terminal(TerminalReason)`, `Paused(PendingCert)`, `Retryable(cause)`, `Offline`, `Api { code, status }` |
-| voice-api | `VoiceError` | `TokenExpired`, `Connect`, `E2ee(CryptoError)`, `Microphone`, `Superseded`, `HeldElsewhere` |
-| client | `ClientError` | wraps the above with the operation that failed |
+| crypto | `CryptoError` | `crates/owncord-crypto/src/error.rs` |
+| transport | `TransportError` | `crates/owncord-transport/src/error.rs` |
+| persist | `PersistError` | `crates/owncord-persist/src/error.rs` |
+| platform | `PlatformError` (the keychain's) | `crates/owncord-platform/src/keychain.rs` |
+| core | `SessionError`, `ApiError` | `crates/owncord-core/src/error.rs` |
+| voice-api | `VoiceError` | `crates/owncord-voice-api/src/types.rs` |
+| client | `ClientError`, `DmError`, `PrivacyError`, `ProfileEditError`, ... | `crates/owncord-client/src/error.rs` |
 
 `PinRejected` comes from the verifier as a typed rustls error that the
 transport finds by walking `Error::source()`; there is no shared "last
@@ -978,13 +948,11 @@ handshake" state.
 
 ### 6.2 What reaches the user
 
-- The UI receives `UserError { severity, title: Text, detail: Option<Text>,
-  action: Option<UserAction>, code: ErrorCode }` built by one mapping per error
-  type in `owncord-ui::errors`. Raw server strings are shown only after
-  sanitising (control and bidi characters removed, length capped) and only
-  where the protocol defines them as user text (ban reasons, notices).
+- The UI turns a typed error into words from its text tables; a server's error
+  code goes through `refusal()` (section 5.6). Raw server strings are shown only
+  after sanitising (control and bidi characters removed, length capped) and
+  only where the protocol defines them as user text (ban reasons, notices).
 - Certificate, auth, epoch and ban outcomes have dedicated screens, not toasts.
-- Every shown error is logged with its `ErrorCode` (no secrets, no content).
 
 ### 6.3 Retry policy
 
@@ -1124,7 +1092,7 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 ### 7.5 Untrusted content
 
 - **REN-1** Own bounded, linear-time markup parser (input cap, nesting depth
-  16, depth counter); no backtracking regex on user text.
+  6, quotes 2, depth counter); no backtracking regex on user text.
 - **REN-2** HTML renders as text.
 - **REN-3** Clickable links only for `http`/`https` and internal
   `owncord-next://` routes (the parser keeps any other link as its source
@@ -1228,18 +1196,16 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
 - **Draw on demand.** Nothing requests frames continuously. Caret blink only in
   a focused composer and stops after 30 s; spinners only while loading and
   visible; animated images only while visible, focused and allowed; one
-  coalesced timer for relative timestamps. CI asserts `frames_drawn` stays flat
-  while idle (B7).
+  coalesced timer for relative timestamps. A test asserts that no frames are
+  drawn while idle (B7, `app/owncord-app/tests/idle_frames.rs`).
 - **UI thread receives ready data.** Parsing, reducing, markup parsing, image
   decode and E2EE happen off the UI thread; deltas are applied once per wake
   with an event-boundary work cap (B13).
 - **Message list.** GPUI `list`/`ListState` (variable height), anchored by
   `(message_id, offset)`, tail-follow at the bottom, prepend without jumps.
-  Heights cached by `(message_id, edit_version, width bucket 8 px, density,
-  font scale, theme epoch, reference epoch)` in a bounded LRU, where the
-  reference epoch moves when members, roles, channels or emoji change (they
-  decide chip widths); image rows reserve their final
-  size from attachment dimensions. Markup parsed once per `(message_id,
+  GPUI's `ListState` keeps the measured row heights, and rows that change are
+  measured again; image rows reserve their final size from attachment
+  dimensions. Markup parsed once per `(message_id,
   edit_version)` into `Arc<RichText>`; highlighting lazy and capped. Resident
   window 500 rows per open conversation (2,000 while scrolling history); recent
   channel cache of 100 rows for 8 channels, stale-marked (4.8).
@@ -1275,8 +1241,9 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   deleted role or a message link to a channel the reader cannot see is
   plain text. Clicks come back as
   `RichAction`s; links open only through `owncord_text::link::check_link`
-  (`owncord_ui::link_to_open`), and a link the policy says to confirm stays
-  shut until the confirm screen exists. A click inside a closed spoiler
+  (`owncord_ui::link_to_open`), and a link the policy says to confirm opens
+  only once the reader agrees in the leaving window (`feat-chat`
+  `views/leaving.rs`). A click inside a closed spoiler
   opens it; once open, the link or chip under it acts. Spoilers the reader
   opened are kept per message for the open window.
 - **Images.** `ImageStore`: request de-duplication, fetch limits (6 per server,
@@ -1292,18 +1259,15 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   channel leave, server switch, minimise and memory pressure; allocator choice
   by soak data.
 - **Video.** Section 9.6.
-- **Measurement.** `tracing` spans, Tracy behind a `profiling` feature,
-  always-on counters (frames, queue depths, drops, cache bytes), and
-  `--bench scroll|startup|idle|video-grid` against a local fixture server
-  producing JSON.
-  B5 runs as `owncord-app`'s `scroll` example (feature `bench`, which turns on
-  GPUI's `profiler` feature): the real shell over a 10,000-message
-  `owncord-bench` channel, wheel events injected through
-  `Window::dispatch_event`, and GPUI's own `FrameTiming` (draw start and end,
-  per-phase time) read through `FrameTimingCollector`, so we keep no frame
-  recorder of our own. The `Perf` workflow runs it under Xvfb and lavapipe
-  nightly and on PRs that touch the list, and fails above a CPU-side draw
-  p99 of 6 ms.
+- **Measurement.** `tracing` spans, counters, and the example programs of
+  `owncord-app`: `scroll` and `budgets` (feature `bench`) and `measure`.
+  B5 runs as `scroll`: the real shell over a 10,000-message `owncord-bench`
+  channel, wheel events injected through `Window::dispatch_event`, and GPUI's
+  own `FrameTiming` (draw start and end, per-phase time) read through
+  `FrameTimingCollector`, so we keep no frame recorder of our own. The `Perf`
+  workflow runs it under Xvfb and lavapipe nightly and on PRs that touch what it
+  measures, and fails above a CPU-side draw p99 of 6 ms nightly and 8 ms on a
+  PR (D-460).
 
 ---
 
@@ -1312,15 +1276,12 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
 ### 9.1 Engine
 
 One engine for both OSes: the LiveKit Rust SDK with prebuilt libwebrtc, in
-`owncord-voice`, behind `trait VoiceEngine` (`owncord-voice-api`). The existing
-Linux native voice modules of the current client are the starting point (reuse
-map, section 17), copied with source path and licence header, stripped of the
+`owncord-voice`, behind `trait VoiceEngine` (`owncord-voice-api`). It started from
+the Linux native voice modules of the current client, copied with source path and licence header, stripped of the
 command layer. Windows uses the same code with Windows device and capture
 backends.
 
-LiveKit version: `livekit =0.13.0`. If the E2EE interop probe fails on
-0.13, fall back to the version the current client ships,
-with its patch (D-07). Shared music and share sound need stereo, which 0.13.0
+LiveKit version: `livekit =0.13.0` (D-07). Shared music and share sound need stereo, which 0.13.0
 cannot negotiate, so the crate carries a small patch (D-291).
 
 ### 9.2 Call ownership and routing
@@ -1568,9 +1529,9 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
 ### 10.2 Navigation
 
 - `Navigator` and `VisiblePanes` (section 4.7) live in `owncord-viewmodel`.
-  `Route` is a typed enum (`Connect`, `Channel { server, channel }`,
-  `Search`, `Settings { tab }`, ...); the panels and DM popups are
-  separate fields, not routes. A forum is a channel route whose content is not
+  `Route` is a typed enum (`Connect`, `Server { session }`,
+  `Channel { session, channel }`); the panels, DM popups and the settings window
+  are separate fields, not routes. A forum is a channel route whose content is not
   a chat (D-330).
 - Features register destinations in a `DestinationRegistry` at start; the shell
   renders what the registry returns and never names features.
@@ -1588,11 +1549,9 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
 - Shared composite components in `owncord-ui`: `MessageList` (instantiable per
   conversation: main, thread, DM popup, search results, moderation evidence),
   `RichTextView`, `ComposerEditor` (multiline, IME, undo, inline mention
-  tokens, caret-anchored popups), `MemberRow`, `ChannelRow`,
-  `VoiceParticipantRow`, `AttachmentView`, `VideoTileView`.
+  tokens, caret-anchored popups) and `VoiceParticipantRow`.
 - `ComposerEditor` builds on gpui-kit's input (IME through
-  `EntityInputHandler`); if the IME probe fails, we implement the input handler
-  ourselves inside the same component.
+  `EntityInputHandler`).
 
 ### 10.4 Theming
 
@@ -1602,26 +1561,23 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
   installs of the current client; plus dark, midnight, light, neon-glow);
   custom theme import compatible with the current client's custom theme data;
   accent contrast clamping ported with its test vectors.
-- Theme, density or font-scale changes bump `theme_epoch`.
 
 ### 10.5 i18n
 
-- Fluent catalogs (`fluent-bundle`), English only today, one file per feature
-  area under `owncord-ui/i18n/en/`.
-- `build.rs` generates a typed key enum; components accept `Text` (key plus
-  arguments) for UI text and `UserText` for user content, so "no literal UI
-  strings" is type-enforced.
-- Dates, times and numbers use the system region from `owncord-platform`.
-  Until that lands, the list (UI-06) shows 24-hour times, ISO dates in
-  group headers and English day names in day dividers
-  (`owncord-viewmodel::time`).
+- English only today. The texts are typed keys declared with their English by
+  the `keys!` macro, one file per area under `app/owncord-ui/src/text/` (D-35,
+  D-442).
+- Components accept `Text` (key plus arguments) for UI text and `UserText` for
+  user content, so "no literal UI strings" is type-enforced.
+- Dates, times and numbers are written as the user's region does (D-238), in
+  `owncord-viewmodel`.
 
 ### 10.6 Settings
 
 - `SettingsStore` in `owncord-client` is authoritative: tokio side, one `watch`
-  per key group, persisted through `owncord-persist`. The GPUI `Settings`
-  entity is a mirror; edits go through `ClientHandle`.
-- One `SettingsRegistry` declares every setting once: key, type, default,
+  per key group, persisted through `owncord-persist`.
+- One registry (`owncord_client::settings::registry`, `SettingDef`) declares
+  every setting once: key, type, default,
   group, validation and search keywords. A per-server, per-account or
   per-channel setting adds its scope when the first one exists.
 - Tokio-side consumers (notification policy, external-content consent,
@@ -1635,9 +1591,10 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
 
 ### 10.7 Keyboard and actions
 
-- In-app shortcuts are GPUI actions with key contexts (`Composer`,
-  `MessageList`, `ChannelTree`, `Global`); a `KeybindCatalog` keeps ids
-  compatible with the current client's catalog.
+- In-app shortcuts are GPUI actions with key contexts: the sign-in screen,
+  the server shell, overlays, settings, the shortcut list, the call view and its
+  pop-out each have their own. The table of shortcuts is
+  `app/features/feat-settings/src/keybinds.rs` (D-148).
 - Global shortcuts (push-to-talk, mute, deafen) go through platform backends:
   polling on Windows and X11, the GlobalShortcuts portal on Wayland.
 - Every action is reachable by keyboard; a focus-order test covers each screen.
@@ -1645,20 +1602,25 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
 ### 10.8 Feature organisation
 
 ```
-app/features/feat-chat/
-  src/lib.rs        register(registry, keymap)
-  src/routes.rs     destinations this feature owns
-  src/actions.rs    GPUI actions and handlers (call ClientHandle)
-  src/views/        screens; no business logic
-  tests/            GPUI interaction tests with fake view models
+app/features/feat-xyz/
+  src/lib.rs            index and the one entry function
+  src/actions.rs        XActions, the trait the app implements
+  src/key_bindings.rs   key actions and bind_keys
+  src/<screen>.rs       one file per screen
+  src/<screen>/         its parts
+  tests/<subject>.rs    tests per subject
 ```
+
+New code follows this; older files move there step by step (the layout rules are
+in section 2.2).
 
 Business rules live in `owncord-core` and `owncord-client`; views are thin.
 Features never import each other.
 
 ### 10.9 Design decisions (look, not structure)
 
-Decided screens are in [`design.md`](design.md) (UI-01 to UI-34): sign-in and
+Decided screens are in [`design.md`](design.md) and [`design/`](design/). The
+first ones (UI-01 to UI-34) cover: sign-in and
 saved servers, two-factor step, certificate prompts, icons (Lucide), fonts
 (Inter and JetBrains Mono, bundled), times and dates, loading, empty and
 offline states, server tab overflow, the search field, narrow-window folding,
@@ -1666,20 +1628,7 @@ voice panel, DM tabs, member list and user bar; and for phase 2 the settings
 window, profile editing, log out, attachments, link previews, external content,
 image viewer, uploads, GIFs, message actions, replies, reactions, edit and
 delete, pins, autocomplete, threads, search results and filters, and the
-first-run import. Still open:
-
-1. Palettes of the built-in themes beyond Gunmetal, density levels, radii,
-   elevation, motion.
-2. Window chrome details: Windows snap layouts, Linux resize edges and Wayland
-   vs X11 behaviour of the custom top bar; fallback to OS decorations behind a
-   setting.
-3. Message presentation details: compact vs cosy, avatar size, hover toolbar.
-4. Video grid and stage layouts, screen-share viewer, pop-outs.
-5. Voice identity key-change screens (E2E-2).
-6. Colour emoji rendering (O-09).
-
-Design work produces a token file and screen specs that `owncord-ui` consumes;
-golden screenshots document each accepted option.
+first-run import.
 
 ---
 
@@ -1690,8 +1639,14 @@ golden screenshots document each accepted option.
 | Data | Location | Format | Protection |
 | --- | --- | --- | --- |
 | Tokens, remembered passwords, identity private keys, outbox sealing keys | OS keychain, service `com.owncord.native` | keychain entries | OS; read-back verified |
-| Settings (global, per server, per account, per channel), window state, keybinds | `<config>/settings.json` | versioned JSON | owner-only; no secrets |
+| Settings (global, per server, per account, per channel), keybinds | `<config>/settings.json` | versioned JSON | owner-only; no secrets |
 | Server profiles | `<config>/profiles.json` | versioned JSON | owner-only |
+| Window place and layout (D-233) | `<config>/layout.json` | versioned JSON | owner-only |
+| Notification levels and mutes per server | `<config>/notifications.json` | versioned JSON | owner-only |
+| Sites whose links open without asking | `<config>/trusted_sites.json` | versioned JSON | owner-only |
+| Whether the one-time import was answered | `<config>/import.json` | versioned JSON | owner-only |
+| The mark of a start on a picked graphics card | `<data>/graphics-card.try` | one file | owner-only |
+| Downloads of an update | `<cache>/updates/` | files | checked before use (section 13) |
 | The user's own themes, and which one is on | `<config>/themes.json` | versioned JSON | owner-only; colours only (D-352) |
 | The games the user added, hid or renamed, and the ones seen on this computer | `<config>/games.json` | versioned JSON | owner-only; never sent, a server gets the one name shown |
 | Background pictures of those themes | `<data>/themes/<id>.jpg` | JPEG, made by the app | owner-only; what no theme names is deleted |
@@ -1703,7 +1658,6 @@ golden screenshots document each accepted option.
 | Warm-start snapshot (channel tree, read state, last navigation; no message bodies) | `<data>/accounts/<server-key-hash>/<userId>/snapshot.json` | versioned JSON, disposable | owner-only (O-08) |
 | Drafts and outbox | `<data>/accounts/<server-key-hash>/<userId>/outbox.sealed` | versioned, sealed | owner-only; AES-256-GCM (11.3) |
 | Image and attachment cache | `<cache>/accounts/<server-key-hash>/<userId>/blobs/` | content-addressed files | owner-only, size-capped (256 MB default), wiped on sign-out/forget |
-| Custom theme backgrounds | `<data>/themes/` | files | owner-only |
 | Logs, crash records | `<data>/logs/` | rolling text | owner-only, redacted |
 | The run in progress and its native crash (D-353) | `<data>/logs/run.json`, `<data>/logs/crash.txt` | JSON, one line | owner-only, no names |
 
@@ -1762,24 +1716,23 @@ speaker and camera choices stay behind.
 | --- | --- | --- |
 | Unit | `cargo nextest`, tokio paused time for every timer | every PR, both OS |
 | Property | `proptest` (addresses, envelopes, markup, seq handling, delta merge vs unmerged, backoff bounds, pin store model) | PR (256 cases), nightly (10k) |
-| Concurrency | `loom` for the mailbox and the accumulator; fake-server interleaving tests | every PR |
+| Concurrency | `loom` for the mailbox (the accumulator has a property test); fake-server interleaving tests | every PR |
 | Protocol contract | Fixture replay (decode, type flips, c2s key sets, coverage meter) | every PR |
 | Session | Scripted fake server through the real session: fresh connect, resume, replay with stalled reducer (500 sequenced frames, socket cut, every seq applied once; once with `replay_source: "buffer"` and once with `"none"` and a lower server seq), cseq gap and first cseq, `SERVER_BUSY`, `server_restart`, self-replace, auth failure, epoch refusal, wake, half-open, oversize frames, focus during reconnect, outbox across resync, teardown during in-flight `voice_token` | every PR |
 | Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token`, a used account and the recorded shapes the fake is held to (D-262) | PR (Linux); nightly three passes at the pin plus one against OwnCord `dev` head |
 | Voice | E2EE golden vectors (PR); local LiveKit join with synthetic audio (path-filtered); interop with the current client and call-move between the two clients, both ways, Linux and Windows (`tests/interop`, `.github/workflows/interop.yml`, D-58: path-filtered PR, nightly, manual gate) | as listed |
-| UI | `#[gpui::test]`: wiring, keyboard paths, layout bounds at 3 sizes, list virtualisation counters, VisiblePanes derivation | every PR |
+| UI | `#[gpui::test]`: wiring, keyboard paths, list virtualisation counters, VisiblePanes derivation | every PR |
 | Visual | Golden screenshots on lavapipe, perceptual diff | off until the first release (D-461) |
 | Fuzz | markup, server frames, pictures, deep links (`crates/owncord-text/fuzz`, `fuzz/`; D-461) | PR corpus replay (markup); nightly |
 | Mutation | `cargo-mutants` sharded, score ratchets | off until the first release (D-461) |
-| Perf and memory | the scroll benchmark (`owncord-bench`, perf.yml); `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | scroll gate on PRs that touch what it measures (D-460); nightly release-build measurements on Linux and Windows runners (software rendering, trend only); release manual |
+| Perf and memory | the scroll benchmark (`app/owncord-app/examples/scroll.rs`, perf.yml); `budgets.rs` beside it and `scripts/measure-b3.sh`; `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | scroll gate on PRs that touch what it measures (D-460); nightly release-build measurements on Linux and Windows runners (software rendering, trend only); release manual |
 
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
-Windows, cargo-deny, hygiene (xtask checks, the protocol copy, workflow
-lint), secret scan, and the performance
-gate and voice interop when their paths changed (D-460). Expected PR wall clock: about 9 min with warm caches, about 16
-without (D-400). Coverage floors, the duplication baseline, the quarantine
-list, the mutants score and the minimum Rust version job are off until the
-first release (D-461).
+Windows (with the patched crates' tests), cargo-deny, hygiene (xtask checks, the
+protocol copy, workflow lint), secret scan, the real-server scenarios, and the
+performance gate and voice interop when their paths changed (D-460). Coverage
+floors, the duplication baseline, the quarantine list, the mutants score and the
+minimum Rust version job are off until the first release (D-461).
 
 Review roles, each with an explicit approval line: architecture, concurrency,
 security, voice, protocol, performance, design and UX. The independent reviewer
@@ -1803,12 +1756,14 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   during the transition. Deep-link scheme `owncord-next://`; taking over
   `owncord://` is an explicit, reversible user action at cutover.
 - **CI.** One Linux job for clippy then tests, two Windows jobs side by side
-  (D-400); `rust-cache` saved only from `main`; libwebrtc archive cached by
-  tag and SHA-256 and verified on restore;
-  voice job path-filtered; nightly runs voice on both OS, advisories against an
-  unlocked lockfile, packaging smoke and the update rehearsal.
-- **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools from
-  checksum-verified tarballs; Dependabot weekly with a cooldown (GPUI, gpui-kit
+  (D-400); `rust-cache` saved only from `main`; each job that needs libwebrtc
+  downloads it and checks its SHA-256. The nightly run has the property tests
+  with 10,000 cases, the real-server scenarios at the pinned commit and at
+  OwnCord's `dev` head, advisories against an unlocked lockfile, fuzzing and the
+  measurements. Voice interop is its own workflow (`interop.yml`); packaging and
+  the update rehearsal are `packages.yml` (weekly and on PRs that touch them).
+- **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools through
+  `taiki-e/install-action`, `go install` and `cargo install`; Dependabot weekly with a cooldown (GPUI, gpui-kit
   and LiveKit bumped by hand); `cargo auditable` builds; CycloneDX SBOM plus a
   notice for the C/C++ inside libwebrtc; build provenance attestations.
 - **Packaging (D-364).** Our own scripts in `packaging/`: a per-user NSIS
@@ -1831,117 +1786,20 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
     the server;
   - background checks are a setting with a first-run disclosure, because they
     contact GitHub (O-12);
-  - staged rollout percentages are phase 5 work.
+  - an update can be offered to a percentage of installs
+    (`offer-update.yml`).
 - **Signing.** Build and sign are separate jobs; the build job has no secrets;
   secrets only in a `release` environment restricted to `v*` tags with a
   required reviewer. Authenticode per O-11; minisign on every asset; signed
   tags.
-- **Reproducibility.** Gate on the Linux binary only.
 
 ---
 
 ## 14. Phased roadmap
 
-Each phase exits only with its gates green and `docs/parity.md` updated.
-
-### Week 1: probes (throwaway, in parallel with phase 0)
-
-Two questions decide go or stop, so they are answered first, with throwaway
-code outside the workspace crates:
-
-- **IME probe:** a minimal GPUI window with a gpui-kit input; Chinese and
-  Japanese IME compose and commit on Windows, Linux X11 (IBus and Fcitx5) and
-  Linux Wayland. Result and any workaround recorded in `docs/history/ime-probe.md`.
-- **E2EE voice interop probe:** a minimal Rust program on `livekit =0.13.0`
-  joins a voice channel next to a current-client user, with the E2EE key
-  exchange ported in its simplest form; both hear each other with no key
-  errors, on Linux and Windows.
-
-A failure without a clear fix upstream stops the spike before the scaffolding
-is built.
-
-### Phase 0: foundation (days)
-
-Workspace skeleton per section 2, `rust-toolchain.toml`, `deny.toml`,
-`clippy.toml`, nextest profiles, xtask checks, hardened CI with `ci-ok`,
-`owncord-testutil`, `docs/parity.md`, PR template (pre-flight and
-new-dependency checklist), tracing initialisation with LiveKit/libwebrtc target
-caps. A **link probe** job links gpui-kit, livekit and rustls with aws-lc-rs
-on Windows (`+crt-static`) and Linux, and reports whether `ring` and a
-second reqwest/tokio-tungstenite reach the tree. Exit: CI green on both OS;
-link probe green or the D-05 fallback taken.
-
-### Step 1: the first vertical slice (spike weeks 1-2)
-
-| Crate | Delivers | Tests |
-| --- | --- | --- |
-| `owncord-proto` | Generator plus uniqueness checks; id newtypes; `Envelope<'a>`; payloads for `auth`, `auth_ok`, `auth_error`, `ready` (subset), `chat_message`, `chat_send`, `chat_send_ok`, `channel_focus`, `error`, `ping`/`pong`, `server_restart`, login and TOTP REST; vendored epoch-2 fixtures | Fixture decode, c2s key sets, type flips, coverage baseline, redacted `Debug` |
-| `owncord-text` | Plain-text sanitiser; `RichText` AST types (frozen) | Property tests |
-| `owncord-voice-api` | Trait and types (frozen), `FakeVoiceEngine` | Router tests in client |
-| `owncord-transport` | `ServerAddr`, provider install, pin verifier with `PendingCert`, `Transport` (REST per TLS-9/10/11 and NET-3/7, split WS reader/writer), typed errors | rcgen TLS server suite (section 7.8) |
-| `owncord-persist` | Paths, atomic writer with stop message, versioned documents, pin file | Crash between write and rename, corrupt file, permissions |
-| `owncord-platform` | Keychain stores with timeouts, owner-only permissions | Real backend read-back on both OS |
-| `owncord-core` | `ServerSession` per section 4.5 (seq epochs, applied watermark, split socket, cseq, liveness and wake, backoff, `SERVER_BUSY`, `server_restart`, attempt-scoped terminals, pause on certificate), reducers for channels and messages, `Delta` with merge table, outbox, subscriptions | The session suite in section 12; the two step-1 edge cases below |
-| `owncord-client` | `Client`, `ClientHandle` (sign in, connect, navigate, send), `SettingsStore` (minimal), `VoiceOrchestrator` skeleton with call ownership, teardown per 3.5 | Canary secrets; real-server scenarios: login, TOTP, fan-out, resume after TCP drop; teardown with an in-flight `voice_token` |
-| `owncord-bridge` | Runtime global, `spawn_tokio`, `EventPump`, `Mailbox`, shutdown sequencing | Cancellation on drop, ordered shutdown with watchdog, loom model of the mailbox, pump never splits an event group |
-| `owncord-viewmodel` | `ServerList`, `ChannelTree`, `MessageWindow`, `Navigator`, `VisiblePanes` (frozen) | Delta application, VisiblePanes derivation |
-| `owncord-ui` | Minimal kit facade, theme token type with Gunmetal, `Text`, `OverlayHost` | Interaction tests |
-| `feat-connect`, `feat-chat` | Sign-in, certificate prompt, option-D shell skeleton, channel tree, plain-text message list on `ListState`, composer | Keyboard path, layout at 3 sizes |
-| `owncord-app` | `main`, process setup, window, shell, measurement hooks | Idle frame counter test |
-
-Step-1 edge cases (pre-flight):
-
-1. A network drop in the middle of a resume: the client retries with backoff,
-   and the message list shows no gap and no duplicate.
-2. The current client and this client are signed in as the same user: both stay
-   connected; joining voice in one moves the call, and the other shows "in a
-   call on another device" and does not rejoin.
-
-Exit: green on both OS; first numbers for B1, B2, B7 in
-`docs/measurements.md`; interfaces frozen.
-
-### Phase 1: spike pass marks (spike weeks 2-4), lanes in parallel
-
-Lanes build against frozen interfaces; changing one is a small separate PR
-reviewed for architecture before lane work uses it.
-
-| Lane | Owns | Builds against | Spike deliverable |
-| --- | --- | --- | --- |
-| A Voice engine | `owncord-voice`, `owncord-crypto`, `tests/interop` | `owncord-voice-api`, transport's LiveKit clients, E2EE golden vectors | E2EE audio call with a current-client user on both OS; call move between the two clients |
-| B Message list | `MessageList`, `RichTextElement`, `feat-chat` list views, `owncord-bench` | `MessageWindow` API, `RichText` AST, `ImageStore` API | 10k scroll meets B5; anchoring and prepend tests |
-| C Composer and IME | `ComposerEditor`, `feat-chat` composer | `ComposerDrafts`, `ChatActions::send_message` (returns `SendRejected`), `message_too_long` | CJK IME composes and sends on Windows, X11 and Wayland |
-| D Platform integration | `owncord-platform`, `owncord-desktop`, `owncord-app` wiring | Adapter traits, `PlatformEvent`, `Navigator` | Single instance, deep links, tray, notifications with click-through |
-| E Markup and content | `owncord-text` parser, link policy | `RichText` AST, shared corpus | Parser parity on the corpus, fuzz target |
-| F Protocol and state breadth | payloads, reducers | `Delta` types, handling table (5.5) | Coverage meter rising; members, read state, typing, presence |
-| G Test infrastructure | `owncord-testserver`, `owncord-realserver-tests`, nightly workflows | none | Real-server suite and nightly jobs |
-| H Design | tokens and screen specs | `ThemeTokens`, option D | Gunmetal tokens and option-D specs |
-
-Exit gate (go/stop): the spike pass marks (IME, voice interop, scroll, idle RAM
-and cold start below the current client on the same PC); results and a
-recommendation in `docs/measurements.md`.
-
-### Phase 2: core parity
-
-Rich text complete, image pipeline and disk cache, DMs with tabs and the Direct
-popup, threads in the side panel, read state and unread, reactions, replies,
-pins, edits/deletes, mentions and autocomplete, typing, presence and idle,
-notifications and badge, settings registry and core tabs, themes, i18n check,
-warm-start snapshot, uploads and downloads. Exit: daily text chat use; B1..B7,
-B11, B13 met on reference machines.
-
-### Phase 3: voice and video parity
-
-Voice panel complete, camera, screen share with pickers, app audio and music
-share, video grid and pop-outs (path B), push-to-talk and global keys, device
-management, voice moderation, stats, DM calls with ring. Exit: voice checklist
-on both OS; B8 and B10 met; nightly interop green for 14 days.
-
-### Phase 4: breadth parity
-
-Forums, polls, moderation, safety, reports, invites, member management,
-profiles, search, quick switcher, media gallery, GIF picker, stickers, streamer
-mode, game and music activity, all settings tabs, diagnostics, logs and support
-bundle. Exit: `docs/parity.md` complete except decided exclusions.
+The spike and the first phases are over; their plan is in
+`docs/history/spike-plan.md`. What the current client has and this one still
+lacks is in `docs/parity.md`.
 
 ### Phase 5: release readiness
 
@@ -2105,14 +1963,6 @@ was chosen in every case and is now binding.
 | O-13 | Linux `.deb` updates | Signed apt repository before the first stable release | Native apt flow vs a privileged helper |
 | O-14 | Trim CI and review load during the spike? | Apply only until the go/stop decision: defer mutation testing, duplication and coverage ratchets, iai-callgrind, golden screenshots, the reproducibility gate, MSRV and the weekly drift job; three reviewer roles (security, concurrency/protocol, voice); restore everything at phase 2 entry. Answered by D-461: fuzzing is back, the rest waits for the first release | Faster go/stop with fewer gates vs the full quality process from day one |
 
-### 15.3 Pending technical evidence
-
-Link probe (D-05; `ring` and duplicate HTTP stacks from livekit-net), IME
-probe, E2EE interop probe, Windows camera library (D-15), tray and
-global-hotkey message delivery under GPUI's Windows loop (D-19), whether
-`livekit` can run with `default-features = false` once the transport hook is
-registered.
-
 ---
 
 ## 16. Gotchas policy
@@ -2122,7 +1972,7 @@ record every problem met during the work so nobody solves it twice. A new entry
 is `docs/gotchas/G-NNN.md` with a `#` title. Format per entry:
 
 ```
-### G-NNN Short title
+# G-NNN Short title
 - Symptom: what you see (error text, behaviour).
 - Cause: why it happens.
 - Fix: what to do (or the workaround and its exit condition).
@@ -2144,43 +1994,8 @@ never deleted once published.
 
 ## 17. Reuse map
 
-Rust modules of the current client (`Client/src-tauri/src/` in OwnCord) and
-where they go. Copied files keep their licence header and name the source path
-at the top. Command-layer glue is not copied.
-
-| Source module(s) | Target | Notes |
-| --- | --- | --- |
-| `crates/owncord-parse` | git dependency | Used as is |
-| `tofu.rs` (verifier logic) | `owncord-transport::tls` | Adapted to `PendingCert` and the writer sink |
-| `credentials.rs`, `credentials/`, `secret_store.rs`, `secret_store/` | `owncord-platform::keychain` (store calls) + `owncord-client::credentials` (logic) | New service name and account scheme |
-| `dpapi.rs`, `fallback_crypto.rs` | `owncord-client::sealed_secrets` | Opt-in fallback (KEY-4, D-486) |
-| `json_store.rs` | replaced by `owncord-persist` | `tempfile`-based |
-| `external_content.rs`, `external_content/` | `owncord-transport::broker` (fetching) + `owncord-desktop` (policy) | SSRF rules unchanged |
-| `external_open.rs` | `owncord-platform::open` + `owncord-desktop::open_policy` | |
-| `file_transfer.rs`, `files.rs` | `owncord-transport::files` + `owncord-text` (name sanitising) | |
-| `game_activity.rs`, `game_activity/` | `owncord-desktop::game_activity` (rules) + `owncord-platform::process` (enumeration) | About 5k lines, mostly safe logic |
-| `media_activity.rs`, `media_activity/`, `windows_media.rs`, `linux_media.rs` | `owncord-desktop::media_activity` + `owncord-platform::media_session` | SMTC / MPRIS adapters in platform |
-| `ptt.rs`, `shortcuts.rs`, `mouse_buttons.rs`, `portal_shortcuts.rs`, `portal_shortcuts/` | `owncord-desktop::ptt` (state machine) + `owncord-platform::input` (backends) | |
-| `idle.rs`, `idle_wayland.rs` | `owncord-platform::idle` | |
-| `notification_bus.rs`, `message_notification.rs` | `owncord-desktop::notify` (text, escaping) | Delivery through GPUI's notification API; keep only what GPUI lacks |
-| `unread_badge.rs` | `owncord-desktop::badge` + `owncord-platform::taskbar` | |
-| `tray.rs` | `owncord-desktop::tray_model` + `owncord-platform::tray` | `tray-icon` with `ksni` |
-| `autostart_entry.rs` | `owncord-desktop::autostart` + `owncord-platform::autostart` | New app id |
-| `window_prefs.rs`, `window_activation.rs` | `owncord-desktop::window_prefs` + `owncord-app` | |
-| `crash_log.rs`, `crash_line.rs`, `exception_log.rs`, `exit_info.rs`, `stderr_capture.rs`, `system_crash_report.rs` | `owncord-platform::crash` + `owncord-desktop::crash_format` | Webview failure watching not needed |
-| `launch_env.rs`, `portal_app_id.rs`, `realtime_limits.rs` | `owncord-platform` | |
-| `text.rs`, `region.rs` | `owncord-ui::i18n`, `owncord-platform::region` | |
-| `update_commands.rs`, `update_commands/`, `deb_install.rs` | `owncord-client::updater` (logic) + `owncord-platform::install` (handoff) | Android parts excluded |
-| `native_voice/` (session, keys, capture, playout, volume, hotplug, stats, mic_test, app_sound, codecs, camera, camera_preview, screen, share_audio, music, stream_format) | `owncord-voice` | The loopback video transport (`video.rs`) is replaced by the mailbox path |
-| `windows_app_audio/` | `owncord-voice::app_audio` (Windows) | |
-| `popout.rs` | `owncord-app` (GPUI windows) | |
-| `ws_proxy.rs`, `http_proxy.rs`, `livekit_proxy.rs`, `proxy_common.rs`, `loopback_no_proxy.rs`, `http_pool.rs` | not needed | Pinned TLS is applied directly; LiveKit uses the transport hook |
-| `gpu_adapter.rs` | `owncord-voice` (video), setting in Settings > Voice & video | The choice of graphics card for video on Windows stays (maintainer, 2026-12-22); built with the camera and screen share of phase 3, which also finds out how the engine picks its card |
-| `linux_pinch.rs`, `linux_spellcheck.rs`, `windows_share_bar.rs`, `exit_watch/` webview parts | not needed | Webview-specific |
-| `sync.rs` | `owncord-desktop::sync` (or each crate's own copy) | The single poison-tolerant lock helper, kept with its lint |
-| `diagnostics.rs` (panic part) | `owncord-app` panic hook | Webview parts not needed |
-| `commands.rs`, `active_session.rs`, `config_gates.rs`, `constants.rs`, `lib.rs`, `main.rs`, `native_voice/page_gone.rs` | not copied | Command-layer, webview and bundle glue; the rules they enforce are restated in sections 3 and 7 |
-| `android_*`, `call_service.rs`, `mobile_audio.rs`, `idle_android.rs`, `push.rs`, `metered_network.rs`, `share_in.rs` | excluded | Android-only |
+The port of the current client's Rust modules is done. A copied file names its
+source path in a comment at the top.
 
 ---
 
@@ -2189,13 +2004,16 @@ at the top. Command-layer glue is not copied.
 - **Toolchain:** `rustup` reads `rust-toolchain.toml`. Windows: MSVC build tools
   and the Windows SDK (`fxc.exe` for GPUI shaders); enable long paths. Linux:
   the GPUI packages (xkbcommon, wayland, vulkan loader, xcb, fontconfig,
-  freetype, dbus, glib) and `libsecret`/a running Secret Service for keychain
+  freetype, dbus, glib), the GStreamer headers (`libgstreamer1.0-dev`,
+  `libgstreamer-plugins-base1.0-dev`), which `owncord-platform` and everything
+  above it need (D-282), and `libsecret`/a running Secret Service for keychain
   tests.
 - **Voice builds:** `scripts/webrtc-toolchain.sh` fetches the pinned prebuilt
-  libwebrtc, verifying its SHA-256, installs clang 21 on Linux, and prints the
-  environment (`LK_CUSTOM_WEBRTC`, compiler variables); Windows uses the
-  `+crt-static` rustflags in `.cargo/config.toml`. Only `owncord-voice` and
-  `owncord-app` need it.
+  libwebrtc, verifying its SHA-256, installs clang 21 and the glib, ALSA and
+  GStreamer headers on Linux, and prints the environment (`LK_CUSTOM_WEBRTC`,
+  compiler variables); Windows uses the `+crt-static` rustflags in
+  `.cargo/config.toml`. `owncord-voice`, `owncord-app` and `tests/interop` need
+  it.
 - **Local server:** `scripts/realserver.sh build` builds the OwnCord server at
   the pinned commit and `scripts/realserver.sh test` runs the scenarios against
   it, one fresh server and LiveKit per test (D-32).

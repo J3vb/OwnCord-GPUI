@@ -255,7 +255,7 @@ the engine's, as it needs state.
   an `.await`.
 - After a full reconnect the SDK publishes the microphone again by itself.
   Captured frames go only to the publication (by its id) that is known to be
-  encrypted and has the send slot (`MicGate`), so the new one gets none
+  encrypted and has the send slot, so the new one gets none
   before it was checked; one the media server took unencrypted is withdrawn. When the
   room is back the engine checks that the publication exists and publishes
   a new one if not (D-257).

@@ -1223,7 +1223,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the card's click handler runs inside an update of the card; it updated the sign-in screen, whose `trust_certificate` reads the card to check the tick box. GPUI entities cannot be read while they are being updated.
 - Fix: the card hands the call to `window.defer`, so the screen runs after the card's update ends. A screen method that may be reached from a child's handler and reads that child goes through `defer` the same way.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: `app/features/feat-connect/src/cert.rs` (`CertificateCard::accept`).
+- Refs: `app/owncord-ui/src/certificate.rs` (`CertificateCard::accept`).
 
 ### G-342 GPUI fills text with one colour, so the gradient logo is a picture
 - Symptom: the current client's "OC" monogram is text filled with a four-stop gradient; GPUI 0.3.0 text takes one colour, and its `linear_gradient` takes two stops and fills boxes, not glyphs.
