@@ -98,9 +98,8 @@ fn rank(name: &str, query: &str) -> Option<u8> {
 /// The [`rank`] of a DM: by its title, or by any name of someone in it.
 fn dm_rank(dm: &DmEntry, query: &str) -> Option<u8> {
     let peers = (dm.row.peers.iter()).flat_map(|p| [&p.display_name, &p.username]);
-    (std::iter::once(&dm.title).chain(peers))
-        .filter_map(|name| rank(name, query))
-        .min()
+    let names = peers.chain([&dm.title]);
+    names.filter_map(|name| rank(name, query)).min()
 }
 
 /// The JUMP TO results for `query`: the open server's channels and DMs, then
