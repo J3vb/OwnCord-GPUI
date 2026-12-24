@@ -974,6 +974,12 @@ fn retry_button(
         .into_any_element()
 }
 
+/// "In thread" with the name of the thread a hit is in.
+fn in_thread(name: &str, cx: &App) -> SharedString {
+    let name = streamer::line(name, cx).0;
+    Text::new(Key::SearchInThread).arg("name", name).resolve()
+}
+
 /// The grouped hits and what sits under them.
 fn hit_list(
     shell: &ServerShell,
@@ -1141,14 +1147,10 @@ fn hit_list(
                                                 .text_color(c.text_muted),
                                         )
                                         .child(
-                                            div().min_w_0().truncate().child(
-                                                Text::new(Key::SearchInThread)
-                                                    .arg(
-                                                        "name",
-                                                        streamer::line(&hit.channel_name, cx).0,
-                                                    )
-                                                    .resolve(),
-                                            ),
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(in_thread(&hit.channel_name, cx)),
                                         ),
                                 )
                             })
