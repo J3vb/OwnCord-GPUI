@@ -2,8 +2,6 @@
 //! a word (D-563): it says when that takes long, and signs in anew when the
 //! server refuses the kept sign-in.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,21 +32,23 @@ impl Launch {
             });
         })
         .detach();
-        let watch = Rc::new(RefCell::new(None));
-        let (own, mut launch) = (Rc::clone(&watch), Some(self));
-        let following = cx.observe(&servers, move |servers, cx| {
+        let mut launch = Some(self);
+        // It stays for as long as the servers do: one that held its own
+        // subscription would keep itself, and the launch, for good.
+        cx.observe(&servers, move |servers, cx| {
+            if launch.is_none() {
+                return;
+            }
             let now = servers.read(cx).kept_sign_in(session);
             if now == KeptSignIn::Open {
                 return;
             }
-            // Dropped, it is not called again.
-            own.borrow_mut().take();
             if let Some(launch) = launch.take().filter(|_| now == KeptSignIn::Refused) {
                 cx.spawn(async move |cx| launch.renew(session, cx).await)
                     .detach();
             }
-        });
-        *watch.borrow_mut() = Some(following);
+        })
+        .detach();
     }
 
     /// Signs in anew, once: the server refused the kept sign-in of `session`.

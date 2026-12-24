@@ -13,6 +13,7 @@
 //! text as it was sent, so both clients find the same markup in it.
 
 mod blocks;
+mod cut;
 mod inline;
 pub(crate) mod js;
 pub(crate) mod scan;
@@ -25,6 +26,7 @@ use crate::rich::{
 };
 use crate::sanitize::push_message_text;
 use blocks::{ProseBlock, Segment};
+pub use cut::parse_cut;
 use inline::Inline;
 use owncord_proto::{RoleId, UserId};
 use scan::InlineStyle;
@@ -47,55 +49,6 @@ pub fn parse(text: &str) -> RichText {
         push_message_text(&mut shown, &bounded, &mut 0);
         RichText::plain(&shown)
     })
-}
-
-/// Parses the start of a message that was cut to `max_chars` characters. A
-/// shorter `text` is the whole message ([`parse`]). At that length the rest is
-/// not known, so where a spoiler may start one stands for all that follows:
-/// also where the writer never closed it.
-pub fn parse_cut(text: &str, max_chars: usize) -> RichText {
-    if text.chars().count() < max_chars {
-        return parse(text);
-    }
-    // Markers alone do not say yet whether their line goes on with the block
-    // above it.
-    let marker = |c: char| c.is_ascii_digit() || " >#-*.)".contains(c);
-    let text = match text.rsplit_once('\n') {
-        Some((above, last)) if last.chars().all(marker) => above,
-        _ => text,
-    };
-    let bounded = bound_inbound(text);
-    let parsed = parse_bounded(&bounded, true).filter(|rich| !rest_can_change(&bounded, rich));
-    match (parsed, bounded.split_once("||")) {
-        (Some(rich), _) => open_above(&bounded).unwrap_or(rich),
-        // Whatever its first `||` is, nothing after it is taken in.
-        (None, Some((before, _))) => parse(&format!("{before}||\u{2026}||")),
-        (None, None) => parse(text),
-    }
-}
-
-/// The last line of a cut `text` may turn out to be no quote, heading or list
-/// (`rest_can_change`): then it goes on with the paragraph above it. When that
-/// one leaves a `||` open, the parse up to there.
-fn open_above(text: &str) -> Option<RichText> {
-    let (above, last) = text.rsplit_once('\n')?;
-    let above = blocks::starts_block(last).then(|| build(above, true))?;
-    if above.cut_off { above.finish() } else { None }
-}
-
-/// Whether what follows a cut `text`, parsed as `rich`, can change what its
-/// `||` mean: a backtick can turn out to start or end code, a `<` can turn out
-/// to start a link, and a line with a character that JavaScript's `.` does not
-/// match is no quote, heading or list.
-fn rest_can_change(text: &str, rich: &RichText) -> bool {
-    let open_code =
-        |run: &Run| !run.style.contains(Style::CODE) && rich.run_text(run).contains('`');
-    text.ends_with('`')
-        || !text.matches("```").count().is_multiple_of(2)
-        || scan::angle_url_open(text)
-        || rich.runs().iter().any(open_code)
-        || rich.links().iter().any(|l| l.target.contains('`'))
-        || !js::dot_matches_all(&text.replace('\n', ""))
 }
 
 /// The parse of already bounded text; `None` past the [`RichText`] caps.
@@ -576,7 +529,7 @@ mod tests {
 
     /// Which letters of a message show and which are under a spoiler: letters
     /// are the CJK ones, each used once.
-    fn letters(r: &RichText, hidden: bool) -> std::collections::HashSet<char> {
+    fn letters_of(r: &RichText, hidden: bool) -> std::collections::HashSet<char> {
         r.runs()
             .iter()
             .filter(|run| run.spoiler.is_some() == hidden)
@@ -634,16 +587,34 @@ mod tests {
         })
     }
 
+    fn hides_as_a_whole(input: &str) {
+        let hidden = letters_of(&parse(input), true);
+        for at in 1..input.chars().count() {
+            let cut: String = input.chars().take(at).collect();
+            let shown = letters_of(&parse_cut(&cut, at), false);
+            assert!(shown.is_disjoint(&hidden), "cut to {cut:?}");
+        }
+    }
+
+    /// After the cut the last line of each stops being a quote, or a mark closes.
+    #[test]
+    fn what_comes_after_a_cut_shows_nothing_more() {
+        for input in [
+            "**一\n> 丁||丂**七||丄||丅\r丆",
+            ">一`丁||丂||七\n> 丄`丅\r丆",
+            "\n> 一`丁\n> 丂||七`丄||丅`丆||万\r丈",
+            "**一*丁||丂*七||丄||丅**丆",
+            "**一||丁*丂||七https://c.example/丄***丅`丆||万",
+        ] {
+            hides_as_a_whole(input);
+        }
+    }
+
     proptest! {
         /// What the whole message hides, no cut of it shows.
         #[test]
         fn a_cut_shows_nothing_the_message_hides(input in lettered_text()) {
-            let hidden = letters(&parse(&input), true);
-            for at in 1..input.chars().count() {
-                let cut: String = input.chars().take(at).collect();
-                let shown = letters(&parse_cut(&cut, at), false);
-                prop_assert!(shown.is_disjoint(&hidden), "cut to {cut:?}");
-            }
+            hides_as_a_whole(&input);
         }
     }
 
@@ -676,6 +647,10 @@ mod tests {
             ("||x|| a ||b\n- c", "(-) a (-)"),
             (">>> a ||b\n1. c", "a (-)"),
             ("||a|| b\n> c", "(-) b c"),
+            // Nor whether a mark above it closes in it, around a `||`.
+            ("**a\n> b||c**d||e", "**a b(-)"),
+            (">a`b||c||\n> d`e", "a`b(-)"),
+            ("**a**\n> b||c||e", "a b(-)e"),
             // A link that goes on can take in the `||` that is in it.
             ("||a <https://b.example/?c=||\"d", "(-)"),
             ("||a <https://b.example/?c=||\"d> e", "(-)"),

@@ -405,15 +405,16 @@ impl ReadTracker {
         } else if count < row.mentions {
             self.ahead.remove(&channel);
         }
-        self.set(
-            channel,
-            UnreadRow {
-                mentions: count,
-                ..row
-            },
-        )
-        .into_iter()
-        .collect()
+        let mut next = UnreadRow {
+            mentions: count,
+            ..row
+        };
+        // The message came before its thread was followed, and the total
+        // after it: nothing else says that it is unread.
+        if row.unread == 0 && row.last_message > row.last_read {
+            next.unread = count.min(UNREAD_CAP);
+        }
+        self.set(channel, next).into_iter().collect()
     }
 
     /// `channel_activity`: one more unread message per entry newer than
