@@ -46,7 +46,7 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
   (D-390 also says how to stack PRs without running the checks twice).
 - Before code beyond a one-line fix, write a pre-flight in the PR: affected
   files, state mutations, exactly two edge cases handled and tested.
-- Measurements go in `docs/spike-results.md` with the PC, OS and build used.
+- Measurements go in `docs/measurements.md` with the PC, OS and build used.
 - Every problem we hit (build, toolchain, library, protocol, platform, flaky
   test) gets an entry with cause and fix, in the same PR. Search
   `docs/gotchas.md` and `docs/gotchas/` before working around something.

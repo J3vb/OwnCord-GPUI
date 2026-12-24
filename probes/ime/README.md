@@ -2,13 +2,13 @@
 
 Question: do Chinese and Japanese IMEs compose and commit in a gpui-kit text
 input on Windows, Linux X11 (IBus, Fcitx5) and Linux Wayland? This decides the
-spike (`docs/spike-plan.md`, pass mark "IME"; `docs/architecture.md` section 14).
+spike (`docs/history/spike-plan.md`, pass mark "IME"; `docs/architecture.md` section 14).
 
 Pins: `gpui =0.3.0`, `gpui_platform =0.3.0`, `gpui-kit =1.0.0` (default features
 off). The probe is its own Cargo package, not part of any workspace. Linux
 X11 (IBus, Fcitx5) and Wayland (Fcitx5 under sway) also run headless and
 automated, see [Automated headless run](#automated-headless-run-linux); results
-in `docs/spike-results.md` (section "IME probe"). Windows, GNOME and KDE
+in `docs/history/ime-probe.md`. Windows, GNOME and KDE
 still need a human.
 
 ## What the window shows

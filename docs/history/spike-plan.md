@@ -51,7 +51,7 @@ OwnCord-GPUI/
     owncord-core/      REST + WS client, session, reconnect, state; no UI
     owncord-voice/     LiveKit session, ported from Client/src-tauri/src/native_voice
   app/                 GPUI shell
-  docs/spike-results.md
+  docs/measurements.md
 ```
 
 ## Rules for the spike repo (go into its CLAUDE.md)
@@ -62,7 +62,7 @@ OwnCord-GPUI/
 - Code copied from J3vb/OwnCord keeps its licence header and notes the source path.
 - Pin gpui and livekit versions exactly.
 - Base branch `main`, PRs only, squash merge. CI: fmt, clippy -D warnings, tests on Windows and Linux.
-- Measurements go in docs/spike-results.md with the PC, OS and build used.
+- Measurements go in docs/measurements.md with the PC, OS and build used.
 
 ## Pre-flight (per OwnCord's rule, for the first code PR)
 

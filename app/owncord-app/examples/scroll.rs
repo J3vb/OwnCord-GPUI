@@ -1,4 +1,4 @@
-//! Spike measurement B5 (docs/spike-plan.md): CPU-side frame time while a
+//! Spike measurement B5 (docs/history/spike-plan.md): CPU-side frame time while a
 //! scripted fling scrolls a 10,000-message channel, on the real app shell.
 //!
 //! The sample session (no client session) opens `general` with 10,000 rows

@@ -7,7 +7,7 @@ file and adds a decision to section 15.
 This client is written in Rust with GPUI for Windows and Linux. It is planned to
 become the OwnCord desktop client, with the same features as the current
 desktop client except the items listed as non-goals. The spike in
-`docs/spike-plan.md` is phase 1 of the roadmap in section 14; its UI may be
+`docs/history/spike-plan.md` is phase 1 of the roadmap in section 14; its UI may be
 thrown away, its core may not.
 
 This document is self-contained: requirement IDs (`TLS-1`, `KEY-5`, ...) are
@@ -173,7 +173,7 @@ fuzz/                      cargo-fuzz targets (own lockfile, excluded from works
 tests/interop/             dev: voice interop test (real client stack + synthetic audio device vs the current web client)
 patches/                   patched third-party crates, only when unavoidable (section 9.8)
 scripts/                   update-protocol.sh, webrtc-toolchain.sh, realserver.sh, measure.sh and .ps1
-docs/                      this file, parity.md, gotchas, decisions, design, spike plan and results
+docs/                      this file, parity.md, gotchas, decisions, design, measurements, history
 ```
 
 Feature crates today: `feat-connect` (sign-in, servers, certificate prompts),
@@ -1851,7 +1851,7 @@ code outside the workspace crates:
 
 - **IME probe:** a minimal GPUI window with a gpui-kit input; Chinese and
   Japanese IME compose and commit on Windows, Linux X11 (IBus and Fcitx5) and
-  Linux Wayland. Result and any workaround recorded in `docs/spike-results.md`.
+  Linux Wayland. Result and any workaround recorded in `docs/history/ime-probe.md`.
 - **E2EE voice interop probe:** a minimal Rust program on `livekit =0.13.0`
   joins a voice channel next to a current-client user, with the E2EE key
   exchange ported in its simplest form; both hear each other with no key
@@ -1898,7 +1898,7 @@ Step-1 edge cases (pre-flight):
    call on another device" and does not rejoin.
 
 Exit: green on both OS; first numbers for B1, B2, B7 in
-`docs/spike-results.md`; interfaces frozen.
+`docs/measurements.md`; interfaces frozen.
 
 ### Phase 1: spike pass marks (spike weeks 2-4), lanes in parallel
 
@@ -1918,7 +1918,7 @@ reviewed for architecture before lane work uses it.
 
 Exit gate (go/stop): the spike pass marks (IME, voice interop, scroll, idle RAM
 and cold start below the current client on the same PC); results and a
-recommendation in `docs/spike-results.md`.
+recommendation in `docs/measurements.md`.
 
 ### Phase 2: core parity
 
