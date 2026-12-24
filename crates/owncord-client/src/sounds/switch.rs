@@ -26,6 +26,27 @@ pub enum SoundSwitch {
     Connection,
 }
 
+impl AppSound {
+    /// The switch it answers to. A [`Self::Join`] that says the user is back
+    /// in a call that dropped answers to [`SoundSwitch::Connection`].
+    #[must_use]
+    pub const fn switch(self) -> SoundSwitch {
+        match self {
+            Self::Message => SoundSwitch::Message,
+            Self::Mention => SoundSwitch::Mention,
+            Self::Join | Self::Leave | Self::Moved => SoundSwitch::JoinLeave,
+            Self::Mute | Self::Unmute | Self::Deafen | Self::Undeafen => SoundSwitch::MuteDeafen,
+            Self::TalkOn | Self::TalkOff => SoundSwitch::Talk,
+            Self::StreamStart | Self::StreamEnd | Self::ViewerJoin | Self::ViewerLeave => {
+                SoundSwitch::Stream
+            }
+            Self::ConnectionLost => SoundSwitch::Connection,
+            Self::Ring => SoundSwitch::Ring,
+            Self::Ringback | Self::CallEnded => SoundSwitch::Ringback,
+        }
+    }
+}
+
 impl SoundSwitch {
     /// Every switch, in the order Settings shows them.
     pub const ALL: [Self; 9] = [

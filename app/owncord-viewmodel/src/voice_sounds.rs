@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use owncord_client::sounds::AppSound;
+use owncord_client::sounds::{AppSound, SoundSwitch};
 use owncord_client::types::{ChannelId, SessionId, UserId};
 
 use crate::voice::Talk;
@@ -59,8 +59,8 @@ pub struct CallView {
 }
 
 /// Tracks the call and says what each change sounds like. `play` tries one
-/// sound (the switches and Do Not Disturb are its business) and returns
-/// whether it was heard.
+/// sound, if the switch that comes with it is on (that and Do Not Disturb are
+/// its business), and returns whether it was heard.
 #[derive(Debug, Default)]
 pub struct VoiceSounds {
     last: CallView,
@@ -103,7 +103,12 @@ impl VoiceSounds {
     }
 
     /// The call changed to `next` at `now`.
-    pub fn update(&mut self, next: CallView, now: Instant, play: &mut dyn FnMut(AppSound) -> bool) {
+    pub fn update(
+        &mut self,
+        next: CallView,
+        now: Instant,
+        play: &mut dyn FnMut(AppSound, SoundSwitch) -> bool,
+    ) {
         let prev = std::mem::replace(&mut self.last, next.clone());
         let own = self.own_edge(&next, now);
         let back = self.link(&prev, &next, now);
@@ -112,8 +117,9 @@ impl VoiceSounds {
             self.settling = Some(now + VIEWERS_SETTLE);
         }
         let settled = self.settling.is_none_or(|until| until <= now);
+        let mut say = |sound: AppSound| play(sound, sound.switch());
         if next.deafened != prev.deafened {
-            play(if next.deafened {
+            say(if next.deafened {
                 AppSound::Deafen
             } else {
                 AppSound::Undeafen
@@ -123,9 +129,12 @@ impl VoiceSounds {
         if next.deafened {
             return;
         }
-        let edge = if back {
-            Some(AppSound::Join)
-        } else if own.is_some() || next.place != prev.place {
+        if back {
+            // It belongs to the drop that was heard, not to the joins.
+            play(AppSound::Join, SoundSwitch::Connection);
+            return;
+        }
+        let edge = if own.is_some() || next.place != prev.place {
             own
         } else {
             let viewers = || viewers_edge(&prev, &next).filter(|_| settled);
@@ -144,7 +153,7 @@ impl VoiceSounds {
                 })
         };
         if let Some(sound) = edge {
-            play(sound);
+            say(sound);
         }
     }
 
@@ -154,19 +163,20 @@ impl VoiceSounds {
         &mut self,
         now: Instant,
         signed_in: impl Fn(SessionId) -> bool,
-        play: &mut dyn FnMut(AppSound) -> bool,
+        play: &mut dyn FnMut(AppSound, SoundSwitch) -> bool,
     ) {
+        let mut say = |sound: AppSound| play(sound, sound.switch());
         if let Some((session, at)) = self.leave
             && at <= now
         {
             self.leave = None;
             if signed_in(session) && !self.last.deafened {
-                play(AppSound::Leave);
+                say(AppSound::Leave);
             }
         }
         if self.lost.is_some_and(|at| at <= now) {
             self.lost = None;
-            self.lost_heard = !self.last.deafened && play(AppSound::ConnectionLost);
+            self.lost_heard = !self.last.deafened && say(AppSound::ConnectionLost);
         }
     }
 
@@ -309,6 +319,20 @@ mod tests {
         }
     }
 
+    fn heard_by(
+        heard: &mut Vec<AppSound>,
+        off: bool,
+        without: Option<SoundSwitch>,
+    ) -> impl FnMut(AppSound, SoundSwitch) -> bool {
+        move |sound, switch| {
+            let on = !off && without != Some(switch);
+            if on {
+                heard.push(sound);
+            }
+            on
+        }
+    }
+
     /// Drives the rules and writes down what is heard.
     struct Call {
         rules: VoiceSounds,
@@ -316,6 +340,8 @@ mod tests {
         heard: Vec<AppSound>,
         /// Everything is switched off.
         off: bool,
+        /// The one switch that is off.
+        without: Option<SoundSwitch>,
         signed_in: bool,
     }
 
@@ -326,30 +352,24 @@ mod tests {
                 now: Instant::now(),
                 heard: Vec::new(),
                 off: false,
+                without: None,
                 signed_in: true,
             }
         }
 
         fn to(&mut self, view: CallView) -> Vec<AppSound> {
-            let (heard, off) = (&mut self.heard, self.off);
-            self.rules.update(view, self.now, &mut |s| {
-                if !off {
-                    heard.push(s);
-                }
-                !off
-            });
+            let mut play = heard_by(&mut self.heard, self.off, self.without);
+            self.rules.update(view, self.now, &mut play);
+            drop(play);
             std::mem::take(&mut self.heard)
         }
 
         fn wait(&mut self, time: Duration) -> Vec<AppSound> {
             self.now += time;
-            let (heard, off, signed_in) = (&mut self.heard, self.off, self.signed_in);
-            self.rules.poll(self.now, |_| signed_in, &mut |s| {
-                if !off {
-                    heard.push(s);
-                }
-                !off
-            });
+            let (signed_in, now) = (self.signed_in, self.now);
+            let mut play = heard_by(&mut self.heard, self.off, self.without);
+            self.rules.poll(now, |_| signed_in, &mut play);
+            drop(play);
             std::mem::take(&mut self.heard)
         }
     }
@@ -549,6 +569,15 @@ mod tests {
         c.wait(LOST_GRACE);
         c.off = false;
         assert!(c.to(within(7, &[])).is_empty(), "the drop was not heard");
+
+        // The return belongs to the drop, and not to the joins.
+        c.without = Some(SoundSwitch::JoinLeave);
+        c.to(joining(7));
+        assert_eq!(c.wait(LOST_GRACE), [AppSound::ConnectionLost]);
+        assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
+        assert!(c.to(within(7, &[2])).is_empty(), "somebody else");
+        c.to(within(7, &[]));
+        c.without = None;
 
         // Leaving while it is away: the leave, not the drop.
         c.to(joining(7));
