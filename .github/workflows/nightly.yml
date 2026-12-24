@@ -6,19 +6,21 @@ name: Nightly
 
 on:
   schedule:
-    # 02:17 UTC, off the hour to dodge the scheduler's peak.
-    - cron: "17 2 * * *"
+    # 20:17 UTC. It really starts hours later, and has to be done before the
+    # morning, when pull requests wait for the machines.
+    - cron: "17 20 * * *"
   workflow_dispatch:
-  # A change to this workflow or the measure scripts runs it once on its PR.
+  # A change to this workflow or the measure scripts runs it on its PR, once
+  # that is ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/nightly.yml"
       - "scripts/measure.sh"
       - "scripts/measure.ps1"
       - "scripts/measure-b3.sh"
+      - "scripts/check-budgets.sh"
       - "scripts/webrtc-toolchain.sh"
-      - "fuzz/**"
-      - "crates/owncord-text/fuzz/**"
 
 permissions: {}
 
@@ -36,6 +38,7 @@ env:
 jobs:
   property:
     name: Property tests, 10k cases (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +68,7 @@ jobs:
 
   realserver:
     name: Real-server scenarios x3, pinned commit (Linux)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -109,6 +113,7 @@ jobs:
     # Early warning: the same scenarios against the newest OwnCord `dev`, so a
     # server change that breaks this client shows before the pin is bumped.
     name: Real-server scenarios, OwnCord dev head (Linux)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -143,10 +148,12 @@ jobs:
         run: scripts/realserver.sh test
 
   advisories:
-    # The PR gate checks the committed lockfile; this checks what a
-    # `cargo update` would pull today, so a yanked or vulnerable release in
-    # an allowed range shows before Dependabot or a bump picks it up.
-    name: Advisories, unlocked dependencies
+    # A pull request that leaves the dependencies alone does not fail on a new
+    # advisory, so this does. It also checks what a `cargo update` would pull
+    # today, so a yanked or vulnerable release in an allowed range shows before
+    # Dependabot or a bump picks it up.
+    name: Advisories
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -159,6 +166,7 @@ jobs:
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-deny@0.22.3
+      - run: cargo deny --all-features --locked check advisories
       - name: Update the lockfile in the runner only
         run: cargo update
       - run: cargo deny --all-features check advisories bans sources
@@ -169,70 +177,24 @@ jobs:
           git checkout -q Cargo.toml Cargo.lock
           sed -i '/^\[patch\.crates-io\]/,/^\[/{/path = "patches\//d}' Cargo.toml
           cargo metadata --format-version 1 > /dev/null
-          awk -F'"' '/^name =/{n=$2} /^version =/{print n, $2}' patches/patches.toml |
-            while read -r name version; do cargo update -p "$name" --precise "$version"; done
+          pins=$(awk -F'"' '/^name =/{n=$2} /^version =/{print n, $2}' patches/patches.toml)
+          # Twice: one may be held at a newer version by another that goes back
+          # after it.
+          while read -r name version; do
+            cargo update -q -p "$name" --precise "$version" 2> /dev/null || true
+          done <<< "$pins"
+          while read -r name version; do
+            cargo update -q -p "$name" --precise "$version"
+          done <<< "$pins"
           cargo deny --all-features check advisories
-
-  fuzz:
-    # Corpus replay runs on every PR as a normal test; here each target runs
-    # from its seeds. This repository is public, so nothing a target finds is
-    # printed or uploaded: run the targets locally to see it (D-461).
-    name: Fuzz
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    permissions:
-      contents: read
-    env:
-      # crash-handler and AddressSanitizer both replace pthread_create (G-746).
-      # The same for the build and the runs, or everything builds twice.
-      RUSTFLAGS: --cfg sanitizer_compat
-      FUZZ_TOOLCHAIN: nightly-2026-12-20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # The pictures' decoder lives in owncord-client, which links GStreamer
-      # through owncord-platform.
-      - uses: ./.github/actions/setup
-        with:
-          packages: client
-          rust: "false"
-      # libFuzzer instrumentation needs a nightly compiler.
-      - name: Install nightly
-        run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
-      - name: Install cargo-fuzz
-        run: cargo "+$FUZZ_TOOLCHAIN" install cargo-fuzz@0.13.2 --locked
-      - name: Build the targets
-        run: |
-          (cd crates/owncord-text/fuzz && cargo "+$FUZZ_TOOLCHAIN" fuzz build)
-          (cd fuzz && cargo "+$FUZZ_TOOLCHAIN" fuzz build)
-      - name: Seed
-        run: |
-          crates/owncord-text/fuzz/seed.sh
-          fuzz/seed.sh
-      - name: Fuzz (25 minutes)
-        run: |
-          failed=0
-          run_target() {
-            local dir="$1"
-            shift
-            (cd "$dir" && cargo "+$FUZZ_TOOLCHAIN" fuzz run "$@" > /dev/null 2>&1) || failed=1
-          }
-          run_target crates/owncord-text/fuzz markup -- -dict=markup.dict -max_total_time=600
-          run_target fuzz frames -- -dict=frames.dict -max_total_time=300
-          run_target fuzz images -- -max_len=4096 -max_total_time=480
-          run_target fuzz deep_link -- -max_total_time=120
-          if [ "$failed" != 0 ]; then
-            echo "A fuzz target failed. Run the targets locally (D-461)."
-            exit 1
-          fi
 
   measure:
     # B1, B1c, B2 and B7 on a release build, 10 minutes each, then B3 from two
     # runs of 3 minutes with one and five populated servers. The runners have
-    # no GPU (lavapipe on Linux, WARP on Windows), so the numbers are a trend
-    # to catch regressions, not the GPU-machine pass mark. Report only.
+    # no GPU (lavapipe on Linux, WARP on Windows), so these are not the numbers
+    # of a real machine. budgets.json holds the ones that hardly move.
     name: Release-build measurements (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -299,3 +261,15 @@ jobs:
           name: measure-${{ runner.os }}
           path: ${{ runner.temp }}/measure
           retention-days: 30
+      # The first start of a runner reads a cold disk, so the start times count
+      # from the second run on (D-552).
+      - name: Budgets
+        shell: bash
+        run: |
+          system="$(tr '[:upper:]' '[:lower:]' <<< "$RUNNER_OS")"
+          failed=0
+          for run in "" servers-1 servers-5; do
+            scripts/check-budgets.sh nightly "$system${run:+-$run}" \
+              < "$RUNNER_TEMP/measure/$run/result.json" || failed=1
+          done
+          exit "$failed"

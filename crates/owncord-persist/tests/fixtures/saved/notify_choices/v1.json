@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "servers": {
+    "chat.example:8443/7": {
+      "level": "mentions",
+      "channels": { "12": "nothing" },
+      "muted": { "13": 1766563200000 }
+    }
+  }
+}

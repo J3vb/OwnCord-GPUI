@@ -12,9 +12,13 @@
 
 mod clippy_config;
 mod deps;
+mod docs;
 mod egress;
 mod limits;
+mod manifests;
 mod patches;
+mod ratchet;
+mod rules;
 mod source;
 mod unsafe_check;
 mod workspace;
@@ -31,11 +35,14 @@ type Check = fn(&Workspace) -> Result<Vec<String>>;
 /// Every check, by the name that runs it alone.
 const CHECKS: &[(&str, Check)] = &[
     ("check-deps", deps::run),
+    ("check-manifests", manifests::run),
     ("check-unsafe", unsafe_check::run),
     ("check-egress", egress::run),
     ("check-clippy-config", clippy_config::run),
     ("check-patches", patches::run),
     ("check-limits", limits::run),
+    ("check-rules", rules::run),
+    ("check-docs", docs::run),
 ];
 
 /// `compare-lists` ends with this when a list got looser, so that CI can tell
@@ -61,7 +68,11 @@ fn main() -> ExitCode {
         [] | ["all"] => run_all(&ws),
         ["update-lists"] => report("update-lists", limits::update(&ws)),
         ["compare-lists", revision] => {
-            let found = limits::compare(&ws, revision);
+            let found = limits::compare(&ws, revision).and_then(|mut rows| {
+                rows.extend(ratchet::compare(&ws, revision)?);
+                rows.extend(rules::compare(&ws, revision)?);
+                Ok(rows)
+            });
             let looser = found.as_ref().is_ok_and(|rows| !rows.is_empty());
             let passed = report("compare-lists", found);
             if looser {

@@ -81,7 +81,3 @@ pub fn init(cx: &mut gpui::App) {
     overlay::bind_keys(cx);
     toast::init(cx);
 }
-
-// Layer edges from docs/architecture.md section 2.4 not used yet; their
-// lanes replace these with real imports.
-use owncord_bridge as _;

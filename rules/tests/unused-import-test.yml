@@ -1,0 +1,6 @@
+id: unused-import
+valid:
+  - "use std::fmt::Write as _;"
+  - "use crate::rows as r;"
+invalid:
+  - "use owncord_bridge as _;"

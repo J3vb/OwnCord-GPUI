@@ -5,7 +5,7 @@ name: Scheduled failures
 
 on:
   workflow_run:
-    workflows: [CI, Nightly, Packages, Perf, Test build, Voice interop]
+    workflows: [Build cache, CI, Fuzz, Nightly, Packages, Perf, Probes, Test build, Voice interop]
     types: [completed]
 
 permissions: {}
@@ -17,10 +17,13 @@ concurrency:
 jobs:
   report:
     name: Open or update the issue
+    # A run that hits its time limit counts as cancelled. On main that is mostly
+    # a newer push, on a schedule it is not.
     if: >-
-      (github.event.workflow_run.event == 'schedule' ||
-      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) &&
-      contains(fromJSON('["failure","timed_out","startup_failure"]'), github.event.workflow_run.conclusion)
+      (github.event.workflow_run.event == 'schedule' &&
+      contains(fromJSON('["failure","cancelled","startup_failure"]'), github.event.workflow_run.conclusion)) ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+      contains(fromJSON('["failure","startup_failure"]'), github.event.workflow_run.conclusion))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

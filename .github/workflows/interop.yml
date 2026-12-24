@@ -15,8 +15,8 @@ name: Voice interop
 
 on:
   schedule:
-    # 03:17 UTC, after the nightly workflow.
-    - cron: "17 3 * * *"
+    # 21:17 UTC, an hour after the nightly workflow.
+    - cron: "17 21 * * *"
   workflow_dispatch:
     inputs:
       owncord_ref:
@@ -43,25 +43,6 @@ env:
   RUST_BACKTRACE: short
 
 jobs:
-  plan:
-    name: Plan
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
-    steps:
-      # The `dev` row is the early warning of the nightly: never on a PR.
-      - id: matrix
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          rows='{"os":"ubuntu-24.04","owncord":"pin"},{"os":"windows-2025","owncord":"pin"}'
-          if [ "$EVENT" != pull_request ]; then
-            rows="$rows"',{"os":"ubuntu-24.04","owncord":"dev"}'
-          fi
-          echo "matrix=[$rows]" >> "$GITHUB_OUTPUT"
-
   # Apart from the job below: that one runs npm packages, so it neither fills
   # nor reads a build cache.
   peer:
@@ -97,16 +78,20 @@ jobs:
           name: interop-peer-${{ matrix.os }}
           path: peer
           if-no-files-found: error
-          retention-days: 1
+          # "Re-run failed jobs" needs it later.
+          retention-days: 7
 
   interop:
     name: Interop, OwnCord ${{ matrix.owncord }} (${{ matrix.os }})
-    needs: [plan, peer]
+    needs: peer
     if: ${{ !inputs.build_only }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+        os: [ubuntu-24.04, windows-2025]
+        owncord: [pin]
+        # The `dev` row is the early warning of the nightly: never on a PR.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[]' || '[{"os":"ubuntu-24.04","owncord":"dev"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:

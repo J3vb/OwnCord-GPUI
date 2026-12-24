@@ -1,6 +1,6 @@
 //! The main pane: channel header, the message list (`MessageList`) and the
-//! composer. Pictures are drawn by `pictures`; file cards and the hover
-//! toolbar arrive with their lanes.
+//! composer. Pictures are drawn by `pictures`, file cards by `files` and the
+//! hover toolbar by `message_actions`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -710,8 +710,10 @@ fn message(
         window,
         cx,
     );
+    let place = (r.row.server_id()).map(|id| (ctx.window.read(cx).key().0, id));
     let files = super::files::cards(
         ctx.session,
+        place,
         ix,
         &stored,
         &|n, a| cover(VIDEO_SPOILER, n, a),

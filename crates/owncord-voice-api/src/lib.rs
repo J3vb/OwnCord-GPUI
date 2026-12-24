@@ -9,9 +9,9 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Design: section
 //! 9.2 (call ownership and routing), section 3.3 (queues), D-13.
 //!
-//! This is a frozen interface (section 14, step 1): a change is a small
-//! separate PR reviewed for architecture. Enums that will grow with the voice
-//! lane are `#[non_exhaustive]`, so adding a variant does not break callers.
+//! This is a frozen interface: a change is a small separate PR reviewed for
+//! architecture. Enums that grow are `#[non_exhaustive]`, so adding a variant
+//! does not break callers.
 //!
 //! Data flow (section 9.2):
 //!

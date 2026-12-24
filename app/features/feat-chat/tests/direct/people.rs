@@ -128,6 +128,8 @@ fn in_voice(r: &mut Rig, rooms: &[(i64, &[i64])]) {
                     camera: false,
                     live: false,
                     music: false,
+                    heard: false,
+                    doing: None,
                 })
                 .collect();
             (super::ch(*channel), people)

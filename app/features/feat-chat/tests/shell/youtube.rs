@@ -169,7 +169,10 @@ fn playing_another_video_gives_up_the_first(cx: &mut TestAppContext) {
     pass(&mut vcx, Duration::from_millis(500));
     click(&mut vcx, "video-link-play-13-0");
     assert!(vcx.debug_bounds("video-link-play-12-0").is_some());
-    pass(&mut vcx, Duration::from_secs(2));
+    // The player of the first is there before that of the second.
+    pass(&mut vcx, Duration::from_millis(600));
+    assert!(vcx.debug_bounds("video-link-opening-13-0").is_some());
+    pass(&mut vcx, Duration::from_millis(1400));
     assert!(vcx.debug_bounds("video-link-player-12-0").is_none());
     assert!(vcx.debug_bounds("video-link-player-13-0").is_some());
     assert_eq!(host.open.get(), 1);

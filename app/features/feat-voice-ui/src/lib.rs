@@ -37,7 +37,9 @@ use owncord_client::types::{
     UserId, VideoViews,
 };
 use owncord_client::{GroupValues, SettingGroup, SettingValue, SettingsStore};
+use owncord_ui::chrome::SETTINGS_CONTEXT;
 use owncord_ui::kit::Paste;
+use owncord_ui::overlay::OVERLAY_CONTEXT;
 use owncord_viewmodel::{CallViewChoices, ViewModels, VoiceControl};
 
 pub use call_view::CallView;
@@ -147,6 +149,10 @@ pub trait CallActions: 'static {
     /// Opens the direct message with `user`.
     fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App);
 
+    /// Brings the main window to the front, or opens it again when it was
+    /// closed to the tray.
+    fn show_main_window(&self, cx: &mut App);
+
     /// Whether [`Self::keep_above`] works on this window: some systems have
     /// no way to ask for it. Asked once per window.
     fn can_keep_above(&self, window: &Window) -> bool;
@@ -207,8 +213,14 @@ pub struct CallUi {
 
 /// Registers the bindings.
 pub fn bind_keys(cx: &mut App) {
+    // Somewhere in the settings or a dialog. Said this way it goes before the
+    // binding for everywhere, whatever in there has the keyboard.
+    let covered = format!("!(!({SETTINGS_CONTEXT} || {OVERLAY_CONTEXT}))");
     cx.bind_keys([
         KeyBinding::new("ctrl-shift-v", ToggleCamera, None),
+        // The preview would open under them: the keys paste, as outside a
+        // call.
+        KeyBinding::new("ctrl-shift-v", Paste, Some(&covered)),
         KeyBinding::new("f", ToggleFullScreen, Some(CALL_CONTEXT)),
         KeyBinding::new("f", ToggleFullScreen, Some(popout::POP_OUT_CONTEXT)),
     ]);

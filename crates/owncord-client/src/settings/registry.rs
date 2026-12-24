@@ -393,6 +393,9 @@ pub const SOUND_MUTE_DEAFEN: &str = "notifications.sound_mute_deafen";
 /// `notifications.sound_push_to_talk`: the push-to-talk key opening and
 /// closing the microphone; off at first.
 pub const SOUND_TALK: &str = "notifications.sound_push_to_talk";
+/// `notifications.sound_stream`: shared screens in the call, and who watches
+/// the user's own.
+pub const SOUND_STREAM: &str = "notifications.sound_stream";
 /// `notifications.sound_connection`: the call dropping and coming back.
 pub const SOUND_CONNECTION: &str = "notifications.sound_connection";
 /// `notifications.flash_taskbar`.
@@ -445,6 +448,12 @@ const fn def(
         default,
         keywords,
     }
+}
+
+/// The switch of a sound (UI-37).
+const fn sound(key: &'static str, on: bool, keywords: &'static [&'static str]) -> SettingDef {
+    let (group, on) = (SettingGroup::Notifications, SettingValue::Bool(on));
+    def(key, group, SettingKind::Bool, on, keywords)
 }
 
 fn text(s: &'static str) -> SettingValue {
@@ -943,62 +952,19 @@ pub fn all() -> &'static [SettingDef] {
                 text("modern"),
                 &["modern", "classic", "tones"],
             ),
-            def(
-                SOUND_MESSAGE,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["ping", "chime"],
+            sound(SOUND_MESSAGE, true, &["ping", "chime"]),
+            sound(SOUND_MENTION, true, &["ping", "chime"]),
+            sound(SOUND_RING, true, &["call", "ringtone", "phone"]),
+            sound(SOUND_RINGBACK, true, &["call", "calling", "phone"]),
+            sound(SOUND_JOIN_LEAVE, true, &["voice", "call"]),
+            sound(SOUND_MUTE_DEAFEN, true, &["voice", "microphone"]),
+            sound(SOUND_TALK, false, &["ptt", "voice", "microphone"]),
+            sound(
+                SOUND_STREAM,
+                true,
+                &["voice", "call", "share", "screen", "viewers"],
             ),
-            def(
-                SOUND_MENTION,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["ping", "chime"],
-            ),
-            def(
-                SOUND_RING,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["call", "ringtone", "phone"],
-            ),
-            def(
-                SOUND_RINGBACK,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["call", "calling", "phone"],
-            ),
-            def(
-                SOUND_JOIN_LEAVE,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["voice", "call"],
-            ),
-            def(
-                SOUND_MUTE_DEAFEN,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["voice", "microphone"],
-            ),
-            def(
-                SOUND_TALK,
-                Notifications,
-                Bool,
-                SettingValue::Bool(false),
-                &["ptt", "voice", "microphone"],
-            ),
-            def(
-                SOUND_CONNECTION,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["voice", "call"],
-            ),
+            sound(SOUND_CONNECTION, true, &["voice", "call"]),
             def(
                 ALLOW_PLAIN_LOOPBACK,
                 Network,
@@ -1105,6 +1071,48 @@ pub fn find(key: &str) -> Option<&'static SettingDef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every value a setting may have been saved with; of a range, the ends.
+    fn values(def: &SettingDef) -> Vec<serde_json::Value> {
+        match &def.kind {
+            SettingKind::Bool => vec![true.into(), false.into()],
+            SettingKind::Int { min, max } => vec![(*min).into(), (*max).into()],
+            SettingKind::Level(levels) => levels.iter().map(|l| (*l).into()).collect(),
+            SettingKind::Choice(ids) => ids.iter().map(|id| (*id).into()).collect(),
+            SettingKind::Device => vec!["usb-1".into(), "".into()],
+            SettingKind::Color => vec!["#7c5cff".into(), "".into()],
+            SettingKind::Version => vec!["1.2.3".into(), "".into()],
+        }
+    }
+
+    // `saved_values.json` holds every key and value a settings.json may have
+    // (D-553). A setting that is new is added there. One that is renamed or
+    // loses a value keeps its old line and needs a migration, or the choice
+    // of everyone who made it is gone. Until the first release a line may
+    // simply go.
+    #[test]
+    fn a_saved_setting_is_still_understood() {
+        let saved: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+            serde_json::from_str(include_str!("saved_values.json")).unwrap();
+        for (key, values) in &saved {
+            let def = find(key).unwrap_or_else(|| panic!("no setting `{key}` any more"));
+            for value in values {
+                assert!(def.from_json(value).is_some(), "`{key}` refuses {value}");
+            }
+        }
+        for def in all() {
+            let known = saved.get(def.key).map(Vec::as_slice).unwrap_or_default();
+            let new: Vec<_> = values(def)
+                .into_iter()
+                .filter(|v| !known.contains(v))
+                .collect();
+            assert!(
+                new.is_empty(),
+                "add to saved_values.json: `{}` {new:?}",
+                def.key
+            );
+        }
+    }
 
     #[test]
     fn keys_are_unique_named_by_group_and_defaults_are_valid() {

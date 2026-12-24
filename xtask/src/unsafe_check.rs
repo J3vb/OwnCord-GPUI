@@ -1,17 +1,14 @@
 //! `check-unsafe`: `unsafe` only in owncord-platform (section 2.4 item 3).
 //!
-//! Two parts: every other member inherits the workspace lints (which forbid
-//! `unsafe_code`), and no source file outside the platform crate contains an
-//! `unsafe` block, fn, impl, trait, extern block or attribute. The platform
-//! crate's own lint table must equal the workspace table except for the
-//! unsafe-related keys.
+//! Every other member inherits the workspace lints, and `unsafe_code =
+//! "forbid"` there is what refuses each form of it, an `allow` too. The
+//! platform crate's own lint table must equal the workspace table except for
+//! the unsafe-related keys.
 
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
-use syn::visit::Visit;
 
-use crate::source::{SourceFile, line, member_sources};
 use crate::workspace::Workspace;
 
 pub const UNSAFE_CRATE: &str = "owncord-platform";
@@ -23,60 +20,6 @@ const PLATFORM_EXTRA: &[(&str, &str, &str)] = &[
     ("clippy", "undocumented_unsafe_blocks", "deny"),
     ("clippy", "multiple_unsafe_ops_per_block", "deny"),
 ];
-
-#[derive(Default)]
-struct UnsafeFinder {
-    lines: Vec<(usize, &'static str)>,
-}
-
-impl<'ast> Visit<'ast> for UnsafeFinder {
-    fn visit_expr_unsafe(&mut self, node: &'ast syn::ExprUnsafe) {
-        self.lines
-            .push((line(node.unsafe_token.span), "unsafe block"));
-        syn::visit::visit_expr_unsafe(self, node);
-    }
-    fn visit_signature(&mut self, node: &'ast syn::Signature) {
-        if let syn::Safety::Unsafe(t) = &node.safety {
-            self.lines.push((line(t.span), "unsafe fn"));
-        }
-        syn::visit::visit_signature(self, node);
-    }
-    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
-        if let Some(t) = &node.unsafety {
-            self.lines.push((line(t.span), "unsafe impl"));
-        }
-        syn::visit::visit_item_impl(self, node);
-    }
-    fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
-        if let Some(t) = &node.unsafety {
-            self.lines.push((line(t.span), "unsafe trait"));
-        }
-        syn::visit::visit_item_trait(self, node);
-    }
-    fn visit_item_foreign_mod(&mut self, node: &'ast syn::ItemForeignMod) {
-        self.lines
-            .push((line(node.abi.extern_token.span), "extern block"));
-        syn::visit::visit_item_foreign_mod(self, node);
-    }
-    fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
-        if node.path().is_ident("unsafe") {
-            self.lines
-                .push((line(node.pound_token.span), "unsafe attribute"));
-        }
-        syn::visit::visit_attribute(self, node);
-    }
-}
-
-/// `unsafe` occurrences in one file as `path:line: what`.
-pub fn find_unsafe(file: &SourceFile) -> Vec<String> {
-    let mut finder = UnsafeFinder::default();
-    finder.visit_file(&file.ast);
-    finder
-        .lines
-        .into_iter()
-        .map(|(l, what)| format!("{}:{l}: {what} outside {UNSAFE_CRATE}", file.rel))
-        .collect()
-}
 
 /// Checks one member manifest's `[lints]` table.
 pub fn check_manifest(
@@ -152,11 +95,6 @@ pub fn run(ws: &Workspace) -> Result<Vec<String>> {
         let manifest: toml::Table = toml::from_str(&std::fs::read_to_string(&manifest_path)?)
             .with_context(|| format!("parsing {}", manifest_path.display()))?;
         problems.extend(check_manifest(&member.name, &manifest, &workspace_lints));
-        if member.name != UNSAFE_CRATE {
-            for file in member_sources(ws, &member.dir)? {
-                problems.extend(find_unsafe(&file));
-            }
-        }
     }
     Ok(problems)
 }
@@ -164,61 +102,6 @@ pub fn run(ws: &Workspace) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn file(code: &str) -> SourceFile {
-        SourceFile {
-            rel: "crates/x/src/lib.rs".into(),
-            text: code.to_owned(),
-            ast: syn::parse_file(code).unwrap(),
-        }
-    }
-
-    #[test]
-    fn finds_every_unsafe_form() {
-        let found = find_unsafe(&file(
-            r#"
-            fn a() { let _ = unsafe { 1 }; }
-            unsafe fn b() {}
-            unsafe impl Send for X {}
-            unsafe trait T {}
-            unsafe extern "C" { fn c(); }
-            #[unsafe(no_mangle)] fn d() {}
-            impl X { unsafe fn e(&self) {} }
-            "#,
-        ));
-        let kinds: Vec<_> = found
-            .iter()
-            .map(|f| f.split(": ").nth(1).unwrap_or_default().to_owned())
-            .collect();
-        for k in [
-            "unsafe block",
-            "unsafe fn",
-            "unsafe impl",
-            "unsafe trait",
-            "extern block",
-            "unsafe attribute",
-        ] {
-            assert!(
-                kinds.iter().any(|x| x.starts_with(k)),
-                "{k} missing from {found:?}"
-            );
-        }
-        assert!(found[0].starts_with("crates/x/src/lib.rs:2:"), "{found:?}");
-    }
-
-    // Edge case: the word appearing in strings, comments and identifiers is
-    // not code.
-    #[test]
-    fn ignores_text_mentions() {
-        let found = find_unsafe(&file(
-            r#"
-            // unsafe { }
-            /// unsafe fn in docs
-            fn not_unsafe() { let _s = "unsafe { x }"; let unsafe_count = 1; let _ = unsafe_count; }
-            "#,
-        ));
-        assert!(found.is_empty(), "{found:?}");
-    }
 
     fn ws_lints() -> toml::Table {
         toml::from_str(

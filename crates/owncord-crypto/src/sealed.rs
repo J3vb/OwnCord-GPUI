@@ -138,6 +138,15 @@ mod tests {
         assert_eq!(other.open(b"a#7", &sealed), Err(CryptoError::OpenFailed));
     }
 
+    /// A file an earlier build sealed still opens (D-553).
+    #[test]
+    fn the_format_stays() {
+        let key = FileKey::from_text("AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=").unwrap();
+        let sealed = "AWVmZ2hpamtsbW5vcC6m9ZNw6PWi3lNAFPVNZTBBP/E//DA=";
+        let plain = key.open(b"a#7", &encoding::decode(sealed).unwrap());
+        assert_eq!(&*plain.unwrap(), "héllo".as_bytes());
+    }
+
     #[test]
     fn changed_or_cut_bytes_do_not_open() {
         let key = FileKey::generate().unwrap();

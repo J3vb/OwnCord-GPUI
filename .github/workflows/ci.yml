@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
       tree: ${{ steps.tree.outputs.tree }}
@@ -48,24 +49,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       # The checkout of a PR is the merge with the base, so HEAD^1 is the base.
-      # On main the performance and interop jobs only fill their build cache,
-      # which needs doing when something it depends on changed.
+      # Main measures on a schedule, and cache.yml fills its build cache.
       - id: changed
-        env:
-          EVENT: ${{ github.event_name }}
+        if: github.event_name == 'pull_request'
         run: |
-          files="$(git diff --name-only --no-renames HEAD^1 HEAD | grep -vE '/tests/|(^|[/_])tests\.rs$|\.md$' || true)"
+          files="$(git diff --name-only --no-renames HEAD^1 HEAD | grep -vE '^(app|crates)/.*(/tests/|[/_]tests\.rs$)|\.md$' || true)"
           changed() {
             if grep -qE "$2" <<< "$files"; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"
           }
           build='(.*/)?Cargo\.(toml|lock)$|rust-toolchain\.toml|\.cargo/|patches/|scripts/webrtc-toolchain\.sh|\.github/actions/setup/'
-          if [ "$EVENT" = push ]; then
-            changed perf "^($build|\.github/workflows/perf\.yml)"
-            changed interop "^($build|\.github/workflows/interop\.yml)"
-          else
-            changed perf "^($build|app/|crates/|\.github/workflows/(ci|perf)\.yml)"
-            changed interop "^($build|tests/interop/|crates/|\.github/workflows/(ci|interop)\.yml)"
-          fi
+          changed perf "^($build|app/|crates/|budgets\.json|\.github/workflows/(ci|perf)\.yml)"
+          changed interop "^($build|tests/interop/|crates/|\.github/workflows/(ci|interop)\.yml)"
       # On a PR this is the merge with main, the state that would land.
       - id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -76,14 +70,20 @@ jobs:
           path: ci-passed
           key: ci-passed-${{ steps.tree.outputs.tree }}
           lookup-only: true
+      # As it is now: the event of a push just before "ready" still says draft
+      # (G-613).
       - id: mode
         env:
-          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
           PASSED: ${{ steps.passed.outputs.cache-hit }}
         run: |
           mode=full
           if [ "$PASSED" = "true" ]; then mode=passed; fi
-          if [ "$DRAFT" = "true" ]; then mode=draft; fi
+          if [ -n "$PULL" ]; then
+            draft="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL" --jq .draft)"
+            if [ "$draft" = "true" ]; then mode=draft; fi
+          fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
   # Windows builds slower, so clippy and the tests run side by side there. On
@@ -179,7 +179,7 @@ jobs:
           cache: false
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: cargo-deny@0.22.3,zizmor@1.33.1
+          tool: cargo-deny@0.22.3,cargo-shear@1.14.1,zizmor@1.33.1
       # `go install` verifies a module against the Go checksum database.
       - name: Install actionlint and gitleaks
         run: |
@@ -197,25 +197,27 @@ jobs:
       - name: Repository checks (xtask)
         if: ${{ !cancelled() }}
         run: cargo xtask all
-      # The shrink-only lists against main's (HEAD^1 of the merge). The label is
+      # The lists and budgets against main's (HEAD^1 of the merge). The label is
       # read now and not from the event, so adding it and running this job again
       # is enough.
-      - name: No list got looser
+      - name: No list or budget got looser
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           LABELS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
         run: |
           result=0
-          cargo xtask compare-lists HEAD^1 || result=$?
+          cargo xtask compare-lists HEAD^1 2>looser.txt || result=$?
+          cat looser.txt
           # 3 is a looser list, anything else a check that did not run.
           if [ "$result" != 3 ]; then exit "$result"; fi
+          sed -n '/^compare-lists:/,$p' looser.txt >> "$GITHUB_STEP_SUMMARY"
           labels="$(gh api "$LABELS" --jq '.[].name')"
           if grep -qx raise-baseline <<< "$labels"; then
             echo "::warning::This pull request loosens a list (raise-baseline)."
             exit 0
           fi
-          echo "::error::A shrink-only list got looser. Split the code, or say why in the description, add the label raise-baseline and run this job again."
+          echo "::error::A limit, a budget or a list of exceptions changed in a way that may be looser. Undo that, or say why in the description; a maintainer then adds the label raise-baseline and runs this job again."
           exit 1
       - name: Protocol copy matches the pinned OwnCord commit
         if: ${{ !cancelled() }}
@@ -223,9 +225,25 @@ jobs:
       - name: Patched crates match upstream + patch
         if: ${{ !cancelled() }}
         run: bash patches/verify.sh
-      - name: Licences and advisories (cargo-deny)
+      - name: Licences, bans and sources (cargo-deny)
         if: ${{ !cancelled() }}
-        run: cargo deny --all-features --locked check
+        run: cargo deny --all-features --locked check bans licenses sources
+      # A new advisory is not the fault of a pull request that leaves the
+      # dependencies alone. Main and the nightly go red for it.
+      - name: Advisories (cargo-deny)
+        if: ${{ !cancelled() }}
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if cargo deny --all-features --locked check advisories; then exit 0; fi
+          if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- Cargo.lock deny.toml; then
+            echo "::warning::An advisory for a dependency that this pull request did not touch."
+            exit 0
+          fi
+          exit 1
+      - name: Dependencies nothing uses
+        if: ${{ !cancelled() }}
+        run: cargo shear --deny-warnings
       - name: Workflows (actionlint)
         if: ${{ !cancelled() }}
         run: actionlint -color
@@ -237,13 +255,20 @@ jobs:
       # The runner's own shellcheck, which actionlint uses too.
       - name: Shell scripts
         if: ${{ !cancelled() }}
-        run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
+        run: git ls-files -z '*.sh' packaging/linux/AppRun | xargs -0 shellcheck --severity=warning
       # Only the history of the commit under test: without --log-opts
       # gitleaks runs `git log --all`, which also scans every other fetched
       # branch, whose allowlist entries are not on this one (G-321).
       - name: Secret scan (gitleaks)
         if: ${{ !cancelled() }}
         run: gitleaks git --no-banner --redact --verbose --log-opts="--full-history HEAD" .
+      # Last, because they run npm packages.
+      - name: Rules for our own code
+        if: ${{ !cancelled() }}
+        run: scripts/check-rules.sh
+      - name: Copied code
+        if: ${{ !cancelled() }}
+        run: scripts/check-copies.sh ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
   realserver:
     name: Real-server scenarios (Linux)
@@ -293,9 +318,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/perf.yml
     with:
-      # Looser than the 6 ms budget of the scheduled run: see D-460.
-      gate_p99_ms: "8"
-      build_only: ${{ github.event_name == 'push' }}
+      gate: pull-request
 
   interop:
     name: Voice interop
@@ -304,12 +327,12 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/interop.yml
-    with:
-      build_only: ${{ github.event_name == 'push' }}
 
   ci-ok:
     name: ci-ok
-    if: always()
+    # Not for a run that a newer push replaced: it would wait for a machine, and
+    # the new run for it.
+    if: ${{ !cancelled() }}
     needs: [plan, checks, rust, realserver, perf, interop]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -1,6 +1,6 @@
 //! The scripted fake OwnCord server (section 12 session suite).
 //!
-//! It speaks enough of the protocol at the pinned commit for step 1: auth
+//! It speaks enough of the protocol at the pinned commit for the tests: auth
 //! with replay tiers (`buffer` from a 1,000-event ring, `none` with a
 //! `ready`), `SERVER_BUSY`, `SESSION_REPLACED` for the same device session,
 //! `cseq`, `ping`/`pong`, `channel_focus` topic delivery, `chat_send` with

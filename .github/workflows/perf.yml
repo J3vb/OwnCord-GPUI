@@ -3,18 +3,18 @@ name: Perf
 # B5 (docs/architecture.md section 1): the scripted fling over a 10,000-message
 # channel with 2,000 members on the real app shell, under Xvfb with Mesa lavapipe. Software
 # Vulkan makes GPU time meaningless, so the gate is the CPU-side draw time
-# per frame (layout, prepaint and paint), p99. Runs nightly and by hand
-# against the 6 ms budget, and from ci.yml, gating the merge, on PRs that
-# touch the list, its rows or the markup (D-460).
+# per frame (layout, prepaint and paint), p99, held to `scroll-p99-ms` of
+# budgets.json. Runs nightly and by hand, and from ci.yml, gating the merge,
+# on PRs that touch the app, a crate or the budget (D-460).
 
 on:
   schedule:
-    - cron: "47 3 * * *"
+    - cron: "47 21 * * *"
   workflow_dispatch:
   workflow_call:
     inputs:
-      gate_p99_ms:
-        description: The p99 draw time that fails the run
+      gate:
+        description: Which `scroll-p99-ms` of budgets.json fails the run
         type: string
         required: true
       build_only:
@@ -59,20 +59,24 @@ jobs:
         shell: bash
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
-          SCROLL_GATE_P99_MS: ${{ inputs.gate_p99_ms || '6' }}
+          GATE: ${{ inputs.gate || 'scheduled' }}
           # A large server, so work that grows with the members shows.
           SCROLL_MEMBERS: "2000"
           SCROLL_CHANNELS: "0"
         # Runner noise only adds time, so the best of three runs is the
         # measure: a real regression fails all three (G-381).
         run: |
+          budget() { jq -er --arg gate "$1" '."scroll-p99-ms"[$gate]' budgets.json; }
+          SCROLL_GATE_P99_MS="$(budget "$GATE")"
+          export SCROLL_GATE_P99_MS
+          best="$(budget scheduled)"
           for run in 1 2 3; do
             if xvfb-run -a -s "-screen 0 1920x1080x24" \
               target/release/examples/scroll | tee "$RUNNER_TEMP/b5-$run.txt"; then
               grep '^B5 ' "$RUNNER_TEMP/b5-$run.txt" | sed "s/^/run $run: /" >> "$GITHUB_STEP_SUMMARY"
               p99="$(sed -n 's/^B5 .* p99=\([0-9.]*\).*/\1/p' "$RUNNER_TEMP/b5-$run.txt" | head -1)"
-              if awk -v p="$p99" 'BEGIN { exit !(p > 6) }'; then
-                echo "::warning::B5 draw p99 is $p99 ms, over the 6 ms budget"
+              if awk -v p="$p99" -v best="$best" 'BEGIN { exit !(p > best) }'; then
+                echo "::warning::B5 draw p99 is $p99 ms, over the $best ms of the scheduled run"
               fi
               exit 0
             fi

@@ -649,6 +649,3 @@ pub fn register_with_content(
         .into()
     });
 }
-
-// The bridge arrives in this crate with the typing and send-queue lanes.
-use owncord_bridge as _;

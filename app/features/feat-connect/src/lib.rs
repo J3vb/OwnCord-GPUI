@@ -47,6 +47,3 @@ pub fn register(
             .into()
     });
 }
-
-// Layer edge from docs/architecture.md section 2.4 not used yet.
-use owncord_bridge as _;
