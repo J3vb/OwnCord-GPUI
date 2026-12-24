@@ -118,8 +118,8 @@
 "crates/owncord-desktop/src/games/libraries.rs" = 550
 "crates/owncord-desktop/src/games/wine.rs" = 550
 "crates/owncord-desktop/src/notify.rs" = 600
+"crates/owncord-platform/src/capture/screen.rs" = 550
 "crates/owncord-platform/src/global_keys/portal.rs" = 550
-"crates/owncord-platform/src/screen.rs" = 550
 "crates/owncord-platform/src/screen/windows/encoder.rs" = 800
 "crates/owncord-proto/src/payloads/chat.rs" = 550
 "crates/owncord-testserver/src/server.rs" = 2450
