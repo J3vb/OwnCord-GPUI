@@ -2,11 +2,17 @@ use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::libraries::{
-    Libraries, Vdf, parse_app_manifest, parse_epic_item, parse_vdf, read_epic, read_steam,
-    steam_library_paths,
-};
+use super::epic::{parse_epic_item, read_epic};
+use super::find::{State, find_with, pick};
+use super::libraries::Libraries;
+use super::own_list::{GAMES_JSON, ListEntry, parse_list, path_tails};
+use super::picker::{MAX_PROGRAMS, list_procs};
+use super::process::{Proc, UNKNOWN_START};
+use super::steam::{Vdf, parse_app_manifest, parse_vdf, read_steam, steam_library_paths};
 use super::*;
+
+mod launchers;
+mod steam_sandbox;
 
 // -- fixtures --------------------------------------------------------------------
 
@@ -267,9 +273,9 @@ fn steam_background_apps_are_not_games_and_do_not_beat_the_game() {
         ("Wallpaper Engine", "wallpaper_engine"),
         ("Blender", "Blender"),
     ] {
-        assert!(super::libraries::is_steam_non_game(name, dir), "{name}");
+        assert!(super::steam::is_steam_non_game(name, dir), "{name}");
     }
-    assert!(!super::libraries::is_steam_non_game("Hades", "Hades"));
+    assert!(!super::steam::is_steam_non_game("Hades", "Hades"));
     let root = norm(&tmp.path().join("steam"));
     let wallpaper = proc_at(
         &format!("{root}/steamapps/common/wallpaper_engine/wallpaper64.exe"),
