@@ -214,3 +214,28 @@ fn the_tabs_that_do_not_fit_open_with_the_keyboard(cx: &mut TestAppContext) {
         "{opened:?} {hidden:?}"
     );
 }
+
+/// The list of a folder marks a server with unread messages; one with
+/// mentions has their number instead.
+#[gpui::test]
+fn a_folders_list_marks_unread_servers(cx: &mut TestAppContext) {
+    let (_, mut vcx, models) = open_three(cx, 1280.);
+    drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
+    let marked = |vcx: &mut VisualTestContext, unread, mentions| {
+        vcx.update(|_, cx| {
+            let servers = models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                s.set_unread(SessionId::new(101).unwrap(), unread, mentions);
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+        click(vcx, "server-folder-1");
+        let dot = vcx.debug_bounds("menu-server-unread").is_some();
+        keys(vcx, "escape");
+        dot
+    };
+    assert!(!marked(&mut vcx, false, 0));
+    assert!(marked(&mut vcx, true, 0));
+    assert!(!marked(&mut vcx, true, 2));
+}

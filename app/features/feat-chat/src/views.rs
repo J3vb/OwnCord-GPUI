@@ -78,6 +78,7 @@ pub(crate) mod picture_menu;
 pub(crate) mod pictures;
 pub mod ping;
 pub mod pins;
+mod placeholders;
 mod plus_menu;
 mod poll_card;
 mod popout;

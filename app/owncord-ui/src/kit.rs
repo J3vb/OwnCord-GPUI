@@ -1234,6 +1234,7 @@ pub struct MenuItem {
 #[derive(Clone)]
 struct ServerRow {
     key: SharedString,
+    unread: bool,
     mentions: u32,
 }
 
@@ -1287,15 +1288,21 @@ impl MenuItem {
     }
 
     /// An entry for the server `key`, called `name`: its icon before the
-    /// name and its unread mentions at the end.
+    /// name, and at the end its unread mentions, or a dot while it has
+    /// `unread` messages without one.
     pub fn server(
         key: impl Into<SharedString>,
         name: UserText,
+        unread: bool,
         mentions: u32,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         let key = key.into();
-        let server = Some(ServerRow { key, mentions });
+        let server = Some(ServerRow {
+            key,
+            unread,
+            mentions,
+        });
         Self {
             server,
             ..Self::user(name, on_click)
@@ -1563,6 +1570,16 @@ fn server_entry(name: SharedString, server: ServerRow) -> PopupMenuItem {
                     .truncate()
                     .child(name.clone()),
             )
+            .when(server.unread && server.mentions == 0, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "menu-server-unread".into())
+                        .flex_none()
+                        .size(px(8.))
+                        .rounded_full()
+                        .bg(t.colors.accent),
+                )
+            })
             .when(server.mentions > 0, |d| {
                 d.child(mention_pill(server.mentions, cx))
             })

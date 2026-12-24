@@ -237,7 +237,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         let source = manages.then(|| shell.menu_source(s));
         super::create_channel::no_channels(source, cx)
     });
-    let header = session.map(|s| server_header(shell, s, icon_key, server, online, cx));
+    let to_come = super::placeholders::channels_to_come(m, cx);
+    let header =
+        (session.or(to_come)).map(|s| server_header(shell, s, icon_key, server, online, cx));
     let buttons = session.and_then(|s| server_buttons::row(shell, s, cx));
     div()
         .debug_selector(|| "sidebar".into())
@@ -276,6 +278,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .pr(px(3.))
                 .children(rows)
                 .children(empty)
+                .children(to_come.map(|_| super::placeholders::channel_rows(cx)))
                 .with_bar_of(keys.scroll(), Bar::List),
         )
         // The voice panel, above the user bar while a call is held or
@@ -593,10 +596,13 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
     let m = shell.models.read(cx);
     let rows = shell.member_rows.element(&shell.models, cx);
     let anybody = !m.shown_members().read(cx).members().is_empty();
-    let nobody = if shell.member_rows.searching(cx) {
+    let searching = shell.member_rows.searching(cx);
+    // A list that came has the viewer at least.
+    let to_come = !searching && super::placeholders::members_to_come(m, cx);
+    let nobody = if searching {
         Key::MembersSearchEmpty
     } else {
-        Key::MembersEmpty
+        Key::MembersNotLoaded
     };
     let list = div()
         .id("member-list")
@@ -605,6 +611,7 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
         .min_h_0()
         .map(|d| match rows {
             Some(rows) => d.child(rows),
+            None if to_come => d.pt(t.space.s4).child(super::placeholders::member_rows(cx)),
             None => d.pt(t.space.s4).child(
                 div()
                     .debug_selector(|| "member-list-empty".into())

@@ -344,6 +344,7 @@ pub(super) fn server_rows<'a>(
         Some(MenuItem::server(
             e.key.to_string(),
             name,
+            e.unread,
             e.mentions,
             move |_, cx| open_server(&models, session, cx),
         ))

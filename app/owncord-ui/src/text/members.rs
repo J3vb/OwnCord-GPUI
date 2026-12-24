@@ -13,8 +13,8 @@ keys! {
     MembersOnlineGroup = "ONLINE \u{2014} {count}";
     /// "OFFLINE — {count}".
     MembersOfflineGroup = "OFFLINE \u{2014} {count}";
-    /// The member list with nobody in it.
-    MembersEmpty = "No members online";
+    /// The member list while the server that has it cannot be reached.
+    MembersNotLoaded = "The member list shows once you are connected.";
     /// A member's game line: "Playing {game}".
     MemberPlaying = "Playing {game}";
     /// "Listening to {song}".
