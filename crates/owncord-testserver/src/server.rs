@@ -11,7 +11,7 @@
 //! gaps, a restart with a lower seq.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use owncord_core::{ApiError, DmPrivacy};
 use serde_json::Value;
@@ -223,6 +223,8 @@ struct Inner {
     block_gate: tokio::sync::watch::Sender<bool>,
     /// Counts the releases of held uploads.
     upload_gate: tokio::sync::watch::Sender<u64>,
+    /// Where the first client connected.
+    runtime: OnceLock<tokio::runtime::Handle>,
 }
 
 /// The fake server. Cheap to clone; tasks end when the last clone drops.
@@ -323,6 +325,7 @@ impl FakeServer {
                 request_gate: tokio::sync::watch::channel(false).0,
                 block_gate: tokio::sync::watch::channel(false).0,
                 upload_gate: tokio::sync::watch::channel(0).0,
+                runtime: OnceLock::new(),
             }),
         }
     }
@@ -352,9 +355,16 @@ impl FakeServer {
         self.inner.changed.notify_waiters();
     }
 
-    fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
+    /// The runtime of this thread, else the one the clients came from: a
+    /// script may run on a thread without one.
+    fn runtime(&self) -> Option<tokio::runtime::Handle> {
+        let here = tokio::runtime::Handle::try_current().ok();
+        here.or_else(|| self.inner.runtime.get().cloned())
+    }
+
+    fn spawn(&self, on: &tokio::runtime::Handle, task: impl Future<Output = ()> + Send + 'static) {
         let mut tasks = (self.inner.tasks.lock()).unwrap_or_else(PoisonError::into_inner);
-        tasks.spawn(task);
+        tasks.spawn_on(task, on);
     }
 
     /// Adds an account reachable with `token` (one token per device session).
@@ -396,7 +406,9 @@ impl FakeServer {
             );
             id
         };
-        self.spawn(serve(self.clone(), id, conn, rx));
+        let runtime = tokio::runtime::Handle::current();
+        self.spawn(&runtime, serve(self.clone(), id, conn, rx));
+        self.inner.runtime.get_or_init(|| runtime);
         self.touched();
     }
 }

@@ -145,7 +145,7 @@ fn what_is_done_to_a_message_names_it(cx: &mut TestAppContext) {
     let (chat, here) = (&rig.chat, rig.here);
     let ids = rig.server.message_ids(1);
     let (mine, theirs) = (ids[0], ids[1]);
-    let thread = rig.on_server(|s| s.add_thread(mine, ME, "mine too"));
+    let thread = rig.server.add_thread(mine, ME, "mine too");
     let _window = rig.open_channel(1);
 
     let edit = MessageAction::Edit {
@@ -310,7 +310,7 @@ fn what_is_read_is_told(cx: &mut TestAppContext) {
                     .unread(here, ch(channel))
             })
         };
-        let (id, before) = (rig.on_server(|s| s.post(channel, 2, "new")), count());
+        let (id, before) = (rig.server.post(channel, 2, "new"), count());
         let news = json!({"channel_id": channel, "message_id": id, "author_id": 2,
             "mentions_you": false, "mentions_everyone": false});
         let news = json!({"channels": [news]});

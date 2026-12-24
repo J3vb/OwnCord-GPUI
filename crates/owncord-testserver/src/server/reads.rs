@@ -186,7 +186,11 @@ impl State {
 
 impl FakeServer {
     /// Sends the hints that have to wait once it is time for them.
+    /// Before the first client came nobody waits for one.
     pub(super) fn send_hints_in_time(&self) {
+        let Some(runtime) = self.runtime() else {
+            return;
+        };
         let at = {
             let mut st = self.lock();
             let hints = &mut st.reads.hints;
@@ -199,7 +203,7 @@ impl FakeServer {
             sent_at + HINT_EVERY
         };
         let server = self.clone();
-        self.spawn(async move {
+        self.spawn(&runtime, async move {
             tokio::time::sleep_until(at).await;
             {
                 let mut st = server.lock();

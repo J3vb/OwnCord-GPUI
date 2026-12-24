@@ -115,12 +115,6 @@ impl Drop for Folder {
 }
 
 impl Rig {
-    /// Does `act` to the server, which sends its hints from the runtime.
-    pub fn on_server<T>(&self, act: impl FnOnce(&FakeServer) -> T) -> T {
-        let _enter = self.runtime.enter();
-        act(&self.server)
-    }
-
     /// With `prepare` done to the server before anybody signs in.
     pub fn new(cx: &TestAppContext, prepare: impl FnOnce(&FakeServer)) -> Self {
         // Real runtime threads wake test tasks: allowed once parking is.
@@ -145,10 +139,7 @@ impl Rig {
             server.populate(0, 10);
             server.add_account(TOKEN, ME, NAME);
         }
-        {
-            let _enter = runtime.enter();
-            prepare(&server);
-        }
+        prepare(&server);
         let rest = on(&runtime, Rest::start());
         let folder = Folder::new();
         let _ = connect(&runtime, &client, &other, None);
