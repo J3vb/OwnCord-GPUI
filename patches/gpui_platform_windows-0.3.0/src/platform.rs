@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: links and files open through Explorer (patches/README.md).
 use std::{
     cell::{Cell, RefCell},
     ffi::{OsStr, OsString},
@@ -1575,6 +1576,12 @@ fn has_package_identity() -> bool {
 
 fn open_target(target: impl AsRef<OsStr>) -> Result<()> {
     let target = target.as_ref();
+    if !names_a_user(target) {
+        match open_by_explorer(target) {
+            Ok(()) => return Ok(()),
+            Err(error) => log::info!("Explorer opens nothing, so this process does: {error}"),
+        }
+    }
     let ret = unsafe {
         ShellExecuteW(
             None,
