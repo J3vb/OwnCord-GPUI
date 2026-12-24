@@ -73,8 +73,8 @@ pub enum AddrError {
     /// A path other than `/`, a query or a fragment.
     #[error("the address must not contain a path")]
     Path,
-    /// `http://` without the developer setting, or not to a loopback IP.
-    #[error("plain http is only allowed to a loopback address in developer mode")]
+    /// `http://` outside the tests, or not to a loopback IP.
+    #[error("plain http is only allowed to a loopback address in tests")]
     PlainHttp,
     /// Not parseable as a host with an optional port.
     #[error("not a valid server address")]

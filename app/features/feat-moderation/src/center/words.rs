@@ -13,6 +13,7 @@ use owncord_viewmodel::{ViewModels, files, server_time_label};
 
 use crate::center::appeals::AppealWrite;
 use crate::center::reports::ReportWrite;
+use crate::parts::both_names;
 
 /// What an overturn does to an action.
 pub fn overturn_key(kind: ActionKind) -> Option<Key> {
@@ -142,11 +143,7 @@ impl Names<'_> {
             return Text::new(Key::ModErasedAccount).resolve();
         };
         match self.known(user, cx) {
-            Some((name, username)) if name != username => Text::new(Key::ModBothNames)
-                .arg("name", UserText::new(name).0)
-                .arg("username", UserText::new(username).0)
-                .resolve(),
-            Some((name, _)) => UserText::new(name).0,
+            Some((name, username)) => both_names(&name, &username),
             None => listed.map_or_else(unknown, listed_name),
         }
     }

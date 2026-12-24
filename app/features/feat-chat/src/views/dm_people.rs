@@ -88,7 +88,8 @@ struct Person {
     avatar: Option<Arc<str>>,
     status: UserStatus,
     playing: bool,
-    /// The custom status, else the game or song with its icon.
+    /// The custom status, else the game or song with its icon, as sent: the
+    /// list is kept while streamer mode comes and goes.
     line: Option<(Option<IconName>, SharedString)>,
     voice: Option<Voice>,
     /// This device is in a call with them.
@@ -127,7 +128,7 @@ fn people(m: &ViewModels, around: &Around, cx: &App) -> Vec<Person> {
             avatar: x.row.avatar.clone(),
             status: x.status(),
             playing: x.presence.activity.is_some(),
-            line: line(x).map(|(glyph, l)| (glyph, streamer::line(&l, cx).0)),
+            line: line(x),
             voice: around.voices.get(&x.user).cloned(),
             called: around.called == Some(x.user),
         })
@@ -151,7 +152,28 @@ fn shown<'a>(people: &'a [Person], filter: PeopleFilter, query: &str) -> Vec<&'a
         .collect()
 }
 
+impl Person {
+    /// The line under the name. Someone who only sits in a voice channel
+    /// needs no "Online" above it.
+    fn says(&self) -> Option<(Option<IconName>, SharedString)> {
+        self.line.clone().or_else(|| {
+            let status = || (None, status_name(self.status));
+            self.voice.is_none().then(status)
+        })
+    }
+}
+
 impl DirectDock {
+    /// What the People tab says under each name (tests).
+    pub fn people_lines(&self, cx: &App) -> Vec<String> {
+        let session = self.models.read(cx).navigator.read(cx).session();
+        let rows = session.map(|s| self.people_listed(s, cx).rows);
+        let lines = rows.iter().flat_map(|r| r.iter()).filter_map(Person::says);
+        lines
+            .map(|(_, words)| streamer::line(&words, cx).0.to_string())
+            .collect()
+    }
+
     /// The People tab as shown: the chips' counts and the names listed
     /// (tests).
     pub fn people_view(&self, cx: &App) -> Option<([usize; 4], Vec<String>)> {
@@ -263,13 +285,14 @@ impl DirectDock {
                 .when_some(glyph, |d, g| {
                     d.child(div().flex_none().child(icon(g).size(px(12.))))
                 })
-                .child(div().min_w_0().truncate().child(words.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(streamer::line(words, cx).0),
+                )
         };
-        // Someone who only sits in a voice channel needs no "Online" above it.
-        let line = p.line.clone().or_else(|| {
-            let status = || (None, status_name(p.status));
-            p.voice.is_none().then(status)
-        });
+        let line = p.says();
         let dock = cx.entity().downgrade();
         let join = p.voice.as_ref().filter(|v| !v.with_me).map(|v| {
             let (dock, channel) = (dock.clone(), v.channel);

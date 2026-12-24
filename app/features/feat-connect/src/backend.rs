@@ -142,6 +142,8 @@ pub enum SavedFileNotice {
     VoicePinsUnreadable(SharedString),
     /// The settings could not be read: defaults this run, nothing saved.
     SettingsUnreadable(SharedString),
+    /// The user's games could not be read: none is shared this run.
+    GamesUnreadable(SharedString),
     /// A file from a newer version: read, but not saved this run.
     Newer(SharedString),
 }

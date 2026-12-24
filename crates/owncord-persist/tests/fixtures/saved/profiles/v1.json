@@ -22,7 +22,7 @@
       "key": "chat.example:8443",
       "user": 8,
       "login": true,
-      "sign_in": true,
+      "data": true,
       "identity": true
     }
   ]

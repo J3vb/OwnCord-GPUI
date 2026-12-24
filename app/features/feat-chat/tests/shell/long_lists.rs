@@ -250,13 +250,16 @@ fn many_pins_say_what_is_left_out(cx: &mut TestAppContext) {
     *sent.pins.borrow_mut() = pins;
     vcx.update(|_, cx| {
         models.update(cx, |m, cx| {
-            let users = vec![blocked];
+            let users = [blocked].into();
             let kinds = vec![DeltaKind::BlocksChanged { users }];
             m.apply_group(DeltaGroup::new(session(), Rev(2), kinds), cx);
         });
     });
     click(&mut vcx, "toggle-pins");
-    assert!(!shown(&mut vcx, "left-out".into()), "below the cards in view");
+    assert!(
+        !shown(&mut vcx, "left-out".into()),
+        "below the cards in view"
+    );
     for _ in 0..90 {
         wheel(&mut vcx, "pins-panel-list", -150.);
     }

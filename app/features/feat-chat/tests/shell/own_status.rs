@@ -188,3 +188,23 @@ fn the_custom_status_clears_after_the_time_picked(cx: &mut TestAppContext) {
     own_row(&models, &mut vcx, 3, row);
     bounds(&mut vcx, "status-clears");
 }
+
+/// The card is of one server: with another on screen it is gone, and what was
+/// typed is sent to neither.
+#[gpui::test]
+fn the_card_closes_when_another_server_is_shown(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(800.)));
+    click(&mut vcx, "user-identity");
+    click(&mut vcx, "custom-status");
+    vcx.simulate_input("lunch");
+    let navigator = vcx.read(|cx| models.read(cx).navigator.clone());
+    vcx.update(|_, cx| {
+        navigator.update(cx, |n, cx| {
+            n.open_server(SessionId::new(2).unwrap());
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("status-menu").is_none());
+    assert!(sent.statuses.borrow().is_empty());
+}

@@ -38,14 +38,18 @@ impl QrSignIn {
     }
 
     fn code(&self, cx: &App) -> [AnyElement; 4] {
-        let code = match &self.shows {
-            Shows::Code { qr, .. } => Some(qr),
-            _ => None,
+        let card = match &self.shows {
+            // Who scans it knows the server, and may approve this PC as theirs.
+            Shows::Code { .. } if streamer::on(cx) => {
+                qr::covered(Key::QrSignInCovered, px(CODE), cx).into_any_element()
+            }
+            Shows::Code { qr, .. } => qr::card(Some(qr), px(CODE), cx).into_any_element(),
+            _ => qr::card(None, px(CODE), cx).into_any_element(),
         };
         [
             heading(Key::QrSignInTitle, cx).into_any_element(),
             qr::steps(Key::QrSignInSteps, cx).into_any_element(),
-            qr::card(code, px(CODE), cx).into_any_element(),
+            card,
             self.under_code(cx),
         ]
     }

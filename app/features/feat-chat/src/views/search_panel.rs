@@ -24,7 +24,7 @@ use owncord_ui::kit::{Button, ButtonKind, IconName, icon};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{AvatarPicture, play_on_hover};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::{
     FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_time,
     is_searchable, remove_filter,
@@ -1014,7 +1014,7 @@ fn hit_list(
                 .text_color(c.text_faint)
                 .child(
                     Text::new(Key::SearchGroupHeader)
-                        .arg("name", group.name.clone())
+                        .arg("name", streamer::line(&group.name, cx).0)
                         .arg("count", group.hits.len().to_string())
                         .resolve(),
                 )
@@ -1143,7 +1143,10 @@ fn hit_list(
                                         .child(
                                             div().min_w_0().truncate().child(
                                                 Text::new(Key::SearchInThread)
-                                                    .arg("name", hit.channel_name.clone())
+                                                    .arg(
+                                                        "name",
+                                                        streamer::line(&hit.channel_name, cx).0,
+                                                    )
                                                     .resolve(),
                                             ),
                                         ),

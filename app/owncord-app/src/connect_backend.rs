@@ -64,6 +64,7 @@ fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
             SavedFileNotice::VoicePinsUnreadable(path)
         }
         (SavedDoc::Settings, LoadIssue::Unreadable) => SavedFileNotice::SettingsUnreadable(path),
+        (SavedDoc::Games, LoadIssue::Unreadable) => SavedFileNotice::GamesUnreadable(path),
     }
 }
 

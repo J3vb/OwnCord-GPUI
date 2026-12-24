@@ -12,6 +12,9 @@ keys! {
     QrScanButton = "Scan QR code";
     /// Under the code: its server and when a new one comes.
     QrSignInRenews = "{server} · new code in {left}";
+    /// In place of the code.
+    QrSignInCovered =
+        "The code names your server, so it is hidden while streamer mode is on.";
     /// While a code is on its way.
     QrSignInLoading = "Getting a code…";
     /// Back to the form.

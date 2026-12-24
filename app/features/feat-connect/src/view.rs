@@ -1537,6 +1537,7 @@ impl ConnectView {
                     SavedFileNotice::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
                     SavedFileNotice::VoicePinsUnreadable(p) => (Key::SavedVoicePinsUnreadable, p),
                     SavedFileNotice::SettingsUnreadable(p) => (Key::SavedSettingsUnreadable, p),
+                    SavedFileNotice::GamesUnreadable(p) => (Key::SavedGamesUnreadable, p),
                     SavedFileNotice::Newer(p) => (Key::SavedFileNewer, p),
                 };
                 let colour = if n.blocks_sign_in() {

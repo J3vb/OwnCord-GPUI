@@ -62,6 +62,8 @@ pub struct GameStore {
     file: Mutex<GamesFile>,
     choices: watch::Sender<()>,
     sink: Option<Arc<dyn GamesSink>>,
+    /// Which games are hidden is not known.
+    unread: bool,
 }
 
 impl fmt::Debug for GameStore {
@@ -98,6 +100,17 @@ impl GameStore {
             file: Mutex::new(file),
             choices: watch::Sender::new(()),
             sink,
+            unread: false,
+        }
+    }
+
+    /// The store of a file that could not be read. It shares no game, as it
+    /// could be a hidden or a renamed one, and changes last for this run only.
+    #[must_use]
+    pub fn unread() -> Self {
+        Self {
+            unread: true,
+            ..Self::default()
         }
     }
 
@@ -148,10 +161,11 @@ impl GameStore {
     }
 
     /// The game to share for the one found: remembered for the list, under
-    /// the name others see. `None` when the user hid it meanwhile.
+    /// the name others see. `None` when the user hid it meanwhile, or when
+    /// that is not known.
     #[must_use]
     pub fn to_share(&self, found: &RunningGame) -> Option<PlayedGame> {
-        if has(&self.read().hidden, &found.name) {
+        if self.unread || has(&self.read().hidden, &found.name) {
             return None;
         }
         if found.source != GameSource::Manual

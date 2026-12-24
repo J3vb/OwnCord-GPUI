@@ -8,8 +8,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    AnyElement, App, Global, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, div, px,
+    AnyElement, App, Context, Global, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Subscription, Window, div, px,
 };
 use owncord_client::profiles::name_is_address;
 
@@ -36,6 +36,16 @@ pub fn set(streaming: bool, cx: &mut App) {
         cx.set_global(Streaming(streaming));
         cx.refresh_windows();
     }
+}
+
+/// Runs `on_change` in the view of `cx` when streamer mode goes on or off, for
+/// a text the view keeps between draws.
+pub fn observe<V: 'static>(
+    window: &Window,
+    cx: &mut Context<V>,
+    on_change: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global_in::<Streaming>(window, on_change)
 }
 
 /// `content`, under a solid bar of its size while streamer mode is on. A bar
@@ -135,7 +145,7 @@ pub fn line(text: &str, cx: &App) -> UserText {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Context, Render, TestAppContext, VisualTestContext, Window};
+    use gpui::{Render, TestAppContext, VisualTestContext};
 
     use super::*;
 

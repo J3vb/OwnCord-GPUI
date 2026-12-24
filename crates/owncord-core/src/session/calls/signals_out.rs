@@ -1,19 +1,52 @@
 //! Voice signals to the orchestration task, parked while its queue is full.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use owncord_proto::payloads::{VoiceE2eeAnnounceIn, VoiceRosterFrame, VoiceStateRow};
-use owncord_proto::{ChannelId, UserId};
+use owncord_proto::payloads::{
+    VoiceE2eeAnnounceIn, VoiceRosterFrame, VoiceStateRow, VoiceTokenFrame,
+};
+use owncord_proto::{ChannelId, RequestId, UserId};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::time::Instant;
 
-use crate::session::{Task, VOICE_PARKED, VoiceSignal, bump};
+use super::RosterDue;
+use crate::session::{ROSTER_WAIT, Task, VOICE_PARKED, VoiceSignal, bump};
 
 fn place(row: &VoiceStateRow) -> (UserId, ChannelId) {
     (row.user_id, row.channel_id)
 }
 
 impl Task {
+    /// The server let the user into a channel, asked for as `request`.
+    pub(in crate::session) fn voice_token(
+        &mut self,
+        t: VoiceTokenFrame,
+        request: Option<RequestId>,
+    ) {
+        let mut quiet_until = Instant::now();
+        if self
+            .outstanding_join
+            .is_some_and(|(r, c)| Some(r) == request || c == t.channel_id)
+        {
+            self.outstanding_join = None;
+            quiet_until += ROSTER_WAIT;
+        }
+        self.desk.roster_due = Some(RosterDue {
+            channel: t.channel_id,
+            quiet_until,
+            left: BTreeSet::new(),
+        });
+        self.voice(VoiceSignal::Token {
+            channel: t.channel_id,
+            request,
+            url: t.url,
+            direct_url: t.direct_url.filter(|u| !u.is_empty()),
+            token: t.token,
+            key_holder: t.is_key_holder,
+        });
+    }
+
     /// A `voice_state`: what the roster and the call make of it.
     pub(in crate::session) fn voice_state(&mut self, row: VoiceStateRow) {
         if self.domain.apply_voice_state(&row) {

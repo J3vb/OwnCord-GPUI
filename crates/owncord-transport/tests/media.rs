@@ -1,4 +1,4 @@
-//! Media fetches against a loopback server (NET-2 developer mode): the
+//! Media fetches against a loopback server (plain HTTP, NET-2): the
 //! label extension, the canonical retry behind a proxy that answers
 //! extension paths itself, bearer scope and caps.
 

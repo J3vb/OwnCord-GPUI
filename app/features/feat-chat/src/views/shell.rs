@@ -815,6 +815,7 @@ impl ServerShell {
         if let Some(session) = session {
             self.member_rows.follow(session, window, cx);
         }
+        self.follow_status_menu(session);
         if self
             .search_panel
             .as_ref()

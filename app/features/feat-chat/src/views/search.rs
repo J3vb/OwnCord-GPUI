@@ -22,7 +22,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, ChannelKind, SessionId, UserId};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::ViewModels;
 
 use super::autocomplete::kind_label;
@@ -181,7 +181,7 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
             continue;
         }
         let item = JumpItem {
-            label: owncord_ui::streamer::server_text(&e.key, &e.name, cx),
+            label: streamer::server_text(&e.key, &e.name, cx),
             detail: None,
             unread: e.unread,
             mentions: e.mentions,
@@ -218,19 +218,21 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     all.map(|(_, i)| i).collect()
 }
 
-/// The list as it stands under the field: kept while the words and the
-/// server stay the same, so that a new message cannot move a row away from
+/// The list as it stands under the field: kept while its [`JumpKey`] stays
+/// the same, so that a new message cannot move a row away from
 /// the pick or the pointer.
 #[derive(Default)]
 pub(crate) struct JumpList(RefCell<Option<(JumpKey, Rc<Vec<JumpItem>>)>>);
 
-type JumpKey = (SharedString, Option<SessionId>);
+/// The words, the server and streamer mode.
+type JumpKey = (SharedString, Option<SessionId>, bool);
 
 impl ServerShell {
     /// The results for the field's text.
     pub fn jump_results(&self, cx: &App) -> Rc<Vec<JumpItem>> {
         let m = self.models.read(cx);
-        let key = (self.search.value(cx), m.shown_tree().read(cx).session());
+        let session = m.shown_tree().read(cx).session();
+        let key = (self.search.value(cx), session, streamer::on(cx));
         let mut kept = self.jump_list.0.borrow_mut();
         match &*kept {
             Some((k, items)) if *k == key => Rc::clone(items),

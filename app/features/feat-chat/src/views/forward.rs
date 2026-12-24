@@ -24,7 +24,7 @@ use owncord_ui::dialog::{close_later, error_line, frame, named_buttons, present}
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{ComposerEditor, FieldEvent, Key, OverlayHost, Text, TextField, Theme};
+use owncord_ui::{ComposerEditor, FieldEvent, Key, OverlayHost, Text, TextField, Theme, streamer};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::forward::{
     ForwardRun, ForwardSource, ForwardStatus, ForwardTarget, MAX_FORWARD_TARGETS, TargetKind,
@@ -513,7 +513,7 @@ fn place_row(target: &ForwardTarget, first: Option<gpui::Div>, cx: &App) -> gpui
                 .min_w_0()
                 .truncate()
                 .text_color(t.colors.header_primary)
-                .child(SharedString::from(target.name.clone())),
+                .child(streamer::line(&target.name, cx).0),
         )
 }
 
@@ -523,7 +523,7 @@ impl Render for ForwardDialog {
         let (cancel, send) = (cx.entity().downgrade(), cx.entity().downgrade());
         let busy = self.is_running();
         let [shown, streamed] = &self.preview;
-        let preview = if owncord_ui::streamer::on(cx) {
+        let preview = if streamer::on(cx) {
             streamed.clone()
         } else {
             shown.clone()

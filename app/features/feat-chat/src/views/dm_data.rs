@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{App, SharedString};
 use owncord_client::types::{ChannelId, DmRow, SessionId, UserStatus, WindowKey};
-use owncord_ui::{Key, RichText, Text, one_line};
+use owncord_ui::{Key, RichText, Text, one_line, streamer};
 use owncord_viewmodel::{CallMark, DmEntry, Member, RelUnit, ViewModels, parse_rfc3339, relative};
 
 use super::rich::{ChatResolve, NameIndex};
@@ -313,7 +313,9 @@ pub(super) fn chat_line(
             })
             .flatten(),
         members: group.then(|| entry.row.peers.len() + 1),
-        activity: member.filter(|_| !group).and_then(activity_line),
+        activity: (member.filter(|_| !group))
+            .and_then(activity_line)
+            .map(|line| streamer::line(&line, cx).0),
         active: nav.open_dm() == Some(entry.id()) || nav.main_channel() == Some(entry.id()),
         tab: nav.dm_tabs().contains(&entry.id()),
         avatar_name,

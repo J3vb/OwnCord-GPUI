@@ -276,5 +276,13 @@ impl DomainState {
     }
 }
 
+/// The first `max` of `ids`, each once: a list the views compare with others
+/// for each drawing.
+fn distinct<T: Copy + Ord>(ids: &[T], max: usize) -> Arc<[T]> {
+    let mut seen = BTreeSet::new();
+    let first = ids.iter().copied().filter(|id| seen.insert(*id));
+    first.take(max).collect()
+}
+
 #[cfg(test)]
 mod tests;

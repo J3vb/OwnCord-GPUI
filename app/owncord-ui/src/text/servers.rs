@@ -206,6 +206,9 @@ keys! {
     /// The settings file did not load; defaults this run (`{path}`).
     SavedSettingsUnreadable =
         "Settings could not be read from {path}. OwnCord uses its defaults this run and changes are not saved until the file is fixed or removed.";
+    /// The file of the user's games did not load (`{path}`).
+    SavedGamesUnreadable =
+        "Your games could not be read from {path}. No game is shown to others until the file is fixed or removed and OwnCord is restarted.";
     /// A saved file from a newer version (`{path}`).
     SavedFileNewer =
         "{path} was saved by a newer version of OwnCord. Changes are not saved this run.";

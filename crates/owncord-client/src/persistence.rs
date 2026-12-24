@@ -256,6 +256,8 @@ pub enum SavedDoc {
     IdentityPins,
     /// `settings.json`. Unreadable: defaults this run, nothing saved.
     Settings,
+    /// `games.json`. Unreadable: no game is shared this run.
+    Games,
     /// A folder the saved files live in. Unreadable: none was loaded.
     Folders,
 }
@@ -435,6 +437,7 @@ impl Persistence {
         }
         let (settings, settings_saver) =
             load_settings(paths.settings_file(), &outbox, &mut problems);
+        let games = Arc::new(load_games(&paths, &outbox, &mut problems));
         let (peer_volumes, volumes_saver) = load_peer_volumes(&paths.peer_volumes_file(), &outbox);
         let (trusted_sites, sites_saver) = load_trusted_sites(&paths.trusted_sites_file(), &outbox);
         Self {
@@ -446,7 +449,7 @@ impl Persistence {
             notify_blocked,
             layout: (layout, layout_sink),
             themes: Arc::new(load_themes(&paths, &outbox)),
-            games: Arc::new(load_games(&paths, &outbox)),
+            games,
             settings,
             settings_saver,
             layout_saver,
@@ -775,13 +778,19 @@ fn load_themes(paths: &AppPaths, outbox: &Arc<Outbox>) -> ThemeStore {
 }
 
 /// What the user decided about their games. A file that does not load is left
-/// as it is, and changes last for this run only.
-fn load_games(paths: &AppPaths, outbox: &Arc<Outbox>) -> GameStore {
-    let doc = match GamesFile::load(&paths.games_file()) {
+/// as it is.
+fn load_games(
+    paths: &AppPaths,
+    outbox: &Arc<Outbox>,
+    problems: &mut Vec<LoadProblem>,
+) -> GameStore {
+    let path = paths.games_file();
+    let doc = match GamesFile::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
             tracing::warn!(error = %e, "the games are not loaded; the file is left as it is");
-            return GameStore::default();
+            problems.push(problem(SavedDoc::Games, LoadIssue::Unreadable, path));
+            return GameStore::unread();
         }
     };
     let file = doc.value.clone();
@@ -1076,6 +1085,33 @@ mod tests {
             std::fs::read(paths.pins_file()).unwrap(),
             br#"{"version":1,"certs":{"h":"zz"}}"#
         );
+    }
+
+    /// Which games the user hid is not known then: none is shared.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn no_game_is_shared_when_the_games_cannot_be_read() {
+        let dir = Scratch::new("games");
+        let root = PersistRoot::At(dir.path().to_owned());
+        let paths = AppPaths::from_root(dir.path());
+        paths.ensure_dirs().unwrap();
+        let found = crate::games::RunningGame {
+            name: "Hades".into(),
+            source: crate::games::GameSource::Manual,
+            started_at_ms: 0,
+        };
+        let body = br#"{"version":1,"hidden":["Doom"],"seen":[5]}"#;
+        for (body, shared) in [
+            (&body[..], false),
+            (br#"{"version":1,"hidden":["Doom"]}"#, true),
+        ] {
+            std::fs::write(paths.games_file(), body).unwrap();
+            let p = Persistence::open(&root);
+            assert_eq!(p.games.to_share(&found).is_some(), shared);
+            let named = p.problems().iter().any(|x| x.doc == SavedDoc::Games);
+            assert_eq!(named, !shared);
+            p.stop().await;
+            assert_eq!(std::fs::read(paths.games_file()).unwrap(), body);
+        }
     }
 
     /// A file from a newer version is read, named as a problem, and never

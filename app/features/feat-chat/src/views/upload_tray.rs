@@ -28,7 +28,7 @@ use owncord_client::uploads::{
     UploadItem, UploadState, are_files, is_spoiler_name, plain_name, takes_long_text,
 };
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::files::{FileKind, kind_of_name};
 use owncord_viewmodel::{DraftKey, ViewModels};
 
@@ -635,7 +635,7 @@ impl UploadTray {
             return format!("@{title}").into();
         }
         if let Some(t) = m.threads.read(cx).get(at.session, at.channel) {
-            return t.name.to_string().into();
+            return streamer::line(&t.name, cx).0;
         }
         let name = m
             .shown_tree()

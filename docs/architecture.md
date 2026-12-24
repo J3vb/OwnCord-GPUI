@@ -1121,7 +1121,7 @@ Byte-compatible with the current client (section 9.4 has the protocol).
   limit and time budget, plain text above the cap.
 - **REN-6** Bidi controls isolated; zero-width and combining-mark floods capped.
   Message text is drawn without the characters that force a direction and with
-  at most four marks on a letter. Editing and copying use the text as sent.
+  at most six marks on a letter. Editing and copying use the text as sent.
   Where only the start of a message is known (the quote over a reply, the
   preview of a forum post), a spoiler that does not close hides what follows.
 - **REN-7** No embedded web content but YouTube's player, in a web view that
@@ -1938,8 +1938,6 @@ source path in a comment at the top.
 - **Local server:** `scripts/realserver.sh build` builds the OwnCord server at
   the pinned commit and `scripts/realserver.sh test` runs the scenarios against
   it, one fresh server and LiveKit per test (D-32).
-- **Plain HTTP for local work:** enable the developer setting and connect to
-  `http://127.0.0.1:<port>` (NET-2); the UI marks it unencrypted.
 - **Checks** before a push: `cargo fmt --all -- --check`, `cargo clippy
   --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace` (or
   `cargo test`), `cargo xtask`, `scripts/check-rules.sh` (Node) and

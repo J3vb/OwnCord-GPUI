@@ -2,8 +2,8 @@
 
 use super::{
     AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, ROSTER_WAIT, RestartPlan, Task, VoiceSignal, bump, calls, decode,
-    healthy, new_request_id, server_frames, write,
+    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
+    new_request_id, server_frames, write,
 };
 use crate::delta::WindowKey;
 use crate::error::TerminalReason;
@@ -24,7 +24,6 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -664,29 +663,9 @@ impl Task {
                 let d = self.domain.apply_channel_delete(c.id);
                 self.emit(d);
             }),
-            ServerMsgType::VoiceToken => decode(env).map(|t: VoiceTokenFrame| {
-                let mut quiet_until = Instant::now();
-                if self
-                    .outstanding_join
-                    .is_some_and(|(r, c)| Some(r) == env.id || c == t.channel_id)
-                {
-                    self.outstanding_join = None;
-                    quiet_until += ROSTER_WAIT;
-                }
-                self.desk.roster_due = Some(calls::RosterDue {
-                    channel: t.channel_id,
-                    quiet_until,
-                    left: BTreeSet::new(),
-                });
-                self.voice(VoiceSignal::Token {
-                    channel: t.channel_id,
-                    request: env.id,
-                    url: t.url,
-                    direct_url: t.direct_url.filter(|u| !u.is_empty()),
-                    token: t.token,
-                    key_holder: t.is_key_holder,
-                });
-            }),
+            ServerMsgType::VoiceToken => {
+                decode(env).map(|t: VoiceTokenFrame| self.voice_token(t, env.id))
+            }
             ServerMsgType::VoiceState => {
                 decode(env).map(|s: VoiceStateFrame| self.voice_state(s.0))
             }

@@ -175,6 +175,7 @@ impl ThreadPanel {
                 this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
+            streamer::observe(window, cx, Self::update_placeholder),
         ];
         let tray = {
             let (models, message_box) = (models.clone(), message_box.clone());
@@ -494,7 +495,7 @@ impl ThreadPanel {
         let text = if super::offline::is_offline(&self.models, cx) {
             Text::new(Key::ComposerOffline)
         } else {
-            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string())
+            Text::new(Key::ThreadPlaceholder).arg("name", streamer::line(&row.name, cx).0)
         };
         self.tray
             .update(cx, |t, cx| t.set_placeholder(text, window, cx));
@@ -683,7 +684,7 @@ impl ThreadPanel {
             &host,
             "delete-thread",
             Text::new(Key::ThreadDeleteTitle),
-            vec![Text::new(Key::ThreadDeleteBody).arg("name", row.name.to_string())],
+            vec![Text::new(Key::ThreadDeleteBody).arg("name", streamer::line(&row.name, cx).0)],
             Text::new(Key::ThreadDeleteConfirm),
             ButtonKind::Danger,
             move |_, cx| {
