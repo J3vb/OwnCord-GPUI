@@ -4,7 +4,7 @@
 //! view state).
 
 use super::*;
-use crate::delta::Rev;
+use crate::delta::{Rev, RosterCounts};
 use crate::rows::{Byline, MemberRow, MemberTimeout, PresenceRow, RoleRow, RowState, UnreadRow};
 use crate::state::{DomainState, Me};
 use owncord_proto::payloads::{
@@ -1087,8 +1087,7 @@ fn two_roster_changes_before_a_drain_leave_the_later() {
             rev,
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from([row(muted)]),
-                resyncs: 0,
-                joins: 0,
+                counts: RosterCounts::default(),
             }],
         ));
     }

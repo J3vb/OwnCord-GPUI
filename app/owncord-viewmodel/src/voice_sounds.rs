@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{ChannelId, SessionId, UserId};
+use owncord_client::types::{ChannelId, RosterCounts, SessionId, UserId};
 
 use crate::voice::Talk;
 
@@ -33,10 +33,8 @@ type Place = (SessionId, ChannelId);
 pub struct Others {
     /// Who they are now.
     pub users: Arc<BTreeSet<UserId>>,
-    /// How often the server sent the whole roster again.
-    pub resyncs: u64,
-    /// How often one came, also one who is gone again by now.
-    pub joins: u64,
+    /// What the roster went through until now.
+    pub counts: RosterCounts,
 }
 
 /// The parts of the call an edge is measured on.
@@ -235,10 +233,10 @@ impl VoiceSounds {
 /// and left between two looks is heard as a join.
 fn others_edge(prev: &CallView, next: &CallView) -> Option<AppSound> {
     let (was, now) = (&prev.others, &next.others);
-    if next.place.is_none() || now.resyncs != was.resyncs {
+    if next.place.is_none() || now.counts.resyncs != was.counts.resyncs {
         return None;
     }
-    if now.joins != was.joins || now.users.difference(&was.users).next().is_some() {
+    if now.counts.joins != was.counts.joins || now.users.difference(&was.users).next().is_some() {
         Some(AppSound::Join)
     } else if was.users.difference(&now.users).next().is_some() {
         Some(AppSound::Leave)
@@ -405,13 +403,13 @@ mod tests {
         assert_eq!(c.to(within(7, &[2, 3])), [AppSound::Join]);
         assert_eq!(c.to(within(7, &[3])), [AppSound::Leave]);
         let mut again = within(7, &[2, 3, 4]);
-        again.others.resyncs = 1;
+        again.others.counts.resyncs = 1;
         assert!(c.to(again.clone()).is_empty());
         assert!(c.to(again).is_empty());
         // One who is gone again before the roster was looked at.
         let mut passed = within(7, &[2]);
         let mut c = Call::new(passed.clone());
-        passed.others.joins += 1;
+        passed.others.counts.joins += 1;
         assert_eq!(c.to(passed.clone()), [AppSound::Join]);
         assert!(c.to(passed).is_empty());
         // Nobody else is heard without a call.

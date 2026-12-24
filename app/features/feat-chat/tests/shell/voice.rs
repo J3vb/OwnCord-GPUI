@@ -44,7 +44,7 @@ fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
 /// one who shares their screen; both go when they stop.
 #[gpui::test]
 fn people_in_voice_show_their_camera_and_live(cx: &mut TestAppContext) {
-    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, VoiceStateRow};
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, RosterCounts, VoiceStateRow};
     let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let roster = |vcx: &mut VisualTestContext, rev, camera, screenshare| {
         let row = VoiceStateRow {
@@ -59,8 +59,7 @@ fn people_in_voice_show_their_camera_and_live(cx: &mut TestAppContext) {
         };
         let kinds = vec![DeltaKind::VoiceRosterChanged {
             roster: vec![row].into(),
-            resyncs: 0,
-            joins: 0,
+            counts: RosterCounts::default(),
         }];
         let group = DeltaGroup::new(session(), Rev(rev), kinds);
         vcx.update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
@@ -316,7 +315,7 @@ fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
     use feat_chat::views::chrome::VoiceButton;
-    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UserId, VoiceStateRow};
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, RosterCounts, UserId, VoiceStateRow};
     use owncord_ui::{Key, kit::IconName};
 
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
@@ -339,8 +338,7 @@ fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
                     Rev(50),
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: std::sync::Arc::from(vec![row]),
-                        resyncs: 0,
-                        joins: 0,
+                        counts: RosterCounts::default(),
                     }],
                 ),
                 cx,

@@ -21,7 +21,7 @@ use owncord_text::is_blank;
 use tokio::time::Instant;
 
 use crate::blocks::{BlockRead, BlockState};
-use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
+use crate::delta::{DeltaKind, HistoryEdge, Rev, RosterCounts, WindowKey};
 use crate::dm_requests::{InboxState, RequestRead, RequestRow, RequestState};
 use crate::dms::DmState;
 use crate::members::{Members, ReadyMembers};
@@ -438,10 +438,7 @@ pub struct DomainState {
     windows: BTreeMap<WindowKey, Window>,
     capabilities: Capabilities,
     voice: BTreeMap<UserId, VoiceStateRow>,
-    /// How often the server sent the whole roster again.
-    voice_resyncs: u64,
-    /// How often somebody else came into this user's voice channel.
-    voice_joins: u64,
+    voice_counts: RosterCounts,
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
@@ -1355,7 +1352,7 @@ impl DomainState {
             && row.user_id != me
             && self.voice_channel_of(me) == Some(row.channel_id)
         {
-            self.voice_joins += 1;
+            self.voice_counts.joins += 1;
         }
         self.retain_voice_keys();
         true
@@ -1365,15 +1362,14 @@ impl DomainState {
     pub fn voice_roster_changed(&self) -> DeltaKind {
         DeltaKind::VoiceRosterChanged {
             roster: self.voice.values().cloned().collect(),
-            resyncs: self.voice_resyncs,
-            joins: self.voice_joins,
+            counts: self.voice_counts,
         }
     }
 
     /// The roster changes that follow came as a whole, not as live joins
     /// and leaves.
     pub fn voice_resynced(&mut self) {
-        self.voice_resyncs += 1;
+        self.voice_counts.resyncs += 1;
     }
 
     /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for
@@ -3260,7 +3256,7 @@ mod tests {
     #[test]
     fn a_join_into_the_users_voice_channel_is_counted() {
         let joins = |s: &DomainState| match s.voice_roster_changed() {
-            DeltaKind::VoiceRosterChanged { joins, .. } => joins,
+            DeltaKind::VoiceRosterChanged { counts, .. } => counts.joins,
             other => panic!("{other:?}"),
         };
         let mut s = state();

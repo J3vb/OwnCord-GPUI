@@ -12,9 +12,10 @@ use owncord_client::types::{
     DmPeer, DmRequestId, DmRow, EngineState, GroupEvent, InboxState, IncomingCall, JoinAttempt,
     MemberRow, MessageId, MessageKey, MessageKind, MessageRow, NotificationLevel, PeerSecurity,
     PeerTrust, PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RoleId,
-    RoleRow, RowState, SearchHit, SearchPage, SearchUser, SessionId, SharedSound, SoundShareState,
-    SoundSource, Timestamp as WireTimestamp, Traffic, UnreadRow, UserId, UserStatus, VoiceOwner,
-    VoiceQuality, VoiceRoom, VoiceRules, VoiceStateRow, VoiceWatching, WindowKey,
+    RoleRow, RosterCounts, RowState, SearchHit, SearchPage, SearchUser, SessionId, SharedSound,
+    SoundShareState, SoundSource, Timestamp as WireTimestamp, Traffic, UnreadRow, UserId,
+    UserStatus, VoiceOwner, VoiceQuality, VoiceRoom, VoiceRules, VoiceStateRow, VoiceWatching,
+    WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -217,8 +218,7 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
     });
     kinds.push(DeltaKind::VoiceRosterChanged {
         roster: (1..=3).map(|n| voice_state(LOUNGE, n)).collect(),
-        resyncs: 0,
-        joins: 0,
+        counts: RosterCounts::default(),
     });
     kinds.push(DeltaKind::WindowSnapshot {
         window: WindowKey(id(GENERAL, ChannelId::new)),
@@ -283,8 +283,7 @@ pub fn lounge(
         Rev(50),
         vec![DeltaKind::VoiceRosterChanged {
             roster,
-            resyncs: 0,
-            joins: 0,
+            counts: RosterCounts::default(),
         }],
     );
     models.update(cx, |m, cx| {
@@ -678,8 +677,7 @@ pub fn set_voice(
         Rev(102),
         vec![DeltaKind::VoiceRosterChanged {
             roster,
-            resyncs: 0,
-            joins: 0,
+            counts: RosterCounts::default(),
         }],
     );
     models.update(cx, |m, cx| m.apply_group(group, cx));
@@ -925,8 +923,7 @@ pub fn set_rooms(models: &Entity<ViewModels>, session: SessionId, seconds: i64, 
                 voice_state(LOUNGE, 1),
                 voice_state(11, 5),
             ]),
-            resyncs: 0,
-            joins: 0,
+            counts: RosterCounts::default(),
         },
         DeltaKind::VoiceRoomsChanged {
             rooms: Arc::from([

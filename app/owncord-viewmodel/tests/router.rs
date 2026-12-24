@@ -17,8 +17,8 @@ use owncord_bridge::Wake;
 use owncord_client::notify::Level;
 use owncord_client::types::{
     Byline, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, DeltaSink as _, MessageId,
-    MessageKey, MessageRow, NotificationLevel, Rev, RowState, ServerPolicies, SessionId,
-    SharedAccumulator, UnreadRow, UserId, WindowKey,
+    MessageKey, MessageRow, NotificationLevel, Rev, RosterCounts, RowState, ServerPolicies,
+    SessionId, SharedAccumulator, UnreadRow, UserId, WindowKey,
 };
 use owncord_client::types::{
     CallMedia, CallStatus, CallsView, DmRow, EngineState, IncomingCall, JoinAttempt, RequestId,
@@ -437,8 +437,7 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
             Rev(2),
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from(rows),
-                resyncs: 0,
-                joins: 0,
+                counts: RosterCounts::default(),
             }],
         )
     };
@@ -547,8 +546,7 @@ fn rosters_are_kept_per_session(cx: &mut TestAppContext) {
             Rev(2),
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from(rows),
-                resyncs: 0,
-                joins: 0,
+                counts: RosterCounts::default(),
             }],
         )
     };
@@ -645,8 +643,7 @@ fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
                     Rev(2),
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: Arc::from(vec![in_voice(7, 2)]),
-                        resyncs: 0,
-                        joins: 0,
+                        counts: RosterCounts::default(),
                     }],
                 ),
                 cx,
@@ -1205,8 +1202,7 @@ fn a_call_on_another_server_keeps_its_names(cx: &mut TestAppContext) {
         a,
         DeltaKind::VoiceRosterChanged {
             roster: Arc::from(vec![in_voice(9, 2)]),
-            resyncs: 0,
-            joins: 0,
+            counts: RosterCounts::default(),
         },
     );
     let name = |cx: &mut TestAppContext| {

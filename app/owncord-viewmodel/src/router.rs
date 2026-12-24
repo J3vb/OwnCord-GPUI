@@ -836,14 +836,10 @@ impl ViewModels {
         let mut chat = false;
         for delta in &group.deltas {
             match &delta.kind {
-                DeltaKind::VoiceRosterChanged {
-                    roster,
-                    resyncs,
-                    joins,
-                } => {
+                DeltaKind::VoiceRosterChanged { roster, counts } => {
                     let known = self.rosters.entry(session).or_default();
                     known.set(session, Arc::clone(roster));
-                    known.set_counts(*resyncs, *joins);
+                    known.set_counts(*counts);
                     voice = true;
                     // Who is in a DM's call is part of what the DM shows.
                     calls = true;

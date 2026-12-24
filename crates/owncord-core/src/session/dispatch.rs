@@ -344,6 +344,18 @@ impl Task {
         }
     }
 
+    /// The server sends a `ready` once, right after an `auth_ok` without a
+    /// replay. Another one is not read: the next connection starts from a
+    /// `ready` of its own.
+    fn refuses_ready(&mut self, kind: ServerMsgType, ctx: &AttemptCtx) -> bool {
+        let refused = kind == ServerMsgType::Ready && !ctx.expect_ready && !ctx.source_unknown;
+        if refused {
+            bump(&self.counters.decode_failures);
+            self.full_state_owed = true;
+        }
+        refused
+    }
+
     pub(super) fn dispatch(
         &mut self,
         env: &Envelope<'_>,
@@ -354,12 +366,7 @@ impl Task {
             bump(&self.counters.unknown_types);
             return None;
         };
-        if kind == ServerMsgType::Ready && !ctx.expect_ready && !ctx.source_unknown {
-            // The server sends it once, right after an `auth_ok` without a
-            // replay. Another one is not read: the next connection starts
-            // from a `ready` of its own.
-            bump(&self.counters.decode_failures);
-            self.full_state_owed = true;
+        if self.refuses_ready(kind, ctx) {
             return Some(AttemptEnd::Unreadable);
         }
         let next = self.rev.next();
@@ -386,7 +393,7 @@ impl Task {
                     self.replay.server_offset(offset);
                 }
                 let fills = self.domain.voice_identity_fills();
-                let d = self.domain.apply_ready_all(
+                let mut d = self.domain.apply_ready_all(
                     &r.channels,
                     r.capabilities,
                     &r.voice_states,
@@ -400,7 +407,6 @@ impl Task {
                     }),
                     Some(&r.dm_channels),
                 );
-                let mut d = d;
                 let wait_until = r
                     .new_member_wait_until
                     .as_deref()

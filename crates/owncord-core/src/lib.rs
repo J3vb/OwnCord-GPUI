@@ -63,7 +63,9 @@ pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
 };
-pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, Rev, WindowKey};
+pub use delta::{
+    Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, Rev, RosterCounts, WindowKey,
+};
 pub use dm_api::{DmSource, NoDms, RequestDecision, RestDms};
 pub use dm_requests::{
     InboxState, RequestPreview, RequestRead, RequestRow, RequestSender, RequestState,

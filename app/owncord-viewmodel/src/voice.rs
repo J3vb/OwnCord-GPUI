@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::types::{
-    CallMedia, CallStatus, CameraState, ChannelId, EngineState, ScreenShareState, SessionId,
-    SharedSound, SoundShareState, UserId, VoiceError, VoiceQuality, VoiceStateRow, VoiceWatching,
-    WsErrorCode,
+    CallMedia, CallStatus, CameraState, ChannelId, EngineState, RosterCounts, ScreenShareState,
+    SessionId, SharedSound, SoundShareState, UserId, VoiceError, VoiceQuality, VoiceStateRow,
+    VoiceWatching, WsErrorCode,
 };
 
 use crate::call_link::{CallLink, Pings};
@@ -753,8 +753,7 @@ pub struct VoiceRoster {
     /// there (a counter).
     arrived: HashMap<UserId, (ChannelId, u64)>,
     next: u64,
-    /// The server's counts of whole rosters and of live joins.
-    counts: (u64, u64),
+    counts: RosterCounts,
 }
 
 impl VoiceRoster {
@@ -807,10 +806,9 @@ impl VoiceRoster {
         self.rows = rows;
     }
 
-    /// Notes how often the server sent the roster again as a whole, and how
-    /// often somebody came into the user's channel.
-    pub fn set_counts(&mut self, resyncs: u64, joins: u64) {
-        self.counts = (resyncs, joins);
+    /// Notes what the roster went through.
+    pub fn set_counts(&mut self, counts: RosterCounts) {
+        self.counts = counts;
     }
 
     /// Everyone but `me` in `channel`.
@@ -821,11 +819,9 @@ impl VoiceRoster {
             .filter(|r| r.channel_id == channel && Some(r.user_id) != me)
             .map(|r| r.user_id)
             .collect();
-        let (resyncs, joins) = self.counts;
         Others {
             users: Arc::new(users),
-            resyncs,
-            joins,
+            counts: self.counts,
         }
     }
 

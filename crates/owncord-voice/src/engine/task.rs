@@ -1,6 +1,7 @@
 //! The engine task: one call at a time, one room per join attempt.
 
 mod camera;
+mod heard;
 mod publish_video;
 mod share_screen;
 mod share_sound;
@@ -41,8 +42,8 @@ use crate::audio::{AudioEvent, AudioIo, MediaEvent, PeerFeed, PeerKey, Sound};
 use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PcmStream,
-    PublishFailed, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    SlotKey, StatsMeter, VideoSignal, VideoSpec, WantedSounds, WantedVideo, signal_url,
+    PublishFailed, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal, SlotKey,
+    StatsMeter, VideoSignal, VideoSpec, WantedSounds, WantedVideo, signal_url,
 };
 
 /// Joins of a call that may fail in a row before it ends, when no room was
@@ -1489,73 +1490,12 @@ impl EngineTask {
         }
     }
 
-    /// A remote microphone or shared sound of room `id` to play: its reader copies
-    /// the decoded audio into a playout ring of its own. A user has one of
-    /// each sound; the newest replaces an older one.
-    fn remote_audio(&mut self, id: u64, track: RemoteAudio) {
-        let Some(Call {
-            media: Media::Live {
-                id: live, audio, ..
-            },
-            ..
-        }) = self.call.as_mut()
-        else {
-            return;
-        };
-        if *live != id {
-            return;
-        }
-        let RemoteAudio {
-            sid,
-            user,
-            sound,
-            pcm,
-        } = track;
-        audio.tracks.retain(|old_sid, old| {
-            let replaced = *old_sid == sid || (old.user == user && old.sound == sound);
-            if replaced {
-                old.reader.abort();
-                self.audio.remove_peer(old.key);
-            }
-            !replaced
-        });
-        let Some(feed) = self.audio.add_peer(Some(user), sound) else {
-            return;
-        };
-        let key = feed.key();
-        self.audio.media_event(MediaEvent::TrackPlayed {
-            user: Some(user),
-            sound,
-        });
-        let reader = self.readers.spawn(read_track(pcm, feed));
-        audio.tracks.insert(
-            sid,
-            Track {
-                user,
-                sound,
-                key,
-                reader,
-            },
-        );
-    }
-
     /// Whether room `id` is the live room of the held call.
     fn is_live_room(&self, id: u64) -> bool {
         matches!(
             self.call.as_ref().map(|c| &c.media),
             Some(Media::Live { id: live, .. }) if *live == id
         )
-    }
-
-    /// A remote microphone track that is not encrypted with the call's
-    /// scheme: never played (the room already unsubscribed it). Logged once
-    /// per track, without the participant (E2E-5).
-    fn remote_audio_refused(&mut self, id: u64, user: Option<UserId>) {
-        if !self.is_live_room(id) {
-            return;
-        }
-        tracing::warn!("a remote sound is not end-to-end encrypted: not played");
-        self.audio.media_event(MediaEvent::TrackRefused { user });
     }
 
     /// A frame cryptor state of a participant: logged when it failed.
@@ -1568,25 +1508,6 @@ impl EngineTask {
         }
         self.audio
             .media_event(MediaEvent::E2eeState { user, ok, state });
-    }
-
-    fn remote_audio_ended(&mut self, id: u64, sid: &str) {
-        let Some(Call {
-            media: Media::Live {
-                id: live, audio, ..
-            },
-            ..
-        }) = self.call.as_mut()
-        else {
-            return;
-        };
-        if *live != id {
-            return;
-        }
-        if let Some(track) = audio.tracks.remove(sid) {
-            track.reader.abort();
-            self.audio.remove_peer(track.key);
-        }
     }
 
     /// A join failed, or a joined room was lost: try again after a delay

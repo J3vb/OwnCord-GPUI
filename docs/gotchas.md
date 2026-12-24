@@ -223,7 +223,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: `owncord_crypto::RoomKey` and `EphemeralKey` come only from the system random source (no constructor from bytes outside the crate, by design), and `RoomKey` is not `Clone`.
 - Fix: the machine takes its keys through the `KeySource` trait (used to inject a failing source); tests compare the frame key bytes the machines install instead of known keys.
 - Date: 2026-12-17; Status: resolved.
-- Refs: `crates/owncord-voice/src/e2ee.rs` (`KeySource`), `crates/owncord-voice/src/e2ee/tests.rs`.
+- Refs: `crates/owncord-voice/src/e2ee/io.rs` (`KeySource`), `crates/owncord-voice/src/e2ee/tests.rs`.
 
 ## Platform
 

@@ -3690,30 +3690,10 @@ async fn a_deafen_while_the_call_reconnects_reaches_the_server_after_the_roster(
 }
 
 /// A `ready` whose roster could not be read in full and does not list the
-/// user says nothing about the call held here.
+/// user says nothing about the call held here. The engine hears of it all the
+/// same: who else is not in it has left.
 #[tokio::test(start_paused = true)]
 async fn an_incomplete_roster_does_not_end_the_call() {
-    let server = server();
-    let (client, _engine) = start(ClientTimings::default());
-    let h = client.handle();
-    let sid = held(&server, &h).await;
-    let ready = |complete| VoiceSignal::Ready {
-        me: uid(7),
-        roster: Vec::new(),
-        after_restart: false,
-        complete,
-    };
-    h.voice().on_signal(sid, ready(false));
-    assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
-    h.voice().on_signal(sid, ready(true));
-    assert_eq!(h.ownership(sid), CallOwnership::None);
-    h.shutdown().await;
-}
-
-/// The engine's people are those on the screen, also after such a `ready`:
-/// it hears of the roster, and who is not in it has left.
-#[tokio::test(start_paused = true)]
-async fn an_incomplete_roster_reaches_the_engine() {
     let server = server();
     let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
@@ -3721,31 +3701,28 @@ async fn an_incomplete_roster_reaches_the_engine() {
     let row = |user: i64| -> VoiceStateRow {
         serde_json::from_value(json!({"channel_id": 10, "user_id": user, "username": "u"})).unwrap()
     };
+    let ready = |complete, roster| VoiceSignal::Ready {
+        me: uid(7),
+        roster,
+        after_restart: false,
+        complete,
+    };
     h.voice().on_signal(sid, VoiceSignal::State(row(2)));
     h.voice().on_signal(sid, VoiceSignal::State(row(9)));
     engine.take_directives();
-    h.voice().on_signal(
-        sid,
-        VoiceSignal::Ready {
-            me: uid(7),
-            roster: vec![row(2)],
-            after_restart: false,
-            complete: false,
-        },
+    h.voice().on_signal(sid, ready(false, vec![row(2)]));
+    let told = engine.take_directives();
+    let roster = told.iter().find_map(|d| match d {
+        VoiceDirective::Signal { event, .. } => Some(event),
+        _ => None,
+    });
+    assert!(
+        matches!(roster, Some(VoiceInboundEvent::Roster { participants, .. })
+            if participants.iter().map(|p| p.user).eq([uid(2)]))
     );
-    let rosters: Vec<Vec<i64>> = engine
-        .take_directives()
-        .into_iter()
-        .filter_map(|d| match d {
-            VoiceDirective::Signal {
-                event: VoiceInboundEvent::Roster { participants, .. },
-                ..
-            } => Some(participants.iter().map(|p| p.user.get()).collect()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(rosters, [vec![2]]);
     assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
+    h.voice().on_signal(sid, ready(true, Vec::new()));
+    assert_eq!(h.ownership(sid), CallOwnership::None);
     h.shutdown().await;
 }
 
