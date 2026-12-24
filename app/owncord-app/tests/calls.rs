@@ -503,6 +503,23 @@ fn many_people_in_the_panel_scroll(cx: &mut TestAppContext) {
     assert!(last.bottom() <= stage.bottom(), "{last:?} in {stage:?}");
 }
 
+/// The popup's one row has room for its words and every button, also with
+/// "Ring again".
+#[gpui::test]
+fn the_popup_fits_ring_again(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.nav(|n| {
+        n.open_dm_popup(ChannelId::new(DM + 1).unwrap());
+    });
+    r.in_call(DM + 1, &[2]);
+    let mut at = |name| r.vcx.debug_bounds(name).unwrap();
+    let (row, title) = (at("call-row"), at("call-row-title"));
+    assert!(title.size.width >= px(60.), "{title:?} in {row:?}");
+    assert!(at("call-leave").right() <= row.right());
+    r.click("call-ring-again");
+    assert_eq!(*r.chat.rings.borrow(), [(DM + 1, false)]);
+}
+
 /// The members of a group who are not in the call show too, and can be rung.
 #[gpui::test]
 fn a_group_shows_who_is_missing(cx: &mut TestAppContext) {

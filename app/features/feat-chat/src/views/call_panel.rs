@@ -759,11 +759,7 @@ impl CallPanel {
             Key::CallRingAgain,
             None,
             s.connected,
-            |this, cx| {
-                if let Some(s) = &this.shown {
-                    this.chat.ring_call(s.session, s.dm, cx);
-                }
-            },
+            Self::ring,
             cx,
         )
     }
@@ -831,7 +827,7 @@ impl CallPanel {
                 }
         );
         if again {
-            tail.insert(0, Self::ring_again(s, cx));
+            tail.insert(0, self.ring_in_row(s, cx));
         }
         div()
             .debug_selector(|| "call-row".into())
