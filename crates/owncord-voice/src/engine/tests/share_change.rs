@@ -7,7 +7,7 @@
 
 use owncord_voice_api::{ScreenShare, ScreenSource, ShareQuality};
 
-use super::share_screen::{FIRST, SHARE, asked, on_air, sent, share, told};
+use super::share_screen::{FIRST, SHARE, asked, desktop, on_air, sent, share, told};
 use super::*;
 use crate::screen::{Event, ScreenProblem, SourceId};
 
@@ -27,7 +27,10 @@ const PICKED: ScreenShare = ScreenShare {
 };
 
 fn kept(picked: ScreenSource) -> String {
-    let kept = SHARE.source;
+    went_back(picked, SHARE.source)
+}
+
+fn went_back(picked: ScreenSource, kept: ScreenSource) -> String {
     format!("error:ScreenShareKept {{ picked: {picked:?}, kept: {kept:?} }}")
 }
 
@@ -105,5 +108,73 @@ async fn picking_the_running_share_again_drops_the_other() {
     h.settle().await;
     assert_eq!(sent(&h.script, 1), 1);
     assert_eq!(told(&mut h, a).await, [""; 0]);
+    h.engine.close().await;
+}
+
+/// What the desktop's dialog picked is on the air, and the user is asked for
+/// something else.
+async fn asked_again() -> (Harness, VoiceOwner) {
+    let mut h = Harness::new();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    share(&h, a, Some(desktop(1)));
+    h.settle().await;
+    h.screens.tell(Event::Picked { window: true });
+    h.screens.picture(1920, 1080);
+    h.settle().await;
+    share(&h, a, Some(desktop(2)));
+    h.settle().await;
+    told(&mut h, a).await;
+    sent(&h.script, 1);
+    (h, a)
+}
+
+/// The number of pictures sent when the first capture gives one.
+async fn sent_of_the_first(h: &Harness) -> usize {
+    sent(&h.script, 1);
+    h.screens.picture_of(0, 1920, 1080);
+    h.settle().await;
+    sent(&h.script, 1)
+}
+
+/// The answer decides: before it the others see the first one, and after it
+/// they do not, unless the picked one does not work.
+#[tokio::test(start_paused = true)]
+async fn a_pick_in_the_desktops_dialog_hides_the_share_before() {
+    let (mut h, a) = asked_again().await;
+    let before = asked(&h.script);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(sent_of_the_first(&h).await, 1, "the user thinks");
+
+    h.screens.tell(Event::Picked { window: true });
+    h.settle().await;
+    assert_eq!(sent(&h.script, 1), 1, "a black picture");
+    assert_eq!(sent_of_the_first(&h).await, 0);
+    h.screens.tell(Event::Ended(ScreenProblem::Failed));
+    let back = went_back(desktop(2).source, desktop(1).source);
+    assert_eq!(told(&mut h, a).await, [back]);
+    assert_eq!(sent_of_the_first(&h).await, 1);
+    assert_eq!(asked(&h.script), before, "the same publication");
+
+    // A closed dialog is no failure.
+    share(&h, a, Some(desktop(3)));
+    h.settle().await;
+    h.screens.tell(Event::Ended(ScreenProblem::Declined));
+    assert_eq!(told(&mut h, a).await, [""; 0]);
+    assert_eq!(sent_of_the_first(&h).await, 1);
+    h.engine.close().await;
+}
+
+/// Edge case: the window picked there is minimised.
+#[tokio::test(start_paused = true)]
+async fn a_minimised_pick_in_the_desktops_dialog_says_so() {
+    let (mut h, a) = asked_again().await;
+    h.screens.tell(Event::Picked { window: true });
+    h.settle().await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(NoPicture)"]);
+    assert_eq!(h.screens.captures()[0].1, None, "nobody expects it back");
+    h.screens.picture(800, 600);
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(On)"]);
     h.engine.close().await;
 }

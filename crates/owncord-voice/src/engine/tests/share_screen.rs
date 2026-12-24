@@ -698,8 +698,8 @@ async fn a_share_that_never_began_is_not_heard() {
 }
 
 /// Edge case: the user is asked for something else to share while the first
-/// goes on. Without an answer, after a no and after a failure nothing
-/// changes.
+/// goes on. Without an answer and after a no nothing changes, and a question
+/// that fails is told.
 #[tokio::test(start_paused = true)]
 async fn a_share_goes_on_while_the_desktop_asks_for_another() {
     let mut h = Harness::new();
@@ -738,8 +738,14 @@ async fn a_share_goes_on_while_the_desktop_asks_for_another() {
     h.settle().await;
     assert_eq!(h.screens.captures()[0], (portal(1), running));
     h.screens.tell(Event::Ended(ScreenProblem::Failed));
-    assert_eq!(told(&mut h, a).await, [""; 0]);
-    assert_eq!(h.screens.captures()[0], (portal(1), running));
+    let (picked, kept) = (desktop(5).source, desktop(2).source);
+    let kept = format!("error:ScreenShareKept {{ picked: {picked:?}, kept: {kept:?} }}");
+    assert_eq!(told(&mut h, a).await, [kept]);
+    assert_eq!(
+        h.screens.captures()[0],
+        (portal(1), Some(720)),
+        "as it was before"
+    );
     share(&h, a, Some(desktop(3)));
     h.settle().await;
     h.screens.picture(1920, 1080);

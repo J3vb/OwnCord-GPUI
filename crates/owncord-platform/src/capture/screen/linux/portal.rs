@@ -110,6 +110,8 @@ pub(super) struct Picked {
     session: Session<Screencast>,
     /// The picked screen or window in PipeWire.
     node: u32,
+    /// The desktop says that it is a window.
+    pub(super) window: bool,
 }
 
 fn problem(error: &ashpd::Error) -> ScreenProblem {
@@ -162,10 +164,12 @@ pub(super) fn ask(cursor: bool, link: &Arc<Link>) -> Result<Option<Picked>, Scre
     let picked = picked.map_err(refused("the desktop's question"))?;
     let stream = picked.streams().first().ok_or(ScreenProblem::Failed)?;
     let node = stream.pipe_wire_node_id();
+    let window = stream.source_type() == Some(SourceType::Window);
     Ok(Some(Picked {
         portal,
         session,
         node,
+        window,
     }))
 }
 
@@ -252,7 +256,9 @@ impl Picked {
         // Older releases can give a picture whose memory PipeWire uses again.
         source.set_property("always-copy", true);
         source.set_property("do-timestamp", true);
-        Pipeline::play(&source, remote, fps, link)
+        let mut pictures = Pipeline::play(&source, remote, fps, link)?;
+        pictures.window = self.window;
+        Ok(pictures)
     }
 }
 
@@ -278,6 +284,8 @@ struct Pipeline {
     begun: Instant,
     newest: Option<gst::Sample>,
     shown: Option<Whole>,
+    /// It is of a window.
+    window: bool,
     /// Open for as long as the source reads from it.
     _remote: OwnedFd,
 }
@@ -363,6 +371,7 @@ impl Pipeline {
             begun: Instant::now(),
             newest: None,
             shown: None,
+            window: false,
             _remote: remote,
         };
         this.pipeline
@@ -386,11 +395,18 @@ impl Pipeline {
             }
         }
         let none = self.newest.is_none() && self.shown.is_none();
-        if none && self.begun.elapsed() > FIRST {
+        if none && self.begun.elapsed() > FIRST && !self.minimised() {
             tracing::info!(target: "owncord_platform", "no pictures of the screen");
             return Err(ScreenProblem::Failed);
         }
         Ok(())
+    }
+
+    /// Whether a window that gives nothing is only minimised: the desktop
+    /// and this app agreed on the form of its pictures.
+    fn minimised(&self) -> bool {
+        let pad = self.sink.static_pad("sink");
+        self.window && pad.is_some_and(|p| p.current_caps().is_some())
     }
 
     fn changed(&mut self) -> Result<bool, ScreenProblem> {

@@ -267,6 +267,12 @@ pub enum Pixels<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event<'a> {
+    /// The user picked something in the desktop's own dialog
+    /// ([`SourceId::Portal`]).
+    Picked {
+        /// It is a window, which gives nothing while it is minimised.
+        window: bool,
+    },
     /// The capture and the encoder run, also after they were made again.
     Started(Started),
     /// The next picture, as video.
