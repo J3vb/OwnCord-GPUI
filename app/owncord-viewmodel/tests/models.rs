@@ -160,6 +160,34 @@ fn only_changed_entities_are_notified(cx: &mut TestAppContext) {
     });
 }
 
+/// The open windows show one server: only its custom emoji change what their
+/// rows draw.
+#[gpui::test]
+fn new_emoji_redraw_the_windows_of_their_own_server(cx: &mut TestAppContext) {
+    let models =
+        cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_: SessionId| {}))));
+    show(&models, cx, sid(1));
+    let emoji = |session| {
+        let kind = DeltaKind::EmojiChanged {
+            emoji: Arc::new([]),
+        };
+        DeltaGroup::new(session, Rev(3), vec![kind])
+    };
+    let drawn = Rc::new(Cell::new(0));
+    let n = Rc::clone(&drawn);
+    let _sub = cx.update(|cx| {
+        models.update(cx, |m, cx| m.apply_group(tree(sid(1)), cx));
+        let win = models.update(cx, |m, cx| m.window(WindowKey(ch(1)), cx));
+        cx.observe(&win, move |_, _| n.set(n.get() + 1))
+    });
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(emoji(sid(2)), cx)));
+    cx.run_until_parked();
+    assert_eq!(drawn.get(), 0, "another server's");
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(emoji(sid(1)), cx)));
+    cx.run_until_parked();
+    assert_eq!(drawn.get(), 1);
+}
+
 #[gpui::test]
 fn the_pump_applies_pushed_groups(cx: &mut TestAppContext) {
     let wake = Arc::new(Wake::new());

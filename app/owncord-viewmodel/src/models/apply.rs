@@ -242,7 +242,9 @@ impl ViewModels {
         round.changed.rows = true;
         // A shortcode in a message or a reaction turns into its picture, or
         // back into text.
-        self.redraw_rows(&mut round.changed, cx);
+        if round.holds {
+            self.redraw_rows(&mut round.changed, cx);
+        }
     }
 
     /// Every open window measures its rows again.
