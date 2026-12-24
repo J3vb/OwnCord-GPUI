@@ -41,6 +41,7 @@ use crate::ChatActions;
 
 mod fit;
 mod height;
+mod words;
 
 /// The least height that shows the avatars and the buttons, and what the two
 /// lines between them add.
@@ -115,6 +116,17 @@ struct Shown {
     connected: bool,
     /// The name of the call that joining this one leaves.
     leaves: Option<SharedString>,
+}
+
+impl Shown {
+    /// The connection itself has something to say, before the call does.
+    fn has_trouble(&self) -> bool {
+        self.phase.is_some_and(|p| p != PanelPhase::Connected)
+    }
+
+    fn speaker(&self) -> Option<&Person> {
+        (self.people.iter()).find(|p| p.speaking && p.name.is_some())
+    }
 }
 
 /// The panel; draws nothing while the DM has no call.
@@ -713,7 +725,15 @@ impl CallPanel {
         let t = *Theme::of(cx);
         let c = t.colors;
         let live = matches!(s.view, DmCallView::Live { .. });
+        let popup = self.place == CallPlace::Popup;
+        let words = popup.then(|| words::short(s, cx)).flatten();
+        let faces = match (popup, &words) {
+            (true, Some(_)) => 1,
+            (true, None) => 2,
+            _ => 6,
+        };
         let (title, sub) = match &s.view {
+            _ if let Some(words) = &words => (words.clone(), None),
             DmCallView::Incoming(_) => caption(s).map(|[a, b]| (a, Some(b))).unwrap_or_default(),
             DmCallView::Live { in_room, .. } => {
                 let who = match (in_room.len(), s.people.first()) {
@@ -727,13 +747,7 @@ impl CallPanel {
                 (who.resolve(), Some(hint.resolve()))
             }
             _ => {
-                let speaker = (s.people.iter())
-                    .find(|p| p.speaking && p.name.is_some())
-                    .map(|p| {
-                        Text::new(Key::CallSpeaking)
-                            .arg("name", p.label())
-                            .resolve()
-                    });
+                let speaker = s.speaker().map(|p| words::speaking(p, popup));
                 let line = status(s, cx).map(|(text, _)| text);
                 let title = match (line, timer) {
                     (Some(line), Some(timer)) => SharedString::from(format!("{line} · {timer}")),
@@ -743,6 +757,7 @@ impl CallPanel {
                 (title, speaker)
             }
         };
+        let hint = popup.then(|| words::full(s, &title, cx));
         let mut tail = match &s.view {
             DmCallView::Incoming(_) => self.answers(s, 32., cx),
             DmCallView::Live { .. } => {
@@ -782,34 +797,14 @@ impl CallPanel {
             .flex()
             .items_center()
             .gap(t.space.s2)
-            // The popup has no room for more faces.
+            // The popup has no room for more.
             .children(
                 (s.people.iter())
-                    .take(if self.place == CallPlace::Popup { 2 } else { 6 })
-                    .filter(|p| live || self.place == CallPlace::Main || p.name.is_some())
+                    .take(faces)
+                    .filter(|p| live || !popup || p.name.is_some())
                     .map(|p| face(p, 28., c.bg_tertiary, (&self.shell, s.session), cx)),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .debug_selector(|| "call-row-title".into())
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(title),
-                    )
-                    .children(sub.map(|sub| {
-                        div()
-                            .truncate()
-                            .text_size(t.text.xs)
-                            .text_color(c.text_muted)
-                            .child(sub)
-                    })),
-            )
+            .child(words::lines(title, sub, hint, cx))
             .children(tail)
     }
 
