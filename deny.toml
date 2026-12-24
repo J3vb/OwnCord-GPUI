@@ -16,7 +16,7 @@ all-features = true
 # webrtc-sys-build is a build-time downloader of the prebuilt libwebrtc
 # (webrtc-sys build script). It uses reqwest 0.12 with rustls and ring; none
 # of that is linked into our binaries, but cargo-deny merges build and normal
-# dependencies, so it would trip the ring bans below. The link probe confirmed
+# dependencies, so it would trip the ring bans below. It is checked that
 # `cargo tree -e normal -i ring` is empty on both targets (G-020, G-047).
 # Why excluding it is safe: it runs only inside webrtc-sys's build script to
 # fetch an archive, and nothing from it or its own dependencies is linked into
@@ -95,7 +95,7 @@ deny = [
     { crate = "openssl", reason = "one TLS stack: rustls with aws-lc-rs (TLS-6)" },
     { crate = "openssl-sys", reason = "one TLS stack: rustls with aws-lc-rs (TLS-6)" },
     { crate = "native-tls", reason = "one TLS stack: rustls with aws-lc-rs (TLS-6)" },
-    { crate = "ring", reason = "aws-lc-rs is the one crypto provider (D-05, E2E-1); the link probe showed ring is not linked (G-020)" },
+    { crate = "ring", reason = "aws-lc-rs is the one crypto provider (D-05, E2E-1); ring is not linked (G-020)" },
     { crate = "git2", reason = "no libgit2 in the client" },
     { crate = "gtk", reason = "no GTK: tray via ksni (G-014)" },
     { crate = "gtk-sys", reason = "no GTK: tray via ksni (G-014)" },

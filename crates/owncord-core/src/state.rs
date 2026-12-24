@@ -1754,7 +1754,7 @@ impl DomainState {
         win.fetching = false;
         win.needs_fetch = false;
         // A detached window jumps to the present: its rows do not reach the
-        // newest page, and history around the reader is phase 2 (4.8).
+        // newest page (4.8).
         let contiguous = contiguous && !win.detached();
         let mut held = BTreeMap::new();
         let mut held_dropped = None;

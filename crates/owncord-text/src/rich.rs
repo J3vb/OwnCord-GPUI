@@ -1,5 +1,5 @@
-//! The `RichText` AST (frozen interface, docs/architecture.md section 14
-//! step 1): what a message means, not how it looks.
+//! The `RichText` AST (frozen interface): what a message means, not how it
+//! looks.
 //!
 //! Shape: one shared text buffer, a flat list of styled runs that index into
 //! it, a small list of blocks that each own a contiguous span of runs, and a
@@ -19,7 +19,7 @@
 //! parser builds values only through [`RichText::new`], which checks every
 //! invariant, so a `RichText` in hand is always well-formed.
 //!
-//! Interface changes go through a separate, reviewed PR (section 14, phase 1).
+//! Interface changes go through a separate, reviewed PR.
 
 use owncord_proto::{ChannelId, MessageId, RoleId, UserId};
 use std::sync::Arc;

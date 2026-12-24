@@ -163,6 +163,30 @@ fn a_screen_is_zoomed_and_moved_and_shown_whole_again(cx: &mut TestAppContext) {
     assert_eq!(c.grid(CallGrid::stage), Some(screen(3)));
 }
 
+/// "Reset" goes with its own press; the keyboard stays with the picture over
+/// the whole screen.
+#[gpui::test]
+fn the_zoom_is_reset_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut c = Call::watch(cx);
+    c.click(TILE);
+    c.type_keys("f");
+    c.frames(2);
+    let (at, whole) = (c.center("call-full-screen"), c.wanted_width());
+    let mut w = c.vcx.clone();
+    ctrl_wheel(&mut w, at, 6.);
+    assert!(c.shown("zoom-map"));
+    for _ in 0..12 {
+        c.type_keys("tab enter");
+        if !c.shown("zoom-map") {
+            break;
+        }
+    }
+    assert!(!c.shown("zoom-map") && c.shown("call-full-screen"));
+    assert_eq!(c.wanted_width(), whole);
+    c.type_keys("tab");
+    assert!(c.shown("call-full-screen") && c.shown("tile-buttons"));
+}
+
 /// The zoom ends with the pictures: the next share is shown whole.
 #[gpui::test]
 fn a_share_that_stops_is_whole_when_it_is_back(cx: &mut TestAppContext) {
