@@ -76,10 +76,10 @@ impl Lists {
     }
 }
 
-/// The server on screen: its key, name and session.
+/// The server on screen: its key, its name for a text and its session.
 struct Server {
     key: Arc<str>,
-    name: Arc<str>,
+    name: SharedString,
     session: SessionId,
 }
 
@@ -87,7 +87,7 @@ fn server(models: &ViewModels, cx: &App) -> Option<Server> {
     let entry = models.servers.read(cx).active()?;
     Some(Server {
         key: Arc::clone(&entry.key),
-        name: Arc::clone(&entry.name),
+        name: owncord_ui::streamer::server_text(&entry.key, &entry.name, cx),
         session: entry.session?,
     })
 }
@@ -239,7 +239,7 @@ impl NotificationsPage {
                     .with_menu(items),
             );
         let label = Text::new(Key::SettingsServerLevel)
-            .arg("server", s.name.to_string())
+            .arg("server", s.name)
             .resolve();
         let desc = Text::new(Key::SettingsServerLevelDesc).resolve();
         Some(row(label, Some(desc), control, cx))

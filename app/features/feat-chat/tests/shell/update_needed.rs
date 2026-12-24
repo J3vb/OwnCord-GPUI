@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicU64;
 
 use gpui::{App, Task};
 use owncord_client::types::{ConnectionState, TerminalReason};
-use owncord_client::updater::{Offer, Package, UpdateError, Verdict, Version};
+use owncord_client::updater::{Offer, Package, ServerEpoch, UpdateError, Verdict, Version};
 use owncord_services::updates::{Ready, UpdateHost, Updates, init_updates};
 
 use super::*;
@@ -62,7 +62,12 @@ fn a_server_that_wants_a_newer_app_leads_to_it(cx: &mut TestAppContext) {
             sha256: String::new(),
         }),
         until: 0,
-        strangers: vec!["Club".into()],
+        strangers: vec![ServerEpoch {
+            key: "club.example".into(),
+            name: "Club".into(),
+            epoch: Some(2),
+            last_used: None,
+        }],
     }));
     let reason = TerminalReason::EpochUnsupported {
         client: 2,

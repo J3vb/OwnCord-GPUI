@@ -19,6 +19,7 @@ use owncord_services::updates::{Progress, Updates};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, icon};
+use owncord_ui::streamer::server_text;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, ThemeTokens};
 
 /// What the app says about an update that did not work.
@@ -57,9 +58,11 @@ pub(crate) fn take_label(offer: &Offer) -> Key {
 const NAMED: usize = 4;
 
 /// Which saved servers `offer` does not work with yet (UI-192).
-pub(crate) fn strangers(offer: &Offer, t: &ThemeTokens) -> Option<AnyElement> {
+pub(crate) fn strangers(offer: &Offer, cx: &App) -> Option<AnyElement> {
+    let t = Theme::of(cx);
     let (first, more) = offer.strangers.split_at(offer.strangers.len().min(NAMED));
-    let mut names = first.join(", ");
+    let first = first.iter().map(|s| server_text(&s.key, &s.name, cx));
+    let mut names = first.collect::<Vec<_>>().join(", ");
     let key = match offer.strangers.len() {
         0 => return None,
         1 => Key::UpdateLeaves,
@@ -202,7 +205,7 @@ impl UpdateButton {
             .map(|(received, package)| share(received, package.size));
         let t = *Theme::of(cx);
         let c = t.colors;
-        let warning = shown.asks.then(|| strangers(&offer, &t)).flatten();
+        let warning = shown.asks.then(|| strangers(&offer, cx)).flatten();
         let link = shown.link.then(|| {
             div()
                 .id("update-see-new")

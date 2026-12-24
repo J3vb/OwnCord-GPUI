@@ -13,6 +13,8 @@ use super::manifest::{Manifest, Package};
 /// What is known about a saved server's protocol epoch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerEpoch {
+    /// The server's key in the saved list.
+    pub key: String,
     /// The server's name as the user sees it.
     pub name: String,
     /// The epoch it last said it speaks; `None` until it was heard.
@@ -41,9 +43,9 @@ pub struct Offer {
     /// The end date of its manifest in Unix seconds; after it the offer is
     /// too old to take.
     pub until: i64,
-    /// The names of the saved servers it cannot talk to yet, as far as is
-    /// known: the user has to know before they take it.
-    pub strangers: Vec<String>,
+    /// The saved servers it cannot talk to yet, as far as is known: the user
+    /// has to know before they take it.
+    pub strangers: Vec<ServerEpoch>,
 }
 
 /// What a check found.
@@ -116,7 +118,7 @@ pub(super) fn judge(
             Ordering::Greater => s.epoch.is_none_or(|e| e < next),
             Ordering::Less => s.epoch.is_none_or(|e| e != next),
         })
-        .map(|s| s.name.clone())
+        .cloned()
         .collect();
     let required = manifest
         .min_supported_version
@@ -195,7 +197,7 @@ mod tests {
         match judged(m, "1.0.0", all, true) {
             Verdict::Offer(offer) => {
                 assert_eq!(offer.version, version("1.2.0"));
-                offer.strangers
+                offer.strangers.into_iter().map(|s| s.name).collect()
             }
             other => panic!("no offer: {other:?}"),
         }
@@ -203,6 +205,7 @@ mod tests {
 
     fn server(name: &str, epoch: Option<u32>) -> ServerEpoch {
         ServerEpoch {
+            key: name.to_lowercase(),
             name: name.into(),
             epoch,
             last_used: Some(NOW),

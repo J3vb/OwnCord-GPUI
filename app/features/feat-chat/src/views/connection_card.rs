@@ -6,12 +6,13 @@
 //! `Client/src/features/voice/widget/statsPane.ts`.
 
 use gpui::{
-    App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, PathBuilder, Pixels, Render, SharedString, Styled as _, Subscription,
     Window, canvas, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::Traffic;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::streamer;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::call_link::{CallLink, count_text, meter_share, rate_text, total_text};
@@ -53,10 +54,10 @@ impl ConnectionCard {
         }
     }
 
-    fn server(&self, link: &CallLink, cx: &App) -> SharedString {
+    fn server(&self, link: &CallLink, cx: &App) -> Option<AnyElement> {
         let servers = self.models.read(cx).servers.read(cx);
-        let name = servers.entry(link.session).map(|e| e.name.to_string());
-        name.unwrap_or_default().into()
+        let e = servers.entry(link.session)?;
+        Some(streamer::server_name(&e.key, e.name.to_string(), cx))
     }
 }
 
@@ -274,7 +275,7 @@ impl Render for ConnectionCard {
                                     .max_w_full()
                                     .truncate()
                                     .text_color(c.text_normal)
-                                    .child(self.server(link, cx)),
+                                    .children(self.server(link, cx)),
                             )
                             .when(link.secured, |d| {
                                 d.child(

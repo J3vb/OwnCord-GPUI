@@ -17,6 +17,7 @@ use owncord_client::types::SessionId;
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::{buttons, close_later, frame, present};
 use owncord_ui::kit::{IconName, context_menu, icon, mention_pill, tooltip};
+use owncord_ui::streamer;
 use owncord_ui::theme::folder_color;
 use owncord_ui::{
     Button, FieldEvent, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme, UserText,
@@ -121,7 +122,7 @@ impl Render for DraggedTab {
                 self.name.clone(),
                 px(20.),
             ))
-            .child(self.name.clone())
+            .child(streamer::server_name(&self.key, self.name.clone(), cx))
     }
 }
 
@@ -334,10 +335,11 @@ fn folder_now(models: &ViewModels, id: u32, cx: &App) -> Option<(FolderSlot, Vec
 pub(super) fn server_rows<'a>(
     models: &Entity<ViewModels>,
     servers: impl IntoIterator<Item = &'a ServerEntry>,
+    cx: &App,
 ) -> Vec<MenuItem> {
     let row = |e: &ServerEntry| {
         let (models, session) = (models.clone(), e.session?);
-        let name = UserText::new(e.name.to_string());
+        let name = UserText::new(streamer::server_text(&e.key, &e.name, cx));
         Some(MenuItem::server(
             e.key.to_string(),
             name,
@@ -358,7 +360,7 @@ fn folder_list(
     let Some((folder, inside)) = folder_now(models.read(cx), id, cx) else {
         return Vec::new();
     };
-    let mut items = server_rows(models, &inside);
+    let mut items = server_rows(models, &inside, cx);
     items.push(MenuItem::separator());
     let options = folder_options(models, shell, &folder, cx);
     items.push(MenuItem::submenu(Text::new(Key::FolderOptions), options).icon(IconName::Settings2));
@@ -381,7 +383,7 @@ fn folder_menu(
     items.push(MenuItem::separator());
     let own = |e: &ServerEntry| {
         let session: SessionId = e.session?;
-        let name = UserText::new(e.name.to_string());
+        let name = UserText::new(streamer::server_text(&e.key, &e.name, cx));
         let rows = tab_items(models, chat, shell, session, cx);
         Some(MenuItem::user_submenu(name, rows))
     };

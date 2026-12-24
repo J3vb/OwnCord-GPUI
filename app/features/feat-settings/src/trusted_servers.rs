@@ -10,7 +10,9 @@ use gpui::{
 };
 use owncord_services::TrustedServer;
 use owncord_ui::theme::MONO_FONT;
-use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Theme, UserText};
+use owncord_ui::{
+    Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Theme, UserText, streamer,
+};
 
 use crate::keyed_rows::KeyedRows;
 use crate::pages::section;
@@ -78,11 +80,14 @@ impl TrustedServersList {
         let key = Arc::clone(&server.key);
         let shown = |text: &str| UserText::new(text).0;
         let (name, address, line) = if let Some((name, address)) = &server.saved {
-            (shown(name), shown(address), shown(address))
+            let line = streamer::cover(shown(address), cx);
+            (shown(name), shown(address), line)
         } else {
             let gone = Text::new(Key::TrustedServerGone).resolve();
-            (shown(&key), shown(&key), gone)
+            (shown(&key), shown(&key), gone.into_any_element())
         };
+        let name = streamer::server_name(&key, name, cx);
+        let address = streamer::server_text(&key, &address, cx);
         let id = format!("trusted-server-{key}");
         let me = cx.entity().downgrade();
         let mut button = Button::new(

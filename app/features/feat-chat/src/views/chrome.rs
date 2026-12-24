@@ -18,6 +18,7 @@ use owncord_ui::Avatar;
 use owncord_ui::chrome::{TopBar, TopBarControl as _};
 use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
+use owncord_ui::streamer;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
@@ -251,18 +252,20 @@ fn server_tabs(
                             .min_w_0()
                             .max_w(px(TAB_NAME_MAX))
                             .truncate()
-                            .child(name.clone()),
+                            .child(streamer::server_name(&e.key, name.clone(), cx)),
                     )
                     .when(e.mentions > 0, |d| d.child(mention_pill(e.mentions, cx))),
-                TabMode::Icon => d.tooltip(tooltip(name.clone())).when(e.mentions > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(4.))
-                            .right(px(2.))
-                            .child(mention_pill(e.mentions, cx)),
-                    )
-                }),
+                TabMode::Icon => d
+                    .tooltip(tooltip(streamer::server_text(&e.key, &e.name, cx)))
+                    .when(e.mentions > 0, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(4.))
+                                .right(px(2.))
+                                .child(mention_pill(e.mentions, cx)),
+                        )
+                    }),
             });
         let key = SharedString::from(e.key.to_string());
         let item = TabItem::Server(Arc::clone(&e.key));
@@ -286,7 +289,7 @@ fn server_tabs(
         .into_iter()
         .map(|at| {
             let inside = slots[at].servers().iter().map(|i| &entries[*i]);
-            (&slots[at], server_rows(&shell.models, inside))
+            (&slots[at], server_rows(&shell.models, inside, cx))
         })
         .filter(|(_, rows)| !rows.is_empty())
         .collect();

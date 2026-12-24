@@ -786,12 +786,13 @@ impl SettingsWindow {
         &self.notifications
     }
 
-    /// The active server's live session and name.
-    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, String)> {
+    /// The active server's live session and its name, for a text.
+    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, SharedString)> {
         let m = self.models.read(cx);
         let servers = m.servers.read(cx);
         let e = servers.active()?;
-        Some((e.session?, e.name.to_string()))
+        let name = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
+        Some((e.session?, name))
     }
 
     fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {

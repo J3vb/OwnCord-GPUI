@@ -583,9 +583,10 @@ impl ConnectView {
         if username.is_empty() || username.eq_ignore_ascii_case(user) {
             return None;
         }
+        let server = streamer::server_text(&entry.key, &entry.name, cx);
         Some(
             Text::new(Key::ErrorOpenAsAnother)
-                .arg("server", UserText::new(entry.name.to_string()).0)
+                .arg("server", UserText::new(server).0)
                 .arg("user", UserText::new(user.to_owned()).0)
                 .resolve(),
         )
@@ -694,7 +695,8 @@ impl ConnectView {
     /// The server the user came from: the active one of those signed in to.
     fn way_back(&self, cx: &App) -> Option<(SessionId, SharedString)> {
         let entry = self.models.read(cx).servers.read(cx).active()?;
-        Some((entry.session?, entry.name.to_string().into()))
+        let name = streamer::server_text(&entry.key, &entry.name, cx);
+        Some((entry.session?, name))
     }
 
     /// The Remember password and Auto connect tick boxes (tests).
@@ -1603,12 +1605,7 @@ impl ConnectView {
         let active = self.selected.as_deref() == Some(server.key.as_str());
         let name = server.shown_name().to_owned();
         // A server without a name goes by its address.
-        let shown = UserText::new(name.clone()).0;
-        let shown = if name == server.address {
-            streamer::cover(shown, cx)
-        } else {
-            shown.into_any_element()
-        };
+        let shown = streamer::server_name(&server.key, UserText::new(name.clone()).0, cx);
         let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (auto, change) = (cx.entity().downgrade(), cx.entity().downgrade());
         let [k1, k2, k3, k4] = std::array::from_fn(|_| server.key.clone());

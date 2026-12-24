@@ -10,9 +10,10 @@ use owncord_persist::{
     MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,
 };
 use owncord_proto::UserId;
-use owncord_transport::{AddrPolicy, ServerAddr, typed_address};
+use owncord_transport::{AddrPolicy, ServerAddr, ServerKey, typed_address};
 
 use crate::leftovers::{Leftovers, Parts};
+use crate::platform::server_key_of;
 
 /// Whether content from other sites loads on a server (UI-21, D-210).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -113,6 +114,26 @@ impl SavedServer {
         } else {
             &self.key
         }
+    }
+}
+
+/// Whether `name`, the [`SavedServer::shown_name`] of the server `key`, gives
+/// its address away: it is the address in any form, or holds its host.
+#[must_use]
+pub fn name_is_address(key: &str, name: &str) -> bool {
+    let host = host_of(key);
+    let is_host = |k: ServerKey| host_of(k.as_str()) == host;
+    let whole = host.contains(['.', ':']);
+    name == key
+        || server_key_of(name).is_some_and(is_host)
+        || (whole && name.to_lowercase().contains(host))
+}
+
+/// The host of the server key `key`.
+fn host_of(key: &str) -> &str {
+    match key.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => key,
     }
 }
 
@@ -1147,5 +1168,32 @@ mod tests {
         assert_eq!(store.left_of("s", id(1)), None);
         let parts = Parts::ALL.and_login(false);
         assert_eq!(store.left_of("s", id(2)), Some(parts));
+    }
+
+    /// The shown name against the address, however each is written.
+    #[test]
+    fn a_name_that_is_the_address_is_known() {
+        let key = "chat.example.org";
+        let known = |name: &str, own_name: &str| {
+            let mut server = SavedServer::new(key, "https://Chat.Example.org", name);
+            server.own_name = own_name.into();
+            name_is_address(key, server.shown_name())
+        };
+        assert!(known("", ""));
+        assert!(!known("Friends", ""));
+        assert!(!known("", "Friends"));
+        for name in [
+            "Chat.Example.ORG",
+            "https://chat.example.org",
+            "chat.example.org:8443",
+            "Ann at chat.example.org",
+        ] {
+            assert!(known(name, ""), "{name}");
+        }
+        assert!(name_is_address("chat.example.org:8443", "chat.example.org"));
+        assert!(name_is_address("[2001:db8::1]:8443", "[2001:db8::1]"));
+        assert!(name_is_address("nas:8443", "NAS"));
+        assert!(!name_is_address("nas:8443", "Dynastie"));
+        assert!(!name_is_address("other.example", "chat.example.org"));
     }
 }

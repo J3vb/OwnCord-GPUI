@@ -213,7 +213,7 @@ impl AboutPage {
                         &offer.notes_url,
                         cx,
                     ))
-                    .children((!progress.busy()).then(|| strangers(&offer, &t)).flatten()),
+                    .children((!progress.busy()).then(|| strangers(&offer, cx)).flatten()),
             )
             .child(
                 div()

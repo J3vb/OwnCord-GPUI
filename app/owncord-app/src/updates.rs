@@ -23,6 +23,7 @@ struct Host {
 /// What is known of `server`, whose last sign-in `open` still runs.
 fn epoch_of(server: &SavedServer, open: bool) -> ServerEpoch {
     ServerEpoch {
+        key: server.key.clone(),
         name: server.shown_name().to_owned(),
         epoch: server.epoch.map(|(epoch, _)| epoch),
         last_used: server.last_connected.filter(|_| !open),

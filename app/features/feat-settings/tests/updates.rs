@@ -23,7 +23,7 @@ use gpui::{
 };
 use owncord_client::SettingsStore;
 use owncord_client::settings::{SettingValue, registry};
-use owncord_client::updater::{Offer, Package, UpdateError, Verdict, Version};
+use owncord_client::updater::{Offer, Package, ServerEpoch, UpdateError, Verdict, Version};
 use owncord_services::updates::{Progress, Updates, init_updates};
 use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
 
@@ -135,7 +135,7 @@ fn the_card_warns_of_a_server_left_behind(cx: &mut TestAppContext) {
     let (host, all) = cx.update(updates);
     let mut vcx = button(cx, all.clone());
     let mut leaves = offer(true);
-    leaves.strangers = vec!["Old club".into()];
+    leaves.strangers = vec![stranger("Old club")];
     found(&host, &all, Ok(Verdict::Offer(leaves)), &mut vcx);
     click(&mut vcx, "update-button");
     assert!(shows(&mut vcx, "update-strangers"));
@@ -237,7 +237,7 @@ fn the_about_page_asks_and_offers(cx: &mut TestAppContext) {
     found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
     assert!(!shows(&mut vcx, "update-strangers"));
     let mut leaves = offer(true);
-    leaves.strangers = (0..100).map(|n| format!("Server {n}")).collect();
+    leaves.strangers = (0..100).map(|n| stranger(&format!("Server {n}"))).collect();
     found(&host, &all, Ok(Verdict::Offer(leaves)), &mut vcx);
     assert!(shows(&mut vcx, "about-update"));
     let warning = vcx.debug_bounds("update-strangers").unwrap();
@@ -247,6 +247,15 @@ fn the_about_page_asks_and_offers(cx: &mut TestAppContext) {
 
     click(&mut vcx, "settings-update_checks-off");
     assert!(!fake.store.bool(registry::UPDATE_CHECKS));
+}
+
+fn stranger(name: &str) -> ServerEpoch {
+    ServerEpoch {
+        key: name.to_lowercase(),
+        name: name.into(),
+        epoch: None,
+        last_used: None,
+    }
 }
 
 const NOTES: &str = "## v1.1.0\n\nNew things.\n\n### Added\n- One\n\n## v1.0.0\n\nFirst.\n";

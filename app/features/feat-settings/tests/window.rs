@@ -1496,6 +1496,13 @@ fn a_trusted_certificate_is_forgotten_after_a_yes(cx: &mut TestAppContext) {
     ])));
     vcx.update(|_, cx| owncord_services::init_trusted_servers(all.clone(), cx));
     open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
+    for streaming in [true, false] {
+        vcx.update(|_, cx| owncord_ui::streamer::set(streaming, cx));
+        vcx.run_until_parked();
+        for cover in ["server-name-cover", "streamer-cover"] {
+            assert_eq!(vcx.debug_bounds(cover).is_some(), streaming, "{cover}");
+        }
+    }
     click(&mut vcx, "trusted-server-chat.example");
     press(&mut vcx, "escape");
     assert_eq!(all.list().len(), 2, "not without a yes");

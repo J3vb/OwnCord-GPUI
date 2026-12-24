@@ -318,7 +318,8 @@ fn update_button(end: SessionEnd, cx: &App) -> Option<AnyElement> {
 /// The page of the server shown, when its session ended.
 pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
     let entry = shell.shown_server(cx)?;
-    let (end, server) = (entry.ended?, SharedString::from(entry.name.to_string()));
+    let end = entry.ended?;
+    let server = owncord_ui::streamer::server_text(&entry.key, &entry.name, cx);
     let t = *Theme::of(cx);
     let c = t.colors;
     let look = look(end);

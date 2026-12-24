@@ -29,8 +29,9 @@ use owncord_ui::ServerPictures;
 use owncord_viewmodel::ServerList;
 
 /// Runs `step` on the runtime and tells the user what it found about the
-/// server `name`.
+/// server `key`, shown as `name`.
 fn show_notes(
+    key: String,
     name: String,
     step: impl Future<Output = Vec<SignInNote>> + Send + 'static,
     cx: &mut App,
@@ -41,6 +42,7 @@ fn show_notes(
             return;
         };
         cx.update(|cx| {
+            let name = owncord_ui::streamer::server_text(&key, &name, cx);
             for note in notes {
                 note.toast(&name).show(cx);
             }
@@ -154,10 +156,11 @@ impl ClientConnect {
     /// Logs out of `session` (UI-17); see [`SignIns::log_out`]. Returns
     /// whether the session ends now; `false` when it does already.
     pub fn log_out(&self, session: SessionId, cx: &mut App) -> bool {
+        let key = self.sign_ins.server_of(session).unwrap_or_default();
         let Some((name, end)) = self.sign_ins.log_out(session) else {
             return false;
         };
-        show_notes(name, end, cx);
+        show_notes(key, name, end, cx);
         true
     }
 
@@ -215,8 +218,8 @@ impl ClientConnect {
         if let Some(hash) = server.icon.clone() {
             self.drop_icon(&server.key, hash, cx);
         }
-        let name = server.shown_name().to_owned();
-        show_notes(name, self.sign_ins.forget_server(server), cx);
+        let (key, name) = (server.key.clone(), server.shown_name().to_owned());
+        show_notes(key, name, self.sign_ins.forget_server(server), cx);
     }
 
     fn blocked(&self) -> bool {

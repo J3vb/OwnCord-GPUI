@@ -2453,6 +2453,26 @@ fn streamer_mode_covers_the_addresses(cx: &mut TestAppContext) {
     );
 }
 
+/// A server that goes by its address is covered in the list, however the
+/// address was typed; one with a name is not.
+#[gpui::test]
+fn streamer_mode_covers_a_server_named_by_its_address(cx: &mut TestAppContext) {
+    for (name, covered) in [("", true), ("Friends", false)] {
+        let fake = Rc::new(Fake::default());
+        fake.servers.borrow_mut().push(SavedServer {
+            address: "https://Chat.Example.org".into(),
+            ..saved("chat.example.org", name, "alice")
+        });
+        let (_, _, mut vcx) = open(cx, fake);
+        assert!(vcx.debug_bounds("server-name-cover").is_none());
+        vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+        vcx.run_until_parked();
+        let cover = vcx.debug_bounds("server-name-cover");
+        assert_eq!(cover.is_some(), covered, "{name:?}");
+        vcx.update(|_, cx| owncord_ui::streamer::set(false, cx));
+    }
+}
+
 /// The fields for a recovery secret, a sign-in or recovery code and an
 /// invite show dots while streaming, also when it starts with one open.
 #[gpui::test]
