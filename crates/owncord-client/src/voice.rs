@@ -35,8 +35,9 @@
 //!   an earlier stay in the channel does not;
 //! - a call the server let go because the connection was away too long (a
 //!   `ready` roster without the user, or their `voice_leave` replayed to a
-//!   resumed socket or met while the room is lost) is joined again with one
-//!   ordinary `voice_join`, which the server refuses after a kick or move.
+//!   resumed socket or met while the room is lost) is joined again with an
+//!   ordinary `voice_join`, which the server refuses after a kick or move,
+//!   and once more after a failure that passes (`voice/lost_call.rs`).
 //!   After an absence of more than [`REJOIN_WITHIN`] the call is over;
 //! - a session that ends for good (signed out, banned) ends its call here at
 //!   once;
@@ -89,6 +90,7 @@ mod call_ended;
 mod connection_back;
 mod cut_switch;
 mod join_refused;
+mod lost_call;
 mod sounds;
 mod videos;
 
@@ -124,6 +126,8 @@ use crate::error::ClientError;
 use crate::peer_volumes::{PeerSound, ServerVolumes};
 use connection_back::ReadySignal;
 use cut_switch::CutSwitch;
+use join_refused::Failure;
+use lost_call::LostCall;
 
 /// Call ownership of every live session.
 pub type OwnershipMap = BTreeMap<SessionId, CallOwnership>;
@@ -411,7 +415,7 @@ pub enum CallStatus {
     /// No call, and no join waiting.
     #[default]
     Idle,
-    /// A `voice_join` waits for its token.
+    /// A `voice_join` waits for its token, or a lost call for its next one.
     Joining {
         /// The session it was sent on.
         session: SessionId,
@@ -437,6 +441,8 @@ pub enum CallStatus {
 /// shares again once it is back, unless they stop it before.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Resumes {
+    /// Their camera.
+    pub camera: bool,
     /// A screen or window.
     pub screen: bool,
     /// Music.
@@ -603,7 +609,8 @@ struct SessionVoice {
     gate_open: bool,
     me: Option<UserId>,
     outstanding: Option<Outstanding>,
-    /// The last switch, if the connection dropped before its answer.
+    /// The last switch, if the connection dropped before its answer, or the
+    /// last join of the lost call, if that got none.
     cut: Option<CutSwitch>,
     ownership: CallOwnership,
     /// The gate closed with a join outstanding: teardown sends
@@ -674,6 +681,8 @@ struct State {
     held: Option<VoiceOwner>,
     /// The server moved the user into `held`'s channel.
     held_moved: bool,
+    /// `held` was lost with the connection and joined again.
+    held_again: bool,
     attempt: JoinAttempt,
     /// Call signals of the held call the engine refused.
     resync: Option<OwedResync>,
@@ -720,6 +729,8 @@ struct State {
     /// to it; it is joined again at this time, unless it turns out to have
     /// ended for another reason.
     lost: Option<Instant>,
+    /// The call after that, until it is held again.
+    lost_call: Option<LostCall>,
     /// The deadline the client's timer task was last told.
     timer: Option<Instant>,
     /// The call status published last.
@@ -948,6 +959,7 @@ impl VoiceOrchestrator {
                 sessions: HashMap::new(),
                 held: None,
                 held_moved: false,
+                held_again: false,
                 attempt: JoinAttempt(0),
                 resync: None,
                 pending: VecDeque::new(),
@@ -968,6 +980,7 @@ impl VoiceOrchestrator {
                 self_due: None,
                 refresh: None,
                 lost: None,
+                lost_call: None,
                 timer: None,
                 status: CallStatus::Idle,
                 changed: false,
@@ -1061,6 +1074,13 @@ impl VoiceOrchestrator {
                 moved: st.held_moved,
             };
         }
+        if let Some(lost) = &st.lost_call {
+            return lost.status(Resumes {
+                camera: st.videos.camera_back,
+                screen: st.videos.shares(),
+                music: st.sounds.resumes_music(),
+            });
+        }
         st.sessions
             .iter()
             .find_map(|(id, s)| {
@@ -1070,10 +1090,7 @@ impl VoiceOrchestrator {
                         session: *id,
                         channel: o.channel,
                         moved: o.moved,
-                        resumes: Resumes {
-                            screen: st.videos.back && st.videos.shares(),
-                            music: st.sounds.resumes_music(),
-                        },
+                        resumes: Resumes::default(),
                     })
             })
             .unwrap_or_default()
@@ -1417,6 +1434,7 @@ impl VoiceOrchestrator {
             .into_iter()
             .chain(st.refresh.map(|r| r.due))
             .chain(st.lost)
+            .chain(st.lost_call.and_then(|l| l.due()))
             .chain(joins)
             .min()
     }
@@ -1436,8 +1454,9 @@ impl VoiceOrchestrator {
             Self::send_refresh(&mut st, now);
         }
         if st.lost.is_some_and(|at| at <= now) {
-            self.rejoin_lost(&mut st);
+            self.lost_settled(&mut st);
         }
+        self.run_lost_call(&mut st, now);
         let unanswered: Vec<SessionId> = st
             .sessions
             .iter()
@@ -1506,7 +1525,7 @@ impl VoiceOrchestrator {
         if !holds || out.leave_on_refusal {
             Self::queue_leave(s, None, None);
         }
-        self.notify_user(Self::refusal(session, out, None));
+        self.join_over(st, session, out, Failure::UNANSWERED);
     }
 
     /// Hands the kept directives to the engine and asks for an owed
@@ -1960,6 +1979,9 @@ impl VoiceOrchestrator {
             let replaced = s.outstanding.take();
             leave_on_refusal |= *id == session && replaced.is_some_and(|o| o.leave_on_refusal);
         }
+        if why != JoinWhy::Lost {
+            st.lost_call = None;
+        }
         st.attempt = st.attempt.next();
         let attempt = st.attempt;
         st.videos.joining(why == JoinWhy::Lost);
@@ -1979,22 +2001,21 @@ impl VoiceOrchestrator {
         Ok(request)
     }
 
-    /// Ends a held call the server no longer has (restart, move, a
-    /// connection away too long) and joins `channel` again with one ordinary
-    /// `voice_join`, without a `voice_leave`; not while the user is on the
-    /// way to another call. Returns whether the join went out.
+    /// The server moved the user to `channel`: ends the held call it moved
+    /// them out of and joins there with one ordinary `voice_join`, without a
+    /// `voice_leave`; not while the user is on the way to another call.
+    /// Returns whether the join went out.
     fn rejoin(
         &self,
         st: &mut State,
         session: SessionId,
         owner: Option<VoiceOwner>,
         channel: ChannelId,
-        why: JoinWhy,
     ) -> bool {
-        // The server's move of a user on the way within it replaces that
+        // The move of a user on the way within that server replaces that
         // join; nothing else does.
-        let on_the_way = (st.sessions.iter())
-            .any(|(id, s)| s.outstanding.is_some() && (*id != session || why == JoinWhy::Lost));
+        let on_the_way =
+            (st.sessions.iter()).any(|(id, s)| s.outstanding.is_some() && *id != session);
         if on_the_way {
             if let Some(owner) = owner {
                 let reason = DisconnectReason::ConnectionLost;
@@ -2003,13 +2024,7 @@ impl VoiceOrchestrator {
             return false;
         }
         if let Some(owner) = owner {
-            let camera = st.media_owner == Some(owner) && st.media.camera != CameraState::Off;
-            st.videos.lost(why == JoinWhy::Lost, camera);
-            st.sounds.lost(why == JoinWhy::Lost);
-            let reason = match why {
-                JoinWhy::Lost => DisconnectReason::ConnectionLost,
-                JoinWhy::User | JoinWhy::Moved => DisconnectReason::Other(Arc::from("moved")),
-            };
+            let reason = DisconnectReason::Other(Arc::from("moved"));
             self.end_by_server(st, session, owner, reason, CallOwnership::None);
         }
         let Some(s) = st.sessions.get(&session) else {
@@ -2021,7 +2036,7 @@ impl VoiceOrchestrator {
             && handle
                 .reserve(1 + usize::from(s.leave_unsent))
                 .is_ok_and(|mut room| {
-                    Self::send_join(st, session, channel, why, None, &mut room).is_ok()
+                    Self::send_join(st, session, channel, JoinWhy::Moved, None, &mut room).is_ok()
                 });
         if !sent {
             self.notify_user(VoiceNotice::Disconnected {
@@ -2031,18 +2046,6 @@ impl VoiceOrchestrator {
             });
         }
         sent
-    }
-
-    /// Nothing but the connection ended the held call: joins it again.
-    fn rejoin_lost(&self, st: &mut State) {
-        st.lost = None;
-        let Some(owner) = st.held else { return };
-        let (session, channel) = (owner.session_id, owner.channel);
-        let sent = self.rejoin(st, session, Some(owner), channel, JoinWhy::Lost);
-        // A kick or a move told only now is about this call.
-        if sent && let Some(s) = st.sessions.get_mut(&session) {
-            s.server_left = Some((channel, Instant::now()));
-        }
     }
 
     /// The held call is over here: tells the engine.
@@ -2073,22 +2076,22 @@ impl VoiceOrchestrator {
     }
 
     /// Leaves the call of `session` if it is held here, and gives up a
-    /// switch out of it. With a join still
-    /// outstanding, the join is given up and `voice_leave` is sent too: the
-    /// server may have joined already, and on a socket without a membership
-    /// the leave does nothing. A call on another device is never left from
-    /// here. Returns whether the `voice_leave` was written, when one was
-    /// sent.
+    /// switch out of it, or the call that is joined again after it was lost.
+    /// With a join still outstanding, the join is given up and `voice_leave`
+    /// is sent too: the server may have joined already, and on a socket
+    /// without a membership the leave does nothing. A call on another device
+    /// is never left from here. Returns whether the `voice_leave` was
+    /// written, when one was sent.
     pub fn leave(&self, session: SessionId) -> Option<oneshot::Receiver<LeaveOutcome>> {
         let mut st = self.lock();
-        let gave_up = st
-            .sessions
-            .get_mut(&session)
-            .and_then(|s| {
-                s.server_left = None;
-                s.outstanding.take()
-            })
-            .is_some();
+        let lost = st.forget_lost_call(session);
+        let gave_up = lost
+            | (st.sessions.get_mut(&session))
+                .and_then(|s| {
+                    s.server_left = None;
+                    s.outstanding.take()
+                })
+                .is_some();
         let rx = if let Some(owner) = st.held.filter(|o| o.session_id == session) {
             let (tx, rx) = oneshot::channel();
             let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, Some(tx));
@@ -2177,6 +2180,7 @@ impl VoiceOrchestrator {
             s.gate_open = false;
             s.leave_on_teardown = s.outstanding.take().is_some();
         }
+        st.forget_lost_call(session);
         self.release(st);
     }
 
@@ -2208,6 +2212,7 @@ impl VoiceOrchestrator {
     pub fn unregister(&self, session: SessionId) {
         let mut st = self.lock();
         st.sessions.remove(&session);
+        st.forget_lost_call(session);
         st.changed = true;
         self.release(st);
     }
@@ -2297,7 +2302,7 @@ impl VoiceOrchestrator {
             session: owner.session_id,
             channel: owner.channel,
             error: st.media.error.clone().unwrap_or(VoiceError::Connect),
-            was_connected: st.media.was_connected,
+            was_connected: st.media.was_connected || st.held_again,
         });
         let switching = st
             .sessions
@@ -2599,6 +2604,7 @@ impl VoiceOrchestrator {
                     let reason = DisconnectReason::SessionEnded;
                     self.end_by_server(st, session, owner, reason, CallOwnership::None);
                 }
+                st.forget_lost_call(session);
             }
             VoiceSignal::Moved { to, by, afk } => {
                 let waiting = st
@@ -2616,11 +2622,12 @@ impl VoiceOrchestrator {
                             s.outstanding = None;
                         }
                     } else {
-                        self.rejoin(st, session, None, to, JoinWhy::Moved);
+                        self.rejoin(st, session, None, to);
                     }
                     return;
                 }
                 // A move is a server-side leave, then a rejoin by the client.
+                let lost = st.forget_lost_call(session);
                 let left = st
                     .sessions
                     .get_mut(&session)
@@ -2629,9 +2636,8 @@ impl VoiceOrchestrator {
                     .sessions
                     .get(&session)
                     .is_some_and(|s| s.outstanding.is_some());
-                let moved = held_here.is_some() || left.is_some();
-                if (moved || outstanding) && self.rejoin(st, session, held_here, to, JoinWhy::Moved)
-                {
+                let moved = held_here.is_some() || left.is_some() || lost;
+                if (moved || outstanding) && self.rejoin(st, session, held_here, to) {
                     if moved {
                         self.notify_user(VoiceNotice::Moved {
                             session,
@@ -2659,7 +2665,15 @@ impl VoiceOrchestrator {
                 request,
                 code,
                 sent,
-            } => self.on_join_failed(st, session, held_here, (request, code, sent), devices),
+                retry_after,
+            } => {
+                let failure = Failure {
+                    code,
+                    sent,
+                    retry_after,
+                };
+                self.on_join_failed(st, session, held_here, (request, failure), devices);
+            }
             _ => {}
         }
     }
@@ -2707,7 +2721,7 @@ impl VoiceOrchestrator {
             && let Some(out) = s.outstanding.take()
         {
             Self::queue_leave(s, None, None);
-            self.notify_user(Self::refusal(session, out, None));
+            self.join_over(st, session, out, Failure::UNANSWERED);
         }
         None
     }
@@ -2736,6 +2750,7 @@ impl VoiceOrchestrator {
             }
             if me == Some(user) {
                 s.spare.take_if(|(_, t)| t.channel == channel);
+                s.cut.take_if(|c| c.join.channel == channel);
             }
         }
         if let Some(owner) = held_here
@@ -2900,6 +2915,7 @@ impl VoiceOrchestrator {
         for s in st.sessions.values_mut() {
             s.cut = None;
         }
+        st.lost_call = None;
         let held = st.held;
         let holds = held.is_some_and(|o| o.session_id == session);
         let Some(s) = st.sessions.get_mut(&session) else {
@@ -2938,6 +2954,7 @@ impl VoiceOrchestrator {
         }
         st.held = Some(owner);
         st.held_moved = out.moved;
+        st.held_again = out.why == JoinWhy::Lost;
         st.refresh = Some(Refresh {
             due: now + REFRESH_EVERY,
             awaited: false,
@@ -2964,6 +2981,7 @@ impl VoiceOrchestrator {
                 },
                 devices,
                 security,
+                rejoin: out.why == JoinWhy::Lost,
             },
         );
         self.send_controls(st, owner);
@@ -2989,16 +3007,12 @@ impl VoiceOrchestrator {
         held_here: Option<VoiceOwner>,
         resync: Option<(&[Arc<VoiceE2eeAnnounceIn>], bool)>,
     ) {
+        if let Some(me) = me {
+            self.note_me(st, session, me);
+        }
         let Some(s) = st.sessions.get_mut(&session) else {
             return;
         };
-        if let Some(me) = me
-            && s.set_me(me)
-        {
-            self.counters
-                .security_dropped
-                .fetch_add(1, Ordering::Relaxed);
-        }
         let Some(me) = s.me else { return };
         if let Some(owner) = held_here {
             if let Some(row) = roster
@@ -3059,13 +3073,13 @@ impl VoiceOrchestrator {
             .iter()
             .find(|r| r.user_id == me)
             .map(|r| r.channel_id);
-        let pending = s.outstanding.map(|o| o.channel);
-        s.ownership = match mine {
-            Some(c) if pending != Some(c) => CallOwnership::ElsewhereOnAccount { channel: c },
-            Some(_) => s.ownership,
-            None => CallOwnership::None,
-        };
-        st.changed = true;
+        match mine {
+            Some(channel) => self.listed_without_call(st, session, channel),
+            None => {
+                s.ownership = CallOwnership::None;
+                st.changed = true;
+            }
+        }
     }
 
     fn on_roster_entry(
@@ -3075,20 +3089,9 @@ impl VoiceOrchestrator {
         row: &VoiceStateRow,
         held_here: Option<VoiceOwner>,
     ) {
-        let Some(s) = st.sessions.get_mut(&session) else {
-            return;
-        };
-        if held_here.is_some() || s.me != Some(row.user_id) {
-            return;
+        let me = st.sessions.get(&session).and_then(|s| s.me);
+        if held_here.is_none() && me == Some(row.user_id) {
+            self.listed_without_call(st, session, row.channel_id);
         }
-        if s.outstanding.is_some_and(|o| o.channel == row.channel_id) {
-            return;
-        }
-        // The user is in voice without a local call: another device holds
-        // it. Never a leave from here.
-        s.ownership = CallOwnership::ElsewhereOnAccount {
-            channel: row.channel_id,
-        };
-        st.changed = true;
     }
 }

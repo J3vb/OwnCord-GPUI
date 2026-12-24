@@ -266,6 +266,7 @@ async fn a_url_off_the_server_host_is_refused() {
         initial_role,
         devices,
         security,
+        rejoin,
         ..
     } = connect(a, KeyRole::Holder)
     else {
@@ -278,6 +279,7 @@ async fn a_url_off_the_server_host_is_refused() {
         initial_role,
         devices,
         security,
+        rejoin,
     });
     assert_eq!(
         h.outputs(a).await,

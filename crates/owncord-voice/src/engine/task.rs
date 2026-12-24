@@ -236,8 +236,10 @@ impl EngineTask {
                 initial_role,
                 devices,
                 security,
+                rejoin,
             } => {
-                self.connect(owner, &url, token, initial_role, &devices, &security)
+                let how = (initial_role, rejoin);
+                self.connect(owner, &url, token, how, &devices, &security)
                     .await;
             }
             VoiceDirective::Disconnect { owner, reason } => {
@@ -357,7 +359,7 @@ impl EngineTask {
         owner: VoiceOwner,
         url: &str,
         token: VoiceToken,
-        role: KeyRole,
+        (role, rejoin): (KeyRole, bool),
         devices: &DeviceSelection,
         security: &CallSecurity,
     ) {
@@ -412,7 +414,7 @@ impl EngineTask {
             secured: false,
             media: Media::Idle,
             failures: 0,
-            was_live: false,
+            was_live: rejoin,
             lost_at: None,
             listen_only: false,
             rights: ShareRights::default(),

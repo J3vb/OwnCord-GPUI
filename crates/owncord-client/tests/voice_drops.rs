@@ -15,6 +15,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+#[path = "voice_drops/lost_call.rs"]
+mod lost_call;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -281,24 +284,27 @@ async fn a_join_cut_before_its_token_leaves_nobody_behind() {
     }
 }
 
-/// The same while a call lost with the connection is joined again.
+/// The same while a call lost with the connection is joined again: that join
+/// is made once more, behind the leave of the one that was cut off.
 #[tokio::test(start_paused = true)]
-async fn a_rejoin_cut_before_its_token_leaves_nobody_behind() {
-    let s = Setup::held().await;
-    s.server.script(|x| {
-        x.cut_at_join = true;
-        x.force_full = true;
-    });
-    s.server.cut_token(A);
-    until("back, and left", || {
-        s.server.auth_count() == 3 && s.sent("voice_leave") == 1
-    })
-    .await;
-    assert!(s.idle());
-    assert_eq!(s.on_server(), None);
-    s.h.join_voice(s.sid, ch(10)).unwrap();
-    until("held", || s.held_in() == Some(ch(10))).await;
-    s.h.shutdown().await;
+async fn a_rejoin_cut_before_its_token_is_made_again() {
+    for full in [false, true] {
+        let s = Setup::held().await;
+        s.server.script(|x| {
+            x.cut_at_join = true;
+            x.force_full = true;
+        });
+        s.server.cut_token(A);
+        until("cut off", || s.sent("voice_join") == 2).await;
+        s.server.script(|x| x.force_full = full);
+        until("held again", || s.connects() == 2).await;
+        assert_eq!(s.server.auth_count(), 3);
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!((s.held_in(), s.on_server()), (Some(ch(10)), Some(10)));
+        assert_eq!((s.sent("voice_join"), s.sent("voice_leave")), (3, 1));
+        assert_eq!(s.notices(), []);
+        s.h.shutdown().await;
+    }
 }
 
 /// The same on the way to another channel: the server made the switch, so
@@ -392,6 +398,7 @@ async fn a_join_the_server_already_has_is_left() {
         request,
         code,
         sent: true,
+        retry_after: None,
     };
     s.h.voice().on_signal(s.sid, refused);
     until("left", || s.sent("voice_leave") == 1).await;
