@@ -19,6 +19,7 @@ use gpui::{
 };
 use owncord_client::channel_media::{ChannelMediaItem, MediaKind, MediaOrder};
 use owncord_client::clips::voice_clip;
+use owncord_client::downloads::shown_file_name;
 use owncord_client::images::ImageState;
 use owncord_client::my_uploads::StorageUsage;
 use owncord_client::types::{Attachment, ChannelId, MessageId, SessionId, UserId, WindowKey};
@@ -554,8 +555,7 @@ impl MediaWindow {
                 .text_color(t.colors.text_muted)
                 .child(text.resolve())
                 .child(
-                    div()
-                        .id("media-manage")
+                    pressable(div().id("media-manage"), cx)
                         .debug_selector(|| "media-manage".into())
                         .text_color(t.colors.text_link)
                         .cursor_pointer()
@@ -704,7 +704,7 @@ impl MediaWindow {
                 .text_color(c.header_primary)
                 .child(word);
         }
-        let name = UserText::new(&*a.filename).0;
+        let name = UserText::new(shown_file_name(&a.filename)).0;
         let tile = tile.tooltip(tooltip(name.clone()));
         let named = |glyph: IconName| {
             [
@@ -787,7 +787,7 @@ impl MediaWindow {
                         div()
                             .truncate()
                             .text_color(c.text_normal)
-                            .child(UserText::new(&*a.filename).0),
+                            .child(UserText::new(shown_file_name(&a.filename)).0),
                     )
                     .child(
                         div()

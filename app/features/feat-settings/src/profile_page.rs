@@ -214,7 +214,7 @@ impl ProfilePage {
                     SharedString::from(format!("settings-banner-{}", name.trim_start_matches('#')));
                 let sel = id.to_string();
                 let fill = color.as_deref().and_then(parse_hex);
-                let (pick, key_pick) = (color.clone(), color.clone());
+                let pick = color.clone();
                 div()
                     .id(id)
                     .debug_selector(move || sel.clone())
@@ -238,14 +238,6 @@ impl ProfilePage {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick_banner(pick.as_deref(), window, cx);
                     }))
-                    .on_key_down(
-                        cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                                this.pick_banner(key_pick.as_deref(), window, cx);
-                                cx.stop_propagation();
-                            }
-                        }),
-                    )
             })
             .collect::<Vec<_>>();
         div()

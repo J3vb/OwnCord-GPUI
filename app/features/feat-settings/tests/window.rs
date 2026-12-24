@@ -326,7 +326,7 @@ fn the_theme_tiles_work_from_the_keyboard(cx: &mut TestAppContext) {
         vcx.update(|w, cx| view.read(cx).theme_tile_focused(w)),
         Some(0)
     );
-    vcx.simulate_keystrokes("enter");
+    press(&mut vcx, "enter");
     assert_eq!(choice(&mut vcx), "dark");
     vcx.simulate_keystrokes("right");
     assert_eq!(choice(&mut vcx), "neon-glow");

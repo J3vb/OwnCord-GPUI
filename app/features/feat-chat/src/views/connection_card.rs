@@ -12,6 +12,7 @@ use gpui::{
 };
 use owncord_client::types::Traffic;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::call_link::{CallLink, count_text, meter_share, rate_text, total_text};
@@ -178,7 +179,7 @@ fn direction(
 }
 
 impl Render for ConnectionCard {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(link) = &self.link else {
             return div().into_any_element();
         };
@@ -202,6 +203,7 @@ impl Render for ConnectionCard {
             .debug_selector(|| "connection-card".into())
             .occlude()
             .w(WIDTH)
+            .max_h(window.viewport_size().height - px(16.))
             .p(px(14.))
             .flex()
             .flex_col()
@@ -323,6 +325,7 @@ impl Render for ConnectionCard {
                     .child(total(IconName::ArrowUp, link.sent.total_bytes))
                     .child(total(IconName::ArrowDown, link.received.total_bytes)),
             )
+            .with_bar(Bar::List)
             .into_any_element()
     }
 }

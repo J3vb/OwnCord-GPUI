@@ -1458,7 +1458,6 @@ impl SettingsWindow {
                     .on_key_down(
                         cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
                             match ev.keystroke.key.as_str() {
-                                "enter" | "space" => this.pick_theme(value, cx),
                                 "left" | "up" => this.step_theme(-1, window, cx),
                                 "right" | "down" => this.step_theme(1, window, cx),
                                 _ => return,

@@ -18,6 +18,7 @@ use owncord_services::updates::{Answer, Progress, Updates};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, pressable};
 
 /// What the app says about an update that did not work.
@@ -132,7 +133,7 @@ impl UpdateButton {
         }
     }
 
-    fn card(&self, offer: Offer, cx: &Context<Self>) -> AnyElement {
+    fn card(&self, offer: Offer, window: &Window, cx: &Context<Self>) -> AnyElement {
         let progress = self.updates.read(cx).progress();
         let shown = self.shown(&offer, progress, cx);
         let part = progress
@@ -156,6 +157,7 @@ impl UpdateButton {
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down_out(cx.listener(Self::press_outside))
             .w(CARD_WIDTH)
+            .max_h(window.viewport_size().height - EDGE * 2.)
             .p(px(14.))
             .flex()
             .flex_col()
@@ -201,7 +203,10 @@ impl UpdateButton {
                         .children(shown.buttons),
                 )
             })
-            // Escape closes it only while the keyboard is inside.
+            .with_bar(Bar::List);
+        // Escape closes it only while the keyboard is inside.
+        let card = div()
+            .child(card)
             .focus_trap("update-card-trap", &self.focus);
         deferred(
             anchored()
@@ -335,7 +340,7 @@ impl UpdateButton {
 }
 
 impl Render for UpdateButton {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let updates = self.updates.read(cx);
         let Some(offer) = updates.offer().cloned() else {
             return div();
@@ -369,7 +374,7 @@ impl Render for UpdateButton {
                     me.update(cx, |this, cx| this.toggle(window, cx)).ok();
                 }),
             )
-            .when(self.open, |d| d.child(self.card(offer, cx)))
+            .when(self.open, |d| d.child(self.card(offer, window, cx)))
     }
 }
 

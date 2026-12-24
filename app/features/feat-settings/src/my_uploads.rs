@@ -13,6 +13,7 @@ use gpui::{
     ParentElement as _, SharedString, Styled as _, StyledImage as _, Subscription, Task, Window,
     div, img, prelude::FluentBuilder as _, px, relative,
 };
+use owncord_client::downloads::shown_file_name;
 use owncord_client::my_uploads::{
     StorageUsage, UploadQuery, UploadSort, UploadState, UploadedFile, UploadsApi, UploadsError,
 };
@@ -261,7 +262,7 @@ impl UploadsPage {
         let Some(file) = self.files.iter().find(|f| f.attachment.id == id) else {
             return;
         };
-        let name = UserText::new(&*file.attachment.filename).0;
+        let name = UserText::new(shown_file_name(&file.attachment.filename)).0;
         let size = files::size_text(file.attachment.size);
         let (me, session) = (cx.weak_entity(), self.session);
         ConfirmDialog::ask(
@@ -493,7 +494,7 @@ impl UploadsPage {
                             .truncate()
                             .text_size(t.text.sm)
                             .text_color(c.text_normal)
-                            .child(UserText::new(&*a.filename).0),
+                            .child(UserText::new(shown_file_name(&a.filename)).0),
                     )
                     .child(
                         div()

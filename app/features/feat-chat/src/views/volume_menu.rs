@@ -19,6 +19,7 @@ use owncord_client::PeerSound;
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, SliderField, Text, Theme, Toggle};
 
 use super::moderator_lines::ModeratorLines;
@@ -178,7 +179,7 @@ impl ServerShell {
 }
 
 impl Render for VolumeMenu {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let sound = self.sound(cx);
@@ -214,6 +215,7 @@ impl Render for VolumeMenu {
             .debug_selector(|| "volume-menu".into())
             .track_focus(&self.focus)
             .w(px(260.))
+            .max_h(window.viewport_size().height - px(16.))
             .p(t.space.s2)
             .text_size(t.text.sm)
             .text_color(c.text_normal)
@@ -295,7 +297,8 @@ impl Render for VolumeMenu {
                 ),
             ))
             .children(self.shared.clone())
-            .child(self.lines.clone());
+            .child(self.lines.clone())
+            .with_bar(Bar::List);
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)

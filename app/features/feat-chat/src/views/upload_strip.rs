@@ -11,6 +11,7 @@ use gpui::{
     AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Styled as _, div, px,
 };
+use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{FailReason, MessageRow, RowState, SessionId};
 use owncord_client::uploads::{UploadFailure, UploadState};
 use owncord_ui::kit::ButtonKind;
@@ -92,7 +93,11 @@ pub(crate) fn strip(
                 .border_color(if failed { c.danger_fill } else { c.border })
                 .bg(c.bg_secondary)
                 .text_size(t.text.sm)
-                .child(div().truncate().child(UserText::new(a.filename.clone()).0))
+                .child(
+                    div()
+                        .truncate()
+                        .child(UserText::new(shown_file_name(&a.filename)).0),
+                )
                 .when(row.state == RowState::Pending, |d| {
                     d.child(progress_bar(pct, cx))
                 }),

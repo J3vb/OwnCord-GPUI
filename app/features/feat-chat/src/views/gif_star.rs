@@ -14,7 +14,7 @@ use owncord_client::gifs::Gif;
 use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Key, KlipyMark, Text, Theme, over_picture};
+use owncord_ui::{Key, KlipyMark, Text, Theme, over_picture_button};
 
 /// The hover group of the picture at `(row, ix)`.
 pub(super) fn group((row, ix): (usize, usize)) -> SharedString {
@@ -50,12 +50,9 @@ pub(super) fn star(
     } else {
         (Key::GifFavorite, IconName::Star, "off")
     };
+    let id = ElementId::NamedInteger(format!("message-gif-star-{ix}").into(), row as u64);
     Some(
-        over_picture(div(), cx)
-            .id(ElementId::NamedInteger(
-                format!("message-gif-star-{ix}").into(),
-                row as u64,
-            ))
+        over_picture_button(div().id(id), cx)
             .debug_selector(move || format!("message-gif-star-{row}-{ix}-{state}"))
             .absolute()
             .top(px(6.))
@@ -68,7 +65,9 @@ pub(super) fn star(
             .cursor_pointer()
             .when(on, |d| d.text_color(c.yellow))
             .when(!on, |d| {
-                d.opacity(0.).group_hover(group(at), |d| d.opacity(1.))
+                d.opacity(0.)
+                    .group_hover(group(at), |d| d.opacity(1.))
+                    .focus_visible(|d| d.opacity(1.))
             })
             .tooltip(tooltip(Text::new(label).resolve()))
             // The focus stays in the message box, as for the picture.
