@@ -15,14 +15,14 @@ use std::sync::Arc;
 
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div,
-    point, px, size,
+    Pixels, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext,
+    Window, div, point, px, size,
 };
 use owncord_client::types::{
     ChannelId, Delta, DeltaKind, HISTORY_ROWS, HistoryEdge, MessageId, MessageKey, MessageRow, Rev,
     SessionId, UserId, WindowKey,
 };
-use owncord_ui::{MessageList, MessageListEvent, RenderRow};
+use owncord_ui::{Anchor, MessageList, MessageListEvent, RenderRow};
 use owncord_viewmodel::{Fold, MessageWindow, TimeZone, fixtures};
 
 const PAGE: usize = 100;
@@ -47,6 +47,7 @@ impl Render for Host {
 /// A conversation on the server, and the part of it the client holds.
 struct Open {
     window: Entity<MessageWindow>,
+    list: Entity<MessageList>,
     all: Vec<Arc<MessageRow>>,
     held: Range<usize>,
     /// The ends the list asked for and got no answer to yet.
@@ -120,6 +121,7 @@ fn open(cx: &mut TestAppContext, count: usize, spam: Range<usize>) -> Open {
     let held = all.len().saturating_sub(PAGE)..all.len();
     let mut open = Open {
         window,
+        list,
         all,
         held: held.clone(),
         asked,
@@ -232,6 +234,10 @@ impl Open {
     fn shows(&mut self, name: String) -> bool {
         self.vcx.debug_bounds(name.leak()).is_some()
     }
+
+    fn top(&mut self, name: &'static str) -> Option<Pixels> {
+        self.vcx.debug_bounds(name).map(|b| b.top())
+    }
 }
 
 /// The run is one line, whatever it holds: a draw builds that and no more.
@@ -305,4 +311,44 @@ fn the_line_of_a_run_is_as_seen_as_its_newest_message(cx: &mut TestAppContext) {
     o.wheel(10.);
     assert!(o.shows("run-91".into()));
     assert_eq!(o.seen.get(), 100);
+}
+
+/// The line at the top stays there when an older page makes its run longer,
+/// and takes the place of a message at the top that is folded.
+#[gpui::test]
+fn the_line_of_a_run_stays_at_the_top(cx: &mut TestAppContext) {
+    let mut o = open(cx, 300, 50..230);
+    // The run's line, half out of view.
+    while !o.shows("run-201".into()) {
+        o.wheel(100.);
+    }
+    o.wheel(300.);
+    o.wheel(-12.);
+    assert_eq!(o.held, 200..300);
+    assert_eq!(o.top("run-201"), Some(px(-12.)));
+    assert_eq!(o.answer(1), 1);
+    assert_eq!(o.top("run-101"), Some(px(-12.)));
+
+    // Shown, read from the middle, and folded again.
+    let head = o.all[100].key;
+    o.change(|win| assert!(win.toggle_run(head)));
+    o.wheel(-1_000.);
+    assert!(o.shows("row-160".into()) && !o.shows("row-101".into()));
+    o.change(|win| assert!(win.toggle_run(head)));
+    assert_eq!(o.top("run-101"), Some(px(0.)));
+}
+
+/// A reader who left at a message that is folded since comes back to its line.
+#[gpui::test]
+fn a_folded_message_is_found_at_its_line(cx: &mut TestAppContext) {
+    let mut o = open(cx, 100, 40..60);
+    let place = Anchor {
+        key: o.all[50].key,
+        offset: px(7.),
+    };
+    let list = o.list.clone();
+    let back = |l: &mut MessageList, cx: &mut Context<MessageList>| l.return_to(place, cx);
+    assert!(o.vcx.update(|_, cx| list.update(cx, back)));
+    o.vcx.run_until_parked();
+    assert_eq!(o.top("run-41"), Some(px(0.)));
 }

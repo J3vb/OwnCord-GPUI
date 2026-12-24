@@ -37,6 +37,7 @@ use crate::text::{Key, Text};
 
 mod full_window;
 mod items;
+mod kept_line;
 
 use items::Items;
 
@@ -418,6 +419,8 @@ impl MessageList {
     /// newer row when that one is not held any more. Returns `false`, moving
     /// nothing, when nothing that new is held.
     pub fn return_to(&mut self, anchor: Anchor, cx: &mut Context<Self>) -> bool {
+        // The NEW line set just before this may cut a run in two.
+        self.apply_changes(cx);
         let Some((item_ix, offset_in_item)) = self.place_of(anchor) else {
             return false;
         };
@@ -547,6 +550,8 @@ impl MessageList {
         }
         if reset {
             self.restore(before.filter(|_| !self.to_end));
+        } else if let (Some(before), Some(old)) = (before, &old) {
+            self.keep_line(before, old);
         }
         self.check_held(reset || held_lost || held_at.is_none(), cx);
         if !attached {
@@ -615,12 +620,14 @@ impl MessageList {
         }
     }
 
-    /// Where the list stands for `anchor`: its row, else the nearest newer.
+    /// Where the list stands for `anchor`: its row, else the line it is
+    /// folded under, else the nearest newer.
     fn place_of(&self, anchor: Anchor) -> Option<(usize, Pixels)> {
         let at = self.items.position(anchor.key);
         at.map(|ix| (ix, anchor.offset)).or_else(|| {
-            let newer = self.items.keys().position(|k| k > anchor.key);
-            newer.map(|ix| (ix, px(0.)))
+            let line = self.items.containing(anchor.key);
+            let near = line.or_else(|| self.items.keys().position(|k| k > anchor.key));
+            near.map(|ix| (ix, px(0.)))
         })
     }
 

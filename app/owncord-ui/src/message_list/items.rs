@@ -74,6 +74,12 @@ impl Items {
         self.keys().position(|k| k == key)
     }
 
+    /// The item `key` is in or folded under, when it is held.
+    pub(super) fn containing(&self, key: MessageKey) -> Option<usize> {
+        let row = self.rows.iter().position(|k| *k == key)?;
+        Some(self.holding(row))
+    }
+
     /// The newest message `item` stands for: the last one folded under it.
     pub(super) fn newest_of(&self, item: usize) -> Option<MessageKey> {
         let next = self.row(item.checked_add(1)?);
