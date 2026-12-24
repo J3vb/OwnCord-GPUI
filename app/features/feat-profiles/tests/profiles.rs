@@ -455,6 +455,9 @@ fn blocking_asks_first(cx: &mut TestAppContext) {
     b.click("profile-block");
     assert_eq!(b.shown(), None);
     assert_eq!(b.asked(), [], "not before the answer");
+    // The question lies in the middle of the window, not at the card's place.
+    let yes = b.at("block-person-confirm").center().y;
+    assert!(yes > px(400.) && yes < px(550.), "{yes:?}");
     b.click("block-person-confirm");
     assert_eq!(b.asked(), [Asked::Blocked(person(2), true)]);
 

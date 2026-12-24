@@ -146,17 +146,18 @@ impl DirectDock {
             .gap(t.space.s2)
             .rounded(t.radius.lg)
             .bg(c.bg_secondary)
-            .border_1()
-            .border_color(c.border)
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
-            .when(ring, |d| d.border_color(c.focus_ring))
             .on_click(cx.listener(move |this, _, _, cx| this.click_tab(id, cx)))
             .on_aux_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                 if ev.is_middle_click() {
                     this.close_tab(id, cx);
                 }
             }))
+            .child(owncord_ui::edge(
+                if ring { c.focus_ring } else { c.border },
+                t.radius.lg,
+            ))
             .child(tab_probe(Rc::clone(&self.tab_bounds)))
             .child(dm_face(line, pictures, px(28.), c.bg_secondary))
             .child(
@@ -437,8 +438,6 @@ impl DirectDock {
             .gap(t.space.s2)
             .rounded(t.radius.lg)
             .bg(if open { c.bg_active } else { c.bg_secondary })
-            .border_1()
-            .border_color(if ringing { c.green } else { c.border })
             .text_size(t.text.md)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(if ringing {
@@ -449,6 +448,10 @@ impl DirectDock {
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_direct(cx)))
+            .child(owncord_ui::edge(
+                if ringing { c.green } else { c.border },
+                t.radius.lg,
+            ))
             .child(probe(bounds))
             .when(ringing, |d| {
                 d.child(div().debug_selector(|| "direct-button-ringing".into()))

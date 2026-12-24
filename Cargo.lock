@@ -7261,6 +7261,7 @@ dependencies = [
  "owncord-viewmodel",
  "qrcode",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

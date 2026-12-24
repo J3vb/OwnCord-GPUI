@@ -15,9 +15,9 @@ use gpui::{
 use owncord_client::invites::{Invite, InviteCall};
 use owncord_client::moderation::ModerationError;
 use owncord_ui::dialog::{card, close_later, present, title};
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::streamer;
-use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toast, ToastKind, UserText};
 use owncord_viewmodel::Right;
 use owncord_viewmodel::invites::{InviteState, invite_to_share};

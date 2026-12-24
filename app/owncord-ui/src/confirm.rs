@@ -73,33 +73,28 @@ impl ConfirmDialog {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let back = window.focused(cx);
-        let refocus = {
-            let back = back.clone();
-            move |window: &mut Window, cx: &mut App| {
-                if let Some(f) = &back {
-                    window.focus(f, cx);
+        let dialog = cx.new(|cx| {
+            let (own, host) = (cx.entity_id(), host.downgrade());
+            // Its own overlay, and once: a second press may come after
+            // `on_confirm` put another dialog on top.
+            let close = Rc::new(move |window: &mut Window, cx: &mut App| {
+                host.update(cx, |o, cx| o.close(own, window, cx))
+                    .unwrap_or(false)
+            });
+            let cancelled: OnChoice = {
+                let close = Rc::clone(&close);
+                Rc::new(move |window, cx| {
+                    close(window, cx);
+                })
+            };
+            let confirmed: OnChoice = Rc::new(move |window, cx| {
+                if close(window, cx) {
+                    on_confirm(window, cx);
                 }
-            }
-        };
-        let close: OnChoice = {
-            let (host, refocus) = (host.downgrade(), refocus.clone());
-            Rc::new(move |window, cx| {
-                host.update(cx, |o, cx| o.close_top(cx)).ok();
-                refocus(window, cx);
-            })
-        };
-        let confirmed: OnChoice = {
-            let close = Rc::clone(&close);
-            Rc::new(move |window, cx| {
-                close(window, cx);
-                on_confirm(window, cx);
-            })
-        };
-        let dialog = cx.new(|cx| Self::new(id, title, lines, confirm, kind, confirmed, close, cx));
-        host.update(cx, |o, cx| {
-            o.push(dialog.clone().into(), Some(Box::new(refocus)), window, cx);
+            });
+            Self::new(id, title, lines, confirm, kind, confirmed, cancelled, cx)
         });
+        crate::dialog::present(host, &dialog, window, cx);
         let cancel = dialog.read(cx).cancel_handle();
         window.focus(&cancel, cx);
         dialog
@@ -114,6 +109,12 @@ impl ConfirmDialog {
     /// Cancel's focus handle: focus it after pushing the dialog.
     pub fn cancel_handle(&self) -> FocusHandle {
         self.cancel_focus.clone()
+    }
+
+    /// What a press of the confirm button does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn confirm_handler(&self) -> OnChoice {
+        Rc::clone(&self.on_confirm)
     }
 
     /// Whether Cancel has the focus.

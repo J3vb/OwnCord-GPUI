@@ -5,8 +5,8 @@
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Entity, EntityId, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    WeakEntity, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use gpui_kit::base::FocusTrapElement as _;
 
@@ -63,7 +63,14 @@ pub fn modal(
         .items_center()
         .justify_center()
         .bg(t.colors.bg_overlay)
-        .child(body)
+        .child(
+            div()
+                .id(id)
+                .max_w_full()
+                .max_h_full()
+                .overflow_y_scroll()
+                .child(body),
+        )
         .focus_trap(id, focus)
         .into_any_element()
 }
@@ -80,10 +87,11 @@ pub fn popup(t: &ThemeTokens) -> gpui::Div {
         .shadow_lg()
 }
 
-/// The dialog's box, empty.
+/// The dialog's box, empty. A window narrower than it narrows it.
 pub fn card(t: &ThemeTokens) -> gpui::Div {
     div()
         .w(px(440.))
+        .max_w_full()
         .p(t.space.s6)
         .rounded(t.radius.lg)
         .bg(t.colors.bg_primary)

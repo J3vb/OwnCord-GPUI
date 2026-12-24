@@ -18,8 +18,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{KeyChange, PeerSecurity, SessionId, UserId};
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{
     Button, ButtonKind, Key, OverlayHost, Text, Theme, ThemeTokens, Toast, ToastKind, UserText,
 };
