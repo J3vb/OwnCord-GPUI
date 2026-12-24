@@ -607,8 +607,10 @@ struct SessionVoice {
     /// broadcast at this time; a `voice_moved` that follows rejoins. Cleared
     /// by any join.
     server_left: Option<(ChannelId, Instant)>,
-    /// When the server last said that the user may not be somewhere, without
-    /// naming a request.
+    /// When the server last said during a call here that the user may not do
+    /// something, without naming a request. An older server refuses a post
+    /// that way too: a call it ends just then for another reason reads as
+    /// one for a lost right.
     forbidden_at: Option<Instant>,
     /// A `voice_leave` found the command queue full and is still to be
     /// queued.
@@ -2853,7 +2855,8 @@ impl VoiceOrchestrator {
                 let Some(s) = st.sessions.get_mut(&session) else {
                     return;
                 };
-                s.forbidden_at = Some(now);
+                // Without a call it is about something else.
+                s.forbidden_at = held_here.map(|_| now);
                 let left = (s.server_left)
                     .take_if(|(_, at)| now.saturating_duration_since(*at) < SAME_EVICTION);
                 if let Some((channel, _)) = left {

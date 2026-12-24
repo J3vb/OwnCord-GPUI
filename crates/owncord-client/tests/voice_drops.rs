@@ -502,6 +502,22 @@ async fn a_call_ended_for_a_lost_right_is_told() {
     }
 }
 
+/// A refusal from before the call was about something else.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_before_the_call_is_not_why_it_ended() {
+    let s = Setup::new().await;
+    let why = json!({"type": "error", "payload": {"code": "FORBIDDEN", "message": "read only"}});
+    s.server.inject_to(A, &why.to_string());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    s.h.join_voice(s.sid, ch(10)).unwrap();
+    until("held", || s.held_in().is_some()).await;
+    s.server
+        .broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+    until("ended", || s.idle()).await;
+    assert_eq!(s.notices(), []);
+    s.h.shutdown().await;
+}
+
 /// The reason in `voice_disconnected`, and the refusal of a call that was
 /// lost with the connection, reach the user.
 #[tokio::test(start_paused = true)]
