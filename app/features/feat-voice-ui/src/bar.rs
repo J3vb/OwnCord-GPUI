@@ -125,6 +125,7 @@ fn dock_button(
         .when(!compact, |d| {
             d.child(
                 div()
+                    // The button has a fixed size.
                     .text_size(px(11.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(Text::new(label).resolve()),

@@ -127,7 +127,7 @@ impl ConnectView {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(18.))
+                    .text_size(Theme::of(cx).text.between(18.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(Theme::of(cx).colors.header_primary)
                     // Product name, never translated.
@@ -222,7 +222,7 @@ impl ConnectView {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(15.))
+                        .text_size(t.text.between(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.header_primary)
                         .child(Text::new(Key::ServersHeading).resolve())
@@ -314,7 +314,7 @@ impl ConnectView {
             .child(
                 div()
                     .truncate()
-                    .text_size(px(15.))
+                    .text_size(t.text.between(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.header_primary)
                     .child(Self::row_name(server, cx)),

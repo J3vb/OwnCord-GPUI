@@ -578,13 +578,7 @@ impl Toasts {
             .text_size(t.text.md)
             .line_height(relative(1.4))
             .text_color(c.text_normal)
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(18.))
-                    .text_color(tint)
-                    .child(icon(glyph)),
-            )
+            .child(icon(glyph).flex_none().size(px(18.)).text_color(tint))
             .child(text)
             .children(count)
             .children(actions)

@@ -670,7 +670,7 @@ pub fn progress_ring(
         .flex()
         .items_center()
         .justify_center()
-        // Four characters only just fit.
+        // The ring has a fixed size, and four characters only just fit.
         .text_size(px(if label.len() > 3 { 8.5 } else { 10. }))
         .text_color(text)
         // Its own element: a border is drawn over the children.
