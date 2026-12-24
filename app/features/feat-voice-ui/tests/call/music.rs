@@ -95,6 +95,12 @@ impl Call {
         self.vcx.run_until_parked();
     }
 
+    /// So many apps play sound.
+    pub(super) fn many_apps(&mut self, many: u32) {
+        let apps = (0..many).map(|n| app(n, &format!("App {n:02}"), true));
+        *self.music.apps.borrow_mut() = Ok(apps.collect());
+    }
+
     pub(super) fn press(&mut self, keys: &str) {
         self.vcx.simulate_keystrokes(keys);
         self.vcx.run_until_parked();

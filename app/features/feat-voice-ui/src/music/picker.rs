@@ -144,7 +144,8 @@ impl MusicPicker {
     fn pick(&mut self, at: usize, cx: &mut Context<Self>) {
         if let Some(app) = self.all().get(at) {
             self.picked = Some(app.id.clone());
-            self.scroll.scroll_to_item(at);
+            // The words above the apps scroll with them.
+            self.scroll.scroll_to_item(at + 1);
             cx.notify();
         }
     }
@@ -351,29 +352,22 @@ impl Render for MusicPicker {
             .child(self.header(cx))
             .child(
                 div()
+                    .id("music-apps")
+                    .debug_selector(|| "music-apps".into())
                     .flex_1()
                     .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .p(t.space.s4)
                     .flex()
                     .flex_col()
-                    .gap(t.space.s3)
-                    .child(line(Key::MusicHint).flex_none())
-                    .children(
-                        self.empty()
-                            .map(|key| line(key).debug_selector(|| "music-empty".into())),
-                    )
-                    .child(
-                        div()
-                            .id("music-apps")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .children(rows),
-                    ),
+                    .gap(px(2.))
+                    .child(line(Key::MusicHint).flex_none().mb(px(10.)))
+                    .children(self.empty().map(|key| {
+                        let line = line(key).flex_none();
+                        line.debug_selector(|| "music-empty".into())
+                    }))
+                    .children(rows),
             )
             .child(self.footer(cx))
     }
