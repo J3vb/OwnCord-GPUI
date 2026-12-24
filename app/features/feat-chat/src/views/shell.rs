@@ -490,15 +490,14 @@ impl ServerShell {
         };
         let thread_panel = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
-            let (shell, today_cell, names) = (
-                cx.entity().downgrade(),
+            let shell = cx.entity().downgrade();
+            let shared = (
                 Rc::clone(&today_cell),
                 Rc::clone(&names),
+                Rc::clone(&places),
             );
             cx.new(|cx| {
-                super::thread_panel::ThreadPanel::new(
-                    models, chat, shell, today_cell, names, window, cx,
-                )
+                super::thread_panel::ThreadPanel::new(models, chat, shell, shared, window, cx)
             })
         };
         let [voice_panel, voice_strip] = [CallLook::Panel, CallLook::Strip].map(|look| {
@@ -1130,15 +1129,22 @@ impl ServerShell {
         }
         let tray = self.tray.clone();
         if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
-            self.show_sent(cx);
+            self.show_sent(&self.message_box, cx);
             self.own_typing.put("");
         }
     }
 
-    /// Scrolls to the message the viewer just sent.
-    pub(super) fn show_sent(&self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.open {
-            open.pane.clone().update(cx, Conversation::show_sent);
+    /// Scrolls to the message the viewer just sent from `message_box`.
+    pub(super) fn show_sent(&self, message_box: &Entity<MessageBox>, cx: &mut Context<Self>) {
+        let pane = if *message_box == self.message_box {
+            self.open.as_ref().map(|o| o.pane.clone())
+        } else if message_box == self.thread_panel.read(cx).message_box() {
+            self.thread_panel.read(cx).pane()
+        } else {
+            self.dock.read(cx).pane()
+        };
+        if let Some(pane) = pane {
+            pane.update(cx, Conversation::show_sent);
         }
     }
 

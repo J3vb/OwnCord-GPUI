@@ -17,7 +17,8 @@ use gpui::{
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{
-    ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
+    ChannelId, ChannelKind, MessageId, MessageRow, SessionId, ThreadAction, ThreadRights,
+    ThreadRow, WindowKey,
 };
 use owncord_services::Spot;
 use owncord_ui::Avatar;
@@ -30,6 +31,7 @@ use owncord_ui::{
 };
 use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
+use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine, Places};
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
@@ -49,8 +51,10 @@ struct OpenThread {
     session: SessionId,
     thread: ChannelId,
     list: Entity<MessageList>,
+    pane: Entity<Conversation>,
     /// The starter message's revealed spoilers.
     starter_open: StarterOpen,
+    _reading: Subscription,
     _events: Subscription,
     _media: Vec<Subscription>,
 }
@@ -71,6 +75,7 @@ pub struct ThreadPanel {
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
+    places: Places,
     pub(super) drag: Option<Drag>,
     pub(super) resize_focus: FocusHandle,
     starter: Starter,
@@ -109,8 +114,7 @@ impl ThreadPanel {
         models: Entity<ViewModels>,
         chat: Rc<dyn ChatActions>,
         shell: WeakEntity<ServerShell>,
-        today: Rc<Cell<Date>>,
-        names: Names,
+        (today, names, places): (Rc<Cell<Date>>, Names, Places),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -186,6 +190,7 @@ impl ThreadPanel {
             open: None,
             today,
             names,
+            places,
             drag: None,
             resize_focus: cx.focus_handle(),
             focus: cx.focus_handle(),
@@ -229,6 +234,21 @@ impl ThreadPanel {
         })
     }
 
+    /// The thread's conversation.
+    pub(super) fn pane(&self) -> Option<Entity<Conversation>> {
+        self.open.as_ref().map(|o| o.pane.clone())
+    }
+
+    /// The unread bar's text now (tests).
+    pub fn unread_bar_text(&self, cx: &App) -> Option<SharedString> {
+        self.open.as_ref()?.pane.read(cx).bar_text(cx)
+    }
+
+    /// The message under the NEW line (tests).
+    pub fn new_line(&self, cx: &App) -> Option<MessageId> {
+        self.open.as_ref()?.pane.read(cx).new_line()
+    }
+
     /// The thread's files (tests).
     pub fn tray(&self) -> &Entity<UploadTray> {
         &self.tray
@@ -251,6 +271,10 @@ impl ThreadPanel {
         if target != self.open.as_ref().map(|o| (o.session, o.thread)) {
             self.show(target, window, cx);
             cx.notify();
+        } else if let Some(open) = &self.open {
+            // The navigator may have left and come back since.
+            let reading = open.pane.read(cx).reading();
+            self.set_at_bottom(reading, cx);
         }
     }
 
@@ -312,6 +336,9 @@ impl ThreadPanel {
     /// Leaves the thread: its text becomes its draft, and an edit in it is
     /// dropped.
     fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.pane() {
+            pane.update(cx, Conversation::leave);
+        }
         self.message_box.update(cx, |b, cx| b.park(window, cx));
         self.own_typing.put("");
         if let Some(open) = self.open.take() {
@@ -364,6 +391,7 @@ impl ThreadPanel {
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(thread), cx));
+        let line = NewLine::default();
         let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
             today: Rc::clone(&self.today),
@@ -371,7 +399,7 @@ impl ThreadPanel {
             shell: self.shell.clone(),
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
-            line: super::conversation::NewLine::default(),
+            line: Rc::clone(&line),
             clock: super::rich::RelativeClock::default(),
             session,
             look: Rc::clone(&look),
@@ -399,7 +427,7 @@ impl ThreadPanel {
                         .update(cx, |s, cx| s.jumped(thread, message, landing, cx));
                     drop(done);
                 }
-                MessageListEvent::AtBottom(at) => this.set_at_bottom(at, cx),
+                // The conversation's own view follows the rest.
                 _ => {}
             }
         });
@@ -422,14 +450,34 @@ impl ThreadPanel {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        // A new list opens at the live edge.
-        self.set_at_bottom(true, cx);
+        let pane = {
+            let parts = ConversationParts {
+                models: self.models.clone(),
+                chat: Rc::clone(&self.chat),
+                session,
+                channel: thread,
+                list: list.clone(),
+                line,
+                places: Rc::clone(&self.places),
+                names: Rc::clone(&self.names),
+                today: Rc::clone(&self.today),
+                cached: None,
+            };
+            cx.new(|cx| Conversation::new(parts, cx))
+        };
+        let reading = cx.subscribe(&pane, |this, _, ev, cx| {
+            let ConversationEvent::Reading(on) = ev;
+            this.set_at_bottom(*on, cx);
+        });
+        self.set_at_bottom(pane.read(cx).reading(), cx);
         media.extend(owncord_services::uploads::follow_rows(&list, cx));
         self.open = Some(OpenThread {
             session,
             thread,
             list,
+            pane,
             starter_open: StarterOpen::default(),
+            _reading: reading,
             _events: events,
             _media: media,
         });
@@ -495,6 +543,9 @@ impl ThreadPanel {
         }
         let tray = self.tray.clone();
         if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
+            if let Some(pane) = self.pane() {
+                pane.update(cx, Conversation::show_sent);
+            }
             self.own_typing.put("");
         }
     }
@@ -1019,7 +1070,7 @@ impl Render for ThreadPanel {
                 window.scale_factor(),
                 cx,
             ))
-            .child(div().flex_1().min_h_0().child(open.list.clone()))
+            .child(div().flex_1().min_h_0().child(open.pane.clone()))
             .child(div().flex_none().px(t.space.s3).pb(t.space.s3).map(|d| {
                 if writable {
                     d.when(archived, |d| {

@@ -1,6 +1,6 @@
 //! One open conversation: its message list with the NEW line, the unread
 //! bar, the back-to-newest button and Jump to Present (design UI-51). The
-//! main pane and the DM popup each show one.
+//! main pane, the thread panel and the DM popup each show one.
 //!
 //! It is its own view, so what a scroll changes (the button, its count)
 //! redraws the conversation and not the shell.

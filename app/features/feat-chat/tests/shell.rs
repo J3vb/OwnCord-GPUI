@@ -1417,6 +1417,8 @@ mod slash;
 mod stickers;
 #[path = "shell/thread_list.rs"]
 mod thread_list;
+#[path = "shell/thread_reading.rs"]
+mod thread_reading;
 #[path = "shell/threads.rs"]
 mod threads;
 #[path = "shell/user_bar.rs"]

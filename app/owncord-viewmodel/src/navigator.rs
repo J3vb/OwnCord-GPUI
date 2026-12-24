@@ -173,7 +173,7 @@ impl Default for Navigator {
             window_focused: false,
             main_at_bottom: true,
             dm_at_bottom: true,
-            thread_at_bottom: true,
+            thread_at_bottom: false,
             published: None,
             settings: None,
             wish: None,
@@ -713,7 +713,8 @@ impl Navigator {
             return closed;
         }
         self.thread = Some(thread);
-        self.thread_at_bottom = true;
+        // Nothing of it is read until its view says where it opened.
+        self.thread_at_bottom = false;
         true
     }
 
@@ -1101,11 +1102,14 @@ mod tests {
         n.open_channel(s(1), c(5));
         assert!(!n.visible_panes().thread_at_bottom, "no thread is open");
         n.open_thread(c(50));
+        assert!(!n.visible_panes().thread_at_bottom, "not read by opening");
+        assert!(n.set_thread_at_bottom(true) && !n.set_thread_at_bottom(true));
         assert!(n.visible_panes().thread_at_bottom);
-        assert!(n.set_thread_at_bottom(false) && !n.set_thread_at_bottom(false));
-        assert!(!n.visible_panes().thread_at_bottom);
         n.open_thread(c(51));
-        assert!(n.visible_panes().thread_at_bottom, "a new one opens there");
+        assert!(
+            !n.visible_panes().thread_at_bottom,
+            "a new one waits for its view"
+        );
     }
 
     /// Edge case: the popup is read only while it is open, at the bottom

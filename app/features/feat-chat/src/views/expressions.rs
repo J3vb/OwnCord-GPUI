@@ -290,10 +290,12 @@ fn picked(
     shell
         .update(cx, |s, cx| {
             s.close_reaction_picker(window, cx);
-            if matches!(sent, Ok(true))
-                && field.message_box.entity_id() == s.message_box.entity_id()
+            if let Some(from) = field
+                .message_box
+                .upgrade()
+                .filter(|_| matches!(sent, Ok(true)))
             {
-                s.show_sent(cx);
+                s.show_sent(&from, cx);
             }
         })
         .ok();

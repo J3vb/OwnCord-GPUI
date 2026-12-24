@@ -21,6 +21,7 @@ use owncord_viewmodel::{Date, DirectTab, Navigator, ViewModels, now_unix};
 
 use super::call_card::on_card;
 use super::call_panel::{CallPanel, CallPlace};
+use super::conversation::Conversation;
 use super::dm_data::{ChatLine, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right, tabs_fit};
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
@@ -298,6 +299,11 @@ impl DirectDock {
         if let Some(open) = self.popup.as_ref().filter(|p| p.channel == channel) {
             open.pane.update(cx, |c, _| c.forget_seen());
         }
+    }
+
+    /// The popup's conversation.
+    pub(super) fn pane(&self) -> Option<Entity<Conversation>> {
+        self.popup.as_ref().map(|p| p.pane.clone())
     }
 
     /// The popup's files (tests).
