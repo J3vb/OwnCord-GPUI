@@ -3,7 +3,7 @@
 //! clip's card adds a player row: play or pause, the time, a seek bar, a
 //! mute toggle and a volume bar. A video shows as a 16:9 poster with a round
 //! play button that opens it in the system's player (O-05, D-157) and a name
-//! and size label; there is no decoder for a real frame before phase 4. A
+//! and size label; there is no decoder for a real frame. A
 //! video marked as a spoiler stays under a cover until the reader clicks it;
 //! the card of any other marked file says so (D-492). A voice message has a
 //! card of its own (`voice_message`).

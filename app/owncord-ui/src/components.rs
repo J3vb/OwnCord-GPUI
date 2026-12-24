@@ -1,5 +1,4 @@
 //! Shared composite components (section 10.3): rows the features compose.
-//! Plain text only in step 1; rich text and images arrive with their lanes.
 //!
 //! Sizes and colours follow the current client's styles (J3vb/OwnCord
 //! `Client/src/styles/app/sidebar.css` `.category`, `.channel-item`;

@@ -1,4 +1,4 @@
-//! Spike measurements B1, B2 and B7 (docs/spike-plan.md) on the real app
+//! Spike measurements B1, B2 and B7 (docs/history/spike-plan.md) on the real app
 //! wiring, against an in-process fake server (no network, no sign-in
 //! form): process start to the first drawn channel list (B1), frames drawn
 //! while idle (B7), and a hold period for reading the resident memory from
