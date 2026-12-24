@@ -200,6 +200,12 @@ pub fn init(cx: &mut App) {
         gpui_kit::component::menu::ShowContextMenu,
         None,
     )]);
+    // Tab closes a menu. Without this it walked on behind the open menu.
+    cx.bind_keys(
+        ["tab", "shift-tab"].map(|key| {
+            gpui::KeyBinding::new(key, gpui_kit::base::actions::Cancel, Some("PopupMenu"))
+        }),
+    );
     Theme::install(ThemeTokens::gunmetal(), cx);
 }
 

@@ -23,7 +23,9 @@ use super::call_card::on_card;
 use super::call_panel::{CallPanel, CallPlace};
 use super::conversation::Conversation;
 use super::dm_bar::width_probe;
-use super::dm_data::{ChatLine, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right, tabs_fit};
+use super::dm_data::{
+    ChatLine, DIRECT_W, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right, tabs_fit,
+};
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
 use super::dm_waiting::WaitingNotice;
@@ -735,7 +737,10 @@ impl Render for DirectDock {
             let calls = self.models.read(cx).calls.read(cx);
             calls.of(s).is_some_and(|c| c.incoming.is_some())
         });
-        let button = session.map(|_| self.direct_button(direct_open, unread, waiting, ringing, cx));
+        // At a high zoom in a small window: else it covers the settings button.
+        let small = (1. ..DIRECT_W).contains(&self.width.get());
+        let state = (direct_open, small);
+        let button = session.map(|_| self.direct_button(state, unread, waiting, ringing, cx));
         let panel = session.filter(|_| direct_open).map(|session| {
             let tab = self.models.read(cx).navigator.read(cx).direct_tab();
             let chats = if tab == DirectTab::Chats {

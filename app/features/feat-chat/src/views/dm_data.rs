@@ -23,6 +23,8 @@ pub(super) const GAP: f32 = 8.;
 pub(super) const MORE_W: f32 = 48.;
 /// The Direct button's width.
 pub(super) const DIRECT_W: f32 = 116.;
+/// Its width as an icon, where the user card leaves less than that.
+pub(super) const DIRECT_ICON_W: f32 = 48.;
 pub(super) const PANEL_W: f32 = 380.;
 pub(super) const PANEL_H: f32 = 420.;
 pub(super) const MORE_MENU_W: f32 = 300.;

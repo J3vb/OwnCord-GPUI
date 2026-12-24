@@ -1116,6 +1116,18 @@ fn a_narrow_window_opens_the_dm_in_the_main_chat(cx: &mut TestAppContext) {
     assert_eq!(open, Some(ch(DM + 1)), "the main pane shows the DM");
 }
 
+/// The smallest window at 200 %: the Direct button is an icon beside the user
+/// card, not a button over it. It still opens the panel.
+#[gpui::test]
+fn at_a_high_zoom_the_direct_button_leaves_the_user_card_free(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(320.), px(240.)), 1);
+    let (card, button) = (r.bounds("user-bar"), r.bounds("direct-button"));
+    assert!(button.left() >= card.right(), "{card:?} {button:?}");
+    assert!(button.right() <= px(320.));
+    r.click("direct-button");
+    assert!(r.drawn("direct-panel"));
+}
+
 /// Widening a window with a popup open keeps it; narrowing folds it.
 #[gpui::test]
 fn narrowing_the_window_folds_the_popup(cx: &mut TestAppContext) {

@@ -20,7 +20,9 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::CallMark;
 
 use super::direct::DirectDock;
-use super::dm_data::{ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, Pill, TAB_W, more_right};
+use super::dm_data::{
+    ChatLine, DIRECT_ICON_W, DIRECT_W, MORE_MENU_W, MORE_W, Pill, TAB_W, more_right,
+};
 
 /// The colour of a conversation's name: quiet while it is muted.
 pub(super) fn title_color(line: &ChatLine, cx: &App) -> gpui::Hsla {
@@ -407,9 +409,10 @@ impl DirectDock {
             .into_any_element()
     }
 
+    /// `small`: only the icon, with its name on hover.
     pub(super) fn direct_button(
         &self,
-        open: bool,
+        (open, small): (bool, bool),
         (any_unread, mentions): (bool, u32),
         requests: usize,
         ringing: bool,
@@ -432,7 +435,7 @@ impl DirectDock {
             .debug_selector(|| "direct-button".into())
             .relative()
             .flex_none()
-            .w(px(DIRECT_W))
+            .w(px(if small { DIRECT_ICON_W } else { DIRECT_W }))
             .h_full()
             .flex()
             .items_center()
@@ -466,7 +469,14 @@ impl DirectDock {
                 })
                 .size(px(16.)),
             )
-            .child(Text::new(Key::Direct).resolve())
+            .map(|d| {
+                let name = Text::new(Key::Direct).resolve();
+                if small {
+                    d.tooltip(owncord_ui::kit::tooltip(name))
+                } else {
+                    d.child(name)
+                }
+            })
             .when(number > 0, |d| {
                 d.child(
                     div()
