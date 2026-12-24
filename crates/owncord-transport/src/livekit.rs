@@ -26,9 +26,11 @@ use url::{Host, Url};
 
 use crate::addr::{AddrPolicy, ServerKey};
 use crate::error::{Phase, TransportError};
+use crate::pins::PinStore;
 use crate::provider::install_crypto_provider;
-use crate::rest::{TransportOptions, read_capped};
-use crate::tls::{PinStore, pinned_config};
+use crate::tls::pinned_config;
+use crate::transport::TransportOptions;
+use crate::transport::rest::read_capped;
 use crate::ws::{WS_CLOSE_TIMEOUT, WS_SEND_TIMEOUT, dial};
 
 /// Largest LiveKit signalling message. A join reply for a full room (200
@@ -471,7 +473,7 @@ impl Inner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tls::test_pending;
+    use crate::pins::test_pending;
 
     fn inner(policy: AddrPolicy) -> Inner {
         Inner {

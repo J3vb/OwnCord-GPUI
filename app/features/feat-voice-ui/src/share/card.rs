@@ -108,10 +108,8 @@ impl ShareCard {
         } else {
             Key::ShareShowPreview
         };
-        let button = div()
-            .id("share-preview-toggle")
+        let button = owncord_ui::pressable(div().id("share-preview-toggle"), cx)
             .debug_selector(|| "share-preview-toggle".into())
-            .tab_index(0)
             .px(t.space.s2)
             .py(px(3.))
             .rounded(t.radius.sm)
