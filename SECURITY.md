@@ -1,7 +1,7 @@
 # Security
 
-Please report a security problem in private, through GitHub's [private advisory form](https://github.com/J3vb/OwnCord-GPUI/security/advisories/new) of this repository. Do not open a public issue or a pull request for it.
+Please report a security problem in private, through the [private advisory form](https://github.com/J3vb/OwnCord/security/advisories/new) of J3vb/OwnCord, also when it is about this client. Say which client you used. Do not open a public issue or a pull request for it.
 
 There is no released version of this client yet.
 
-The supported OwnCord client is the one in [J3vb/OwnCord](https://github.com/J3vb/OwnCord). Problems with that client or with the server belong there, as its [security page](https://github.com/J3vb/OwnCord/blob/main/docs/security.md) describes.
+The supported OwnCord client is the one in [J3vb/OwnCord](https://github.com/J3vb/OwnCord). Its [SECURITY.md](https://github.com/J3vb/OwnCord/blob/main/SECURITY.md) says how reports are handled.
