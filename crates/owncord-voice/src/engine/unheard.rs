@@ -35,6 +35,11 @@ impl Heard {
         }
     }
 
+    /// Whether a track is read for it.
+    fn in_use(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+
     fn count(&self) -> u32 {
         self.0.load(Ordering::Relaxed)
     }
@@ -110,15 +115,18 @@ impl Unheard {
         let over = (self.looked.replace(now)).map_or(Duration::ZERO, |at| {
             now.saturating_duration_since(at).min(LOOK_EVERY)
         });
-        self.people.retain(|user, _| speaks(*user).is_some());
+        // A track can come before the news that its user joined: they stay
+        // while one is read.
+        self.people
+            .retain(|user, p| speaks(*user).is_some() || p.heard.in_use());
         for (user, p) in &mut self.people {
-            let count = p.heard.count();
-            if std::mem::replace(&mut p.count, count) != count {
+            let (count, speaking) = (p.heard.count(), speaks(*user));
+            if std::mem::replace(&mut p.count, count) != count || speaking.is_none() {
                 (p.silent, p.asked) = (Duration::ZERO, None);
             } else if p.spoke && self.arriving {
                 p.silent += over;
             }
-            p.spoke = speaks(*user) == Some(true);
+            p.spoke = speaking == Some(true);
         }
         let mut found = Found::default();
         if self.asked_at.is_none_or(|at| now >= at + ASK_EVERY) {
@@ -215,6 +223,21 @@ mod tests {
         // A hiss is no word.
         heard.note(&[99, -99]);
         assert_eq!(listen(&mut u, &mut t, 3).len(), 1);
+    }
+
+    /// Edge case: a track can come before the news that its user joined.
+    #[test]
+    fn a_track_that_came_before_its_user_is_still_watched() {
+        let mut t = Instant::now();
+        let mut u = Unheard::default();
+        let heard = u.person(uid(7));
+        u.arrived(50);
+        u.look(t, |_| None);
+        assert_eq!(listen(&mut u, &mut t, 7).len(), 2);
+        // Gone with their track: forgotten.
+        drop(heard);
+        assert_eq!(u.look(t, |_| None).told.as_deref(), Some(&[][..]));
+        assert!(u.people.is_empty());
     }
 
     #[test]
