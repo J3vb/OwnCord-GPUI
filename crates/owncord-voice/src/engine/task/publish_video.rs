@@ -16,7 +16,7 @@ use super::super::video::Own;
 use super::super::video_format::{FormatPick, Viewers};
 use super::{Call, Done, EngineTask, MAX_PUBLISH_TRIES, Media, retry_delay};
 use crate::outlets::PictureSink;
-use crate::room::{BoxFuture, LocalVideo, PublishFailed, StreamCounters, VideoSpec};
+use crate::room::{BoxFuture, LocalVideo, Maker, PublishFailed, StreamCounters, VideoSpec};
 use crate::video::Encoders;
 
 const BOTH: [Own; 2] = [Own::Camera, Own::Screen];
@@ -46,17 +46,28 @@ impl CallVideo {
         }
     }
 
-    /// The format to send in now, and whether the graphics card makes it.
+    /// The format to send in now, and who makes it. `ready`: it can come
+    /// ready-made, which is best.
     pub(super) fn format(
         &self,
         pick: &mut FormatPick,
         chosen: Option<VideoFormat>,
+        ready: bool,
         now: Instant,
-    ) -> (VideoFormat, bool) {
-        let preferred = preferred(chosen, self.encoders);
+    ) -> (VideoFormat, Maker) {
+        let ready = ready && chosen.is_none_or(|format| format == VideoFormat::H264);
+        let preferred = if ready {
+            VideoFormat::H264
+        } else {
+            preferred(chosen, self.encoders)
+        };
         let format = pick.pick(preferred, self.viewers.show(preferred), now);
-        let hardware = format == VideoFormat::H264 && self.encoders.h264_hardware;
-        (format, hardware)
+        let maker = match format {
+            VideoFormat::H264 if ready => Maker::Ready,
+            VideoFormat::H264 if self.encoders.h264_hardware => Maker::Hardware,
+            _ => Maker::Software,
+        };
+        (format, maker)
     }
 }
 
@@ -374,6 +385,8 @@ impl EngineTask {
                 video.follow(spec);
             }
         }
+        // Whoever watches again needs a whole picture.
+        self.screen.broken();
     }
 
     /// Replaces publications the room no longer holds.

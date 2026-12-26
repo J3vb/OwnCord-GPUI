@@ -5,6 +5,8 @@
 //! AGPL-3.0).
 
 mod capture;
+mod control;
+mod drive;
 mod picture;
 mod rates;
 
@@ -12,14 +14,15 @@ use std::time::Duration;
 
 use owncord_platform::screen as system;
 pub use owncord_platform::screen::{
-    Event, Method, Output, Picture, Pixels, Request, ScreenProblem, Shape, Size, SourceId, Started,
-    name_app,
+    Encoded, Event, Method, Output, Picture, Pixels, Request, ScreenProblem, Shape, Size, SourceId,
+    Started, name_app,
 };
 use owncord_voice_api::{
     PictureSize, ScreenPreview, ScreenShareProblem, ScreenSource, ShareableScreen,
 };
 
 pub(crate) use capture::{CaptureState, ScreenCapture};
+pub(crate) use control::{Asks, Held};
 use rates::source_id;
 pub(crate) use rates::{bitrate, rate};
 
@@ -63,6 +66,12 @@ pub trait Screens: Send + Sync + 'static {
         false
     }
 
+    /// Whether [`Output::Video`] can be asked for. A graphics card without an
+    /// encoder says so when it is.
+    fn makes_video(&self) -> bool {
+        false
+    }
+
     /// Starts a capture on a thread of its own; dropping what this gives
     /// ends it soon, without waiting.
     ///
@@ -81,6 +90,12 @@ pub trait RunningScreen: Send + Sync {
     fn set_cursor(&self, cursor: bool);
     /// How long its thread has given no sign of life.
     fn silent_for(&self) -> Duration;
+    /// Makes the next picture of [`Output::Video`] a keyframe, at once.
+    fn keyframe(&self) {}
+    /// Makes only a few of those while nobody watches.
+    fn rest(&self, _rests: bool) {}
+    /// Gives small pictures beside those, for the user's own tile.
+    fn preview(&self, _wanted: bool) {}
 }
 
 /// The screens the operating system knows.
@@ -131,6 +146,10 @@ impl Screens for SystemScreens {
         system::previews_show()
     }
 
+    fn makes_video(&self) -> bool {
+        system::makes_video()
+    }
+
     fn start(&self, request: Request, tell: Tell) -> Result<Box<dyn RunningScreen>, ScreenProblem> {
         let share = system::Share::start(request, tell)?;
         Ok(Box::new(share))
@@ -148,6 +167,18 @@ impl RunningScreen for system::Share {
 
     fn silent_for(&self) -> Duration {
         Self::silent_for(self)
+    }
+
+    fn keyframe(&self) {
+        Self::keyframe(self);
+    }
+
+    fn rest(&self, rests: bool) {
+        Self::rest(self, rests);
+    }
+
+    fn preview(&self, wanted: bool) {
+        Self::preview(self, wanted);
     }
 }
 

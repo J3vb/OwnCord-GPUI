@@ -6,11 +6,13 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use livekit::webrtc::prelude::I420Buffer;
-use owncord_platform::screen::{Event, Request, ScreenProblem, SourceId};
+use owncord_platform::screen::{Event, Output, Picture, Request, ScreenProblem, Size, SourceId};
 use owncord_voice_api::{PictureSize, ScreenShare};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use super::control::Held;
+use super::drive::{Drive, Rules};
 use super::picture::{black, i420};
 use super::rates::request;
 use super::{RunningScreen, Screens};
@@ -44,7 +46,9 @@ pub(crate) struct ScreenCapture {
     request: Option<Request>,
     state: Arc<Mutex<CaptureState>>,
     outlets: Arc<Outlets>,
-    running: Option<Box<dyn RunningScreen>>,
+    running: Option<Arc<dyn RunningScreen>>,
+    /// Only for one that gives video.
+    drive: Option<Drive>,
     started: Instant,
     /// When the user answered the desktop's dialog, and whether with a
     /// window.
@@ -62,6 +66,68 @@ impl fmt::Debug for ScreenCapture {
     }
 }
 
+/// Where what the capture's thread tells goes.
+#[derive(Clone)]
+struct Taker {
+    state: Arc<Mutex<CaptureState>>,
+    outlets: Arc<Outlets>,
+    picked: Arc<OnceLock<(Instant, bool)>>,
+    /// Only for one that gives video; its pictures are small ones then.
+    rules: Option<Arc<Rules>>,
+    changed: Arc<Notify>,
+}
+
+impl Taker {
+    fn take(&self, event: Event<'_>) {
+        let news = match event {
+            Event::Picked { window } => self.picked.set((Instant::now(), window)).is_ok(),
+            Event::Picture(picture) if picture.size.width < 2 || picture.size.height < 2 => false,
+            Event::Picture(picture) => self.picture(&picture),
+            Event::Encoded(picture) => {
+                if let Some(rules) = &self.rules {
+                    rules.sent(&picture);
+                }
+                self.outlets.give_ready(&picture);
+                let Size { width, height } = picture.size;
+                self.set(CaptureState::Running(PictureSize { width, height }))
+            }
+            Event::Started(started) => {
+                tracing::info!(target: "owncord_voice", card = %started.card, encoder = started.encoder, duplication = started.duplication, "a screen is captured");
+                false
+            }
+            Event::Ended(problem) => self.set(CaptureState::Ended(problem)),
+            _ => false,
+        };
+        if news {
+            self.changed.notify_one();
+        }
+    }
+
+    fn picture(&self, picture: &Picture<'_>) -> bool {
+        match i420(picture) {
+            Some(buffer) if self.rules.is_some() => {
+                self.outlets.give_own(buffer);
+                false
+            }
+            Some(buffer) => {
+                let news = self.set(CaptureState::Running(size_of(&buffer)));
+                self.outlets.give(buffer);
+                news
+            }
+            // The user's own tile alone goes without.
+            None if self.rules.is_some() => false,
+            None => {
+                tracing::warn!(target: "owncord_voice", "a picture of the screen makes no sense");
+                self.set(CaptureState::Ended(ScreenProblem::Failed))
+            }
+        }
+    }
+
+    fn set(&self, to: CaptureState) -> bool {
+        set(&self.state, to)
+    }
+}
+
 fn set(state: &Mutex<CaptureState>, to: CaptureState) -> bool {
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
     let changed = *state != to && !matches!(*state, CaptureState::Ended(_));
@@ -72,62 +138,49 @@ fn set(state: &Mutex<CaptureState>, to: CaptureState) -> bool {
 }
 
 impl ScreenCapture {
-    /// Captures what `share` names, slowly when it `rests`; `changed` is
-    /// notified when [`Self::state`] changes.
+    /// Captures what `share` names, slowly when it `rests`, as pictures or as
+    /// video; `changed` is notified when [`Self::state`] changes.
     pub(crate) fn start(
         from: &dyn Screens,
         share: &ScreenShare,
+        output: Output,
         rests: bool,
         changed: Arc<Notify>,
     ) -> Self {
-        let state = Arc::new(Mutex::new(CaptureState::Starting));
-        let outlets = Arc::<Outlets>::default();
-        let picked = Arc::<OnceLock<_>>::default();
-        let request = request(share, rests);
+        let taker = Taker {
+            state: Arc::new(Mutex::new(CaptureState::Starting)),
+            outlets: Arc::default(),
+            picked: Arc::default(),
+            rules: (output == Output::Video).then(|| Arc::new(Rules::new(share))),
+            changed,
+        };
+        let Taker {
+            state,
+            outlets,
+            picked,
+            rules,
+            ..
+        } = taker.clone();
+        let request = request(share, output, rests);
         let started = request.map_or(Err(ScreenProblem::Unsupported), |request| {
-            let (state, outlets, picked) = (state.clone(), outlets.clone(), picked.clone());
-            from.start(
-                request,
-                Box::new(move |event| {
-                    let news = match event {
-                        Event::Picked { window } => picked.set((Instant::now(), window)).is_ok(),
-                        Event::Picture(picture) if picture.size.width < 2 || picture.size.height < 2 => false,
-                        Event::Picture(picture) => match i420(&picture) {
-                            Some(buffer) => {
-                                let news = set(&state, CaptureState::Running(size_of(&buffer)));
-                                outlets.give(buffer);
-                                news
-                            }
-                            None => {
-                                tracing::warn!(target: "owncord_voice", "a picture of the screen makes no sense");
-                                set(&state, CaptureState::Ended(ScreenProblem::Failed))
-                            }
-                        },
-                        Event::Started(started) => {
-                            tracing::info!(target: "owncord_voice", card = %started.card, duplication = started.duplication, "a screen is captured");
-                            false
-                        }
-                        Event::Ended(problem) => set(&state, CaptureState::Ended(problem)),
-                        _ => false,
-                    };
-                    if news {
-                        changed.notify_one();
-                    }
-                }),
-            )
+            from.start(request, Box::new(move |event| taker.take(event)))
         });
         let running = match started {
-            Ok(running) => Some(running),
+            Ok(running) => Some(Arc::from(running)),
             Err(problem) => {
                 set(&state, CaptureState::Ended(problem));
                 None
             }
         };
+        let drive = rules.zip(running.clone());
+        let drive =
+            drive.map(|(rules, running)| Drive::new(*share, rules, running, outlets.clone()));
         Self {
             request,
             state,
             outlets,
             running,
+            drive,
             started: Instant::now(),
             picked,
             look: Instant::now() + LOOK_EVERY,
@@ -136,8 +189,8 @@ impl ScreenCapture {
     }
 
     /// Goes on with `share`; `false` when that needs another capture.
-    pub(crate) fn follow(&mut self, share: &ScreenShare, rests: bool) -> bool {
-        let same = match (request(share, rests), self.request) {
+    pub(crate) fn follow(&mut self, share: &ScreenShare, output: Output, rests: bool) -> bool {
+        let same = match (request(share, output, rests), self.request) {
             (Some(new), Some(old)) => {
                 let changed = Request {
                     shape: new.shape,
@@ -157,10 +210,16 @@ impl ScreenCapture {
     /// Goes on with the size, rate and pointer of `share`, whatever that
     /// shares.
     pub(crate) fn reshape(&mut self, share: &ScreenShare, rests: bool) {
-        let (Some(new), Some(old)) = (request(share, rests), &mut self.request) else {
+        let Some(old) = &mut self.request else {
             return;
         };
-        if new.shape != old.shape {
+        let Some(new) = request(share, old.output, rests) else {
+            return;
+        };
+        if let Some(drive) = &mut self.drive {
+            old.shape = new.shape;
+            drive.follow(*share);
+        } else if new.shape != old.shape {
             old.shape = new.shape;
             if let Some(running) = &self.running {
                 running.set_shape(new.shape);
@@ -231,7 +290,15 @@ impl ScreenCapture {
 
     /// Sends the pictures to `sink` from now on, or nowhere.
     pub(crate) fn send_to(&self, sink: Option<Arc<dyn PictureSink>>) {
-        self.outlets.send_to(sink);
+        if self.outlets.send_to(sink) {
+            self.begin_again();
+        }
+    }
+
+    fn begin_again(&self) {
+        if let Some(drive) = &self.drive {
+            drive.begin_again();
+        }
     }
 
     /// Black goes out, unless this capture gave a picture already.
@@ -247,8 +314,38 @@ impl ScreenCapture {
     }
 
     /// Sends only a few pictures from now on, or all of them.
-    pub(crate) fn rest(&self, rests: bool) {
+    pub(crate) fn rest(&mut self, rests: bool) {
         self.outlets.rest(rests);
+        if let Some(drive) = &mut self.drive {
+            drive.rest(rests);
+        }
+    }
+
+    /// The user looks at their own tile, or not: beside video its pictures
+    /// are made only for that.
+    pub(crate) fn preview(&mut self, wanted: bool) {
+        if let Some(drive) = &mut self.drive {
+            drive.preview(wanted);
+        }
+    }
+
+    /// Makes at most this of it, in bit/s: libwebrtc sees to that only for
+    /// what it encodes itself.
+    pub(crate) fn allow(&mut self, most: u64) {
+        if let Some(drive) = &mut self.drive {
+            drive.allow(most);
+        }
+    }
+
+    /// What its video is held back by.
+    pub(crate) fn held(&self) -> Option<Held> {
+        self.drive.as_ref().and_then(Drive::held)
+    }
+
+    /// The call lost pictures of it.
+    pub(crate) fn broken(&self) {
+        self.outlets.broken();
+        self.begin_again();
     }
 
     /// Shows the pictures on these tracks from now on.

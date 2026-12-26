@@ -131,7 +131,7 @@ const PEER_LOG =
 function runPeer(
   server: { origin: string; log?: () => string },
   user: string,
-  opts: { tone: number; expect: number; pin?: string },
+  opts: { tone: number; expect: number; pin?: string; makesVideo?: boolean },
 ) {
   const lines: Line[] = [];
   const waiters: Array<{
@@ -154,6 +154,7 @@ function runPeer(
       "--expect-hz",
       String(opts.expect),
       ...(opts.pin ? ["--pin", opts.pin] : []),
+      ...(opts.makesVideo ? ["--makes-video"] : []),
     ],
     { env: { ...process.env, OWNCORD_INTEROP_PASSWORD: TEST_PASSWORD, RUST_LOG: process.env.OWNCORD_INTEROP_RUST_LOG ?? PEER_LOG } },
   );
@@ -893,11 +894,14 @@ const shownScreen = (page: Page) =>
     };
   });
 
-test("the web client shows our client's screen, with its sound", async ({ server, alice }) => {
+// Made by libwebrtc, or by a graphics card (docs/architecture/screen-share.md): the second
+// changes to the first for a smaller copy, and back.
+for (const makesVideo of [false, true])
+test(`the web client shows our client's screen, with its sound${makesVideo ? ", made by a graphics card" : ""}`, async ({ server, alice }) => {
   const keys = watchKeyErrors(alice);
   await setPrefs(alice, PLAIN_MIC);
   await joinVoice(alice);
-  const peer = runPeer(server, "bob", { tone: OURS_HZ, expect: WEB_HZ });
+  const peer = runPeer(server, "bob", { tone: OURS_HZ, expect: WEB_HZ, makesVideo });
   await peer.next("ready");
   peer.send("join");
   await peer.secured();
@@ -928,9 +932,22 @@ test("the web client shows our client's screen, with its sound", async ({ server
         });
   };
 
+  const expectOwn = async (gives: string, ...heights: number[]) => {
+    const own = { gives, codec: gives === "Video" ? "H.264" : "VP8" };
+    let last: any;
+    await until(`${gives} of ${heights.join(" or ")} lines go out as ${own.codec}`, async () => {
+      last = (await peer.report()).own_screen;
+      return last.gives === own.gives && last.codec === own.codec && heights.includes(last.height);
+    }).catch((e) => {
+      throw new Error(`${e.message}\nlast: ${JSON.stringify(last)}`);
+    });
+  };
+  const gives = makesVideo ? "Video" : "Pictures";
+
   peer.send("share sharp");
   await tile.locator("[data-tile-control='watch']").click({ timeout: 30_000 });
   await expectScreen("on the sharp screen", 900);
+  await expectOwn(gives, 900);
   let last: Sides[] = [];
   await expect
     .poll(async () => (last = await webSides(alice)).some((t) => apart(t, OUR_SOUND)), {
@@ -945,8 +962,15 @@ test("the web client shows our client's screen, with its sound", async ({ server
   // the tile that is being watched.
   peer.send("share smooth");
   await expectScreen("on the smooth screen", 720);
+  await expectOwn(gives, 720);
   peer.send("share copied");
   await expectScreen("on the screen with a smaller copy", 720, 900);
+  await expectOwn("Pictures", 720, 900);
+  if (makesVideo) {
+    peer.send("share sharp");
+    await expectScreen("without the copy again", 900);
+    await expectOwn(gives, 900);
+  }
   await expect(tile).toHaveCount(1);
   peer.send("share off");
   await expect(tile).toHaveCount(0, { timeout: 15_000 });

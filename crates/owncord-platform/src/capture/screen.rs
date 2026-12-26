@@ -8,13 +8,14 @@
 //! process, its memory is not read, and no higher rights are asked for.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::taskbar::NativeWindow;
 
 #[cfg(any(windows, test))]
 mod annexb;
+mod link;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(windows, target_os = "linux", test))]
@@ -42,6 +43,9 @@ mod windows;
 #[cfg(windows)]
 use windows as os;
 
+#[cfg(windows)]
+use link::lock;
+use link::{Link, Sink};
 pub use problem::ScreenProblem;
 
 /// A picture size in pixels.
@@ -262,7 +266,8 @@ pub enum Event<'a> {
     Started(Started),
     /// The next picture, as video.
     Encoded(Encoded),
-    /// The next picture, as it is.
+    /// The next picture, as it is. Beside video, a small one for the user
+    /// ([`Share::preview`]).
     Picture(Picture<'a>),
     /// The share is over; the last event.
     Ended(ScreenProblem),
@@ -281,6 +286,12 @@ pub fn name_app(id: &str) {
 /// that opens it, another one each time; `None` where [`sources`] lists them.
 pub fn desktop_picks() -> Option<SourceId> {
     os::desktop_picks()
+}
+
+/// Whether [`Output::Video`] can be asked for on this system. A card without
+/// an encoder says so when it is ([`ScreenProblem::NoEncoder`]).
+pub fn makes_video() -> bool {
+    cfg!(windows)
 }
 
 /// The screens, then the windows from front to back, without this app's own;
@@ -339,111 +350,6 @@ pub fn previews_show() -> bool {
     os::previews_show()
 }
 
-/// Where a share's thread tells what happens.
-type Sink = Box<dyn FnMut(Event<'_>) + Send>;
-
-/// What the owner of a share and its thread both hold.
-#[cfg_attr(
-    not(any(windows, target_os = "linux")),
-    expect(dead_code, reason = "no backend here")
-)]
-struct Link {
-    /// Counts the thread's rounds in milliseconds since `made`.
-    alive: AtomicU64,
-    made: Instant,
-    bell: Bell,
-    wishes: std::sync::Mutex<Wishes>,
-}
-
-/// What the owner wants, newest only.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Wishes {
-    stop: bool,
-    shape: Option<Shape>,
-    cursor: Option<bool>,
-    key: bool,
-    rest: bool,
-}
-
-#[cfg_attr(
-    not(any(windows, target_os = "linux")),
-    expect(dead_code, reason = "no backend here")
-)]
-impl Link {
-    fn new() -> Self {
-        Self {
-            alive: AtomicU64::new(0),
-            made: Instant::now(),
-            bell: Bell::default(),
-            wishes: std::sync::Mutex::default(),
-        }
-    }
-
-    fn wish(&self, set: impl FnOnce(&mut Wishes)) {
-        set(&mut lock(&self.wishes));
-        self.bell.ring();
-    }
-
-    /// The wishes now; a change and an asked keyframe are given once.
-    fn take(&self) -> Wishes {
-        let mut wishes = lock(&self.wishes);
-        let now = *wishes;
-        wishes.shape = None;
-        wishes.cursor = None;
-        wishes.key = false;
-        now
-    }
-
-    fn stopped(&self) -> bool {
-        lock(&self.wishes).stop
-    }
-
-    fn alive(&self) {
-        let now = u64::try_from(self.made.elapsed().as_millis()).unwrap_or(u64::MAX);
-        self.alive.store(now, Ordering::Relaxed);
-    }
-}
-
-fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Wakes the share's thread.
-#[derive(Default)]
-struct Bell {
-    rung: std::sync::Mutex<bool>,
-    wake: std::sync::Condvar,
-}
-
-/// Work that the share's thread waits for rings its bell.
-#[cfg(target_os = "linux")]
-impl std::task::Wake for Link {
-    fn wake(self: Arc<Self>) {
-        self.bell.ring();
-    }
-}
-
-impl Bell {
-    fn ring(&self) {
-        *lock(&self.rung) = true;
-        self.wake.notify_one();
-    }
-
-    #[cfg_attr(
-        not(any(windows, target_os = "linux")),
-        expect(dead_code, reason = "no backend here")
-    )]
-    fn wait(&self, most: Duration) {
-        let (mut rung, _) = self
-            .wake
-            .wait_timeout_while(lock(&self.rung), most, |rung| !*rung)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *rung = false;
-    }
-}
-
 /// A running capture. Dropping it ends the capture without waiting: a thread
 /// that hangs in a graphics driver is left behind.
 pub struct Share {
@@ -500,6 +406,12 @@ impl Share {
         });
     }
 
+    /// Gives small pictures beside [`Output::Video`], or no more: the user
+    /// looks at what they share.
+    pub fn preview(&self, wanted: bool) {
+        self.link.wish(|w| w.preview = wanted);
+    }
+
     /// How long the thread has given no sign of life. It wakes at least twice
     /// a second, so two seconds mean it hangs.
     #[must_use]
@@ -533,47 +445,10 @@ impl Drop for Share {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(windows, target_os = "linux"))))]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn a_wish_is_taken_once_and_a_rest_stays() {
-        let link = Link::new();
-        let shape = Shape {
-            max: Size {
-                width: 1280,
-                height: 720,
-            },
-            fps: 30,
-            bitrate: 1,
-        };
-        link.wish(|w| {
-            w.shape = Some(shape);
-            w.key = true;
-            w.rest = true;
-        });
-        let first = link.take();
-        assert_eq!(
-            (first.shape, first.key, first.rest),
-            (Some(shape), true, true)
-        );
-        let second = link.take();
-        assert_eq!((second.shape, second.key, second.rest), (None, false, true));
-    }
-
-    #[test]
-    fn a_ring_before_the_wait_is_not_lost() {
-        let bell = Bell::default();
-        bell.ring();
-        let start = Instant::now();
-        bell.wait(Duration::from_secs(20));
-        assert!(start.elapsed() < Duration::from_secs(10));
-    }
-
-    #[cfg(not(any(windows, target_os = "linux")))]
     #[test]
     fn elsewhere_nothing_can_be_shared_yet() {
-        assert_eq!(sources(), Err(ScreenProblem::Unsupported));
+        assert_eq!(super::sources(), Err(super::ScreenProblem::Unsupported));
     }
 }

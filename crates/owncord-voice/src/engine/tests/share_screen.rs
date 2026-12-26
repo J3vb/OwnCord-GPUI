@@ -11,9 +11,10 @@ use owncord_voice_api::{
 };
 
 use super::*;
+use crate::room::Maker;
 use crate::screen::{
-    Event, Picture, Pixels, Request, RunningScreen, ScreenProblem, Screens, Shape, Size, SourceId,
-    Tell,
+    Encoded, Event, Output, Picture, Pixels, Request, RunningScreen, ScreenProblem, Screens, Shape,
+    Size, SourceId, Tell,
 };
 
 /// What the owner of a capture and the test both see of it.
@@ -22,6 +23,15 @@ struct Life {
     cursor: Mutex<bool>,
     silent: Arc<Mutex<Duration>>,
     end_panics: Arc<AtomicBool>,
+    video: Mutex<Video>,
+}
+
+/// What one that gives video was asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Video {
+    pub(super) keyframes: u32,
+    pub(super) rests: bool,
+    pub(super) preview: bool,
 }
 
 struct Captured {
@@ -37,6 +47,10 @@ pub(super) struct FakeScreens {
     silent: Arc<Mutex<Duration>>,
     /// The next capture that ends panics.
     pub(super) end_panics: Arc<AtomicBool>,
+    /// The graphics card makes video.
+    pub(super) makes_video: Arc<AtomicBool>,
+    /// It turns out at once that it makes none of what is shared.
+    pub(super) no_encoder: Arc<AtomicBool>,
 }
 
 struct Running(Arc<Life>);
@@ -60,6 +74,18 @@ impl RunningScreen for Running {
     fn silent_for(&self) -> Duration {
         *self.0.silent.lock().unwrap()
     }
+
+    fn keyframe(&self) {
+        self.0.video.lock().unwrap().keyframes += 1;
+    }
+
+    fn rest(&self, rests: bool) {
+        self.0.video.lock().unwrap().rests = rests;
+    }
+
+    fn preview(&self, wanted: bool) {
+        self.0.video.lock().unwrap().preview = wanted;
+    }
 }
 
 impl Screens for FakeScreens {
@@ -67,15 +93,27 @@ impl Screens for FakeScreens {
         Err(ScreenProblem::Unsupported)
     }
 
-    fn start(&self, request: Request, tell: Tell) -> Result<Box<dyn RunningScreen>, ScreenProblem> {
+    fn makes_video(&self) -> bool {
+        self.makes_video.load(Ordering::SeqCst)
+    }
+
+    fn start(
+        &self,
+        request: Request,
+        mut tell: Tell,
+    ) -> Result<Box<dyn RunningScreen>, ScreenProblem> {
         if (request.source == SourceId::Screen { monitor: 0 }) {
             return Err(ScreenProblem::Gone);
+        }
+        if request.output == Output::Video && self.no_encoder.load(Ordering::SeqCst) {
+            tell(Event::Ended(ScreenProblem::NoEncoder));
         }
         let life = Arc::new(Life {
             shape: Mutex::new(request.shape),
             cursor: Mutex::new(request.cursor),
             silent: self.silent.clone(),
             end_panics: self.end_panics.clone(),
+            video: Mutex::default(),
         });
         self.captures.lock().unwrap().push(Captured {
             request,
@@ -139,9 +177,43 @@ impl FakeScreens {
 
     /// Pictures a second asked of the capture started last.
     fn fps(&self) -> u32 {
+        self.shape().fps
+    }
+
+    /// What the capture started last is asked for now.
+    pub(super) fn shape(&self) -> Shape {
+        *self.last().shape.lock().unwrap()
+    }
+
+    pub(super) fn video(&self) -> Video {
+        *self.last().video.lock().unwrap()
+    }
+
+    fn last(&self) -> Arc<Life> {
         let captures = self.captures.lock().unwrap();
-        let life = captures.last().unwrap().life.upgrade().unwrap();
-        life.shape.lock().unwrap().fps
+        captures.last().unwrap().life.upgrade().unwrap()
+    }
+
+    /// What each capture so far was started for, and whether it runs.
+    pub(super) fn outputs(&self) -> Vec<(Output, bool)> {
+        let captures = self.captures.lock().unwrap();
+        let one = |c: &Captured| (c.request.output, c.life.strong_count() > 0);
+        captures.iter().map(one).collect()
+    }
+
+    /// The capture with this number, from 0, gives a picture that is video.
+    pub(super) fn ready_of(&self, capture: usize, key: bool, size: Size) {
+        let picture = Encoded {
+            bytes: vec![0; 1000],
+            key,
+            size,
+            at: std::time::Instant::now(),
+            repeat: false,
+            encoding: Duration::ZERO,
+            skipped: 0,
+            captured: 0,
+        };
+        (self.captures.lock().unwrap()[capture].tell)(Event::Encoded(picture));
     }
 }
 
@@ -159,10 +231,10 @@ const FULL_HD: PictureSize = PictureSize {
     height: 1080,
 };
 
-const SPEC: VideoSpec = VideoSpec {
+pub(super) const SPEC: VideoSpec = VideoSpec {
     screen: Some(ShareMode::Detail),
     format: VideoFormat::Vp8,
-    hardware: false,
+    maker: Maker::Software,
     size: FULL_HD,
     fps: 30,
     bitrate: 3_000_000,
@@ -184,15 +256,15 @@ pub(super) fn asked(script: &Script) -> Vec<Log> {
     script.log().into_iter().filter(about).collect()
 }
 
-const fn publish(room: u64, spec: VideoSpec) -> Log {
+pub(super) const fn publish(room: u64, spec: VideoSpec) -> Log {
     Log::PublishVideo { room, spec }
 }
 
-const fn change(room: u64, spec: VideoSpec) -> Log {
+pub(super) const fn change(room: u64, spec: VideoSpec) -> Log {
     Log::ChangeVideo { room, spec }
 }
 
-const fn withdraw(room: u64) -> Log {
+pub(super) const fn withdraw(room: u64) -> Log {
     Log::WithdrawVideo { room }
 }
 

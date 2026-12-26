@@ -160,6 +160,13 @@ pub(super) struct Script {
     pub(super) heard: Mutex<Vec<(u64, SharedSound, i16)>>,
     /// The pictures each room's camera track got.
     pub(super) pictures: Mutex<HashMap<u64, usize>>,
+    /// The ready-made pictures each room's screen got: whether each was a
+    /// keyframe.
+    pub(super) ready: Mutex<Vec<(u64, bool)>>,
+    /// It takes no more of them for now.
+    pub(super) ready_refused: AtomicBool,
+    /// What the call asks of who makes them; an ask for a keyframe once.
+    pub(super) asks: Mutex<Asks>,
     pub(super) encoders: Mutex<Encoders>,
     /// The sources a room refuses to receive.
     pub(super) refused_video: Mutex<Vec<VideoSource>>,
@@ -395,7 +402,11 @@ impl MediaRoom for FakeRoom {
             {
                 return Err(PublishFailed);
             }
-            Ok(Box::new(FakeVideo { room, script }) as Box<dyn LocalVideo>)
+            let sink = Arc::new(FakeSink {
+                room,
+                script: script.clone(),
+            });
+            Ok(Box::new(FakeVideo { room, script, sink }) as Box<dyn LocalVideo>)
         })
     }
 
@@ -487,15 +498,20 @@ impl LocalMic for FakeMic {
     }
 }
 
-#[derive(Clone)]
 struct FakeVideo {
+    room: u64,
+    script: Arc<Script>,
+    sink: Arc<FakeSink>,
+}
+
+struct FakeSink {
     room: u64,
     script: Arc<Script>,
 }
 
 impl LocalVideo for FakeVideo {
     fn sink(&self) -> Arc<dyn PictureSink> {
-        Arc::new(self.clone())
+        self.sink.clone()
     }
 
     fn follow(&self, spec: &VideoSpec) -> bool {
@@ -522,7 +538,23 @@ impl LocalVideo for FakeVideo {
     }
 }
 
-impl PictureSink for FakeVideo {
+impl PictureSink for FakeSink {
+    fn ready(&self, picture: &Encoded) -> bool {
+        let taken = !self.script.ready_refused.load(Ordering::SeqCst);
+        if taken {
+            let mut ready = self.script.ready.lock().unwrap();
+            ready.push((self.room, picture.key));
+        }
+        taken
+    }
+
+    fn asks(&self) -> Asks {
+        let mut asks = self.script.asks.lock().unwrap();
+        let now = *asks;
+        asks.keyframe = false;
+        now
+    }
+
     fn picture(&self, _: &VideoFrame<I420Buffer>) {
         *self
             .script
