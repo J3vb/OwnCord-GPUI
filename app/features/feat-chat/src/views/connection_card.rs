@@ -19,6 +19,7 @@ use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::call_link::{CallLink, count_text, meter_share, rate_text, total_text};
 
 use super::ping::quality_look;
+use super::voice::secured_text;
 
 const WIDTH: Pixels = px(320.);
 const GRAPH: Pixels = px(46.);
@@ -282,8 +283,11 @@ impl Render for ConnectionCard {
                             .when(link.secured, |d| {
                                 d.child(
                                     div()
-                                        .text_color(c.text_positive)
-                                        .child(Text::new(Key::VoiceSecured).resolve()),
+                                        .text_color(match link.not_decrypted {
+                                            0 => c.text_positive,
+                                            _ => c.text_warning,
+                                        })
+                                        .child(secured_text(link.not_decrypted).0.resolve()),
                                 )
                             }),
                     ),

@@ -16,6 +16,7 @@ mod speaking;
 mod stats;
 mod stream_info;
 mod timers;
+mod unheard;
 
 pub(super) use call::LiveRoom;
 #[cfg(test)]

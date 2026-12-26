@@ -74,6 +74,103 @@ fn a_sixth_unseen_key_is_blocked_without_writing_or_evicting() {
     assert!(join(&c).peers.contains_key(&uid(3)));
 }
 
+/// Fills the pins of `user` with five other keys.
+fn full_pins(c: &Client, user: UserId) -> (PinSet, Arc<str>) {
+    let mut set = PinSet::new();
+    for _ in 0..5 {
+        set.add_verified(IdentityKey::generate().unwrap().public());
+    }
+    let text: Arc<str> = Arc::from(set.encode());
+    c.book.write(user, None, text.clone());
+    (set, text)
+}
+
+/// What a blocked person sent was refused, so trusting them asks for the key
+/// again: as a member, and as a holder who stands down for them.
+#[test]
+fn trusting_a_blocked_holder_asks_them_for_the_key() {
+    for role in [KeyRole::Member, KeyRole::Holder] {
+        let (mut c, own) = match role {
+            KeyRole::Member => joined_member(3, &[2, 3]),
+            KeyRole::Holder => joined_holder(3, &[3]),
+        };
+        let (mut set, text) = full_pins(&c, uid(1));
+        if role == KeyRole::Member {
+            let holder = FakePeer::new(2);
+            c.m.handle(t0(), Input::Announce(holder.announce(true, true)));
+            let key = RoomKey::generate().unwrap();
+            let offer = holder.offer(uid(3), &own, &key, 1, OfferVersion::V3, Placement::LEGACY);
+            c.m.handle(t0(), Input::Offer(offer));
+        }
+        assert!(c.m.is_secured());
+
+        let lower = FakePeer::new(1);
+        c.m.handle(t0(), Input::PeerJoined(uid(1)));
+        c.m.handle(t0(), Input::Announce(lower.announce(true, true)));
+        let key = RoomKey::generate().unwrap();
+        let offer = lower.offer(uid(3), &own, &key, 1, OfferVersion::V3, Placement::LEGACY);
+        let out = c.m.handle(t0(), Input::Offer(offer.clone()));
+        assert_eq!(refused(&out), vec![E2eeFailure::UnpinnedKey]);
+
+        set.confirm(lower.identity.public());
+        c.book.write(uid(1), Some(text), Arc::from(set.encode()));
+        let out = c.m.handle(t0(), Input::PinsChanged(uid(1)));
+        assert_eq!(trusts(&out), vec![(uid(1), PeerTrust::Verified, true)]);
+        assert_eq!(announces(&out).len(), 1, "{role:?}");
+        assert_eq!(c.m.role(), Some(KeyRole::Member));
+        let out = c.m.handle(t0(), Input::Offer(offer));
+        assert_eq!(set_keys(&out).len(), 1, "their answer is taken");
+        // Another look at the same pins asks nothing.
+        let out = c.m.handle(t0(), Input::PinsChanged(uid(1)));
+        assert!(announces(&out).is_empty());
+    }
+}
+
+/// A join that ends because of the holder's key says whose it is; trusting
+/// them in time saves it.
+#[test]
+fn a_join_whose_holder_is_blocked_ends_with_that_reason() {
+    let (mut c, own) = joined_member(2, &[1, 2, 3]);
+    let (mut set, text) = full_pins(&c, uid(1));
+    let holder = FakePeer::new(1);
+    let now = t0();
+    c.m.handle(now, Input::Announce(holder.announce(true, true)));
+    let retry = c.m.next_deadline().unwrap();
+    let out = c.m.handle(retry, Input::Tick);
+    assert_eq!(announces(&out).len(), 1);
+    assert!(waits_for(&out).is_empty(), "their connection is fine");
+    let end = c.m.next_deadline().unwrap();
+
+    set.confirm(holder.identity.public());
+    c.book.write(uid(1), Some(text), Arc::from(set.encode()));
+    let trusted = end - Duration::from_millis(10);
+    let out = c.m.handle(trusted, Input::PinsChanged(uid(1)));
+    assert_eq!(announces(&out).len(), 1);
+    assert!(
+        c.m.handle(end, Input::Tick).is_empty(),
+        "there is time for the answer"
+    );
+    let key = RoomKey::generate().unwrap();
+    let offer = holder.offer(uid(2), &own, &key, 1, OfferVersion::V3, Placement::LEGACY);
+    c.m.handle(end, Input::Offer(offer));
+    assert!(c.m.is_secured());
+
+    // Nobody trusts them in time.
+    let (mut c, _) = joined_member(2, &[1, 2, 3]);
+    full_pins(&c, uid(1));
+    c.m.handle(now, Input::Announce(holder.announce(true, true)));
+    let retry = c.m.next_deadline().unwrap();
+    c.m.handle(retry, Input::Tick);
+    let end = c.m.next_deadline().unwrap();
+    let out = c.m.handle(end, Input::Tick);
+    let [Action::ClearKeys, Action::HolderRefused(peer)] = out.as_slice() else {
+        panic!("{out:?}");
+    };
+    assert_eq!((peer.user, peer.trust), (uid(1), PeerTrust::Blocked));
+    assert!(peer.key.is_some() && peer.safety_number.is_some());
+    assert_eq!(c.m.role(), None);
+}
+
 #[test]
 fn announces_that_do_not_verify_are_unverified_and_pin_nothing() {
     let (mut c, _) = joined_member(2, &[1, 2, 3, 4, 5, 6]);

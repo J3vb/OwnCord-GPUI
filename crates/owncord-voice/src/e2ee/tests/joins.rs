@@ -119,3 +119,34 @@ fn a_failed_random_source_fails_the_call_closed() {
     assert!(announces(&out).is_empty());
     assert_eq!(m.role(), None);
 }
+
+/// A server owner can set a voice room's limit to 1,000.
+#[test]
+fn everybody_in_a_large_room_gets_the_key() {
+    let (mut c, _) = joined_holder(1, &[1]);
+    let mut now = t0();
+    let all: BTreeSet<UserId> = (2..252).map(uid).collect();
+    let mut offered = BTreeSet::new();
+    for user in &all {
+        let peer = FakePeer::new(user.get());
+        c.m.handle(now, Input::PeerJoined(*user));
+        let out = c.m.handle(now, Input::Announce(peer.announce(true, true)));
+        offered.extend(offer_targets(&out));
+    }
+    for _ in 0..10 {
+        now += OFFER_WINDOW;
+        offered.extend(offer_targets(&c.m.handle(now, Input::Tick)));
+    }
+    assert_eq!(offered, all);
+}
+
+#[test]
+fn a_room_over_the_limit_keeps_the_lowest_ids() {
+    let (mut c, _) = joined_member(2_000, &[2_000]);
+    for id in (1..=1_100).rev() {
+        c.m.handle(t0(), Input::PeerJoined(uid(id)));
+    }
+    let j = join(&c);
+    assert_eq!(j.roster.len(), MAX_PEERS);
+    assert_eq!(j.roster.keys().next(), Some(&uid(1)));
+}

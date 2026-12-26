@@ -116,6 +116,7 @@ impl<K: KeySource> E2eeMachine<K> {
             j.wait = Some(Wait {
                 due: now + RETRY_OFFER_WAIT,
                 retried: true,
+                ..wait
             });
         });
     }

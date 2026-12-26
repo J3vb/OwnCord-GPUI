@@ -337,6 +337,7 @@ impl EngineTask {
                 {
                     call.speakers.detected(&users, Instant::now());
                     self.speaking().await;
+                    self.look_for_unheard().await;
                 }
                 return;
             }
@@ -351,6 +352,7 @@ impl EngineTask {
         let Media::Live {
             id: live,
             restoring,
+            audio,
             ..
         } = &mut call.media
         else {
@@ -362,6 +364,7 @@ impl EngineTask {
         match signal {
             Some(RoomSignal::Reconnecting) => {
                 restoring.get_or_insert(Instant::now() + RESTORE_WAIT);
+                audio.unheard.reset();
                 call.speakers.reset();
                 self.state(owner, EngineState::Reconnecting).await;
             }

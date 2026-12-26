@@ -264,6 +264,8 @@ keys! {
     VoiceConnected = "Voice connected";
     /// "Connecting…": the join or the room is on its way.
     VoiceConnecting = "Connecting\u{2026}";
+    /// Joining, and whoever holds the call's key does not answer: `{name}`.
+    VoiceWaiting = "Waiting for {name}'s connection\u{2026}";
     /// "Securing…": in the room, the call key not in use yet.
     VoiceSecuring = "Securing\u{2026}";
     /// "Reconnecting…".

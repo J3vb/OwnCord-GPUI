@@ -139,12 +139,14 @@ the engine's, as it needs state.
   exchange with no LiveKit, no async and no clock: the engine passes each
   `Input` with the current instant, carries out the returned `Action`s in
   order (`Send` a frame, `SetKey` / `SendWith` a slot, `ClearKeys`,
-  `Secured`, `Unsecured`, `Peer`, `Refused`, `Failed`) and sends `Input::Tick` at
+  `Secured`, `Unsecured`, `Peer`, `Refused`, `WaitsFor`, `HolderRefused`,
+  `Failed`) and sends `Input::Tick` at
   `next_deadline()`.
 - `JoinStarted` makes a new ephemeral key and resets every per-call state;
   nothing received before it or after `Ended` is kept. A holder makes the
   room key and announces; a member announces and waits 10 s, announces once
-  more and waits 5 s, then fails closed.
+  more and waits 5 s, then fails closed, or goes on while a holder is silent
+  (D-509).
 - The lowest id of the roster, the verified announcers and this user takes
   the key (an announce can arrive before its sender's state). A full roster
   (`Roster`, `Resync`) is needed before the machine promotes itself. A
@@ -157,7 +159,8 @@ the engine's, as it needs state.
   and swap, three tries). Only `Verified`, `FirstSight` and `NewDevice`
   peers keep a key; any other result drops the peer's key at once, which
   counts as that peer leaving (its key retired, a holder rotates).
-  `PinsChanged` checks the peer's latest announce again. A key a peer
+  `PinsChanged` checks the peer's latest announce again; a member that
+  trusts them from then on announces again. A key a peer
   moved off, or that left with it, is retired against replay.
 - Offers: layout by the peer's capabilities, v3 required from a peer that
   announced `bound_offers`, a per-peer epoch mark (equal allowed, reset by
@@ -186,7 +189,7 @@ the engine's, as it needs state.
   already ends it only when it comes for that new ephemeral key. The time
   runs from the first leave: a resume does not move it. A holder that stands
   down with a key still to make for a leave waits the same way.
-- Bounds: 200 peers (roster, announces, keys, queue), 1,024 retired keys,
+- Bounds: 1,000 peers (roster, announces, keys, queue), 5,000 retired keys,
   60 offer timestamps.
 
 ## Engine (D-56)

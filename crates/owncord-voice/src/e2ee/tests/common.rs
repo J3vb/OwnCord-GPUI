@@ -288,3 +288,14 @@ pub(super) fn join(c: &Client) -> &Join {
 pub(super) fn holder_offer(peer: &FakePeer, own: &PeerAnnounce, key: &RoomKey) -> PeerOffer {
     peer.offer(uid(10), own, key, 1, OfferVersion::V3, Placement::LEGACY)
 }
+
+/// For whom the client said it waits, in order.
+pub(super) fn waits_for(actions: &[Action]) -> Vec<Option<UserId>> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::WaitsFor(user) => Some(*user),
+            _ => None,
+        })
+        .collect()
+}

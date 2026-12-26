@@ -70,9 +70,13 @@ impl EngineTask {
     pub(super) async fn counted(&mut self, id: u64, counters: Option<Box<RoomCounters>>) {
         let Some(Call {
             owner,
-            media: Media::Live {
-                id: live, stats, ..
-            },
+            media:
+                Media::Live {
+                    id: live,
+                    stats,
+                    audio,
+                    ..
+                },
             ..
         }) = self.call.as_mut()
         else {
@@ -83,8 +87,11 @@ impl EngineTask {
         }
         let now = Instant::now();
         stats.due = Some(now + STATS_EVERY);
+        let owner = *owner;
         if let Some(counters) = counters {
-            let owner = *owner;
+            audio
+                .unheard
+                .arrived(counters.inbound.values().map(|p| p.arrived).sum());
             let stats = stats.meter.next(*counters, now);
             self.emit(owner, VoiceOutputKind::Stats(stats)).await;
         }

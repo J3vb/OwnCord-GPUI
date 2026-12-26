@@ -51,7 +51,9 @@ pub use call::chimes::VoiceSounds;
 pub use call::controls::{Moderation, SelfVoice, Talk, VoiceControl};
 pub use call::dm_calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use call::grid::{CallGrid, CallPerson, CallViewChoices, StreamEnded};
-pub use call::held::{CallExtra, IdentityAsk, JoinBy, OwnMic, PasswordProblem, VoiceCall, WhyOff};
+pub use call::held::{
+    CallExtra, IdentityAsk, JoinBy, KeyReview, OwnMic, PasswordProblem, VoiceCall, WhyOff,
+};
 pub use call::identity::{KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use call::link::CallLink;
 pub use call::panel::{

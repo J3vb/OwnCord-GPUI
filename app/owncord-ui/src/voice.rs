@@ -2,11 +2,13 @@
 //! and the state line.
 
 use gpui::{App, Hsla, SharedString};
-use owncord_client::types::CallStatus;
-use owncord_viewmodel::{CallExtra, CallFailure, OwnMic, PanelPhase, VoiceCall, WhyOff};
+use owncord_client::types::{CallStatus, SessionId, UserId};
+use owncord_viewmodel::{
+    CallExtra, CallFailure, OwnMic, PanelPhase, ViewModels, VoiceCall, WhyOff,
+};
 
 use crate::kit::IconName;
-use crate::text::{Key, Text};
+use crate::text::{Key, Text, UserText};
 use crate::theme::Theme;
 
 /// The name of the call on the screen: its channel's, that of the conversation
@@ -117,10 +119,41 @@ pub fn extra_text(what: CallExtra, on: bool, off: Option<WhyOff>) -> Key {
     }
 }
 
+/// The state line of `session`'s call, with its colour.
+pub fn phase_line(
+    phase: PanelPhase,
+    session: SessionId,
+    models: &ViewModels,
+    cx: &App,
+) -> (SharedString, PhaseTone) {
+    let (key, tone) = phase_text(phase);
+    let text = Text::new(key);
+    let text = match phase {
+        PanelPhase::Waiting(user) => text.arg("name", person_name(session, user, models, cx)),
+        _ => text,
+    };
+    (text.resolve(), tone)
+}
+
+/// What somebody is called where their key matters: their username, as
+/// anybody can pick any nickname.
+pub fn person_name(
+    session: SessionId,
+    user: UserId,
+    models: &ViewModels,
+    cx: &App,
+) -> SharedString {
+    models.username(session, user, cx).map_or_else(
+        || Text::new(Key::VoiceUnknownMember).resolve(),
+        |n| UserText::new(n.to_string()).0,
+    )
+}
+
 /// The state line's text and colour for `phase`.
 pub fn phase_text(phase: PanelPhase) -> (Key, PhaseTone) {
     match phase {
         PanelPhase::Connecting => (Key::VoiceConnecting, PhaseTone::Neutral),
+        PanelPhase::Waiting(_) => (Key::VoiceWaiting, PhaseTone::Pending),
         PanelPhase::Securing => (Key::VoiceSecuring, PhaseTone::Pending),
         PanelPhase::Connected => (Key::VoiceConnected, PhaseTone::Good),
         PanelPhase::Reconnecting => (Key::VoiceReconnecting, PhaseTone::Pending),
@@ -128,6 +161,18 @@ pub fn phase_text(phase: PanelPhase) -> (Key, PhaseTone) {
         PanelPhase::Failed(CallFailure::Lost) => (Key::VoiceLost, PhaseTone::Bad),
         PanelPhase::Failed(CallFailure::NotSecured) => (Key::VoiceNotSecured, PhaseTone::Bad),
         PanelPhase::Failed(CallFailure::Disconnected) => (Key::VoiceDisconnected, PhaseTone::Bad),
+    }
+}
+
+/// The mark of a call whose media is encrypted, and what it means: not
+/// "Secured" while the sound of `not_decrypted` people does not decrypt.
+pub fn secured_text(not_decrypted: usize) -> (Text, Key) {
+    match not_decrypted {
+        0 => (Text::new(Key::VoiceSecured), Key::VoiceSecuredTooltip),
+        n => (
+            Text::new(Key::VoiceNotDecrypted).arg("count", n.to_string()),
+            Key::VoiceNotDecryptedTooltip,
+        ),
     }
 }
 

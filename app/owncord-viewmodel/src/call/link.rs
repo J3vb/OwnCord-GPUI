@@ -24,6 +24,8 @@ pub struct CallLink {
     pub session: SessionId,
     /// Media is end-to-end encrypted.
     pub secured: bool,
+    /// How many people's sound arrives and does not decrypt.
+    pub not_decrypted: usize,
     /// Round trip to the media server in ms.
     pub ping_ms: Option<u32>,
     /// `None` before the first measurement, and while the connection is away.
@@ -43,6 +45,7 @@ impl CallLink {
         Self {
             session,
             secured: media.state == Some(EngineState::Connected { secured: true }),
+            not_decrypted: media.not_decrypted.len(),
             ping_ms: media.rtt_ms.filter(|ms| *ms > 0),
             quality: (media.measured > 0).then(|| quality(media)),
             loss_percent: match media.loss_permille {

@@ -103,7 +103,7 @@ impl CallTrouble {
     pub fn of(error: &VoiceError) -> Self {
         match error {
             VoiceError::Connect => Self::Connect,
-            VoiceError::E2ee(_) => Self::Encryption,
+            VoiceError::E2ee(_) | VoiceError::HolderRefused(_) => Self::Encryption,
             VoiceError::Microphone => Self::Microphone,
             VoiceError::HeldElsewhere => Self::Elsewhere,
             _ => Self::Other,

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use owncord_proto::UserId;
 use owncord_voice_api::{PeerVolume, SoundSource, VoiceOutputKind};
 
 use super::{Call, EngineTask, Media};
@@ -21,6 +22,12 @@ pub(super) struct CallSounds {
 impl CallSounds {
     pub(super) fn any(&self) -> bool {
         !self.wanted.is_empty()
+    }
+
+    /// Whether `user` shares a sound that is not played.
+    pub(super) fn unplayed(&self, user: UserId) -> bool {
+        let mut shared = self.told.iter().filter(|s| s.user == user);
+        shared.any(|s| !self.wanted.contains(s))
     }
 }
 

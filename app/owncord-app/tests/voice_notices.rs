@@ -6,12 +6,15 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+use std::sync::Arc;
+
 use gpui::{Entity, TestAppContext, px};
 use owncord_app::voice::notices::show;
 use owncord_app::window::main::opened;
 use owncord_client::types::{
-    CallEnd, CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
-    SessionId, SharedSound, SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,
+    CallEnd, CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, PeerSecurity,
+    PeerTrust, ScreenShareProblem, SessionId, SharedSound, SoundShareProblem, UserId, VoiceError,
+    VoiceNotice, WsErrorCode,
 };
 use owncord_ui::ToastKind;
 use owncord_ui::toast::{Toasts, shown};
@@ -277,6 +280,54 @@ fn a_new_key_names_the_person_by_their_username(cx: &mut TestAppContext) {
     assert!(text.starts_with(&format!("{username} is using a key")));
     let (_, text) = said(&notice(999), &models, cx).unwrap();
     assert!(!text.contains("{name}"), "{text}");
+}
+
+/// A key that is not trusted names the person too, and what can be done.
+#[gpui::test]
+fn a_key_that_is_not_trusted_says_what_it_stops(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let username = cx.update(|cx| {
+        let user = UserId::new(2).unwrap();
+        models.read(cx).username(session(1), user, cx).unwrap()
+    });
+    let peer = |trust| PeerSecurity {
+        user: UserId::new(2).unwrap(),
+        trust,
+        safety_number: Some(Arc::from("SIX")),
+        key: Some(Arc::from("SIX")),
+    };
+    let failed = |trust| VoiceNotice::Failed {
+        session: session(1),
+        channel: channel(LOUNGE),
+        error: VoiceError::HolderRefused(peer(trust)),
+        was_connected: false,
+    };
+    let blocked = VoiceNotice::PeerBlocked {
+        session: session(1),
+        peer: peer(PeerTrust::Blocked),
+    };
+    for (notice, kind, part) in [
+        (blocked, ToastKind::Warning, "uses a new key"),
+        (
+            failed(PeerTrust::Blocked),
+            ToastKind::Error,
+            "haven't trusted",
+        ),
+        (
+            failed(PeerTrust::Unverified),
+            ToastKind::Error,
+            "missing or damaged",
+        ),
+        (
+            failed(PeerTrust::StoreFailed),
+            ToastKind::Error,
+            "saved keys can't be read",
+        ),
+    ] {
+        let (is, text) = said(&notice, &models, cx).unwrap();
+        assert_eq!(is, kind, "{text}");
+        assert!(text.contains(part) && text.contains(&*username), "{text}");
+    }
 }
 
 #[gpui::test]

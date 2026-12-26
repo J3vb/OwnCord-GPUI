@@ -12,7 +12,7 @@ use gpui::{
 };
 use owncord_services::{Spot, member_picture};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::voice::{phase_text, tone_color};
+use owncord_ui::voice::{phase_line, tone_color};
 use owncord_ui::{Avatar, Key, ServerIcon, Text, Theme, ThemeTokens, name_tooltip, streamer};
 use owncord_viewmodel::{ServerEntry, ViewModels, VoicePanel, format_call_timer};
 
@@ -82,7 +82,7 @@ fn call_card(shell: &ServerShell, server: &ServerEntry, call: &VoicePanel, cx: &
         .arg("server", name)
         .resolve();
     let face = ServerIcon::new(server.key.to_string(), server.name.to_string(), px(26.));
-    let (phase, tone) = phase_text(call.phase);
+    let (phase, tone) = phase_line(call.phase, call.session, m, cx);
     let (chat, session) = (Rc::clone(&shell.chat), call.session);
 
     card(div(), &t)
@@ -111,7 +111,7 @@ fn call_card(shell: &ServerShell, server: &ServerEntry, call: &VoicePanel, cx: &
                 .id("ended-call-state")
                 .flex_none()
                 .text_color(tone_color(tone, cx))
-                .tooltip(tooltip(Text::new(phase).resolve()))
+                .tooltip(tooltip(phase.clone()))
                 .child(icon(IconName::Wifi).size(px(18.))),
         )
         .child(face)

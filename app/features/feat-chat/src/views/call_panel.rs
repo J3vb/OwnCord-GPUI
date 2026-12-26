@@ -33,9 +33,9 @@ use owncord_viewmodel::{
 
 use self::height::Edge;
 use super::chrome::{VoiceButton, VoiceButtons};
-use super::identity::shield_mark;
+use super::identity::{not_decrypted_mark, shield_mark};
 use super::shell::ServerShell;
-use super::voice::{extra_text, phase_text, secured_chip, tone_color};
+use super::voice::{PhaseTone, extra_text, phase_line, secured_chip, tone_color};
 use super::voice_rooms::each_second;
 use crate::ChatActions;
 
@@ -101,7 +101,11 @@ struct Shown {
     people: Vec<Person>,
     /// The call's own state, while the user is in it.
     phase: Option<PanelPhase>,
+    /// What it says about that, and its colour.
+    state: Option<(SharedString, PhaseTone)>,
     secured: bool,
+    /// How many people's sound does not decrypt.
+    not_decrypted: usize,
     /// When somebody else first came.
     since: Option<Instant>,
     buttons: VoiceButtons,
@@ -306,7 +310,9 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
         title: SharedString::from(entry.title.to_string()),
         people,
         phase: panel.as_ref().map(|p| p.phase),
+        state: panel.as_ref().map(|p| phase_line(p.phase, session, m, cx)),
         secured: panel.is_some_and(|p| p.secured),
+        not_decrypted: panel.map_or(0, |p| p.not_decrypted),
         since: answered
             .filter(|a| mine && a.channel == dm)
             .map(|a| a.since),
@@ -343,11 +349,8 @@ pub(super) fn panel_shows(
 fn status(s: &Shown, cx: &App) -> Option<(SharedString, Hsla)> {
     let c = Theme::of(cx).colors;
     let named = |key| Text::new(key).arg("name", s.title.clone()).resolve();
-    if let Some(phase) = s.phase
-        && phase != PanelPhase::Connected
-    {
-        let (key, tone) = phase_text(phase);
-        return Some((Text::new(key).resolve(), tone_color(tone, cx)));
+    if let Some((text, tone)) = s.state.clone().filter(|_| s.has_trouble()) {
+        return Some((text, tone_color(tone, cx)));
     }
     Some(match &s.view {
         DmCallView::Outgoing { .. } => (Text::new(Key::CallCallingShort).resolve(), c.text_warning),
@@ -526,6 +529,17 @@ fn face(
         avatar = avatar.ring(c.green);
     }
     let (id, badge) = (p.id.get(), (size * 0.32).max(12.));
+    let side = badge * 0.7;
+    let round = || {
+        div()
+            .absolute()
+            .size(px(badge))
+            .rounded_full()
+            .bg(surface)
+            .flex()
+            .items_center()
+            .justify_center()
+    };
     play_on_hover(div().id(("call-face", id.unsigned_abs())), &picture)
         .debug_selector(move || format!("call-face-{id}"))
         .relative()
@@ -537,33 +551,26 @@ fn face(
         .when(p.presence == Presence::Ringing, |d| d.opacity(0.7))
         .child(avatar)
         .children(mark.map(|glyph| {
-            div()
-                .absolute()
+            round()
                 .right(px(-2.))
                 .bottom(px(-2.))
-                .size(px(badge))
-                .rounded_full()
-                .bg(surface)
-                .flex()
-                .items_center()
-                .justify_center()
                 .text_color(c.text_danger)
-                .child(icon(glyph).size(px(badge * 0.7)))
+                .child(icon(glyph).size(px(side)))
         }))
         .children(p.shield.as_ref().map(|s| {
-            let side = badge * 0.7;
-            div()
-                .absolute()
+            round()
                 .right(px(-2.))
                 .top(px(-2.))
-                .size(px(badge))
-                .rounded_full()
-                .bg(surface)
-                .flex()
-                .items_center()
-                .justify_center()
                 .child(shield_mark(shell, session, p.id, s, side, cx))
         }))
+        .when(p.shield.as_ref().is_some_and(|s| s.not_decrypted), |d| {
+            d.child(
+                round()
+                    .left(px(-2.))
+                    .bottom(px(-2.))
+                    .child(not_decrypted_mark(p.id, side, cx)),
+            )
+        })
         .into_any_element()
 }
 
@@ -857,7 +864,9 @@ impl CallPanel {
                     .text_color(c.header_primary)
                     .child(timer)
             }))
-            .when(s.secured, |d| d.child(secured_chip("call-secured", cx)))
+            .when(s.secured, |d| {
+                d.child(secured_chip("call-secured", s.not_decrypted, cx))
+            })
             .children(status(s, cx).map(|(text, color)| {
                 div()
                     .debug_selector(|| "call-status".into())
