@@ -18,6 +18,7 @@ mod room_key;
 mod roster;
 mod slots;
 mod trust;
+mod waiting;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -35,10 +36,12 @@ use join::{
 };
 use slots::Slots;
 
-/// Most peers tracked: the server's room limit.
-pub const MAX_PEERS: usize = 200;
-/// Most retired peer keys remembered against announce replay.
-pub const MAX_RETIRED_KEYS: usize = 1024;
+/// Most peers tracked: the largest limit a server owner can set for a voice
+/// room (200 when they set none).
+pub const MAX_PEERS: usize = 1_000;
+/// Most retired peer keys remembered against announce replay: a few for
+/// everybody of a full room.
+pub const MAX_RETIRED_KEYS: usize = 5 * MAX_PEERS;
 /// Most room keys of one join kept by digest, made and received each.
 pub const MAX_KEPT_KEYS: usize = 1024;
 /// Interval between the holder's periodic rotations.
@@ -49,8 +52,12 @@ pub const KEY_STALE_AFTER: Duration = Duration::from_secs(6 * 60);
 pub const KEY_SWITCH_DELAY: Duration = Duration::from_secs(2);
 /// A member's first wait for the holder's offer, before it announces again.
 pub const FIRST_OFFER_WAIT: Duration = Duration::from_secs(10);
-/// The second wait; when it ends without a key the call fails closed.
+/// The second wait. When it ends without a key the call fails closed, unless
+/// somebody who may have it is listed and does not answer.
 pub const RETRY_OFFER_WAIT: Duration = Duration::from_secs(5);
+/// How long a member waits for such a silent holder in all. A server notices
+/// a dead connection after at most 50 s and keeps its place for 15 s more.
+pub const GIVE_UP_AFTER: Duration = Duration::from_secs(75);
 /// After a resume, or after somebody with the key left, how long a member
 /// waits for a fresh offer before it announces once more.
 pub const RESUME_CONFIRM_WAIT: Duration = Duration::from_secs(5);
@@ -158,6 +165,7 @@ impl<K: KeySource> E2eeMachine<K> {
             }
         }
         self.flush_offers(now, &mut out);
+        self.tell_awaited(&mut out);
         out
     }
 
@@ -194,6 +202,7 @@ impl<K: KeySource> E2eeMachine<K> {
             Input::Announce(a) => self.announce(now, a, out),
             Input::Offer(offer) => self.offer(now, offer, out),
             Input::PinsChanged(user) => self.recheck(now, user, out),
+            Input::NotDecrypted(users) => self.not_decrypted(&users, out),
             Input::Tick => self.tick(now, out),
             Input::JoinStarted { .. } | Input::Ended => {}
         }
@@ -243,6 +252,7 @@ impl<K: KeySource> E2eeMachine<K> {
             rotation_due: None,
             rotated_at: None,
             wait: None,
+            waits_for: None,
             confirm: None,
             stale_at: None,
             secured: false,
@@ -260,6 +270,7 @@ impl<K: KeySource> E2eeMachine<K> {
             self.send_announce(out);
             self.with_join(|j| {
                 j.wait = Some(Wait {
+                    since: now,
                     due: now + FIRST_OFFER_WAIT,
                     retried: false,
                 });
@@ -322,16 +333,7 @@ impl<K: KeySource> E2eeMachine<K> {
         if let Some(wait) = self.join.as_ref().and_then(|j| j.wait)
             && wait.due <= now
         {
-            if wait.retried {
-                return self.fail(E2eeFailure::NoRoomKey, out);
-            }
-            self.send_announce(out);
-            self.with_join(|j| {
-                j.wait = Some(Wait {
-                    due: now + RETRY_OFFER_WAIT,
-                    retried: true,
-                });
-            });
+            self.offer_missed(now, wait, out);
         }
         if self
             .join

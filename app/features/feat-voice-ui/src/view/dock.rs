@@ -11,7 +11,9 @@ use gpui::{
 use owncord_client::settings::registry;
 use owncord_client::types::{ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::voice::{call_name, extra_text, phase_text, tone_color, voice_buttons};
+use owncord_ui::voice::{
+    call_name, extra_text, phase_line, secured_text, tone_color, voice_buttons,
+};
 use owncord_ui::{Key, Text, Theme, pressable};
 use owncord_viewmodel::{CallExtra, PanelPhase, WhyOff};
 
@@ -95,8 +97,8 @@ impl CallView {
         let secured = panel.is_some_and(|p| p.secured);
         // Anything but connected is said, as the voice panel does.
         let trouble = panel
-            .map(|p| p.phase)
-            .filter(|p| *p != PanelPhase::Connected);
+            .filter(|p| p.phase != PanelPhase::Connected)
+            .map(|p| phase_line(p.phase, p.session, self.models.read(cx), cx));
         let name = call_name(voice);
         let people = self.grid(cx).people().len();
         let strip = self.grid(cx).choices().strip;
@@ -136,7 +138,9 @@ impl CallView {
             if secured {
                 SharedString::from(format!(
                     "{text} \u{00b7} {}",
-                    Text::new(Key::VoiceSecured).resolve()
+                    secured_text(panel.map_or(0, |p| p.not_decrypted))
+                        .0
+                        .resolve()
                 ))
             } else {
                 text
@@ -220,14 +224,13 @@ impl CallView {
                     .text_color(c.text_muted)
                     // The state of the call keeps its room for longer.
                     .child(div().flex_shrink(20.).min_w_0().truncate().child(line))
-                    .children(trouble.map(|phase| {
-                        let (key, tone) = phase_text(phase);
+                    .children(trouble.map(|(text, tone)| {
                         div()
                             .debug_selector(|| "call-phase".into())
                             .min_w_0()
                             .truncate()
                             .text_color(tone_color(tone, cx))
-                            .child(Text::new(key).resolve())
+                            .child(text)
                     })),
             )
             .child(

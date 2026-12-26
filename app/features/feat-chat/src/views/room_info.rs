@@ -16,7 +16,7 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallFailure, PanelPhase, RoomInfo, StreamKind, ViewModels};
 
 use super::ping::quality_look;
-use super::voice::{PhaseTone, phase_text, tone_color};
+use super::voice::{PhaseTone, phase_text, secured_text, tone_color};
 
 /// A window this tall or less shows one line.
 const SHORT: Pixels = px(600.);
@@ -62,8 +62,8 @@ impl RoomInfoView {
 enum Shield {
     /// Somebody's key is not trusted.
     Blocked,
-    /// Somebody's new key is not confirmed.
-    NewKey,
+    /// Somebody's sound does not decrypt, or their new key is not confirmed.
+    Look,
     /// As the call itself.
     Call(PhaseTone),
 }
@@ -73,7 +73,7 @@ impl Shield {
         let c = Theme::of(cx).colors;
         match self {
             Self::Blocked => c.text_danger,
-            Self::NewKey => c.text_warning,
+            Self::Look => c.text_warning,
             Self::Call(tone) => tone_color(tone, cx),
         }
     }
@@ -86,14 +86,19 @@ fn security(info: &RoomInfo) -> (Text, Shield) {
     if phase == PanelPhase::Connected && info.blocked > 0 {
         return (count(Key::RoomInfoBlocked, info.blocked), Shield::Blocked);
     }
+    if phase == PanelPhase::Connected && info.not_decrypted > 0 {
+        return (secured_text(info.not_decrypted).0, Shield::Look);
+    }
     if phase == PanelPhase::Connected && info.new_keys > 0 {
-        return (count(Key::RoomInfoNewKey, info.new_keys), Shield::NewKey);
+        return (count(Key::RoomInfoNewKey, info.new_keys), Shield::Look);
     }
     let (key, tone) = phase_text(phase);
     let key = match phase {
         PanelPhase::Failed(CallFailure::NotSecured) => Key::RoomInfoUnsecured,
         PanelPhase::Failed(_) => Key::VoiceDisconnected,
         PanelPhase::Connected => Key::VoiceSecured,
+        // The panel says for whom.
+        PanelPhase::Waiting(_) => Key::VoiceConnecting,
         _ => key,
     };
     (Text::new(key), Shield::Call(tone))
@@ -337,6 +342,7 @@ mod tests {
             sound,
             phase: PanelPhase::Connected,
             blocked: 0,
+            not_decrypted: 0,
             new_keys: 0,
             quality: None,
             ping_ms: None,
@@ -381,7 +387,7 @@ mod tests {
     #[test]
     fn each_state_of_the_encryption_has_its_words() {
         use {CallFailure as F, PanelPhase as P, PhaseTone as T};
-        let (red, amber) = (Shield::Blocked, Shield::NewKey);
+        let (red, amber) = (Shield::Blocked, Shield::Look);
         let call = Shield::Call;
         for (phase, blocked, new_keys, key, shield) in [
             (P::Connected, 0, 0, Key::VoiceSecured, call(T::Good)),
@@ -439,5 +445,14 @@ mod tests {
             };
             assert_eq!(security(&now), (text, shield), "{now:?}");
         }
+        let mut now = RoomInfo {
+            not_decrypted: 2,
+            new_keys: 1,
+            ..info(None, &[])
+        };
+        let says = |now: &RoomInfo| security(now).0.resolve().to_string();
+        assert_eq!(says(&now), "Not decrypted (2)");
+        now.blocked = 1;
+        assert_eq!(says(&now), "Blocked (1)");
     }
 }

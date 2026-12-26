@@ -263,3 +263,47 @@ fn a_snapshot_drops_announcers_and_keyed_peers_not_in_it() {
     );
     assert!(!j.trust.contains_key(&uid(4)));
 }
+
+/// A listed holder that does not answer may have lost their connection: the
+/// client says whom it waits for, goes on asking, and gives up in the end.
+#[test]
+fn a_member_waits_longer_for_a_silent_holder_but_not_for_ever() {
+    let (mut c, _) = joined_member(2, &[1, 2]);
+    let start = c.m.next_deadline().unwrap() - FIRST_OFFER_WAIT;
+    let mut asked = Vec::new();
+    let mut said = Vec::new();
+    let failed_after = loop {
+        let due = c.m.next_deadline().unwrap();
+        let out = c.m.handle(due, Input::Tick);
+        said.extend(waits_for(&out));
+        if let Some(why) = failed(&out) {
+            assert_eq!(why, E2eeFailure::NoRoomKey);
+            break due - start;
+        }
+        assert_eq!(announces(&out).len(), 1);
+        asked.push((due - start).as_secs());
+    };
+    assert_eq!(asked, [10, 15, 25, 35, 45, 55, 65]);
+    assert_eq!(said, [Some(uid(1))], "once");
+    assert_eq!(failed_after, GIVE_UP_AFTER);
+}
+
+#[test]
+fn a_member_no_longer_waits_for_a_holder_that_answers_or_leaves() {
+    for answers in [true, false] {
+        let (mut c, own) = joined_member(2, &[1, 2]);
+        let now = c.m.next_deadline().unwrap();
+        assert_eq!(waits_for(&c.m.handle(now, Input::Tick)), [Some(uid(1))]);
+        let out = if answers {
+            let holder = FakePeer::new(1);
+            c.m.handle(now, Input::Announce(holder.announce(true, true)));
+            let key = RoomKey::generate().unwrap();
+            let offer = holder.offer(uid(2), &own, &key, 1, OfferVersion::V3, Placement::LEGACY);
+            c.m.handle(now, Input::Offer(offer))
+        } else {
+            c.m.handle(now, Input::PeerLeft(uid(1)))
+        };
+        assert_eq!(waits_for(&out), [None]);
+        assert!(c.m.is_secured());
+    }
+}

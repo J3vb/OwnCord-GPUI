@@ -537,6 +537,7 @@ impl ServerShell {
         subs.push(
             cx.observe_in(&voice, window, |this: &mut Self, _, window, cx| {
                 this.ask_for_join(window, cx);
+                this.show_key_review(window, cx);
             }),
         );
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));

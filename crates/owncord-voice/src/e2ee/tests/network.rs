@@ -48,6 +48,9 @@ struct Net {
     nodes: BTreeMap<UserId, Node>,
     roster: BTreeSet<UserId>,
     away: BTreeSet<UserId>,
+    /// Whose connection is dead without the server knowing: nobody else may
+    /// give out the key.
+    dead: Option<UserId>,
     stored: BTreeMap<UserId, PeerAnnounce>,
     inbox: VecDeque<(UserId, Input)>,
 }
@@ -59,6 +62,7 @@ impl Net {
             nodes: BTreeMap::new(),
             roster: BTreeSet::new(),
             away: BTreeSet::new(),
+            dead: None,
             stored: BTreeMap::new(),
             inbox: VecDeque::new(),
         }
@@ -89,7 +93,7 @@ impl Net {
 
     /// The lowest id with a connection.
     fn holder(&self) -> Option<UserId> {
-        self.roster.difference(&self.away).next().copied()
+        (self.dead).or_else(|| self.roster.difference(&self.away).next().copied())
     }
 
     /// The announces of the others who have a connection.
@@ -342,4 +346,70 @@ fn everybody_follows_a_holder_that_is_back_before_a_lower_one() {
     net.back(1);
     net.settle();
     assert_eq!(net.agreed_key(), k1);
+}
+
+/// The holder's connection is gone, and the server takes a while to notice:
+/// whoever joins meanwhile has the key once it does.
+#[test]
+fn somebody_can_join_while_the_holders_connection_is_gone() {
+    let mut net = Net::new();
+    net.join(1);
+    net.join(2);
+    net.settle();
+    net.away(1);
+    // For the server the dead connection is still the holder's.
+    net.dead = Some(uid(1));
+    net.join(3);
+    for _ in 0..40 {
+        net.advance(Duration::from_secs(1));
+        assert_eq!(net.nodes[&uid(3)].failed, None);
+        assert!(!net.nodes[&uid(3)].c.m.is_secured());
+    }
+    net.dead = None;
+    net.leave(1);
+    net.settle();
+    net.agreed_key();
+    assert_eq!(net.nodes[&uid(2)].c.m.role(), Some(KeyRole::Holder));
+}
+
+/// Somebody's sound does not decrypt: whoever of the two has another key than
+/// the holder ends up with the holder's, whoever notices.
+#[test]
+fn a_client_that_hears_nothing_gets_everybody_on_one_key() {
+    for notices in [1, 2, 3] {
+        let mut net = Net::new();
+        for id in [1, 2, 3] {
+            net.join(id);
+        }
+        net.settle();
+        let k = net.agreed_key();
+        // An offer of a new key gets lost on its way to 2.
+        net.away(2);
+        net.now += ROTATION_INTERVAL;
+        for id in [1, 3] {
+            net.inbox.push_back((uid(id), Input::Tick));
+        }
+        net.run();
+        net.away.clear();
+        net.settle();
+        let sends = |net: &Net, id: i64| net.nodes[&uid(id)].keys.sending().cloned();
+        assert_eq!(sends(&net, 2), Some(k));
+        assert_ne!(sends(&net, 1), sends(&net, 2));
+        assert_eq!(sends(&net, 1), sends(&net, 3));
+        let silent = match notices {
+            1 => vec![uid(2)],
+            2 => vec![uid(1), uid(3)],
+            _ => vec![uid(2)],
+        };
+        net.inbox
+            .push_back((uid(notices), Input::NotDecrypted(silent)));
+        if notices == 3 {
+            // 2 hears nobody either.
+            let silent = vec![uid(1), uid(3)];
+            net.inbox.push_back((uid(2), Input::NotDecrypted(silent)));
+        }
+        net.run();
+        net.settle();
+        net.agreed_key();
+    }
 }

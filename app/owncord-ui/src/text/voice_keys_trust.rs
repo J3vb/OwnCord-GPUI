@@ -7,6 +7,15 @@ keys! {
     RoomInfoUnsecured = "Unsecured";
     /// People whose key is not trusted: `{count}`.
     RoomInfoBlocked = "Blocked ({count})";
+    /// People whose sound does not decrypt (also the chip of the call,
+    /// UI-193): `{count}`.
+    VoiceNotDecrypted = "Not decrypted ({count})";
+    /// What that means.
+    VoiceNotDecryptedTooltip =
+        "Not everybody's sound can be decrypted. OwnCord keeps asking for the call's key.";
+    /// The mark on one of them.
+    PersonNotDecrypted =
+        "Can't decrypt their sound. OwnCord keeps asking for the call's key.";
     /// People with a new key: `{count}`.
     RoomInfoNewKey = "New key ({count})";
     /// The user's own shield (UI-67): `{number}`.
@@ -72,6 +81,21 @@ keys! {
     /// Trusting failed.
     IdentityTrustFailed =
         "Couldn't save the new security key, so this person stays blocked. Try again.";
+    /// Somebody in the call has a key that is not trusted: `{name}`.
+    VoicePeerBlocked =
+        "{name} uses a new key you haven't trusted yet. Until you do, you don't hear each other in the call.";
+    /// Opens the warning about that key.
+    VoiceReviewKey = "Review key";
+    /// The join ended because of the key of whoever holds the call's:
+    /// `{name}`.
+    VoiceHolderBlocked =
+        "Couldn't join the call, because you haven't trusted {name}'s new key yet. Review the key, then join again.";
+    /// The same, with no key to trust: `{name}`.
+    VoiceHolderUnverified =
+        "Couldn't join the call, because {name}'s key is missing or damaged. Ask them to join again.";
+    /// The same, when the saved keys are not readable: `{name}`.
+    VoiceHolderUnknown =
+        "Couldn't join the call, because the saved keys can't be read or added to, so {name} couldn't be checked.";
     /// Somebody uses a new key: `{name}`.
     VoicePeerKeyChanged =
         "{name} is using a key you haven't seen before. The call continues. If you didn't expect this, compare safety numbers with them.";

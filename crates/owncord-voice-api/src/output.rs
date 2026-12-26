@@ -63,6 +63,10 @@ pub enum VoiceError {
     /// End-to-end encryption failed.
     #[error("voice encryption failed: {0:?}")]
     E2ee(E2eeFailure),
+    /// The call could not be joined: the key of whoever holds the call's is
+    /// not trusted, so theirs was not taken.
+    #[error("whoever holds the call's key is not trusted: {:?}", .0.trust)]
+    HolderRefused(PeerSecurity),
     /// The microphone could not be sent to the call. The engine tries again;
     /// said once per run of failures.
     #[error("the microphone could not be sent to the call")]
@@ -120,6 +124,14 @@ pub enum VoiceOutputKind {
     /// A peer that had a standing left the call. It has none until the next
     /// [`Self::Peer`], also when it is back at once.
     PeerGone(UserId),
+    /// Everyone who speaks and whose sound arrives but does not decrypt, by
+    /// user id; sent when it changes. The engine goes on asking for the key.
+    /// Empty when the call leaves [`EngineState::Connected`].
+    NotDecrypted(Arc<[UserId]>),
+    /// Whose key the call waits for before it can start, once they do not
+    /// answer; `None` when it no longer waits for anybody. A call starts with
+    /// `None`.
+    WaitsFor(Option<UserId>),
     /// Everyone who speaks in the call now, this user included, by user id;
     /// sent when it changes. A client drops it when the call leaves
     /// [`EngineState::Connected`].

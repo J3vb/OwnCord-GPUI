@@ -18,9 +18,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
-use owncord_client::types::{KeyChange, PeerTrust, SessionId, TrustedKey};
+use owncord_app::voice::notices::show;
+use owncord_client::types::{
+    KeyChange, PeerSecurity, PeerTrust, SessionId, TrustedKey, UserId, VoiceNotice,
+};
 use owncord_ui::ToastKind;
 use owncord_ui::toast::shown;
+use owncord_viewmodel::PanelPhase;
 use owncord_viewmodel::{ViewModels, fixtures};
 
 const KEYS: &str = "trusted-keys";
@@ -188,4 +192,87 @@ fn the_list_closes_when_their_key_needs_the_warning(cx: &mut TestAppContext) {
     assert!(!rig.has(KEYS) && !rig.has(WARNING));
     rig.click("shield-2");
     assert!(rig.has(WARNING));
+}
+
+/// Somebody who speaks without being decrypted has a mark, also when their key
+/// never came, and the call no longer calls itself secured.
+#[gpui::test]
+fn a_person_whose_sound_does_not_decrypt_is_marked(cx: &mut TestAppContext) {
+    let mut rig = open(cx);
+    let count = |rig: &mut Rig| {
+        let m = rig.models.clone();
+        (rig.vcx).update(|_, cx| m.read(cx).room_info(cx).unwrap().not_decrypted)
+    };
+    rig.peers(&[(2, PeerTrust::Verified, Some("AA"))]);
+    assert!(!rig.has("not-decrypted-2") && count(&mut rig) == 0);
+    let models = rig.models.clone();
+    (rig.vcx).update(|_, cx| fixtures::not_decrypted(&models, &[2, 3], cx));
+    rig.vcx.run_until_parked();
+    assert!(rig.has("not-decrypted-2") && rig.has("not-decrypted-3"));
+    assert!(rig.has("shield-3"), "no key of theirs was checked");
+    assert_eq!(count(&mut rig), 2);
+    let (key, shield) = (
+        rig.vcx.debug_bounds("not-decrypted-2").unwrap(),
+        rig.vcx.debug_bounds("shield-2").unwrap(),
+    );
+    assert!(key.right() <= shield.left(), "{key:?} beside {shield:?}");
+
+    (rig.vcx).update(|_, cx| fixtures::not_decrypted(&models, &[], cx));
+    rig.vcx.run_until_parked();
+    assert!(!rig.has("not-decrypted-2") && !rig.has("shield-3"));
+}
+
+/// A join that waits for somebody says for whom.
+#[gpui::test]
+fn a_join_that_waits_for_somebody_names_them(cx: &mut TestAppContext) {
+    let mut rig = open(cx);
+    let models = rig.models.clone();
+    let line = rig.vcx.update(|_, cx| {
+        fixtures::waits_for(&models, 2, cx);
+        let m = models.read(cx);
+        let panel = m.voice.read(cx).panel(std::time::Instant::now()).unwrap();
+        assert!(matches!(panel.phase, PanelPhase::Waiting(user) if user.get() == 2));
+        let (line, _) = owncord_ui::voice::phase_line(panel.phase, panel.session, m, cx);
+        let name = m.username(panel.session, UserId::new(2).unwrap(), cx);
+        (line.to_string(), name.unwrap())
+    });
+    rig.vcx.run_until_parked();
+    assert!(rig.has("voice-panel"));
+    assert_eq!(
+        line.0,
+        format!("Waiting for {}'s connection\u{2026}", line.1)
+    );
+}
+
+/// "Review key" in the notice opens the warning about the key it was about,
+/// also when the call is over by then.
+#[gpui::test]
+fn the_notice_about_a_key_opens_its_warning(cx: &mut TestAppContext) {
+    let mut rig = open(cx);
+    let models = rig.models.clone();
+    let session = SessionId::new(1).unwrap();
+    let notice = VoiceNotice::PeerBlocked {
+        session,
+        peer: PeerSecurity {
+            user: UserId::new(3).unwrap(),
+            trust: PeerTrust::Blocked,
+            safety_number: Some(Arc::from("SIX")),
+            key: Some(Arc::from("SIX")),
+        },
+    };
+    rig.vcx.update(|window, cx| {
+        owncord_app::window::main::opened(Some(window.window_handle()), cx);
+        window.activate_window();
+        models.update(cx, |m, cx| {
+            let ended = owncord_client::types::CallStatus::Idle;
+            m.set_call_status(ended, std::time::Instant::now(), cx);
+        });
+    });
+    rig.vcx.run_until_parked();
+    rig.vcx.update(|_, cx| show(&notice, &models, cx));
+    rig.vcx.run_until_parked();
+    rig.click("toast-action");
+    assert!(rig.has(WARNING));
+    rig.click("identity-confirm");
+    assert_eq!(rig.asks(), [("SIX".to_owned(), true)]);
 }

@@ -20,8 +20,9 @@ use gpui::{
 use owncord_client::types::{KeyChange, PeerSecurity, SessionId, UserId};
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::voice::person_name;
 use owncord_ui::{
-    Button, ButtonKind, Key, OverlayHost, Text, Theme, ThemeTokens, Toast, ToastKind, UserText,
+    Button, ButtonKind, Key, OverlayHost, Text, Theme, ThemeTokens, Toast, ToastKind,
 };
 use owncord_viewmodel::{KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 
@@ -85,6 +86,19 @@ pub(super) fn shield_mark(
         .into_any_element()
 }
 
+/// The amber key of `user`, whose sound does not decrypt (UI-193).
+pub(super) fn not_decrypted_mark(user: UserId, size: f32, cx: &App) -> AnyElement {
+    let id = user.get();
+    div()
+        .id(("not-decrypted", id.unsigned_abs()))
+        .debug_selector(move || format!("not-decrypted-{id}"))
+        .flex_none()
+        .text_color(Theme::of(cx).colors.text_warning)
+        .child(icon(IconName::KeyRound).size(px(size)))
+        .tooltip(tooltip(Text::new(Key::PersonNotDecrypted).resolve()))
+        .into_any_element()
+}
+
 impl ServerShell {
     /// Opens what `user`'s shield stands for now.
     pub(crate) fn open_identity(
@@ -94,9 +108,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let m = self.models.read(cx);
-        let voice = m.voice.clone();
-        let identity = voice.read(cx).identity(session);
+        let identity = self.models.read(cx).voice.read(cx).identity(session);
         let shield = identity.shield(user, None);
         let (Some(opens), Some(peer)) = (
             shield.and_then(|s| s.kind.opens()),
@@ -104,10 +116,34 @@ impl ServerShell {
         ) else {
             return;
         };
-        let name = m.username(session, user, cx).map_or_else(
-            || Text::new(Key::VoiceUnknownMember).resolve(),
-            |n| UserText::new(n.to_string()).0,
-        );
+        self.present_identity(session, peer, opens, window, cx);
+    }
+
+    /// Opens the warning about the key a notice was about, when the user
+    /// asked for it. The call may be over: the notice kept the key.
+    pub(super) fn show_key_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let voice = self.models.read(cx).voice.clone();
+        if !voice.read(cx).has_key_review() {
+            return;
+        }
+        if let Some(review) = voice.update(cx, |v, _| v.take_key_review()) {
+            let opens = ShieldOpens::Warning;
+            self.present_identity(review.session, review.peer, opens, window, cx);
+        }
+    }
+
+    fn present_identity(
+        &mut self,
+        session: SessionId,
+        peer: PeerSecurity,
+        opens: ShieldOpens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let user = peer.user;
+        let m = self.models.read(cx);
+        let voice = m.voice.clone();
+        let name = person_name(session, user, m, cx);
         let chat = Rc::clone(&self.chat);
         let host = self.overlay.downgrade();
         let handle = window.window_handle();

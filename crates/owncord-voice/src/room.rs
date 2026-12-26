@@ -31,6 +31,8 @@ use crate::video::Encoders;
 pub(crate) use self::livekit::LiveKitConnector;
 pub(crate) use self::receive_sound::WantedSounds;
 pub(crate) use self::receive_video::{FrameStream, VideoSignal, WantedVideo};
+#[cfg(test)]
+pub(crate) use self::stats::Packets;
 pub(crate) use self::stats::{RoomCounters, StatsMeter};
 pub(crate) use self::stream_stats::{Allowed, StreamCounters, StreamMeter};
 #[cfg(test)]

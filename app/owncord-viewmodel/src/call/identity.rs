@@ -37,6 +37,8 @@ pub struct Shield {
     pub kind: ShieldKind,
     /// The safety number to compare.
     pub safety_number: Option<Arc<str>>,
+    /// They speak, and their sound does not decrypt.
+    pub not_decrypted: bool,
 }
 
 /// What a click on a shield opens.
@@ -76,6 +78,7 @@ pub struct CallIdentity {
     channel: Option<ChannelId>,
     own: Option<Arc<str>>,
     peers: Arc<std::collections::BTreeMap<UserId, PeerSecurity>>,
+    not_decrypted: Arc<[UserId]>,
 }
 
 impl CallIdentity {
@@ -86,6 +89,7 @@ impl CallIdentity {
                 channel: Some(owner.channel),
                 own: media.own_safety.clone(),
                 peers: Arc::clone(&media.peers),
+                not_decrypted: Arc::clone(&media.not_decrypted),
             },
             _ => Self::default(),
         }
@@ -101,18 +105,30 @@ impl CallIdentity {
         self.peers.get(&user)
     }
 
-    /// The shield of `user`, once their key was checked; `me` is the user.
+    /// The shield of `user`, once their key was checked or their sound does
+    /// not decrypt; `me` is the user.
     pub fn shield(&self, user: UserId, me: Option<UserId>) -> Option<Shield> {
         if me == Some(user) {
             return self.own.clone().map(|own| Shield {
                 kind: ShieldKind::Own,
                 safety_number: Some(own),
+                not_decrypted: false,
             });
         }
-        self.peers.get(&user).map(|p| Shield {
-            kind: kind(p.trust),
-            safety_number: p.safety_number.clone(),
-        })
+        let not_decrypted = self.not_decrypted.contains(&user);
+        match self.peers.get(&user) {
+            Some(p) => Some(Shield {
+                kind: kind(p.trust),
+                safety_number: p.safety_number.clone(),
+                not_decrypted,
+            }),
+            // Their key never came.
+            None => not_decrypted.then_some(Shield {
+                kind: ShieldKind::Unverified,
+                safety_number: None,
+                not_decrypted,
+            }),
+        }
     }
 }
 

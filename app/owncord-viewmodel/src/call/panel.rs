@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use owncord_client::types::{CallMedia, ChannelId, SessionId, VoiceError};
+use owncord_client::types::{CallMedia, ChannelId, SessionId, UserId, VoiceError};
 
 /// Why the held call has no media.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,8 @@ pub enum CallFailure {
 pub enum PanelPhase {
     /// Joining: the token or the room is still on its way.
     Connecting,
+    /// Joining: whoever holds the call's key does not answer.
+    Waiting(UserId),
     /// In the room, the call key not in use yet.
     Securing,
     /// In the room with the call key: "Voice connected".
@@ -48,6 +50,8 @@ pub struct VoicePanel {
     /// The Secured chip: the engine reports the call key in use (E2E-5:
     /// never before).
     pub secured: bool,
+    /// How many people's sound arrives and does not decrypt.
+    pub not_decrypted: usize,
     /// Time since the user joined this channel (the call timer).
     pub elapsed: Duration,
     /// Round trip to the media server, when the engine reported one.
@@ -111,7 +115,7 @@ pub fn format_call_timer(elapsed: Duration) -> String {
 
 pub(super) fn failure(error: Option<&VoiceError>, was_connected: bool) -> CallFailure {
     match error {
-        Some(VoiceError::E2ee(_)) => CallFailure::NotSecured,
+        Some(VoiceError::E2ee(_) | VoiceError::HolderRefused(_)) => CallFailure::NotSecured,
         Some(VoiceError::Connect) if was_connected => CallFailure::Lost,
         Some(VoiceError::Connect) => CallFailure::JoinFailed,
         _ => CallFailure::Disconnected,

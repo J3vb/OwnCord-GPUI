@@ -93,6 +93,13 @@ async fn a_member_without_a_key_never_joins_and_fails_closed() {
             "connecting",
             "announce",
             "announce",
+            "WaitsFor(Some(UserId(1)))",
+            "announce",
+            "announce",
+            "announce",
+            "announce",
+            "announce",
+            "announce",
             "error:E2ee(NoRoomKey)",
             "disconnected:ConnectionLost"
         ]

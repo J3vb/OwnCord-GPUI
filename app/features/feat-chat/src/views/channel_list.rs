@@ -19,6 +19,7 @@ use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Key, RowFocus, Text, Theme, UserText, VirtualRows};
 use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, Right, VoiceParticipant};
 
+use super::identity::{not_decrypted_mark, shield_mark};
 use super::panels::{category_key, category_row, empty_category, glyph, silence_mark};
 use super::shell::ServerShell;
 use super::{channel_moves, followed_threads, voice_person, voice_rooms};
@@ -470,9 +471,18 @@ fn person_row(
     }
     if let (Some(session), Some(shield)) = (session, &p.shield) {
         let (size, shell) = (16., me);
-        row = row.end(super::identity::shield_mark(
-            shell, session, p.user, shield, size, cx,
-        ));
+        let key = shield
+            .not_decrypted
+            .then(|| not_decrypted_mark(p.user, size, cx));
+        row = row.end(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .children(key)
+                .child(shield_mark(shell, session, p.user, shield, size, cx))
+                .into_any_element(),
+        );
     }
     let row = row.into_any_element();
     voice_rooms::draggable(shell, session, id, p.user, name, row, cx)

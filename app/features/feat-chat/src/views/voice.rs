@@ -20,7 +20,9 @@ use gpui::{
 use owncord_client::types::{CameraState, ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::voice::call_name;
-pub use owncord_ui::voice::{PhaseTone, extra_text, phase_text, tone_color};
+pub use owncord_ui::voice::{
+    PhaseTone, extra_text, phase_line, phase_text, secured_text, tone_color,
+};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{
     CallExtra, CallQuality, PanelPhase, ViewModels, VoicePanel, WhyOff, format_call_timer,
@@ -253,8 +255,7 @@ impl VoicePanelView {
     fn strip(&self, panel: &VoicePanel, cx: &App) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let (key, tone) = phase_text(panel.phase);
-        let state = Text::new(key).resolve();
+        let (state, tone) = phase_line(panel.phase, panel.session, self.models.read(cx), cx);
         let state = match self.server(cx) {
             Some(server) => server.after(state, cx),
             None => state,
@@ -307,7 +308,10 @@ impl VoicePanelView {
                             div()
                                 .debug_selector(|| "voice-strip-secured".into())
                                 .flex_none()
-                                .text_color(c.text_positive)
+                                .text_color(match panel.not_decrypted {
+                                    0 => c.text_positive,
+                                    _ => c.text_warning,
+                                })
                                 .child(icon(IconName::Lock).size(px(12.))),
                         )
                     }),
@@ -340,10 +344,20 @@ impl VoicePanelView {
     }
 }
 
-/// The green "Secured" mark of a call whose media is encrypted.
-pub(super) fn secured_chip(id: &'static str, cx: &App) -> impl IntoElement + use<> {
+/// The green "Secured" mark of a call whose media is encrypted, or an amber
+/// one that counts the people whose sound does not decrypt.
+pub(super) fn secured_chip(
+    id: &'static str,
+    not_decrypted: usize,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let t = Theme::of(cx);
     let c = t.colors;
+    let (edge, ink) = match not_decrypted {
+        0 => (c.green, c.text_positive),
+        _ => (c.text_warning, c.text_warning),
+    };
+    let (word, says) = secured_text(not_decrypted);
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -355,12 +369,12 @@ pub(super) fn secured_chip(id: &'static str, cx: &App) -> impl IntoElement + use
         .h(px(18.))
         .rounded_full()
         .border_1()
-        .border_color(c.green.opacity(0.6))
+        .border_color(edge.opacity(0.6))
         .text_size(t.text.xs)
-        .text_color(c.text_positive)
+        .text_color(ink)
         .child(icon(IconName::Lock).size(px(11.)))
-        .child(Text::new(Key::VoiceSecured).resolve())
-        .tooltip(tooltip(Text::new(Key::VoiceSecuredTooltip).resolve()))
+        .child(word.resolve())
+        .tooltip(tooltip(Text::new(says).resolve()))
 }
 
 impl Render for VoicePanelView {
@@ -381,7 +395,7 @@ impl Render for VoicePanelView {
         }
         let t = *Theme::of(cx);
         let c = t.colors;
-        let (key, tone) = phase_text(panel.phase);
+        let (state, tone) = phase_line(panel.phase, panel.session, self.models.read(cx), cx);
         let tone = tone_color(tone, cx);
         let name = self.call_name(cx);
         let mut buttons: Vec<AnyElement> = Vec::new();
@@ -488,11 +502,15 @@ impl Render for VoicePanelView {
                                     .flex_1()
                                     .min_w_0()
                                     // A phase stays on one line; only a
-                                    // failure line wraps.
-                                    .when(!matches!(panel.phase, PanelPhase::Failed(_)), |d| {
-                                        d.truncate()
-                                    })
-                                    .child(Text::new(key).resolve()),
+                                    // failure and one with a name wrap.
+                                    .when(
+                                        !matches!(
+                                            panel.phase,
+                                            PanelPhase::Failed(_) | PanelPhase::Waiting(_)
+                                        ),
+                                        |d| d.truncate(),
+                                    )
+                                    .child(state),
                             ),
                     )
                     .child(
@@ -512,7 +530,7 @@ impl Render for VoicePanelView {
                     .gap(t.space.s2)
                     .child(self.call_link(name, cx))
                     .when(panel.secured, |d| {
-                        d.child(secured_chip("voice-secured", cx))
+                        d.child(secured_chip("voice-secured", panel.not_decrypted, cx))
                     })
                     .child(div().flex_1())
                     .when_some(panel.ping_ms, |d, ms| d.child(self.ping(ms, cx))),

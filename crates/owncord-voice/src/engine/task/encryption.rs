@@ -108,9 +108,15 @@ impl EngineTask {
                     self.emit(owner, VoiceOutputKind::PeerGone(user)).await;
                 }
                 Action::Refused { why, .. } => {
-                    tracing::debug!(target: "owncord_voice", ?why, "offer refused");
+                    tracing::warn!(target: "owncord_voice", ?why, "offer refused");
+                }
+                Action::WaitsFor(user) => {
+                    self.emit(owner, VoiceOutputKind::WaitsFor(user)).await;
                 }
                 Action::Failed(why) => return self.fail_closed(why).await,
+                Action::HolderRefused(peer) => {
+                    return self.fail_secure(VoiceError::HolderRefused(peer)).await;
+                }
             }
         }
     }
@@ -137,13 +143,13 @@ impl EngineTask {
     }
 
     pub(super) async fn fail_closed(&mut self, why: E2eeFailure) {
+        self.fail_secure(VoiceError::E2ee(why)).await;
+    }
+
+    async fn fail_secure(&mut self, error: VoiceError) {
         if let Some(owner) = self.end() {
-            self.failed(
-                owner,
-                VoiceError::E2ee(why),
-                DisconnectReason::ConnectionLost,
-            )
-            .await;
+            self.failed(owner, error, DisconnectReason::ConnectionLost)
+                .await;
         }
     }
 }
