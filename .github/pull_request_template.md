@@ -25,6 +25,11 @@ Delete this section if no dependency was added or bumped. One block per crate.
 
 New status text per `docs/parity.md` row this changes, or "none". Leave the file itself alone: it is updated in batches.
 
+## Process
+
+- **Built by:** <!-- "main session" or "worker", with the model tier -->
+- **Review:** <!-- which reviewer and what it found. Calls, encryption, sign-in, updates and shared state across threads need opus-reviewer or fable-reviewer; docs, tests and small changes may say "none: <why>" -->
+
 ## Checks
 
 - [ ] The checks of `docs/contributing.md` section 18 passed here
