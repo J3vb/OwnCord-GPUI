@@ -51,8 +51,10 @@ fn color(input: &mut Parser<'_>) -> Option<String> {
         _ => return None,
     };
     let mut out = format!("#{r:02x}{g:02x}{b:02x}");
-    if alpha < 1. {
-        let _ = write!(out, "{:02x}", byte(alpha));
+    // What rounds to a full byte reads back as a colour without one.
+    let alpha = byte(alpha);
+    if alpha < u8::MAX {
+        let _ = write!(out, "{alpha:02x}");
     }
     Some(out)
 }
@@ -218,5 +220,16 @@ mod tests {
         let back = read(&css);
         let back: Vec<(&str, &str)> = back.iter().map(|(k, v)| (&**k, &**v)).collect();
         assert_eq!(back, colors);
+    }
+
+    #[test]
+    fn a_colour_that_is_almost_solid_is_kept_as_a_solid_one() {
+        let css = ":root { --accent: rgb(200 210 220 / 99.9%); --border: rgb(0 0 0 / 99%); }";
+        let got = read(css);
+        let part = |name: &str| got.get(name).map(String::as_str);
+        assert_eq!(part("accent"), Some("#c8d2dc"));
+        assert_eq!(part("border"), Some("#000000fc"));
+        let colors = got.iter().map(|(k, v)| (&**k, &**v));
+        assert_eq!(read(&write("Night", colors)), got);
     }
 }

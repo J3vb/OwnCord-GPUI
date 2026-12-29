@@ -16,7 +16,7 @@ EOF
 printf '{"type":"video","version":"1.0","title":"A video"}' > "$here/corpus/page/seed-json"
 cat > "$here/corpus/theme/seed" <<'EOF'
 /* Night */ @import url("x.css");
-:root, body { --bg-primary: #101418; --text-normal: rgb(200 210 220 / 90%); --accent: hsl(210, 40%, 50%); }
+:root, body { --bg-primary: #101418; --text-normal: rgb(200 210 220 / 90%); --accent: hsl(210, 40%, 50%); --border: rgb(0 0 0 / 99.9%); }
 .other { color: red; background: url(https://example.org/a.png); }
 EOF
 python3 - "$here/../crates/owncord-proto/fixtures/epoch-2" "$here/corpus/frames" <<'PY'
