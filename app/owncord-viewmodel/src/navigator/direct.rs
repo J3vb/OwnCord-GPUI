@@ -7,7 +7,7 @@ use crate::direct::tabs::DmTabs;
 use crate::direct::view::DirectTab;
 
 impl Navigator {
-    /// The open DM tabs of the shown session, newest first.
+    /// The open DM tabs of the shown session, in the order of the row.
     pub fn dm_tabs(&self) -> &[ChannelId] {
         self.session()
             .and_then(|s| self.dm_tabs.get(&s))
@@ -68,7 +68,7 @@ impl Navigator {
         self.show_popup(channel)
     }
 
-    /// A pick in the "+N" menu: the tab becomes the newest, so it swaps
+    /// A pick in the "+N" menu: the tab goes in front, so it swaps
     /// into the row, and its popup shows.
     pub fn pick_hidden_dm_tab(&mut self, channel: ChannelId) -> bool {
         let Some(t) = self.session().and_then(|s| self.dm_tabs.get_mut(&s)) else {
@@ -80,6 +80,13 @@ impl Navigator {
         let moved = t.promote(channel);
         let shown = self.show_popup(channel);
         moved | shown
+    }
+
+    /// Moves `channel`'s tab to the place `slot` of the row.
+    pub fn move_dm_tab(&mut self, channel: ChannelId, slot: usize) -> bool {
+        (self.session())
+            .and_then(|s| self.dm_tabs.get_mut(&s))
+            .is_some_and(|t| t.move_to(channel, slot))
     }
 
     fn show_popup(&mut self, channel: ChannelId) -> bool {

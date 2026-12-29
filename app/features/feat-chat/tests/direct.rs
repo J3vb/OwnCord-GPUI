@@ -1364,6 +1364,8 @@ mod people;
 mod requests;
 #[path = "direct/resize.rs"]
 mod resize;
+#[path = "direct/tab_drag.rs"]
+mod tab_drag;
 
 /// A DM's call shows on its tab and its row in place of the last line, for
 /// as long as it lasts.
