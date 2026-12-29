@@ -98,7 +98,7 @@ jobs:
           retention-days: 7
 
   # The only job with the key. It takes the packages from the jobs that made
-  # them, and runs minisign and nothing of ours but sign.sh.
+  # them, and runs minisign and nothing of ours but get-minisign.sh and sign.sh.
   sign:
     name: Sign
     needs: [ready, prepare, packages]
