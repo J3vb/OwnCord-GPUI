@@ -45,7 +45,14 @@ jobs:
           $rest = $rest -replace '(?m)^.*(Has-Window|takes the links|and takes).*$', ''
           $start = "`$ErrorActionPreference='Stop'; `$Folder='dout'`n"
           "$start$head`nRun-It `$setup @('/S') | Out-Null`n$rest" | Set-Content t.ps1
-          ./t.ps1
+          try { ./t.ps1 } catch {
+            Get-ChildItem O:\OwnCord | Out-Host
+            Get-Volume O | Out-Host
+            Get-Process owncord-native -ErrorAction SilentlyContinue | Format-List Id, Path | Out-Host
+            $p = Start-Process O:\OwnCord\owncord-native.exe -PassThru; Start-Sleep 2; "$($p.HasExited) $($p.ExitCode) $($p.Path)"
+            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Select-Object -First 8 | Format-List TimeCreated, Message | Out-Host
+            throw
+          }
   import:
     if: contains(github.event.head_commit.message, '[import]')
     runs-on: windows-2025
