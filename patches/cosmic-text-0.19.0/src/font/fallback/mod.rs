@@ -1,6 +1,7 @@
 // Modified for OwnCord-GPUI: the weight of a font is checked after its family,
 // and a font that no list names is loaded only when it has a character that is
-// still missing (D-581).
+// still missing (D-581). An emoji is looked for in the emoji font before any
+// other fallback font (D-583).
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use alloc::borrow::ToOwned;
@@ -12,6 +13,7 @@ use fontdb::Family;
 use unicode_script::Script;
 
 use super::coverage::first_clusters;
+use super::emoji::is_emoji;
 use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
 
 #[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
@@ -193,6 +195,7 @@ pub struct FontFallbackIter<'a> {
     default_i: usize,
     scripts: &'a [Script],
     word: &'a str,
+    emoji_tried: bool,
     script_i: (usize, usize),
     common_i: usize,
     other_i: usize,
@@ -221,6 +224,7 @@ impl<'a> FontFallbackIter<'a> {
             default_i: 0,
             scripts,
             word,
+            emoji_tried: false,
             script_i: (0, 0),
             common_i: 0,
             other_i: 0,
@@ -317,6 +321,19 @@ impl<'a> FontFallbackIter<'a> {
             start = i + 1;
         }
         None
+    }
+
+    /// The emoji font of the platform, when an emoji is missing. Its weight does
+    /// not matter: an emoji font has one, and it goes with bold text as well.
+    fn emoji_font(&mut self, fallbacks: &Fallbacks) -> Option<Arc<Font>> {
+        if !self.missing.as_ref()?.iter().any(|text| is_emoji(text)) {
+            return None;
+        }
+        let families = fallbacks.common_fallback();
+        let family = families.iter().find(|family| family.ends_with("Emoji"))?;
+        let key = (self.font_match_keys.iter())
+            .find(|key| self.face_contains_family(key.id, family))?;
+        self.font_system.get_font(key.id, self.ideal_weight)
     }
 
     fn next_item(&mut self, fallbacks: &Fallbacks) -> Option<<Self as Iterator>::Item> {
@@ -450,6 +467,12 @@ impl<'a> FontFallbackIter<'a> {
             }
         }
 
+        if !mem::replace(&mut self.emoji_tried, true) {
+            if let Some(font) = self.emoji_font(fallbacks) {
+                return Some(font);
+            }
+        }
+
         while self.script_i.0 < self.scripts.len() {
             let script = self.scripts[self.script_i.0];
 
@@ -516,5 +539,65 @@ impl Iterator for FontFallbackIter<'_> {
         let item = self.next_item(&fallbacks);
         mem::swap(&mut fallbacks, &mut self.font_system.fallbacks);
         item
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FontFallbackIter, PlatformFallback};
+    use crate::{Attrs, Family, FontSystem, Weight};
+    use fontdb::{Database, FaceInfo, Source, Stretch, Style, ID};
+
+    /// The fonts tried for a missing `cluster`, in order.
+    fn tried(cluster: &str, weight: Weight) -> Vec<String> {
+        let data = include_bytes!("../../../../../app/owncord-ui/assets/fonts/Inter-Regular.ttf");
+        let mut db = Database::new();
+        for family in ["Inter", "DejaVu Sans", "Noto Color Emoji", "Noto Sans"] {
+            for weight in [Weight::NORMAL, Weight::BOLD] {
+                if family == "Noto Color Emoji" && weight == Weight::BOLD {
+                    continue;
+                }
+                db.push_face_info(FaceInfo {
+                    id: ID::dummy(),
+                    source: Source::Binary(std::sync::Arc::new(data)),
+                    index: 0,
+                    families: vec![(family.into(), fontdb::Language::English_UnitedStates)],
+                    post_script_name: family.into(),
+                    style: Style::Normal,
+                    weight,
+                    stretch: Stretch::Normal,
+                    monospaced: false,
+                });
+            }
+        }
+        let locale = "en-US".into();
+        let mut fonts = FontSystem::new_with_locale_and_db_and_fallback(locale, db, PlatformFallback);
+        let family = Family::Name("Inter");
+        let keys = fonts.get_font_matches(&Attrs::new().family(family).weight(weight));
+        let families = [&family];
+        let mut iter = FontFallbackIter::new(&mut fonts, &keys, &families, &[], cluster, weight);
+        let mut names = Vec::new();
+        while let Some(font) = iter.next() {
+            names.push(iter.face_name(font.id()).to_owned());
+            iter.still_missing([cluster].into_iter());
+        }
+        names
+    }
+
+    #[test]
+    fn an_emoji_is_looked_for_in_the_emoji_font_first() {
+        for weight in [Weight::NORMAL, Weight::BOLD] {
+            for emoji in ["\u{2764}\u{FE0F}", "\u{1F602}", "\u{1F4A1}"] {
+                assert_eq!(
+                    tried(emoji, weight)[..3],
+                    ["Inter", "Noto Color Emoji", "Noto Sans"],
+                    "{emoji:?} at {weight:?}"
+                );
+            }
+        }
+        assert_eq!(
+            tried("\u{2764}", Weight::NORMAL)[..4],
+            ["Inter", "Noto Sans", "DejaVu Sans", "Noto Color Emoji"]
+        );
     }
 }
