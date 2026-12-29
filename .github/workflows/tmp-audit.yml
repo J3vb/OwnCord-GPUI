@@ -5,18 +5,35 @@ on:
 permissions:
   contents: read
 jobs:
+  exe:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: mkdir dexe && cd tmp-audit && rustc -O -C target-feature=+crt-static dummy.rs -o ../dexe/owncord-native.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dexe
+          path: dexe
+          retention-days: 1
   dummy:
+    needs: exe
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dexe
+          path: dapp
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends nsis gcc-mingw-w64-x86-64
-          rustup toolchain install stable --profile minimal -t x86_64-pc-windows-gnu
-          mkdir dapp dout
-          (cd / && rustc +stable -O --target x86_64-pc-windows-gnu "$GITHUB_WORKSPACE/tmp-audit/dummy.rs" -o "$GITHUB_WORKSPACE/dapp/owncord-native.exe")
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends nsis
+          mkdir dout
           head -c 40000000 /dev/urandom >> dapp/owncord-native.exe
           echo x > dapp/third-party-notices.html
           packaging/windows/package.sh dapp dout
