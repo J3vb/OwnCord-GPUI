@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::{Coming, UploadFailure};
-use crate::images::{DecodedImage, Fit, bmp_to_png, decode, is_bmp};
+use crate::images::{DecodedImage, Fit, bmp_to_png, decode, is_bmp, photo};
 use owncord_proto::payloads::UploadPolicy;
 use owncord_transport::{UploadBody, UploadError, VoiceNote, upload_name};
 
@@ -26,7 +26,8 @@ const MAX_PREVIEW_BYTES: u64 = 15 * 1024 * 1024;
 /// The bytes of a file: on disk, or in memory (a pasted picture).
 #[derive(Clone, PartialEq, Eq)]
 pub enum UploadData {
-    /// Read in pieces while it uploads, never whole.
+    /// Read in pieces while it uploads; only a photo is read whole, to take
+    /// its place and camera data out.
     Path(PathBuf),
     /// Held until the file is sent or removed.
     Bytes(Arc<[u8]>),
@@ -165,7 +166,22 @@ impl UploadData {
 
     pub(super) async fn open(&self) -> Result<UploadBody, UploadFailure> {
         match self {
-            Self::Path(p) => Ok(UploadBody::open(p).await?),
+            Self::Path(p) => {
+                let as_it_is = UploadBody::open(p).await?;
+                let p = p.clone();
+                let photo = tokio::task::spawn_blocking(move || photo::cleaned_file(&p)).await;
+                let photo = photo.map_err(|_| UploadError::File)?;
+                Ok(match photo.map_err(|_| UploadError::File)? {
+                    Some(photo) => UploadBody::bytes(photo.into()),
+                    None => as_it_is,
+                })
+            }
+            Self::Bytes(b) if photo::is_photo(b) => {
+                let b = Arc::clone(b);
+                let photo = tokio::task::spawn_blocking(move || photo::cleaned(&b)).await;
+                let photo = photo.ok().flatten().ok_or(UploadError::File)?;
+                Ok(UploadBody::bytes(photo.into()))
+            }
             Self::Bytes(b) => Ok(UploadBody::bytes(Arc::clone(b))),
             Self::Bitmap(b) => {
                 let b = b.clone();
@@ -369,6 +385,33 @@ mod tests {
             cut.open().await,
             Err(UploadFailure::Upload(UploadError::File))
         ));
+    }
+
+    /// A photo leaves its comment behind, from the disk and from memory;
+    /// another file goes up as it is.
+    #[tokio::test]
+    async fn a_photo_goes_up_without_its_data() {
+        let photo = b"\xFF\xD8\xFF\xFE\0\x07PLACE\xFF\xD9".to_vec();
+        let other = b"PLACE".to_vec();
+        for (n, (file, sent)) in [
+            (photo, vec![0xFF, 0xD8, 0xFF, 0xD9]),
+            (other.clone(), other),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = std::env::temp_dir().join(format!("oc-photo-{}-{n}", std::process::id()));
+            std::fs::write(&path, &file).unwrap();
+            for data in [
+                UploadData::Path(path.clone()),
+                UploadData::Bytes(file.into()),
+            ] {
+                let mut body = data.open().await.unwrap();
+                assert_eq!(body.size(), sent.len() as u64);
+                assert_eq!(body.piece().await.unwrap(), Some(sent.clone()));
+            }
+            std::fs::remove_file(&path).unwrap();
+        }
     }
 
     #[test]

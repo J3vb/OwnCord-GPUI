@@ -18,6 +18,7 @@ use image::{DynamicImage, ExtendedColorType, ImageEncoder as _, RgbImage};
 use owncord_transport::PicturePlace;
 
 use super::decode::{DecodeFailure, DecodedImage, Fit, ImageFormat, MAX_INPUT_BYTES, decode};
+use super::photo;
 
 /// The box the picture to cut is shown in, in device pixels.
 const STAGE: Fit = Fit {
@@ -113,7 +114,8 @@ impl From<DecodeFailure> for PictureProblem {
 pub enum ChosenPicture {
     /// A still picture, to be cut with [`CutPicture::cut`].
     Still(CutPicture),
-    /// A moving picture that fits, sent as it is: these are its bytes.
+    /// A moving picture that fits, sent as it is but for the data that
+    /// [`photo`] takes out: these are its bytes.
     Moving(Arc<[u8]>),
 }
 
@@ -179,7 +181,9 @@ impl ChosenPicture {
                 && shown.source_height <= size.height
                 && bytes.len() <= rules.max_bytes;
             return if fits {
-                Ok(Self::Moving(bytes))
+                Ok(Self::Moving(
+                    photo::cleaned(&bytes).map_or(bytes, Arc::from),
+                ))
             } else {
                 Err(PictureProblem::MovingTooLarge {
                     size,

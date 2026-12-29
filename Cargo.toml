@@ -144,6 +144,8 @@ tokio-tungstenite = { version = "=0.30.0", default-features = false, features = 
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 # The sizes of a GIF's frames, read before `image` decodes them (IMG-3), only
 # in owncord-client: the version `image` decodes with.
+# The checksum of a PNG chunk; the PNG reader uses it too.
+crc32fast = "1.5.6"
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
 # Byte-weighted image caches with pinning (D-28), only in owncord-client.
 quick_cache = { version = "0.8.0", default-features = false }

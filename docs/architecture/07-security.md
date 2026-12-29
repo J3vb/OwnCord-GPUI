@@ -175,8 +175,9 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **FIL-1..6** Native save dialog; sanitised suggested names (reserved names,
   streams, bidi, length); `.part` then rename, no symlink following,
   Mark-of-the-Web on Windows, no exec bit on Linux; displayed type from sniffed
-  bytes; uploads send base names only and respect `upload_policy`; caches
-  owner-only, capped, per (server, account), wiped on sign-out.
+  bytes; uploads send base names only, respect `upload_policy` and leave a
+  photo's place and camera data out (D-592); caches owner-only,
+  capped, per (server, account), wiped on sign-out.
 - **DL-1** Strict deep-link grammar (`invite`, `message`, `channel` routes,
   positive `i64` ids, `host` via `ServerAddr`, <= 2 KiB).
 - **DL-2** A deep link only navigates or pre-fills; anything else asks.
