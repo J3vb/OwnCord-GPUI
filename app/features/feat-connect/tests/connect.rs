@@ -1864,6 +1864,21 @@ fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
         fake.vouched.borrow().as_slice(),
         ["new.example ab:ab", "chat.example cd:cd"]
     );
+
+    // Pasted for a server with an account, or one that is open: the user
+    // judges its certificate.
+    vcx.update(|_, cx| {
+        models.read(cx).servers.clone().update(cx, |s, _| {
+            s.signed_in("open.example:8443", "Open", session());
+        });
+    });
+    for host in ["home:8443", "open.example:8443"] {
+        let pasted = with(host, "ef");
+        let form = ["x", "alice", "long enough", &pasted];
+        vcx.update(|w, cx| dialog.update(cx, |d, cx| d.fill(form, w, cx)));
+        vcx.run_until_parked();
+    }
+    assert_eq!(fake.vouched.borrow().len(), 2);
 }
 
 /// A server has one session: registering or recovering at a server that is

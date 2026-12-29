@@ -53,6 +53,10 @@ pub(super) fn exit_after_hang() {
         reason = "the last thing this process does; the log has its own writer thread"
     )]
     std::thread::sleep(crate::process::logging::FLUSH);
+    // An update or a reset that asked for a restart gets it here too.
+    if let Err(e) = crate::process::restart::start_if_wanted() {
+        tracing::error!(error = %e, "the app did not start again");
+    }
     std::process::exit(1);
 }
 

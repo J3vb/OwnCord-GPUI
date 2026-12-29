@@ -83,7 +83,7 @@ keys! {
         "Couldn't save the new security key, so this person stays blocked. Try again.";
     /// Somebody in the call has a key that is not trusted: `{name}`.
     VoicePeerBlocked =
-        "{name} uses a new key you haven't trusted yet. Until you do, you don't hear each other in the call.";
+        "{name} uses a new key you haven't trusted yet. They may still hear you in this call, so review the key before you say anything private.";
     /// Opens the warning about that key.
     VoiceReviewKey = "Review key";
     /// The join ended because of the key of whoever holds the call's:

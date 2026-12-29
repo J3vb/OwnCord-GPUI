@@ -105,6 +105,21 @@ impl DomainState {
         self.merge_dms(list, closes_before, true)
     }
 
+    /// The list that [`DomainState::take_dm_list_stale`] asked for: also the
+    /// word on the DMs whose deletes left nothing unread. Another list may
+    /// have been read before those deletes.
+    pub fn apply_dm_reread(&mut self, list: &[DmSummary], closes_before: u64) -> Vec<DeltaKind> {
+        let mut out = self.merge_dms(list, closes_before, true);
+        for s in list {
+            if self.dms_in_doubt.get(&s.channel_id) == Some(&true) {
+                self.dms_in_doubt.remove(&s.channel_id);
+                out.extend(self.read.still_unread(s.channel_id, unread_of(s)));
+            }
+        }
+        out.extend(self.read_sync());
+        out
+    }
+
     fn merge_dms(&mut self, list: &[DmSummary], closes_before: u64, whole: bool) -> Vec<DeltaKind> {
         let mut out = Vec::new();
         let mut changed = false;
@@ -123,10 +138,6 @@ impl DomainState {
             } else if waits || added || self.read.get(s.channel_id).is_none() {
                 self.dms_uncounted.remove(&s.channel_id);
                 out.extend(self.read.seed(s.channel_id, unread_of(s)));
-            }
-            if whole && self.dms_in_doubt.get(&s.channel_id) == Some(&true) {
-                self.dms_in_doubt.remove(&s.channel_id);
-                out.extend(self.read.still_unread(s.channel_id, unread_of(s)));
             }
         }
         if whole {
