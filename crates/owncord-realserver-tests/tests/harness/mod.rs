@@ -165,6 +165,11 @@ impl Drop for Server {
     }
 }
 
+fn server_bin() -> String {
+    std::env::var(SERVER_BIN_ENV)
+        .unwrap_or_else(|_| panic!("{SERVER_BIN_ENV} is not set: run scripts/realserver.sh test"))
+}
+
 fn free_port() -> u16 {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     l.local_addr().unwrap().port()
@@ -259,9 +264,7 @@ impl Server {
     }
 
     fn spawn(port: u16, livekit: Option<LiveKit>) -> Self {
-        let bin = std::env::var(SERVER_BIN_ENV).unwrap_or_else(|_| {
-            panic!("{SERVER_BIN_ENV} is not set: run scripts/realserver.sh test")
-        });
+        let bin = server_bin();
         let dir = fresh_dir("server");
         std::fs::create_dir_all(dir.join("data")).unwrap();
         std::fs::write(
@@ -284,6 +287,19 @@ impl Server {
         let pid = self.process.child.id().expect("it runs").to_string();
         let sent = Command::new("kill").args(["-TERM", &pid]).status().await;
         assert!(sent.unwrap().success());
+    }
+
+    /// Stops the server, by asking or without a word, and starts it again on
+    /// its data and its port.
+    pub async fn restart(&mut self, ask: bool) {
+        if ask {
+            self.terminate().await;
+        } else {
+            self.process.child.start_kill().unwrap();
+        }
+        self.process.child.wait().await.unwrap();
+        self.process = spawn_logged(&server_bin(), &[], &self.dir);
+        assert!(self.runs().await, "the port of the server was taken");
     }
 
     /// A transport to `127.0.0.1:port` (the server, or a relay in front of

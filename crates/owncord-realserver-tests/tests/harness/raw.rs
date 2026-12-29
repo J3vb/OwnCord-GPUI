@@ -46,6 +46,12 @@ impl RawClient {
         Self::with_token(&self.t, &self.name, self.token.clone(), last_seq).await
     }
 
+    /// The account of this client.
+    pub async fn me(&self) -> Value {
+        let me = self.t.get("/api/v1/auth/me", Some(&self.token), None).await;
+        serde_json::from_slice(&me.unwrap()).unwrap()
+    }
+
     /// Signs in as `name` with a client that declares `features` in `auth`.
     pub async fn connect_with(t: &Arc<Transport>, name: &str, features: &[&str]) -> Self {
         let token = password_sign_in(t, name).await;

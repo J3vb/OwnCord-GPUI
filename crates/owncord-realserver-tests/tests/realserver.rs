@@ -41,6 +41,8 @@ mod guard;
 mod harness;
 #[path = "scenarios/invites.rs"]
 mod invites;
+#[path = "scenarios/long_run.rs"]
+mod long_run;
 #[path = "scenarios/media.rs"]
 mod media;
 #[path = "scenarios/member_actions.rs"]
