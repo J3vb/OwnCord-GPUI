@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::*;
 use owncord_client::types::{
     ActionOutcome, DeltaKind, MessagePoll, MessageRow, PollAction, PollAnswer, PollCount,
-    PollResults, PollRow, Timestamp, WindowKey, WsErrorCode,
+    PollDraft, PollResults, PollRow, Timestamp, WindowKey, WsErrorCode,
 };
 
 /// The poll drawn in row 11, the last: `votes` per answer, `mine` picked.
@@ -364,4 +364,69 @@ fn a_locked_box_offers_no_poll(cx: &mut TestAppContext) {
     bounds(&mut vcx, "plus");
     posting(&models, &mut vcx, 2, (false, true), None);
     assert!(vcx.debug_bounds("plus").is_none(), "nothing left in it");
+}
+
+/// The texts of the poll sent last, and its id.
+fn last_poll(sent: &Sent) -> (owncord_client::types::ClientMessageId, PollDraft) {
+    match sent.polls.borrow().last() {
+        Some(PollAction::Create { id, draft, .. }) => (*id, draft.clone()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The window goes to the tray while a poll is written: "Create a poll" has
+/// it again, under the id it was sent with. Cancel drops it.
+#[gpui::test]
+fn the_tray_keeps_a_poll_that_is_written(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    vcx.run_until_parked();
+    create(&mut vcx);
+    for text in ["Lunch?", "Pizza", "Sushi", "Soup"] {
+        vcx.simulate_input(text);
+        vcx.simulate_keystrokes("enter");
+    }
+    click(&mut vcx, "poll-multi");
+    sent.poll_outcome.set(Some(ActionOutcome::Unconfirmed));
+    click(&mut vcx, "create-poll-confirm");
+    let first = last_poll(&sent);
+
+    let (shell, mut vcx) = to_the_tray_and_back(shell, vcx, &models, &sent);
+    assert!(vcx.debug_bounds("create-poll").is_none());
+    create(&mut vcx);
+    click(&mut vcx, "create-poll-confirm");
+    assert_eq!(sent.polls.borrow().len(), 2);
+    assert_eq!(last_poll(&sent), first);
+    assert_eq!(first.1.answers[2].0, "Soup");
+    assert!(first.1.multi);
+
+    click(&mut vcx, "create-poll-cancel");
+    create(&mut vcx);
+    let asked = sent.polls.borrow().len();
+    click(&mut vcx, "create-poll-confirm");
+    assert_eq!(sent.polls.borrow().len(), asked, "it is empty");
+    drop(shell);
+}
+
+/// Edge case: the poll is on its way when the window goes, and is posted
+/// while there is none.
+#[gpui::test]
+fn a_poll_posted_in_the_tray_is_not_there_again(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    vcx.run_until_parked();
+    create(&mut vcx);
+    for text in ["Lunch?", "Pizza", "Sushi"] {
+        vcx.simulate_input(text);
+        vcx.simulate_keystrokes("enter");
+    }
+    sent.poll_outcome.set(Some(ActionOutcome::Done));
+    sent.poll_wait.set(std::time::Duration::from_secs(5));
+    click(&mut vcx, "create-poll-confirm");
+    assert_eq!(sent.polls.borrow().len(), 1);
+    let (_shell, mut vcx) = to_the_tray_and_back(shell, vcx, &models, &sent);
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    vcx.run_until_parked();
+    create(&mut vcx);
+    click(&mut vcx, "create-poll-confirm");
+    assert_eq!(sent.polls.borrow().len(), 1, "it is empty");
 }

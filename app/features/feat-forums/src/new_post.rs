@@ -7,14 +7,16 @@
 //! (AGPL-3.0): `Client/src/features/forums/NewPostDialog.ts`.
 
 mod files;
+mod kept;
 mod view;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Subscription, WeakEntity,
-    Window,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Subscription, Task,
+    WeakEntity, Window,
 };
 use owncord_client::types::{
     ChannelId, ChannelRow, MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, NewPost, PostOutcome,
@@ -24,11 +26,10 @@ use owncord_client::uploads::PostFiles;
 use owncord_services::uploads::UploadDesk;
 use owncord_ui::dialog::{close_later, present};
 use owncord_ui::errors::refusal;
-use owncord_ui::{
-    ComposerEditor, ComposerEvent, FieldEvent, Key, OverlayHost, Text, TextField, Toast, ToastKind,
-};
-use owncord_viewmodel::{DraftKey, ViewModels};
+use owncord_ui::{ComposerEditor, ComposerEvent, FieldEvent, Key, OverlayHost, Text, TextField};
+use owncord_viewmodel::{DraftKey, PostAnswers, ViewModels};
 
+use self::kept::tell_left_out;
 use crate::ForumActions;
 use crate::view::ForumView;
 
@@ -69,6 +70,9 @@ pub struct NewPostDialog {
     /// stay on the server.
     maybe_made: bool,
     made: bool,
+    /// The requests by their number, while the server may answer them.
+    answers: Vec<(u64, PostAnswers)>,
+    listeners: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -148,18 +152,23 @@ impl NewPostDialog {
                 repeat: false,
                 maybe_made: false,
                 made: false,
+                answers: Vec::new(),
+                listeners: Vec::new(),
                 _subscriptions: subscriptions,
             }
         });
         present(host, &dialog, window, cx);
         // What was typed is worth more than a stray click.
         host.update(cx, |o, _| o.keep_on_scrim());
-        dialog.update(cx, |d, cx| d.title.focus(window, cx));
+        dialog.update(cx, |d, cx| {
+            d.title.focus(window, cx);
+            d.restore(window, cx);
+        });
         dialog
     }
 
-    /// However the window went: files of a post that was not made leave the
-    /// server.
+    /// However the dialog went: files of a post that was not made leave the
+    /// server, unless the post waits while the window is in the tray.
     fn released(&mut self, cx: &mut App) {
         if self.sending {
             self.hold(false, cx);
@@ -167,7 +176,7 @@ impl NewPostDialog {
         if let Some(desk) = UploadDesk::get(cx) {
             desk.clear_notice(self.at(), cx);
         }
-        if !self.made {
+        if !self.made && !self.keep(cx) {
             let keep = self.sending || self.maybe_made;
             self.actions.end_post(self.session, self.forum, keep, &[]);
         }
@@ -307,32 +316,15 @@ impl NewPostDialog {
         self.error = None;
         self.request += 1;
         let number = self.request;
-        let Some(mut answers) = self.actions.create_post(self.session, post) else {
+        let Some(answers) = self.actions.create_post(self.session, post) else {
             self.failed(Text::new(Key::ForumPostOffline), cx);
             return;
         };
         self.sending = true;
         self.hold(true, cx);
         self.message.set_locked(true, window, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let mut answered = false;
-            loop {
-                // The session may end without an answer.
-                let outcome = match answers.recv().await {
-                    Some(outcome) => outcome,
-                    None if answered => return,
-                    None => PostOutcome::Unconfirmed,
-                };
-                answered = true;
-                let there = this.update_in(cx, |d, window, cx| {
-                    d.answered(number, outcome, window, cx);
-                });
-                if there.is_err() {
-                    return;
-                }
-            }
-        })
-        .detach();
+        let answers = Rc::new(RefCell::new(answers));
+        self.listen(number, answers, false, window, cx);
         cx.notify();
     }
 
@@ -378,14 +370,7 @@ impl NewPostDialog {
         self.sending = false;
         self.hold(false, cx);
         (self.actions).end_post(self.session, self.forum, true, skipped);
-        let left_out = match skipped.len() {
-            0 => None,
-            1 => Some(Text::new(Key::ForumPostSkippedOne)),
-            n => Some(Text::new(Key::ForumPostSkipped).arg("count", n.to_string())),
-        };
-        if let Some(text) = left_out {
-            Toast::new(ToastKind::Warning, text).show(cx);
-        }
+        tell_left_out(skipped.len(), cx);
         self.close(cx);
         let place = Some((self.session, self.forum));
         (self.view)
