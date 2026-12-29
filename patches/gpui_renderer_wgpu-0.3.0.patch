@@ -1,3 +1,38 @@
+diff -ruN a/gpui_renderer_wgpu-0.3.0/src/cosmic_text_system.rs b/gpui_renderer_wgpu-0.3.0/src/cosmic_text_system.rs
+--- a/gpui_renderer_wgpu-0.3.0/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu-0.3.0/src/cosmic_text_system.rs
+@@ -1,3 +1,6 @@
++// Modified for OwnCord-GPUI: a font the app brings along replaces the installed
++// fonts of the same family (D-583).
++
+ use anyhow::{Context as _, Ok, Result};
+ use cosmic_text::{
+     Attrs, AttrsList, Ellipsize, Family, Font as CosmicTextFont,
+@@ -329,8 +332,23 @@
+     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
+         self.font_ids_by_family_cache.clear();
+         let db = self.font_system.db_mut();
++        let mut own = Vec::new();
+         for bytes in fonts {
+-            db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
++            own.extend(db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes))));
++        }
++        // An installed font of the same name can have other characters and
++        // features, and would be found first.
++        let families: Vec<String> = (own.iter())
++            .filter_map(|id| Some(db.face(*id)?.families.first()?.0.clone()))
++            .collect();
++        let replaced: Vec<_> = db
++            .faces()
++            .filter(|face| !own.contains(&face.id))
++            .filter(|face| (face.families.iter()).any(|(name, _)| families.contains(name)))
++            .map(|face| face.id)
++            .collect();
++        for id in replaced {
++            db.remove_face(id);
+         }
+         Ok(())
+     }
 diff -ruN a/gpui_renderer_wgpu-0.3.0/src/wgpu_context.rs b/gpui_renderer_wgpu-0.3.0/src/wgpu_context.rs
 --- a/gpui_renderer_wgpu-0.3.0/src/wgpu_context.rs
 +++ b/gpui_renderer_wgpu-0.3.0/src/wgpu_context.rs

@@ -6,7 +6,7 @@ diff -ruN a/cosmic-text-0.19.0/Cargo.toml b/cosmic-text-0.19.0/Cargo.toml
  # See Cargo.toml.orig for the original contents.
  
 +# Modified for OwnCord-GPUI: without the tests, benches and dev-dependencies
-+# that are not vendored (D-581).
++# that are not vendored (D-581), with `unicode-properties` (D-583).
 +
  [package]
  edition = "2021"
@@ -72,7 +72,16 @@ diff -ruN a/cosmic-text-0.19.0/Cargo.toml b/cosmic-text-0.19.0/Cargo.toml
  [dependencies.linebender_resource_handle]
  version = "0.1.1"
  default-features = false
-@@ -202,13 +168,5 @@
+@@ -196,19 +162,14 @@
+ [dependencies.unicode-linebreak]
+ version = "0.1.5"
+ 
++[dependencies.unicode-properties]
++version = "0.1.3"
++
+ [dependencies.unicode-script]
+ version = "0.5.8"
+ 
  [dependencies.unicode-segmentation]
  version = "1.12.0"
  
@@ -397,25 +406,85 @@ diff -ruN a/cosmic-text-0.19.0/src/font/coverage.rs b/cosmic-text-0.19.0/src/fon
 +        assert!(covers(&[(0x1100, 0x11FF)], "\u{1112}\u{1161}\u{11AB}"));
 +    }
 +}
+diff -ruN a/cosmic-text-0.19.0/src/font/emoji.rs b/cosmic-text-0.19.0/src/font/emoji.rs
+--- a/cosmic-text-0.19.0/src/font/emoji.rs
++++ b/cosmic-text-0.19.0/src/font/emoji.rs
+@@ -0,0 +1,48 @@
++// Modified for OwnCord-GPUI: this file is ours (D-583).
++
++use unicode_properties::{EmojiStatus, UnicodeEmoji};
++
++const TEXT_STYLE: char = '\u{FE0E}';
++const EMOJI_STYLE: char = '\u{FE0F}';
++
++/// Whether a cluster is an emoji: it asks for the emoji style, or its first
++/// character has that style by itself and the cluster does not ask for text.
++pub fn is_emoji(cluster: &str) -> bool {
++    let mut chars = cluster.chars();
++    let Some(first) = chars.next() else {
++        return false;
++    };
++    match chars.next() {
++        Some(TEXT_STYLE) => false,
++        Some(EMOJI_STYLE) => true,
++        _ => matches!(
++            first.emoji_status(),
++            EmojiStatus::EmojiPresentation
++                | EmojiStatus::EmojiPresentationAndModifierBase
++                | EmojiStatus::EmojiPresentationAndEmojiComponent
++                | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent
++        ),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::is_emoji;
++
++    #[test]
++    fn an_emoji_is_told_from_a_symbol() {
++        for emoji in [
++            "\u{1F602}",
++            "\u{1F44D}\u{1F3FD}",
++            "\u{2764}\u{FE0F}",
++            "\u{26A1}",
++            "\u{1F1E7}\u{1F1EA}",
++            "1\u{FE0F}\u{20E3}",
++        ] {
++            assert!(is_emoji(emoji), "{emoji:?}");
++        }
++        for text in ["", "1", "#", "a", "\u{2764}", "\u{260E}", "\u{26A1}\u{FE0E}", "\u{304B}"] {
++            assert!(!is_emoji(text), "{text:?}");
++        }
++    }
++}
 diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src/font/fallback/mod.rs
 --- a/cosmic-text-0.19.0/src/font/fallback/mod.rs
 +++ b/cosmic-text-0.19.0/src/font/fallback/mod.rs
-@@ -1,3 +1,6 @@
+@@ -1,3 +1,7 @@
 +// Modified for OwnCord-GPUI: the weight of a font is checked after its family,
 +// and a font that no list names is loaded only when it has a character that is
-+// still missing (D-581).
++// still missing (D-581). An emoji is looked for in the emoji font before any
++// other fallback font (D-583).
  // SPDX-License-Identifier: MIT OR Apache-2.0
  
  use alloc::borrow::ToOwned;
-@@ -8,6 +11,7 @@
+@@ -8,6 +12,8 @@
  use fontdb::Family;
  use unicode_script::Script;
  
 +use super::coverage::first_clusters;
++use super::emoji::is_emoji;
  use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
  
  #[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
-@@ -194,6 +198,7 @@
+@@ -189,11 +195,13 @@
+     default_i: usize,
+     scripts: &'a [Script],
+     word: &'a str,
++    emoji_tried: bool,
+     script_i: (usize, usize),
+     common_i: usize,
      other_i: usize,
      end: bool,
      ideal_weight: fontdb::Weight,
@@ -423,7 +492,13 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
  }
  
  impl<'a> FontFallbackIter<'a> {
-@@ -221,9 +226,16 @@
+@@ -216,14 +224,22 @@
+             default_i: 0,
+             scripts,
+             word,
++            emoji_tried: false,
+             script_i: (0, 0),
+             common_i: 0,
              other_i: 0,
              end: false,
              ideal_weight,
@@ -440,7 +515,7 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
      pub fn check_missing(&self, word: &str) {
          if self.end {
              missing_warn!(
-@@ -276,14 +288,35 @@
+@@ -276,14 +292,48 @@
              .is_some_and(|face| face.families.iter().any(|(name, _)| name == family_name))
      }
  
@@ -451,7 +526,11 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
 +        let default_family_name = self.font_system.db().family_name(default_family).to_owned();
 +        self.family_key(&default_family_name, 0).map(|(_, m_key)| m_key)
 +    }
-+
+ 
+-        self.font_match_keys
+-            .iter()
+-            .filter(|m_key| m_key.font_weight_diff == 0 || m_key.variable_weight_match)
+-            .find(|m_key| self.face_contains_family(m_key.id, default_family_name))
 +    /// The first font of a family that has the asked weight, from `start` on,
 +    /// with its place in the list.
 +    fn family_key(&mut self, family: &str, start: usize) -> Option<(usize, FontMatchKey)> {
@@ -464,11 +543,7 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
 +        }
 +        None
 +    }
- 
--        self.font_match_keys
--            .iter()
--            .filter(|m_key| m_key.font_weight_diff == 0 || m_key.variable_weight_match)
--            .find(|m_key| self.face_contains_family(m_key.id, default_family_name))
++
 +    /// The first font of a family that has the asked weight and loads.
 +    fn family_font(&mut self, family: &str) -> Option<Arc<Font>> {
 +        let mut start = 0;
@@ -479,10 +554,23 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
 +            start = i + 1;
 +        }
 +        None
++    }
++
++    /// The emoji font of the platform, when an emoji is missing. Its weight does
++    /// not matter: an emoji font has one, and it goes with bold text as well.
++    fn emoji_font(&mut self, fallbacks: &Fallbacks) -> Option<Arc<Font>> {
++        if !self.missing.as_ref()?.iter().any(|text| is_emoji(text)) {
++            return None;
++        }
++        let families = fallbacks.common_fallback();
++        let family = families.iter().find(|family| family.ends_with("Emoji"))?;
++        let key = (self.font_match_keys.iter())
++            .find(|key| self.face_contains_family(key.id, family))?;
++        self.font_system.get_font(key.id, self.ideal_weight)
      }
  
      fn next_item(&mut self, fallbacks: &Fallbacks) -> Option<<Self as Iterator>::Item> {
-@@ -296,16 +329,10 @@
+@@ -296,16 +346,10 @@
              }
          }
  
@@ -500,7 +588,7 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
              let word_chars_count = self.word.chars().count();
  
              macro_rules! mk_mono_fallback_info {
-@@ -379,7 +406,7 @@
+@@ -379,7 +423,7 @@
                  Vec::new()
              };
  
@@ -509,7 +597,20 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
                  if Some(m_key.id) != default_font_match_key.as_ref().map(|m_key| m_key.id) {
                      let is_mono_id = if mono_ids_for_scripts.is_empty() {
                          self.font_system.is_monospace(m_key.id)
-@@ -431,12 +458,8 @@
+@@ -423,6 +467,12 @@
+             }
+         }
+ 
++        if !mem::replace(&mut self.emoji_tried, true) {
++            if let Some(font) = self.emoji_font(fallbacks) {
++                return Some(font);
++            }
++        }
++
+         while self.script_i.0 < self.scripts.len() {
+             let script = self.scripts[self.script_i.0];
+ 
+@@ -431,12 +481,8 @@
              while self.script_i.1 < script_families.len() {
                  let script_family = script_families[self.script_i.1];
                  self.script_i.1 += 1;
@@ -524,7 +625,7 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
                  }
                  log::debug!(
                      "failed to find family '{}' for script {:?} and locale '{}'",
-@@ -454,12 +477,8 @@
+@@ -454,12 +500,8 @@
          while self.common_i < common_families.len() {
              let common_family = common_families[self.common_i];
              self.common_i += 1;
@@ -539,7 +640,7 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
              }
              log::debug!("failed to find family '{common_family}'");
          }
-@@ -470,6 +489,11 @@
+@@ -470,6 +512,11 @@
          while self.other_i < self.font_match_keys.len() {
              let id = self.font_match_keys[self.other_i].id;
              self.other_i += 1;
@@ -551,19 +652,84 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
              if forbidden_families
                  .iter()
                  .all(|family_name| !self.face_contains_family(id, family_name))
+@@ -494,3 +541,63 @@
+         item
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::{FontFallbackIter, PlatformFallback};
++    use crate::{Attrs, Family, FontSystem, Weight};
++    use fontdb::{Database, FaceInfo, Source, Stretch, Style, ID};
++
++    /// The fonts tried for a missing `cluster`, in order.
++    fn tried(cluster: &str, weight: Weight) -> Vec<String> {
++        let data = include_bytes!("../../../../../app/owncord-ui/assets/fonts/Inter-Regular.ttf");
++        let mut db = Database::new();
++        for family in ["Inter", "DejaVu Sans", "Noto Color Emoji", "Noto Sans"] {
++            for weight in [Weight::NORMAL, Weight::BOLD] {
++                if family == "Noto Color Emoji" && weight == Weight::BOLD {
++                    continue;
++                }
++                db.push_face_info(FaceInfo {
++                    id: ID::dummy(),
++                    source: Source::Binary(std::sync::Arc::new(data)),
++                    index: 0,
++                    families: vec![(family.into(), fontdb::Language::English_UnitedStates)],
++                    post_script_name: family.into(),
++                    style: Style::Normal,
++                    weight,
++                    stretch: Stretch::Normal,
++                    monospaced: false,
++                });
++            }
++        }
++        let locale = "en-US".into();
++        let mut fonts = FontSystem::new_with_locale_and_db_and_fallback(locale, db, PlatformFallback);
++        let family = Family::Name("Inter");
++        let keys = fonts.get_font_matches(&Attrs::new().family(family).weight(weight));
++        let families = [&family];
++        let mut iter = FontFallbackIter::new(&mut fonts, &keys, &families, &[], cluster, weight);
++        let mut names = Vec::new();
++        while let Some(font) = iter.next() {
++            names.push(iter.face_name(font.id()).to_owned());
++            iter.still_missing([cluster].into_iter());
++        }
++        names
++    }
++
++    #[test]
++    fn an_emoji_is_looked_for_in_the_emoji_font_first() {
++        for weight in [Weight::NORMAL, Weight::BOLD] {
++            for emoji in ["\u{2764}\u{FE0F}", "\u{1F602}", "\u{1F4A1}"] {
++                assert_eq!(
++                    tried(emoji, weight)[..3],
++                    ["Inter", "Noto Color Emoji", "Noto Sans"],
++                    "{emoji:?} at {weight:?}"
++                );
++            }
++        }
++        assert_eq!(
++            tried("\u{2764}", Weight::NORMAL)[..4],
++            ["Inter", "Noto Sans", "DejaVu Sans", "Noto Color Emoji"]
++        );
++    }
++}
 diff -ruN a/cosmic-text-0.19.0/src/font/mod.rs b/cosmic-text-0.19.0/src/font/mod.rs
 --- a/cosmic-text-0.19.0/src/font/mod.rs
 +++ b/cosmic-text-0.19.0/src/font/mod.rs
 @@ -1,3 +1,4 @@
-+// Modified for OwnCord-GPUI: the `coverage` module (D-581).
++// Modified for OwnCord-GPUI: the `coverage` (D-581) and `emoji` (D-583) modules.
  // SPDX-License-Identifier: MIT OR Apache-2.0
  
  use harfrust::Shaper;
-@@ -18,6 +19,7 @@
+@@ -18,6 +19,8 @@
  use fontdb::Style;
  use self_cell::self_cell;
  
 +mod coverage;
++mod emoji;
  pub mod fallback;
  pub use fallback::{Fallback, PlatformFallback};
  

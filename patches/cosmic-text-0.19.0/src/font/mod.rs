@@ -1,4 +1,4 @@
-// Modified for OwnCord-GPUI: the `coverage` module (D-581).
+// Modified for OwnCord-GPUI: the `coverage` (D-581) and `emoji` (D-583) modules.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use harfrust::Shaper;
@@ -20,6 +20,7 @@ use fontdb::Style;
 use self_cell::self_cell;
 
 mod coverage;
+mod emoji;
 pub mod fallback;
 pub use fallback::{Fallback, PlatformFallback};
 
