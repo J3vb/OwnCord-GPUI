@@ -77,5 +77,5 @@
   own `FrameTiming` (draw start and end, per-phase time) read through
   `FrameTimingCollector`, so we keep no frame recorder of our own. The `Perf`
   workflow runs it under Xvfb and lavapipe nightly and on PRs that touch what it
-  measures, and fails above a CPU-side draw p99 of 6 ms nightly and 8 ms on a
-  PR (D-460).
+  measures, and fails above a CPU-side draw p99 of 8 ms on a PR (D-460), and
+  nightly of twice what a fixed scene takes on the same machine (D-594).

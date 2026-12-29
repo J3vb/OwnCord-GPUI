@@ -136,19 +136,19 @@ fn slow_mode_starts_once_per_accepted_send() {
     };
     let (mut s, m) = with(10, false);
     s.apply_chat_message(&m, Rev(1));
-    assert_eq!(s.accepted_send(true, now), started);
+    assert_eq!(s.accepted_send(true, now).1, started);
     s.apply_chat_message(&m, Rev(2));
-    assert!(s.accepted_send(true, now).is_empty());
+    assert!(s.accepted_send(true, now).1.is_empty());
 
     let (mut s, m) = with(10, false);
     s.apply_chat_message(&m, Rev(1));
-    assert!(s.accepted_send(false, now).is_empty());
-    assert!(s.accepted_send(true, now).is_empty(), "forgotten");
+    assert!(s.accepted_send(false, now).1.is_empty());
+    assert!(s.accepted_send(true, now).1.is_empty(), "forgotten");
 
     for (slow, bypass) in [(10, true), (0, false)] {
         let (mut s, m) = with(slow, bypass);
         s.apply_chat_message(&m, Rev(1));
-        assert!(s.accepted_send(true, now).is_empty());
+        assert!(s.accepted_send(true, now).1.is_empty());
     }
 }
 

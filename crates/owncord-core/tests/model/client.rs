@@ -411,6 +411,9 @@ impl Client {
         for _ in 0..2000 {
             {
                 let mut s = self.server.lock();
+                // What waits to be written goes out well before what the
+                // server gathers for a second or two.
+                s.flow();
                 s.timers(Instant::now() + Duration::from_secs(5));
                 s.flow();
                 s.answer_all();

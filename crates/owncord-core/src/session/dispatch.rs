@@ -465,7 +465,7 @@ impl Task {
                     hidden: !self.subs.is_live(w) && !self.domain.is_dm(w),
                 };
                 let mut d = self.domain.apply_message(&m, arrival, next);
-                d.extend(self.domain.accepted_send(!replay, Instant::now()));
+                d.extend(self.domain.accepted_send(!replay, Instant::now()).1);
                 self.emit(d);
                 self.settle_file_sends(&skipped);
                 self.send_marks(live);
@@ -475,10 +475,9 @@ impl Task {
                 }
             }),
             ServerMsgType::ReadState => decode(env).map(|r: ReadState| {
-                if self.actions.read_moved(r.channel_id, r.last_read()) {
-                    let d = self.domain.apply_read_state(&r);
-                    self.emit(d);
-                }
+                self.actions.read_moved(r.channel_id, r.last_read());
+                let d = self.domain.apply_read_state(&r);
+                self.emit(d);
             }),
             ServerMsgType::MentionCount => decode(env).map(|m: MentionCount| {
                 let c = m.channel_id;
@@ -525,13 +524,9 @@ impl Task {
                     self.alert(LiveAlert::Activity(fresh));
                 }
             }),
-            ServerMsgType::ChatSendOk => decode(env).map(|ok: ChatSendOk| {
-                let mut d = self.domain.apply_chat_send_ok(&ok, env.id, next);
-                d.extend(self.domain.accepted_send(!ok.deduplicated, Instant::now()));
-                self.emit(d);
-                self.settle_file_sends(&ok.skipped_attachment_ids);
-                self.reply_arrived(env.id);
-            }),
+            ServerMsgType::ChatSendOk => {
+                decode(env).map(|ok: ChatSendOk| self.on_send_ok(&ok, env.id, next))
+            }
             ServerMsgType::ChatForwardOk => {
                 decode(env).map(|ok: ChatForwardOk| self.on_forwarded(&ok, env.id))
             }

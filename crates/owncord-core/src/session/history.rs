@@ -176,6 +176,11 @@ impl Task {
         self.read_again_after(w, LATE_READ_AFTER);
     }
 
+    /// Reads `w` again as soon as nothing else is reading or sending there.
+    pub(in crate::session) fn read_again_soon(&mut self, w: WindowKey) {
+        self.read_again_after(w, Duration::ZERO);
+    }
+
     fn read_again_after(&mut self, w: WindowKey, wait: Duration) {
         self.late_reads.retain(|(k, _)| *k != w);
         self.late_reads.push((w, Instant::now() + wait));

@@ -37,6 +37,7 @@ impl ReadTracker {
                 last_read: t.last_read_message_id,
                 last_message: t.last_message_id,
             };
+            self.told(t.thread.id, row.last_read);
             let row = self.less_queued(t.thread.id, capped(row));
             out.extend(self.set(t.thread.id, row));
         }
@@ -46,13 +47,14 @@ impl ReadTracker {
 
     /// `thread` is followed now: it starts with what came before the follow
     /// was told, unless its counters are known. One followed `by_hand` here
-    /// starts with its mentions and nothing else unread.
+    /// starts with its mentions and nothing else unread, unless the viewer
+    /// read or wrote there before: the server counts from that point.
     pub fn follow(&mut self, thread: ChannelId, by_hand: bool) -> Option<DeltaKind> {
         if !self.threads.insert(thread) {
             return None;
         }
         let mut row = self.before_follow.remove(&thread).unwrap_or_default();
-        row.unread = if by_hand {
+        row.unread = if by_hand && row.last_read.is_none() {
             row.mentions
         } else {
             row.unread.max(row.mentions)

@@ -316,18 +316,13 @@ impl PendingActions {
         }
     }
 
-    /// A `read_state` of `channel` arrived. Returns whether it holds: with
-    /// a mark-unread of the channel waiting, a pointer at or past its
-    /// message is the answer to an older `mark_read`.
-    pub(crate) fn read_moved(&mut self, channel: ChannelId, last_read: Option<MessageId>) -> bool {
+    /// A `read_state` of `channel` arrived. With a pointer at or past the
+    /// message of a mark-unread it answers an older `mark_read`.
+    pub(crate) fn read_moved(&mut self, channel: ChannelId, last_read: Option<MessageId>) {
         self.finish_all(ActionOutcome::Done, |w| {
             matches!(w, Waits::MarkUnread { channel: c, message }
                 if *c == channel && last_read < Some(*message))
         });
-        !self
-            .by_request
-            .values()
-            .any(|p| matches!(p.waits, Waits::MarkUnread { channel: c, .. } if c == channel))
     }
 
     /// Thread `id` was deleted: its delete is done.
