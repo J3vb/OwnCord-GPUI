@@ -5,7 +5,7 @@
 //! [`ComposerDrafts`]: super::composer_draft::ComposerDrafts
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use owncord_client::types::{
@@ -65,6 +65,8 @@ pub struct PollForm {
 pub(super) struct Forms {
     pub(super) posts: HashMap<DraftKey, PostForm>,
     pub(super) polls: HashMap<DraftKey, PollForm>,
+    /// Polls that were posted after a dialog took them back.
+    pub(super) posted: HashSet<ClientMessageId>,
     pub(super) threads: HashMap<(DraftKey, MessageId), String>,
 }
 

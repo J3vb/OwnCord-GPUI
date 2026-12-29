@@ -2,7 +2,7 @@
 //! drafts and is there again when the dialog opens.
 
 use gpui::{App, Context, Window};
-use owncord_ui::dialog::window_closed;
+use owncord_ui::dialog::{close_later, window_closed};
 use owncord_viewmodel::PollForm;
 
 use super::CreatePollDialog;
@@ -26,6 +26,16 @@ impl CreatePollDialog {
         self.multi = form.draft.multi;
         self.sent = form.sent;
         self.changed(cx);
+    }
+
+    /// The poll was on its way when the last window closed, and the server
+    /// has it now: unless it was changed since, the dialog is done.
+    pub(super) fn posted_before(&mut self, cx: &mut Context<Self>) {
+        let same = (self.sent.as_ref()).filter(|(sent, _)| *sent == self.draft(cx));
+        if same.is_some_and(|(_, id)| self.drafts.read(cx).was_posted(*id)) {
+            self.posted = true;
+            close_later(&self.host, cx.entity_id(), self.window, cx);
+        }
     }
 
     pub(super) fn released(&mut self, cx: &mut App) {

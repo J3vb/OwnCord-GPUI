@@ -6,7 +6,37 @@ use crate::rows::UnreadRow;
 use owncord_proto::{ChannelId, MessageId};
 use tokio::time::Instant;
 
+/// How many messages can come before an own one that was sent earlier.
+const ARRIVED_KEPT: usize = 16;
+
 impl ReadTracker {
+    /// `id` was counted as unread in `channel`.
+    pub(super) fn note_arrived(&mut self, channel: ChannelId, id: MessageId) {
+        let ids = self.arrived.entry(channel).or_default();
+        if ids.len() >= ARRIVED_KEPT {
+            ids.pop_front();
+        }
+        ids.push_back(id);
+    }
+
+    /// The viewer wrote `m`, and messages sent after it came first: only
+    /// those are unread. The server's total follows if one is a mention.
+    pub(super) fn wrote_before(&mut self, row: UnreadRow, m: &ChatMessage) -> Option<DeltaKind> {
+        let c = m.channel_id;
+        if row.last_read >= Some(m.id) || self.held.contains_key(&c) {
+            return None;
+        }
+        let ids = self.arrived.get(&c).into_iter().flatten();
+        let after = u32::try_from(ids.filter(|id| **id > m.id).count()).unwrap_or(u32::MAX);
+        let next = UnreadRow {
+            unread: row.unread.min(after.max(1)),
+            mentions: 0,
+            last_read: Some(m.id),
+            ..row
+        };
+        self.set(c, next)
+    }
+
     /// Queues a mark up to `id`, keeping the higher of two.
     pub(super) fn queue(&mut self, channel: ChannelId, id: MessageId) {
         let at = self.queued.entry(channel).or_insert(id);

@@ -41,7 +41,7 @@ use crate::rows::UNREAD_CAP;
 use crate::rows::UnreadRow;
 use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel};
 use owncord_proto::{ChannelId, MessageId, UserId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -107,6 +107,8 @@ pub struct ReadTracker {
     gone: BTreeMap<ChannelId, MessageId>,
     /// Mentions counted here, until the server next says the total.
     counted: BTreeMap<ChannelId, BTreeSet<MessageId>>,
+    /// The messages counted as unread last, a few of each channel.
+    arrived: BTreeMap<ChannelId, VecDeque<MessageId>>,
     /// Mentions the server's total counted for a channel not live, before
     /// the message itself was heard of.
     ahead: BTreeMap<ChannelId, u32>,
@@ -257,6 +259,7 @@ impl ReadTracker {
             .collect();
         self.held.retain(|c, _| keep.contains(c));
         self.counted.clear();
+        self.arrived.clear();
         self.ahead.clear();
         self.before_follow.clear();
         out
@@ -322,6 +325,7 @@ impl ReadTracker {
         };
         if !self.reads(c) {
             next.unread = next.unread.saturating_add(1).min(UNREAD_CAP);
+            self.note_arrived(c, m.id);
             if mention {
                 match self.ahead.get_mut(&c) {
                     Some(n) if *n > 0 => *n -= 1,
@@ -349,22 +353,6 @@ impl ReadTracker {
             ..row
         };
         self.set(channel, read_up_to(row, id))
-    }
-
-    /// The viewer wrote `m`, and a message sent after it came first: only
-    /// that one is unread. The server's total follows if it is a mention.
-    fn wrote_before(&mut self, row: UnreadRow, m: &ChatMessage) -> Option<DeltaKind> {
-        let c = m.channel_id;
-        if row.last_read >= Some(m.id) || self.held.contains_key(&c) {
-            return None;
-        }
-        let next = UnreadRow {
-            unread: row.unread.min(1),
-            mentions: 0,
-            last_read: Some(m.id),
-            ..row
-        };
-        self.set(c, next)
     }
 
     /// `read_state`: replaces pointer and counters; the channel being read

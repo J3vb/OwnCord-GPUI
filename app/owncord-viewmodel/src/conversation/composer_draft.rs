@@ -218,12 +218,20 @@ impl ComposerDrafts {
         self.forms.polls.remove(&at)
     }
 
-    /// The server has the poll sent as `id`: it is forgotten.
+    /// The server has the poll sent as `id`: it is forgotten, also by a
+    /// dialog that took it back already ([`Self::was_posted`]).
     pub fn poll_posted(&mut self, at: DraftKey, id: ClientMessageId) {
         let posted = |f: &PollForm| f.sent.as_ref().is_some_and(|(_, sent)| *sent == id);
         if self.forms.polls.get(&at).is_some_and(posted) {
             self.forms.polls.remove(&at);
+        } else {
+            self.forms.posted.insert(id);
         }
+    }
+
+    /// Whether the server took the poll `id` after a dialog had it back.
+    pub fn was_posted(&self, id: ClientMessageId) -> bool {
+        self.forms.posted.contains(&id)
     }
 
     /// Keeps the name written for a thread on `message` in `at`.

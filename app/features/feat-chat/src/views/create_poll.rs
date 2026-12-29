@@ -75,7 +75,7 @@ pub(crate) struct CreatePollDialog {
     /// Sending again can help: no answer came.
     again: bool,
     posted: bool,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
 }
 
 /// The dialog's line for how a post ended, and whether sending the same
@@ -137,6 +137,7 @@ impl CreatePollDialog {
                     FieldEvent::Submit => this.focus_answer(0, window, cx),
                     FieldEvent::Changed => this.changed(cx),
                 });
+            let took = cx.observe(&drafts, |d: &mut Self, _, cx| d.posted_before(cx));
             let mut dialog = Self {
                 shell: weak,
                 chat,
@@ -156,7 +157,7 @@ impl CreatePollDialog {
                 sent: None,
                 again: false,
                 posted: false,
-                _events: [events, cx.on_release(Self::released)],
+                _events: [events, cx.on_release(Self::released), took],
             };
             for _ in 0..MIN_POLL_ANSWERS {
                 dialog.add_answer(window, cx);
@@ -329,7 +330,10 @@ impl CreatePollDialog {
             let told = me.update(cx, |d, cx| d.answered(outcome, cx));
             // The window closed before the answer came.
             if let (Err(_), Some(id), Some(ActionOutcome::Done)) = (told, id, outcome) {
-                drafts.update(cx, |d, _| d.poll_posted(at, id));
+                drafts.update(cx, |d, cx| {
+                    d.poll_posted(at, id);
+                    cx.notify();
+                });
             }
         })
         .detach();

@@ -638,3 +638,17 @@ fn an_own_reply_before_the_follow_reads_the_thread() {
     t.follow(c(63), false);
     assert_eq!(row(&t, 63).mentions, 1);
 }
+
+/// Edge case: messages that others sent after the viewer's own come before
+/// it. They stay unread, and what was before it is read.
+#[test]
+fn an_own_message_that_comes_late_leaves_the_later_ones_unread() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 3, 0, 7, 10)]);
+    for id in [12, 13] {
+        t.message(&message(id, 1, 2, json!({})), Some(me()), false);
+    }
+    assert_eq!(row(&t, 1).unread, 5);
+    t.message(&message(11, 1, 1, json!({})), Some(me()), false);
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (2, mid(11)));
+}

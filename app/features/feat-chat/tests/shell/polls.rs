@@ -422,11 +422,25 @@ fn a_poll_posted_in_the_tray_is_not_there_again(cx: &mut TestAppContext) {
     sent.poll_wait.set(std::time::Duration::from_secs(5));
     click(&mut vcx, "create-poll-confirm");
     assert_eq!(sent.polls.borrow().len(), 1);
-    let (_shell, mut vcx) = to_the_tray_and_back(shell, vcx, &models, &sent);
+    let (shell, mut vcx) = to_the_tray_and_back(shell, vcx, &models, &sent);
     vcx.executor()
         .advance_clock(std::time::Duration::from_secs(6));
     vcx.run_until_parked();
     create(&mut vcx);
     click(&mut vcx, "create-poll-confirm");
     assert_eq!(sent.polls.borrow().len(), 1, "it is empty");
+
+    // The dialog has it back before the answer comes: the answer closes it.
+    for text in ["Dinner?", "Pizza", "Sushi"] {
+        vcx.simulate_input(text);
+        vcx.simulate_keystrokes("enter");
+    }
+    click(&mut vcx, "create-poll-confirm");
+    assert_eq!(sent.polls.borrow().len(), 2);
+    let (_shell, mut vcx) = to_the_tray_and_back(shell, vcx, &models, &sent);
+    create(&mut vcx);
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("create-poll").is_none());
 }
