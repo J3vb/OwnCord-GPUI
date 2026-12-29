@@ -16,7 +16,7 @@ pub(super) fn clean(bytes: &[u8]) -> Vec<u8> {
         let name = rest.get(..4).unwrap_or_default();
         let data = bytes.get(at + 8..next).unwrap_or_default();
         let data = data.get(..size).unwrap_or(data);
-        if !holds_details(name, data) {
+        if !holds_details(name) {
             out.extend_from_slice(bytes.get(at..next).unwrap_or_default());
         } else if name == b"eXIf"
             && let Some(turn) = exif::only_turn(data)
@@ -31,16 +31,10 @@ pub(super) fn clean(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-fn holds_details(name: &[u8], data: &[u8]) -> bool {
-    match name {
-        // The last one says who made and changed the picture, and where.
-        b"eXIf" | b"caBX" => true,
-        b"iTXt" | b"tEXt" | b"zTXt" => {
-            let named: [&[u8]; 3] = [b"XML:com.adobe.xmp\0", b"Raw profile type ", b"exif:"];
-            named.iter().any(|n| data.starts_with(n))
-        }
-        _ => false,
-    }
+/// Exif data, texts (XMP, a place, a camera, a program's notes), and who made
+/// and changed the picture. None of it is drawn.
+fn holds_details(name: &[u8]) -> bool {
+    matches!(name, b"eXIf" | b"iTXt" | b"tEXt" | b"zTXt" | b"caBX")
 }
 
 fn chunk(name: [u8; 4], data: &[u8], out: &mut Vec<u8>) {

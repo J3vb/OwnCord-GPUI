@@ -135,6 +135,7 @@ fn photos() -> Vec<(&'static str, Vec<u8>)> {
         (b"eXIf", &exif),
         (b"iTXt", text),
         (b"tEXt", b"Raw profile type exif\0PLACE"),
+        (b"tEXt", b"GPSLatitude\0PLACE"),
         (b"caBX", PLACE),
     ]);
     png.extend(PLACE);
