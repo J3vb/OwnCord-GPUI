@@ -26,7 +26,7 @@ if ($LASTEXITCODE) {
     if ($LASTEXITCODE) { throw 'seed' }
     Start-Sleep 5
     Stop-Process -Name msedge -Force
-    Stop-Process -Id $server.Id
+    Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
     Start-Sleep 3
     Start-Process $exe.FullName
     Start-Sleep 25
