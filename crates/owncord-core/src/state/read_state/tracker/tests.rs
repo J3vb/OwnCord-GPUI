@@ -657,3 +657,31 @@ fn an_own_message_that_comes_late_leaves_the_later_ones_unread() {
     t.message(&message(11, 1, 1, json!({})), Some(me()), false);
     assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (2, mid(11)));
 }
+
+/// Edge case: the pointer that a `ready` or a DM list told covers a message
+/// that comes only after Mark Unread moved it back.
+#[test]
+fn an_own_message_known_as_read_does_not_undo_mark_unread() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 1, 0, 12, 13)]);
+    let dm = UnreadRow {
+        unread: 1,
+        last_read: mid(12),
+        last_message: mid(13),
+        ..UnreadRow::default()
+    };
+    t.seed(c(2), dm);
+    for ch in [1, 2] {
+        t.hold(c(ch));
+        t.read_state(&ReadState {
+            channel_id: c(ch),
+            last_read_message_id: 11,
+            unread_count: 2,
+            mention_count: 0,
+        });
+        t.message(&message(12, ch, 1, json!({})), Some(me()), false);
+        assert_eq!((row(&t, ch).unread, row(&t, ch).last_read), (2, mid(11)));
+        t.message(&message(14, ch, 1, json!({})), Some(me()), false);
+        assert_eq!(row(&t, ch).unread, 0, "a later one was written since");
+    }
+}

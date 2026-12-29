@@ -37,6 +37,7 @@ impl ReadTracker {
                 last_read: t.last_read_message_id,
                 last_message: t.last_message_id,
             };
+            self.told(t.thread.id, row.last_read);
             let row = self.less_queued(t.thread.id, capped(row));
             out.extend(self.set(t.thread.id, row));
         }

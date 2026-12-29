@@ -10,6 +10,14 @@ use tokio::time::Instant;
 const ARRIVED_KEPT: usize = 16;
 
 impl ReadTracker {
+    /// The server said that the pointer of `channel` is at `last_read`.
+    pub(super) fn told(&mut self, channel: ChannelId, last_read: Option<MessageId>) {
+        if let Some(id) = last_read {
+            let far = self.furthest.entry(channel).or_insert(id);
+            *far = (*far).max(id);
+        }
+    }
+
     /// `id` was counted as unread in `channel`.
     pub(super) fn note_arrived(&mut self, channel: ChannelId, id: MessageId) {
         let ids = self.arrived.entry(channel).or_default();

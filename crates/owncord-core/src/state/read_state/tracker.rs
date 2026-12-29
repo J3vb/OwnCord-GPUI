@@ -193,6 +193,7 @@ impl ReadTracker {
         let mut keep = self.threads.clone();
         for (c, row) in dms {
             keep.insert(*c);
+            self.told(*c, row.last_read);
             let row = self.less_queued(*c, capped(*row));
             out.extend(self.set(*c, row));
         }
@@ -201,6 +202,7 @@ impl ReadTracker {
                 continue;
             };
             keep.insert(c.id);
+            self.told(c.id, c.last_read_message_id);
             let row = UnreadRow {
                 unread: unread.min(UNREAD_CAP),
                 mentions: c.mention_count.unwrap_or(0),
@@ -224,7 +226,7 @@ impl ReadTracker {
             .iter()
             .filter_map(|c| Some((c.id, c.last_read_message_id?)))
             .collect();
-        self.furthest.clear();
+        self.furthest.retain(|c, _| keep.contains(c));
         self.held.retain(|c, _| keep.contains(c));
         self.counted.clear();
         self.arrived.clear();
@@ -236,6 +238,7 @@ impl ReadTracker {
     /// Seeds or replaces one conversation's counters (a DM that opened, or
     /// a fresh DM list).
     pub fn seed(&mut self, channel: ChannelId, row: UnreadRow) -> Option<DeltaKind> {
+        self.told(channel, row.last_read);
         self.set(channel, capped(row))
     }
 
@@ -353,13 +356,10 @@ impl ReadTracker {
             self.sent.remove(&c);
         }
         match last_read {
-            Some(id) => {
-                let far = self.furthest.entry(c).or_insert(id);
-                *far = (*far).max(id);
-                self.confirmed.insert(c, id)
-            }
+            Some(id) => self.confirmed.insert(c, id),
             None => self.confirmed.remove(&c),
         };
+        self.told(c, last_read);
         let reading = self.reads(c);
         let next = UnreadRow {
             unread: if reading {
