@@ -5,6 +5,7 @@
 
 pub mod crop;
 pub mod decode;
+pub(crate) mod photo;
 pub mod previews;
 pub mod store;
 
