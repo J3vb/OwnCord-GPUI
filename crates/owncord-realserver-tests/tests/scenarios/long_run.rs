@@ -119,6 +119,9 @@ impl Run {
         for channel in run.channels.clone() {
             run.say(channel).await;
         }
+        // These stay: nobody deletes what is not listed, so no channel is
+        // ever empty.
+        run.messages.clear();
         run
     }
 
