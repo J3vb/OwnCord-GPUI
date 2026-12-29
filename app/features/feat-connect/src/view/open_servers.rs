@@ -2,6 +2,7 @@
 //! leaves of one.
 
 use gpui::{App, Context, SharedString};
+use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_of;
 use owncord_client::types::SessionId;
 use owncord_ui::{Key, Text, UserText, streamer};
@@ -22,6 +23,22 @@ impl ConnectView {
             }
         });
         true
+    }
+
+    /// Hands on the certificate that an invite link names for its server.
+    /// It speaks for a server that is new here, never for one the user has
+    /// an account on or is signed in to: that one's certificate is theirs to
+    /// judge.
+    pub(crate) fn vouch_if_new(&self, invite: &InviteInput, cx: &App) {
+        let key = invite.host.as_ref().and_then(|h| server_key_of(h.as_str()));
+        let known = key.is_some_and(|key| {
+            let saved = self.servers.iter().find(|s| key.as_str() == s.key);
+            saved.is_some_and(|s| !s.accounts.is_empty())
+                || self.models.read(cx).session_of(key.as_str(), cx).is_some()
+        });
+        if !known {
+            self.backend.vouch(invite);
+        }
     }
 
     pub(super) fn show_opening(&mut self, cx: &mut Context<Self>) {

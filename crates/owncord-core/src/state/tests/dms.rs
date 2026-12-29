@@ -431,6 +431,23 @@ fn a_list_without_a_message_that_is_gone_is_not_read_again() {
     assert_eq!(unread(&s, 40), Some(1));
 }
 
+/// Opening a DM reads the list too. That list may be older than a delete
+/// that left nothing unread, so only the one asked for after it is believed.
+#[test]
+fn a_list_read_before_a_delete_does_not_bring_the_unread_mark_back() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(40, 1, 9)]));
+    s.apply_chat_deleted(&ChatDeleted {
+        message_id: MessageId::new(9).unwrap(),
+        channel_id: c(40),
+    });
+    assert!(s.take_dm_list_stale());
+    s.apply_dm_list(&[summary(40, 1, 9)], s.dm_closes());
+    assert_eq!(unread(&s, 40), Some(0));
+    s.apply_dm_reread(&[summary(40, 1, 7)], s.dm_closes());
+    assert_eq!(unread(&s, 40), Some(1));
+}
+
 /// The server's own word on what is read wins over a list read before it.
 #[test]
 fn an_opened_dm_that_was_read_keeps_that_when_its_list_arrives() {

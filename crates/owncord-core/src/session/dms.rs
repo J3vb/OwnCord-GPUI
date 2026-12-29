@@ -208,7 +208,7 @@ impl Task {
                 self.rereading_dms = false;
                 match list {
                     Ok(list) => {
-                        let d = self.domain.apply_dm_list(&list.dm_channels, closes);
+                        let d = self.domain.apply_dm_reread(&list.dm_channels, closes);
                         self.emit(d);
                     }
                     Err(e) => tracing::debug!(error = %e, "the DM list was not read again"),

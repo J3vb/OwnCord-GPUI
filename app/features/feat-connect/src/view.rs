@@ -542,7 +542,7 @@ impl ConnectView {
                 if let Some(key) = saved.map(|s| s.key.clone()) {
                     self.pick_server(&key, window, cx);
                 } else {
-                    self.backend.vouch(&invite);
+                    self.vouch_if_new(&invite, cx);
                     self.show_register(host, invite.code.as_str(), window, cx);
                 }
             }
