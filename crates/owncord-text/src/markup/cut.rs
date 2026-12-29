@@ -21,9 +21,9 @@ pub fn parse_cut(text: &str, max_chars: usize) -> RichText {
     };
     let bounded = bound_inbound(text);
     let parsed = parse_bounded(&bounded, true).filter(|rich| !rest_can_change(&bounded, rich));
-    let sure = parsed.and_then(|rich| {
-        let above = open_above(&bounded);
-        above.or_else(|| (!last_line_can_change(&bounded, &rich)).then_some(rich))
+    let sure = parsed.and_then(|rich| match open_above(&bounded) {
+        Some((above, up_to)) => (!rest_can_change(above, &up_to)).then_some(up_to),
+        None => (!last_line_can_change(&bounded, &rich)).then_some(rich),
     });
     match (sure, bounded.split_once("||")) {
         (Some(rich), _) => rich,
@@ -36,11 +36,16 @@ pub fn parse_cut(text: &str, max_chars: usize) -> RichText {
 /// The last line of a cut `text` may turn out to be no quote, heading or list
 /// (`rest_can_change`): then it goes on with the paragraph above it, or ends
 /// the quote it seemed to be in. When the paragraph above leaves a `||` open,
-/// the parse up to there.
-fn open_above(text: &str) -> Option<RichText> {
+/// the text up to there and its parse. The last line may as well go on with
+/// it, so the caller asks [`rest_can_change`] of that too.
+fn open_above(text: &str) -> Option<(&str, RichText)> {
     let (above, last) = text.rsplit_once('\n')?;
-    let above = blocks::starts_block(last).then(|| build(above, true))?;
-    if above.cut_off { above.finish() } else { None }
+    let parsed = blocks::starts_block(last).then(|| build(above, true))?;
+    if parsed.cut_off {
+        Some((above, parsed.finish()?))
+    } else {
+        None
+    }
 }
 
 /// Whether that last line hides or shows something else once it is no such
