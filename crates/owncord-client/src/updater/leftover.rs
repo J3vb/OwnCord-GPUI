@@ -37,6 +37,6 @@ impl Updater {
             Ok(())
         };
         // Nothing of the check depends on it.
-        drop(blocking(remove).await);
+        let _ = blocking(remove).await;
     }
 }
