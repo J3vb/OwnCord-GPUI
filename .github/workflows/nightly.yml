@@ -57,7 +57,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           packages: app
-          also: xvfb pipewire pipewire-bin gstreamer1.0-pipewire
+          also: xvfb pipewire pipewire-bin gstreamer1.0-pipewire pulseaudio
           webrtc: "true"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
@@ -125,6 +125,11 @@ jobs:
             scripts/realserver.sh test
             echo "::endgroup::"
           done
+      - name: Stay for twenty minutes, another walk each night
+        env:
+          LONG_RUN_SECS: "1200"
+          LONG_RUN_SEED: ${{ github.run_id }}
+        run: scripts/realserver.sh test a_device_that_stays --nocapture
 
   realserver-drift:
     # Early warning: the same scenarios against the newest OwnCord `dev`, so a

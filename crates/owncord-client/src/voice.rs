@@ -116,11 +116,11 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, CameraProblem, DeviceReport, DeviceSelection, DeviceStatus,
-    DisconnectReason, EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer,
-    PeerSecurity, PeerTrust, PinBook, ScreenShareProblem, ScreenShareState, SharedSound,
-    SoundShareProblem, SoundShareState, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent,
-    VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
+    CallOwnership, CallSecurity, CameraProblem, DeviceReport, DeviceSelection, DisconnectReason,
+    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
+    PeerTrust, PinBook, ScreenShareProblem, ScreenShareState, SharedSound, SoundShareProblem,
+    SoundShareState, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
+    VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -193,8 +193,7 @@ pub enum VoiceNotice {
         /// Moved to the AFK channel for being idle.
         afk: bool,
     },
-    /// A device class failed or was replaced during the call (never
-    /// [`DeviceStatus::Working`]).
+    /// A device class failed, was replaced or works again during the call.
     Device(DeviceReport),
     /// The microphone could not be sent to the call; it is tried again.
     MicrophoneNotSent,
@@ -2074,7 +2073,7 @@ impl VoiceOrchestrator {
         if ok {
             Self::note_media(&mut st, output);
             match &output.kind {
-                VoiceOutputKind::Device(report) if report.status != DeviceStatus::Working => {
+                VoiceOutputKind::Device(report) => {
                     self.notify_user(VoiceNotice::Device(*report));
                 }
                 VoiceOutputKind::Error(VoiceError::Microphone) => {

@@ -18,6 +18,7 @@ owncord-testserver.workspace = true
 owncord-transport = { workspace = true, features = ["test-support"] }
 owncord-voice-api = { workspace = true, features = ["test-support"] }
 data-encoding.workspace = true
+fastrand.workspace = true
 jiff.workspace = true
 hmac.workspace = true
 secrecy.workspace = true

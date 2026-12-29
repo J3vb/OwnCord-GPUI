@@ -75,3 +75,11 @@ licence = "MIT OR Apache-2.0"
 reason = "Linux: fonts are read when they are needed. The weight range of a font is read when its family is asked for, and a character no fallback list covers loads only a font that has it. A very long word is shaped in parts. An emoji is looked for in the emoji font first"
 # Not needed to build it, and its fonts are Git LFS files.
 omit = [".gitattributes", ".gitignore", ".github", "benches", "deny.toml", "fonts", "sample", "screenshots", "tests", "ci.sh", "editor-test.sh", "editor.sh", "multiview.sh", "redoxer.sh", "rich-text.sh", "terminal.sh", "test.sh"]
+
+[[crate]]
+name = "cpal"
+version = "0.18.2"
+sha256 = "6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1"
+licence = "Apache-2.0"
+reason = "PulseAudio: output streams of one connection play beside each other, and a microphone that sends its sound in pieces of more than 10 ms is heard"
+omit = [".github", ".gitignore", "Cross.toml", "Dockerfile"]

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AppContext as _, TestAppContext};
-use owncord_bridge::Wake;
+use owncord_bridge::{PumpBudget, Wake};
 use owncord_client::notify::Level;
 use owncord_client::types::{
     Byline, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, DeltaSink as _, MessageId,
@@ -204,6 +204,9 @@ fn the_pump_applies_pushed_groups(cx: &mut TestAppContext) {
             rows: vec![msg(1, 2), msg(2, 2)],
         }],
     ));
+    cx.run_until_parked();
+    // On a busy computer the first group may spend the turn.
+    cx.executor().advance_clock(PumpBudget::default().floor);
     cx.run_until_parked();
     cx.update(|cx| {
         let win = models.update(cx, |m, cx| m.window(WindowKey(ch(2)), cx));

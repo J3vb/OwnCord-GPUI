@@ -435,6 +435,44 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     assert_eq!(said(&gone, &models, cx), None);
 }
 
+/// Trouble with a device is taken back once it works again, in both windows;
+/// what is said about the other device stays.
+#[gpui::test]
+fn what_is_said_about_a_device_goes_when_it_works_again(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let tell = |kind, status, cx: &mut TestAppContext| {
+        let notice = VoiceNotice::Device(DeviceReport { kind, status });
+        cx.update(|cx| show(&notice, &models, cx));
+    };
+    let messages = |shown: Vec<owncord_ui::toast::Shown>| -> Vec<String> {
+        shown.into_iter().map(|t| t.message).collect()
+    };
+    let speakers = "Couldn't open the speakers. Pick others in Settings > Voice & video.";
+    for trouble in [
+        DeviceStatus::Failed,
+        DeviceStatus::Missing,
+        DeviceStatus::Refused,
+    ] {
+        tell(DeviceKind::AudioOutput, DeviceStatus::Failed, cx);
+        tell(DeviceKind::AudioInput, trouble, cx);
+        assert_eq!(cx.update(|cx| shown(cx)).len(), 2);
+        tell(DeviceKind::AudioInput, DeviceStatus::Working, cx);
+        assert_eq!(messages(cx.update(|cx| shown(cx))), [speakers]);
+    }
+    tell(DeviceKind::AudioInput, DeviceStatus::Failed, cx);
+    tell(DeviceKind::AudioInput, DeviceStatus::Switched, cx);
+    let switched = "Your microphone was disconnected. The default one is used now.";
+    assert_eq!(messages(cx.update(|cx| shown(cx))), [speakers, switched]);
+
+    let call = cx.update(|cx| Toasts::of_call(px(0.), cx));
+    tell(DeviceKind::AudioInput, DeviceStatus::Failed, cx);
+    assert_eq!(call.read_with(cx, |t, _| t.shown().len()), 1);
+    tell(DeviceKind::AudioInput, DeviceStatus::Working, cx);
+    tell(DeviceKind::AudioOutput, DeviceStatus::Working, cx);
+    assert_eq!(call.read_with(cx, |t, _| t.shown().len()), 0);
+    assert_eq!(messages(cx.update(|cx| shown(cx))), [switched]);
+}
+
 /// What concerns a call that goes on is said in the call's own window; a join
 /// that was refused and the end of the call, which closes that window, are
 /// said in the main one.

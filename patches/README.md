@@ -17,6 +17,7 @@ our change:
 | `image-webp` | 0.2.5 | MIT OR Apache-2.0 | A lossless image has no more groups of Huffman codes than blocks, and at most 4,096, which is about 90 MB of tables; libwebp makes at most 2,600 blocks (IMG-3). The second chunk of an animation's first frame is read where it starts, not inside the first one |
 | `gpui_renderer_wgpu` | 0.3.0 | Apache-2.0 | OpenGL is loaded only when Vulkan has no graphics card that can show the first window (D-582). The windows on one card share their pipelines (D-589). A font of the app replaces an installed one of the same family (D-583) |
 | `cosmic-text` | 0.19.0 | MIT or Apache-2.0 | Fonts are read when they are needed: the weight range only of the family that is asked for, and for a character no fallback list covers only a font that has it. A word of more than 256 characters is shaped in parts (D-581). An emoji is looked for in the emoji font first (D-583) |
+| `cpal` | 0.18.2 | Apache-2.0 | PulseAudio: every output stream has a sync id of its own, so that a second one opens while the first plays (G-920), and the buffer of a recording has no upper limit of 10 ms, over which the server drops the sound (G-921; upstream has this one after 0.18.2) |
 
 `<name>-<version>/` is the crate as published on crates.io, without the
 `.cargo-ok`, `.cargo_vcs_info.json` and `Cargo.lock` files cargo adds when it
@@ -48,7 +49,7 @@ upstream code.
   `the_keys_zoom_the_window_and_clicks_still_land`, its hover redraw by the
   shell tests (G-784), the wave of a `TimedTransformation` by the test of the
   typing dots, what a line paints by `text_painting` in `owncord-ui`, and the line of a panic by `owncord-app`'s `log_file` test.
-  The changes in `image-webp` are covered by the `webp` tests of `owncord-client`. The card choice in `gpui_renderer_d3d11` needs a
+  The changes in `image-webp` are covered by the `webp` tests of `owncord-client`, those in `cpal` by `pulseaudio_linux.rs` of `owncord-voice`. The card choice in `gpui_renderer_d3d11` needs a
   real graphics card and is checked by hand. The unit tests in `livekit` need
   its dev-dependencies, which cargo takes only for a member of a workspace:
   copy the crate and `Cargo.lock` out of the repository, take the `[[test]]`

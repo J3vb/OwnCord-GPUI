@@ -160,6 +160,21 @@ pub fn dismiss(id: ToastId, cx: &mut App) {
     }
 }
 
+/// Closes the toasts that say `message`, in the call's window too: it is not
+/// so any more.
+pub fn withdraw(message: Text, cx: &mut App) {
+    let message = message.resolve();
+    let in_call = call::toasts(cx);
+    for toasts in Toasts::global(cx).into_iter().chain(in_call) {
+        toasts.update(cx, |t, cx| {
+            let said = t.live().filter(|e| e.toast.message == message);
+            for id in said.map(|e| e.id).collect::<Vec<_>>() {
+                t.leave(id, cx);
+            }
+        });
+    }
+}
+
 /// Closes the toasts about the server that was on screen: all but those that
 /// were asked to stay ([`Toast::sticky`]).
 pub fn clear(cx: &mut App) {
