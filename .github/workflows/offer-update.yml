@@ -94,9 +94,7 @@ jobs:
           name: channel
           path: channel
       - name: minisign
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends minisign
+        run: packaging/release/get-minisign.sh
       - name: Sign
         env:
           OWNCORD_SIGNING_KEY: ${{ secrets.OWNCORD_SIGNING_KEY }}

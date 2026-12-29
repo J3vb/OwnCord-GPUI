@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex as StdMutex;
 
-use minisign::KeyPair;
+use minisign::{KeyAlgorithm, KeyPair};
 use sha2::{Digest as _, Sha256};
 
 use super::*;
@@ -13,8 +13,9 @@ use super::*;
 const PACKAGE_URL: &str = "https://github.com/J3vb/OwnCord-GPUI/releases/download/v1.2.0/app";
 const TARGET: &str = "linux-x86_64-appimage";
 
+/// Of the kind that signs the releases (D-593).
 fn key() -> KeyPair {
-    KeyPair::generate_unencrypted_keypair().unwrap()
+    KeyPair::generate_unencrypted_keypair(KeyAlgorithm::SlhDsa).unwrap()
 }
 
 fn public(pair: &KeyPair) -> PublicKey {
