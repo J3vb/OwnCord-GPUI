@@ -2,6 +2,22 @@
 
 Each block names the machine, OS and build it was measured with. Newest first.
 
+## B5: the same build on 14 runners (2026-12-29)
+
+**Environment.** 14 jobs at the same time on GitHub's `ubuntu-24.04`, 4 vCPU,
+Mesa lavapipe under Xvfb, 10,000 messages and 2,000 members.
+
+**Build.** One release build of `app/owncord-app/examples/scroll.rs` on
+`f999d72`, run twice by each job. The fixed scene of D-594 was drawn before and
+after the flings; the ratio is the p99 of the flings over its median draw.
+
+| | Lowest | Middle | Highest |
+| --- | ---: | ---: | ---: |
+| Draw p99, better of the two runs | 4.0 ms | 5.3 ms | 7.0 ms |
+| Fixed scene, median draw | 3.0 ms | 3.7 ms | 5.2 ms |
+| Ratio, better of the two runs | 1.25 | 1.34 | 1.72 |
+| Ratio, every run | 1.25 | 1.37 | 1.84 |
+
 ## All budgets, before the first release (2026-12-23)
 
 The table of `docs/architecture/01-goals.md` section 1, measured one by one. No

@@ -23,9 +23,10 @@ impl ReadTracker {
     /// those are unread. The server's total follows if one is a mention.
     pub(super) fn wrote_before(&mut self, row: UnreadRow, m: &ChatMessage) -> Option<DeltaKind> {
         let c = m.channel_id;
-        if row.last_read >= Some(m.id) || self.held.contains_key(&c) {
+        if row.last_read >= Some(m.id) || self.furthest.get(&c) >= Some(&m.id) {
             return None;
         }
+        self.held.remove(&c);
         let ids = self.arrived.get(&c).into_iter().flatten();
         let after = u32::try_from(ids.filter(|id| **id > m.id).count()).unwrap_or(u32::MAX);
         let next = UnreadRow {

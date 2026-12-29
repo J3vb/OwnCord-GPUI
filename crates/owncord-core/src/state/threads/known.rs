@@ -78,6 +78,12 @@ impl Threads {
     /// Takes `t`'s state; `following` `None` keeps what is known. `false`
     /// when nothing changed or the thread was deleted.
     fn put(&mut self, t: &ThreadInfo, following: Option<bool>) -> bool {
+        let on = t.starter_message_id.and_then(|m| self.by_starter.get(&m));
+        // A message starts one thread at a time, and a later one has a higher
+        // id: the thread it had before is gone.
+        if on.is_some_and(|newer| *newer > t.id) {
+            self.note_deleted(t.id);
+        }
         if self.deleted.contains(&t.id) {
             return false;
         }
@@ -220,13 +226,17 @@ impl Threads {
     /// `thread_deleted`. Returns the starter message the thread hung on,
     /// with the deltas.
     pub fn delete(&mut self, id: ChannelId) -> (Option<MessageId>, Vec<DeltaKind>) {
+        self.note_deleted(id);
+        self.forget(id)
+    }
+
+    fn note_deleted(&mut self, id: ChannelId) {
         if !self.deleted.contains(&id) {
             if self.deleted.len() >= RECENT_DELETES {
                 self.deleted.pop_front();
             }
             self.deleted.push_back(id);
         }
-        self.forget(id)
     }
 
     /// Drops `id` without remembering it as deleted: a later read may name
@@ -468,6 +478,17 @@ mod tests {
         t.delete(cid(91));
         assert_eq!(t.starter_link(m(10), Some(cid(91))), None);
         assert_eq!(t.starter_link(m(11), Some(cid(92))), Some(cid(92)));
+    }
+
+    /// The delete of the first thread was never heard of.
+    #[test]
+    fn a_late_word_of_the_thread_before_does_not_take_its_message() {
+        let mut t = Threads::default();
+        let m = MessageId::new(10).unwrap();
+        t.created(&info(92, 10, 0));
+        assert!(t.learn([&info(91, 10, 1)]).is_empty());
+        assert_eq!(t.of_starter(m).unwrap().id, cid(92));
+        assert!(t.get(cid(91)).is_none() && t.is_deleted(cid(91)));
     }
 
     #[test]

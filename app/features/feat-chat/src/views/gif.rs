@@ -88,6 +88,9 @@ pub(super) struct GifPlayer {
     /// [`Pictures::consent_round`] when the picture was last painted.
     round: u64,
     task: Option<Task<()>>,
+    /// Whether `task` waits for the decoder, not for the clock.
+    #[cfg(test)]
+    decoding: Rc<Cell<bool>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -125,6 +128,8 @@ impl GifPlayer {
             hovered: false,
             round: Pictures::consent_round(cx),
             task: None,
+            #[cfg(test)]
+            decoding: Rc::default(),
             _subscriptions: [activation, release],
         }
     }
@@ -221,13 +226,23 @@ impl GifPlayer {
             return;
         };
         let seen = Rc::clone(&self.seen);
+        #[cfg(test)]
+        let decoding = Rc::clone(&self.decoding);
         let mut pace = (self.place == Place::Picker).then(|| Pace::start(cx));
         self.task = Some(cx.spawn(async move |this, cx| {
             let clock = cx.background_executor().clone();
             let mut due = clock.now();
             let mut started = None;
             let (mut asked, mut counted) = (Duration::ZERO, Duration::ZERO);
-            while let Some((picture, shown)) = animation.next().await {
+            loop {
+                #[cfg(test)]
+                decoding.set(true);
+                let next = animation.next().await;
+                #[cfg(test)]
+                decoding.set(false);
+                let Some((picture, shown)) = next else {
+                    break;
+                };
                 let now = clock.now();
                 let start = *started.get_or_insert(now);
                 let Ok(shown) = this.read_with(cx, |p, _| p.shows_for(shown)) else {
@@ -417,6 +432,7 @@ mod tests {
         BoxFuture, ExternalFailure, Fit, ImageSource, MediaFetch, MediaReply, TransportError,
     };
     use owncord_client::types::SessionId;
+    use owncord_testutil::until_blocking;
 
     /// Another site that serves one GIF, or never answers.
     struct Site(Option<Vec<u8>>);
@@ -491,10 +507,6 @@ mod tests {
     /// after the other: they change together, twenty times a second. The
     /// frames left out count for the ten seconds they play.
     #[gpui::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the frames are decoded on real runtime threads, outside the test clock"
-    )]
     fn the_gifs_of_a_picker_change_on_common_beats(cx: &mut TestAppContext) {
         let ms = Duration::from_millis;
         let mut gif = b"GIF89a".to_vec();
@@ -532,8 +544,12 @@ mod tests {
         });
         let pass = |step: u64, until: u64| {
             while clock.now() < began + ms(until) {
-                std::thread::sleep(ms(4));
-                vcx.run_until_parked();
+                // The decoder has threads of its own: the test clock stands
+                // still until they are done (G-938).
+                until_blocking("the next frames", || {
+                    vcx.run_until_parked();
+                    (players.iter()).all(|p| p.read_with(vcx, |p, _| !p.decoding.get()))
+                });
                 for p in &players {
                     p.read_with(vcx, |p, _| p.seen.set(true));
                 }

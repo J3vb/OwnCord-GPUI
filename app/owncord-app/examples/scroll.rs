@@ -9,6 +9,10 @@
 //! records each frame's draw (layout, prepaint and paint, without the GPU
 //! submit), and the run prints its distribution.
 //!
+//! Before and after the flings it draws a fixed scene in a window of its own:
+//! how long that takes says how fast the machine is, so runs on different
+//! machines can be compared (D-594).
+//!
 //! Run: `cargo run --release -p owncord-app --features bench --example scroll`
 //!
 //! Environment:
@@ -20,6 +24,8 @@
 //! - `SCROLL_FRAMES`: injected events per direction (default 3000, about
 //!   540,000 px).
 //! - `SCROLL_GATE_P99_MS`: exit with status 1 when the draw p99 is above it.
+//! - `SCROLL_GATE_P99_RATIO`: the same when the draw p99 is above so many times
+//!   the median draw of the fixed scene.
 //!
 //! Prints one `B5 ...` line, then quits.
 
@@ -28,8 +34,9 @@
 use std::time::Duration;
 
 use gpui::{
-    App, AsyncApp, FrameEvent, FrameTimingCollector, PlatformInput, ScrollDelta, ScrollEvent,
-    TouchPhase, point, px, size,
+    App, AppContext as _, AsyncApp, Bounds, Context, FrameEvent, FrameTimingCollector, IntoElement,
+    ParentElement as _, PlatformInput, Render, ScrollDelta, ScrollEvent, Styled as _, TouchPhase,
+    Window, WindowBounds, WindowOptions, div, point, px, rgb, size,
 };
 use owncord_app::RunConfig;
 use owncord_app::process::metrics;
@@ -104,11 +111,73 @@ fn ms(d: Duration) -> String {
     format!("{:.2}", d.as_secs_f64() * 1000.)
 }
 
+/// How often the fixed scene is asked to draw, each time it is shown.
+const REFERENCE_FRAMES: usize = 300;
+
+/// The fixed scene: rows of text that change on every frame, with GPUI alone.
+/// Its numbers are compared over time, so it stays as it is.
+struct Reference {
+    frame: usize,
+}
+
+impl Render for Reference {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let frame = self.frame;
+        let cell = move |row: usize, cell: usize| {
+            let n = (frame * 7 + row * 10 + cell) % 5000;
+            div()
+                .px_1()
+                .rounded_md()
+                .bg(rgb(0x0030_3040))
+                .text_color(rgb(0x00ff_ffff))
+                .child(format!("cell {n} text"))
+        };
+        let rows = (0..40).map(|row| {
+            let cells = (0..10).map(move |n| cell(row, n));
+            div().flex().gap_1().px_2().children(cells)
+        });
+        div().size_full().flex().flex_col().children(rows)
+    }
+}
+
+/// The median draw of the fixed scene.
+async fn reference(cx: &mut AsyncApp) -> gpui::Result<Duration> {
+    let executor = cx.background_executor().clone();
+    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(800.)));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..WindowOptions::default()
+    };
+    let window = cx
+        .update(|cx| cx.open_window(options, |_, cx| cx.new(|_| Reference { frame: 0 })))
+        .await?;
+    executor.timer(Duration::from_millis(500)).await;
+    let mut collector = FrameTimingCollector::new();
+    let mut draws = Vec::new();
+    for _ in 0..REFERENCE_FRAMES {
+        window.update(cx, |scene, _, cx| {
+            scene.frame += 1;
+            cx.notify();
+        })?;
+        executor.timer(Duration::from_millis(16)).await;
+        for e in collector.collect_unseen() {
+            if let FrameEvent::Draw(t) = e {
+                draws.push(t.draw_end.saturating_duration_since(t.draw_start));
+            }
+        }
+    }
+    window.update(cx, |_, window, _| window.remove_window())?;
+    draws.sort_unstable();
+    Ok(percentile(&draws, 0.5))
+}
+
+/// The limit the environment variable `name` sets, if any.
+fn limit(name: &str) -> Option<f64> {
+    std::env::var(name).ok().and_then(|v| v.parse().ok())
+}
+
 fn run(rows: u64, cx: &mut App) {
     let per_direction = env_u64("SCROLL_FRAMES", 3000);
-    let gate = std::env::var("SCROLL_GATE_P99_MS")
-        .ok()
-        .and_then(|v| v.parse::<f64>().ok());
     let executor = cx.background_executor().clone();
     let at = window_size();
     let position = point(at.width * 0.5, at.height * 0.5);
@@ -123,6 +192,7 @@ fn run(rows: u64, cx: &mut App) {
             return;
         };
         gpui::set_trace_enabled(true);
+        let before = reference(cx).await;
         let mut collector = FrameTimingCollector::new();
         let mut draws = Vec::new();
         let mut phases = Vec::new();
@@ -146,10 +216,17 @@ fn run(rows: u64, cx: &mut App) {
                 }
             }
         }
+        let after = reference(cx).await;
         gpui::set_trace_enabled(false);
+        let (Ok(before), Ok(after)) = (before, after) else {
+            println!("ERROR the fixed scene did not draw");
+            std::process::exit(1);
+        };
+        let machine = (before + after) / 2;
         let travelled: f32 = (0..per_direction).map(fling_delta).sum();
         draws.sort_unstable();
         let p99 = percentile(&draws, 0.99);
+        let ratio = p99.as_secs_f64() / machine.as_secs_f64();
         let over = |limit: u64| {
             draws
                 .iter()
@@ -162,7 +239,7 @@ fn run(rows: u64, cx: &mut App) {
         };
         println!(
             "B5 rows={rows} members={} px_each_way={travelled:.0} frames={} draw_ms p50={} p95={} p99={} max={} over16={} over33={} \
-             mean_layout={} mean_prepaint={} mean_paint={}",
+             mean_layout={} mean_prepaint={} mean_paint={} reference={} ratio={ratio:.2}",
             env_u64("SCROLL_MEMBERS", 5),
             draws.len(),
             ms(percentile(&draws, 0.5)),
@@ -174,8 +251,11 @@ fn run(rows: u64, cx: &mut App) {
             ms(mean(|p| p.request_layout)),
             ms(mean(|p| p.prepaint)),
             ms(mean(|p| p.paint)),
+            ms(machine),
         );
-        let failed = gate.is_some_and(|g| p99.as_secs_f64() * 1000. > g) || draws.is_empty();
+        let failed = draws.is_empty()
+            || limit("SCROLL_GATE_P99_MS").is_some_and(|g| p99.as_secs_f64() * 1000. > g)
+            || limit("SCROLL_GATE_P99_RATIO").is_some_and(|g| ratio.is_nan() || ratio > g);
         cx.update(|cx| cx.quit());
         if failed {
             println!("B5 gate failed");

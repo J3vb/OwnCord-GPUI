@@ -19,7 +19,8 @@
     "function-branches": 20,
     "function-depth": 4
   },
-  "scroll-p99-ms": { "pull-request": 8, "scheduled": 6 },
+  "scroll-p99-ms": { "pull-request": 8 },
+  "scroll-p99-ratio": { "scheduled": 2 },
   "nightly": {
     "linux": { "b2_anon_mb": 100, "b7_frames": 0 },
     "linux-servers-1": { "b1_ms": 400, "b1c_ms": 250, "b2_anon_mb": 100 },

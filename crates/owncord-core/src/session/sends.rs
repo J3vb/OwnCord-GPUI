@@ -1,9 +1,10 @@
 //! The sending side of the outbox: writing what is due, echoes, retries and discards.
 
-use crate::delta::{DeltaKind, WindowKey};
+use crate::delta::{DeltaKind, Rev, WindowKey};
 use crate::outbox::{Delivery, MAX_RETRY_WINDOW, Reminted};
 use crate::rows::MessageKey;
 use crate::session::{CLOCK_SLACK_MS, Live, Task, new_request_id, random_bytes, write};
+use owncord_proto::payloads::ChatSendOk;
 use owncord_proto::{ChannelId, ClientMessageId, RequestId};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -153,6 +154,26 @@ impl Task {
                 });
             }
         }
+    }
+
+    /// The server has a message of the viewer. One it had already may have
+    /// been edited or deleted since, and the answer does not say so: its
+    /// conversation is read again.
+    pub(in crate::session) fn on_send_ok(
+        &mut self,
+        ok: &ChatSendOk,
+        request: Option<RequestId>,
+        rev: Rev,
+    ) {
+        let mut d = self.domain.apply_chat_send_ok(ok, request, rev);
+        let (channel, slow) = self.domain.accepted_send(!ok.deduplicated, Instant::now());
+        d.extend(slow);
+        self.emit(d);
+        if let Some(c) = channel.filter(|_| ok.deduplicated) {
+            self.read_again_soon(WindowKey(c));
+        }
+        self.settle_file_sends(&ok.skipped_attachment_ids);
+        self.reply_arrived(request);
     }
 
     /// An outbox entry's shown state changed.

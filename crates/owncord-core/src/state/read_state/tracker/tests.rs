@@ -559,7 +559,12 @@ fn a_mention_told_before_the_follow_counts() {
         .unwrap(),
     );
     t.follow(c(51), false);
-    assert_eq!(row(&t, 51), UnreadRow::default());
+    let read = UnreadRow {
+        last_read: mid(21),
+        last_message: mid(21),
+        ..UnreadRow::default()
+    };
+    assert_eq!(row(&t, 51), read);
 }
 
 /// The open thread is read beside the main pane.

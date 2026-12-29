@@ -117,6 +117,32 @@ async fn after_a_refused_mark_unread_the_channel_is_read_again() {
     device.finish().await;
 }
 
+/// The channel is read on another device while the answer to a Mark Unread
+/// here, a refusal, is still on its way.
+#[tokio::test(start_paused = true)]
+async fn read_elsewhere_while_a_refused_mark_unread_waits() {
+    let (server, mut device) = reader().await;
+    device.panes.send_modify(|p| p.window_focused = false);
+    // Not in the channel, and before what is read there.
+    let elsewhere = server.post(2, OTHER, "elsewhere");
+    let new = arrives(&server, &mut device, "new").await;
+    assert_eq!(unread(&mut device), Some(1));
+    device.conn().stall_writes(true);
+    let refused = device.act(ch(1), msg(elsewhere), MessageAction::MarkUnread);
+    sleep(Duration::from_millis(50)).await;
+    let read = json!({"channel_id": 1, "last_read_message_id": new,
+                      "unread_count": 0, "mention_count": 0});
+    server.broadcast("read_state", read);
+    sleep(Duration::from_millis(50)).await;
+    device.conn().stall_writes(false);
+    let not_found = ActionOutcome::Refused(Some(WsErrorCode::NotFound));
+    assert_eq!(refused.await.unwrap(), not_found);
+    device
+        .until("nothing unread", |d| unread(d) == Some(0))
+        .await;
+    device.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_channel_marked_unread_is_read_after_a_visit_to_another_server() {
     let (server, mut device) = reader().await;

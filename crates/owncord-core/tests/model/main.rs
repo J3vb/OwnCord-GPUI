@@ -462,6 +462,186 @@ fn rare_orders_end_right() {
                 send,
             ],
         ),
+        (
+            "a message sent again after its delete",
+            Parts {
+                channels: true,
+                sends: true,
+                reading: true,
+                ..drops
+            },
+            0,
+            vec![
+                Step::View(View::Dm(true)),
+                Step::Act(Act::Send { w: 43, reply: None }),
+                Step::Net(Net::Cut { read: true }),
+                delete(11, 0, 1),
+            ],
+        ),
+        (
+            "an own message comes late into a channel marked unread",
+            Parts {
+                marks: true,
+                reading: true,
+                ..Parts::default()
+            },
+            0,
+            vec![
+                Step::Net(Net::Read(1)),
+                post(0, 0),
+                mention(0, 45),
+                post(0, 0),
+                Step::Act(Act::Unread { w: 0, which: 16 }),
+                post(0, 0),
+                post(0, 140),
+                post(0, 132),
+                Step::Net(Net::Swap),
+            ],
+        ),
+        (
+            "a thread followed by hand while posts are on their way",
+            Parts {
+                threads: true,
+                ..Parts::default()
+            },
+            0,
+            vec![
+                post(0, 0),
+                start(0, 0),
+                thread(Some(0)),
+                wait(2500),
+                post(103, 29),
+                thread(None),
+                many(91, 3),
+                Step::Act(Act::Follow { which: 0, on: true }),
+            ],
+        ),
+        (
+            "a thread followed by hand after a message there",
+            Parts {
+                sends: true,
+                ..threads
+            },
+            15,
+            vec![
+                delete(0, 0, 1),
+                start(0, 154),
+                Step::Net(Net::Flow),
+                thread(Some(0)),
+                Step::Net(Net::Flow),
+                mention(215, 0),
+                Step::Act(Act::Unread { w: 19, which: 0 }),
+                Step::Net(Net::Answer(0)),
+                Step::Change(Change::ReadElsewhere { at: 0 }),
+                Step::Act(Act::Send {
+                    w: 182,
+                    reply: None,
+                }),
+                Step::Act(Act::Follow { which: 0, on: true }),
+            ],
+        ),
+        (
+            "a thread followed by hand right after writing there",
+            Parts {
+                sends: true,
+                ..threads
+            },
+            0,
+            vec![
+                post(0, 0),
+                start(0, 0),
+                Step::Net(Net::Threads),
+                thread(Some(0)),
+                Step::Act(Act::Send {
+                    w: 223,
+                    reply: None,
+                }),
+                Step::Net(Net::Read(1)),
+                Step::Change(Change::Reply {
+                    at: 1,
+                    by: 81,
+                    to: 0,
+                }),
+                Step::Act(Act::Follow { which: 0, on: true }),
+                Step::Net(Net::Dispatch(2)),
+                look_away,
+            ],
+        ),
+        (
+            "own messages fill a page while the channel is read",
+            Parts {
+                channels: true,
+                sends: true,
+                ..Parts::default()
+            },
+            0,
+            vec![
+                Step::View(View::Main(65)),
+                send,
+                send,
+                Step::Net(Net::Flow),
+                Step::Net(Net::Answer(19)),
+                post(151, 0),
+                send,
+                send,
+                post(40, 2),
+            ],
+        ),
+        (
+            "read to the end and marked unread while its focus is on its way",
+            Parts {
+                channels: true,
+                ..Parts {
+                    reading: true,
+                    ..paging
+                }
+            },
+            1,
+            vec![
+                post(68, 29),
+                many(0, 3),
+                Step::View(View::Main(43)),
+                Step::Net(Net::Answer(104)),
+                post(21, 137),
+                Step::View(View::Main(48)),
+                many(233, 3),
+                Step::View(View::Seen { w: 0, which: 0 }),
+                Step::Act(Act::Unread { w: 0, which: 0 }),
+                Step::Net(Net::Flow),
+                cut,
+            ],
+        ),
+        (
+            "a thread ends and another starts at the same message",
+            Parts {
+                channels: true,
+                threads: true,
+                ..Parts::default()
+            },
+            0,
+            vec![
+                post(100, 0),
+                wait(100),
+                start(1, 0),
+                mention(187, 0),
+                Step::View(View::Main(91)),
+                Step::View(View::Main(6)),
+                Step::Net(Net::Answer(45)),
+                Step::View(View::Main(19)),
+                Step::Net(Net::Threads),
+                Step::Change(Change::EndThread { which: 0 }),
+                Step::Act(Act::Thread { which: 0 }),
+            ],
+        ),
+        (
+            "deletes in a DM that its counters left out already",
+            Parts {
+                channels: true,
+                ..Parts::default()
+            },
+            0,
+            vec![Step::Net(Net::Read(1)), many(44, 4), delete(2, 70, 3)],
+        ),
     ];
     let wrong: Vec<String> = (cases.into_iter())
         .filter_map(|(name, p, before, script)| {
