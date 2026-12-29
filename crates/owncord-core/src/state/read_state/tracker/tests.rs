@@ -514,7 +514,7 @@ fn followed_threads_keep_counters_of_their_own() {
     assert!(t.get(c(60)).is_none(), "a thread nobody follows");
 
     // Followed again: what was counted stays.
-    assert!(t.follow(c(50)).is_none());
+    assert!(t.follow(c(50), false).is_none());
     assert_eq!(row(&t, 50).unread, 3);
     let gone = t.unfollow(c(50));
     assert!(matches!(gone, Some(DeltaKind::UnreadChanged { unread, .. })
@@ -544,7 +544,7 @@ fn a_mention_told_before_the_follow_counts() {
     .unwrap();
     assert!(t.activity(&[hint]).is_empty() && t.mention_count(c(50), 1).is_empty());
     assert!(t.get(c(50)).is_none(), "nothing before the follow");
-    assert!(t.follow(c(50)).is_some());
+    assert!(t.follow(c(50), false).is_some());
     assert_eq!((row(&t, 50).unread, row(&t, 50).mentions), (1, 1));
     assert!(t.mark(c(50)).is_some());
     assert_eq!(row(&t, 50).mentions, 0);
@@ -558,7 +558,7 @@ fn a_mention_told_before_the_follow_counts() {
         }))
         .unwrap(),
     );
-    t.follow(c(51));
+    t.follow(c(51), false);
     assert_eq!(row(&t, 51), UnreadRow::default());
 }
 
@@ -628,13 +628,13 @@ fn an_own_reply_before_the_follow_reads_the_thread() {
     t.message(&message(22, 62, 9, json!({})), Some(me()), true);
     t.mention_count(c(62), 1);
     t.message(&message(23, 62, 1, json!({})), Some(me()), false);
-    t.follow(c(62));
+    t.follow(c(62), false);
     let r = row(&t, 62);
     assert_eq!((r.unread, r.mentions, r.last_message), (0, 0, mid(23)));
 
     // What comes after the reply counts.
     t.message(&message(24, 63, 1, json!({})), Some(me()), false);
     t.mention_count(c(63), 1);
-    t.follow(c(63));
+    t.follow(c(63), false);
     assert_eq!(row(&t, 63).mentions, 1);
 }

@@ -56,7 +56,8 @@ impl Server {
 
     /// Deletes messages of one channel, in one frame when `bulk`.
     pub fn delete(&mut self, ch: i64, ids: &[i64], by: i64, bulk: bool) {
-        self.count_mentions();
+        // Only the deleted messages are counted ahead of their time.
+        self.count_mentions(|id| ids.contains(&id));
         let Some(c) = self.world.channel(ch) else {
             return;
         };
@@ -191,7 +192,7 @@ impl Server {
         if let Some(c) = self.world.channel(ch) {
             c.read_to(to);
             self.hint_read.insert(ch, c.read);
-            if c.unread() == 0 {
+            if c.unread() == 0 && !self.follows_lost.contains(&ch) {
                 self.silent.remove(&ch);
             }
             let state = self.world.read_state(ch).unwrap();

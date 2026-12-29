@@ -71,7 +71,7 @@
 "crates/owncord-client/src/settings/registry.rs" = 1100
 "crates/owncord-client/src/uploads.rs" = 900
 "crates/owncord-client/src/uploads/send.rs" = 550
-"crates/owncord-client/src/voice.rs" = 3050
+"crates/owncord-client/src/voice.rs" = 2950
 "crates/owncord-core/src/session/dispatch.rs" = 1000
 "crates/owncord-platform/src/capture/screen.rs" = 550
 

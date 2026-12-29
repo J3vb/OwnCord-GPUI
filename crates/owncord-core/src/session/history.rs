@@ -124,6 +124,11 @@ impl Task {
             return;
         };
         ticket.repeat = repeat;
+        // New messages can push rows of the first page out of the second
+        // one, which is there to bring what changed in them.
+        if repeat && ticket.recheck_from.is_none() && ticket.held <= PAGE_LIMIT as usize {
+            ticket.recheck_from = self.domain.oldest_row(w);
+        }
         // A page in flight is dropped: its `Loading` edge went back.
         if self.domain.history_edges(w) != edges
             && let Some(d) = self.domain.edges_delta(w)
@@ -279,7 +284,9 @@ impl Task {
         if current {
             self.fetches.remove(&ticket.window);
         }
-        let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
+        // Offline, a page from before the subscription may lack a change that
+        // no resume replays; a DM's changes all are.
+        let live = online && self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
         // An older read may have been refused before the viewer agreed.
         if let Err(e) = result.as_ref()
             && current

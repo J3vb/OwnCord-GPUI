@@ -238,7 +238,7 @@ async fn network(c: &mut Client, net: Net) {
             }
         }
         Net::Hints => server.lock().send_hints(),
-        Net::CountMentions => server.lock().count_mentions(),
+        Net::CountMentions => server.lock().count_all_mentions(),
         Net::Threads => server.lock().send_threads(),
         Net::Cut { read } => {
             let mut s = server.lock();

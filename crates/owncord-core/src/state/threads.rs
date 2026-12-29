@@ -117,7 +117,7 @@ impl DomainState {
     /// `thread_create_ok`: the viewer's new thread.
     pub fn apply_thread_created(&mut self, t: &ThreadInfo) -> Vec<DeltaKind> {
         let mut out = self.threads.created(t);
-        out.extend(self.follow_counts(t.id));
+        out.extend(self.follow_counts(t.id, true));
         out.extend(self.link_starter(t));
         out
     }
@@ -138,24 +138,25 @@ impl DomainState {
             self.gone.unfollow(u.thread_id);
         }
         let mut out = self.threads.apply_follow(u);
-        out.extend(self.follow_counts(u.thread_id));
+        out.extend(self.follow_counts(u.thread_id, false));
         out
     }
 
     /// `thread_follow_ok`.
     pub fn apply_thread_following(&mut self, id: ChannelId, following: bool) -> Vec<DeltaKind> {
         let mut out = self.threads.set_following(id, following);
-        out.extend(self.follow_counts(id));
+        out.extend(self.follow_counts(id, true));
         out
     }
 
     /// Counters exist for the threads the viewer follows, and no others.
-    fn follow_counts(&mut self, id: ChannelId) -> Vec<DeltaKind> {
+    /// `by_hand`: see [`ReadTracker::follow`](super::ReadTracker::follow).
+    fn follow_counts(&mut self, id: ChannelId, by_hand: bool) -> Vec<DeltaKind> {
         let followed = (self.threads.get(id)).is_some_and(|t| t.following == Some(true));
         if !followed {
             return self.read.unfollow(id).into_iter().collect();
         }
-        let mut out: Vec<DeltaKind> = self.read.follow(id).into_iter().collect();
+        let mut out: Vec<DeltaKind> = self.read.follow(id, by_hand).into_iter().collect();
         out.extend(self.read_sync());
         out
     }

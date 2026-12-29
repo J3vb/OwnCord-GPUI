@@ -104,6 +104,9 @@ pub struct Server {
     /// them on the server without a frame of its own, such as a message of
     /// the viewer from another device. They are compared after it.
     pub silent: BTreeSet<i64>,
+    /// The silent threads whose follow is what the client missed: reading
+    /// one tells its counters, and not that.
+    follows_lost: BTreeSet<i64>,
     /// Channels hinted at since they were last opened.
     hinted: BTreeSet<i64>,
     /// Messages stored by `client_message_id`.
@@ -171,10 +174,10 @@ impl Server {
                     self.silent.extend(p["channel_id"].as_i64());
                 }
                 Some("thread_follow_update") => {
-                    self.silent.extend(p["thread_id"].as_i64());
+                    self.follow_lost(p["thread_id"].as_i64());
                 }
                 Some("thread_create_ok") => {
-                    self.silent.extend(p["thread"]["id"].as_i64());
+                    self.follow_lost(p["thread"]["id"].as_i64());
                 }
                 Some("channel_activity") => {
                     let all = p["channels"].as_array().unwrap();
@@ -184,6 +187,11 @@ impl Server {
                 _ => {}
             }
         }
+    }
+
+    fn follow_lost(&mut self, thread: Option<i64>) {
+        self.silent.extend(thread);
+        self.follows_lost.extend(thread);
     }
 
     /// Whether the client signed in on the socket.
@@ -229,6 +237,7 @@ impl Server {
                 // It says all this better.
                 c.low.clear();
                 self.silent.clear();
+                self.follows_lost.clear();
                 let ready = text("ready", &self.world.ready(), None, None);
                 c.wire.push_back(ready);
                 continue;
@@ -282,7 +291,9 @@ impl Server {
         }
         let (a, b) = (&self.hub[n - 2], &self.hub[n - 1]);
         let born = a.kind == "chat_message" && b.about.contains(&a.about[0]);
-        if a.by != b.by && !born && !a.about.is_empty() && !b.about.is_empty() {
+        // Of a pin and an unpin the last frame is all a client can go by.
+        let pins = a.kind == "chat_pinned" && b.kind == a.kind && a.about == b.about;
+        if a.by != b.by && !born && !pins && !a.about.is_empty() && !b.about.is_empty() {
             self.hub.swap(n - 2, n - 1);
         }
     }
@@ -332,8 +343,8 @@ impl Server {
         if let Some(c) = self.conn.as_mut().filter(|c| c.authed) {
             c.low.push_back(text(kind, payload, None, None));
         } else {
-            let id = |key: &str| payload[key].as_i64();
-            self.silent.extend(id("channel_id").or(id("thread_id")));
+            self.silent.extend(payload["channel_id"].as_i64());
+            self.follow_lost(payload["thread_id"].as_i64());
         }
     }
 
@@ -344,7 +355,7 @@ impl Server {
     pub fn timers(&mut self, now: Instant) {
         let due = |t: &Instant, ms| now.duration_since(*t) >= Duration::from_millis(ms);
         if self.mentions.iter().any(|(t, _, _)| due(t, 300)) {
-            self.count_mentions();
+            self.count_all_mentions();
         }
         if (self.hints.values()).any(|h| h.since.is_some_and(|t| due(&t, 1000))) {
             self.send_hints();
@@ -354,9 +365,17 @@ impl Server {
         }
     }
 
-    pub fn count_mentions(&mut self) {
+    pub fn count_all_mentions(&mut self) {
+        // They wait a moment: the messages themselves are on their way by
+        // then.
+        self.dispatch(usize::MAX);
+        self.count_mentions(|_| true);
+    }
+
+    /// Counts the waiting mentions of the messages `which` picks.
+    pub fn count_mentions(&mut self, which: impl Fn(i64) -> bool) {
         let mut raised = Vec::new();
-        for (_, ch, id) in std::mem::take(&mut self.mentions) {
+        for (_, ch, id) in self.mentions.extract_if(.., |m| which(m.2)) {
             if let Some(c) = self.world.channel(ch)
                 && c.msgs.contains_key(&id)
                 && c.read < id

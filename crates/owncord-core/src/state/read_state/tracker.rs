@@ -48,6 +48,8 @@ use tokio::time::Instant;
 mod marks;
 mod panes;
 
+use threads::one_more;
+
 pub use panes::ReadPanes;
 
 /// The least time between two batches of `mark_read` frames: more than the
@@ -295,16 +297,18 @@ impl ReadTracker {
         let mine = me == Some(m.user.id);
         let Some(row) = self.rows.get(&c).copied() else {
             self.note_before_follow(c, |row| {
-                row.last_message = newer(row.last_message, Some(m.id));
-                if mine {
-                    row.last_read = newer(row.last_read, Some(m.id));
-                    row.mentions = 0;
+                if one_more(row, m.id) && mine {
+                    *row = read_up_to(*row, m.id);
                 }
             });
             return None;
         };
         if row.last_message >= Some(m.id) {
-            return None;
+            return if mine {
+                self.wrote_before(row, m)
+            } else {
+                None
+            };
         }
         if mine {
             return self.wrote(c, m.id);
@@ -347,12 +351,34 @@ impl ReadTracker {
         self.set(channel, read_up_to(row, id))
     }
 
+    /// The viewer wrote `m`, and a message sent after it came first: only
+    /// that one is unread. The server's total follows if it is a mention.
+    fn wrote_before(&mut self, row: UnreadRow, m: &ChatMessage) -> Option<DeltaKind> {
+        let c = m.channel_id;
+        if row.last_read >= Some(m.id) || self.held.contains_key(&c) {
+            return None;
+        }
+        let next = UnreadRow {
+            unread: row.unread.min(1),
+            mentions: 0,
+            last_read: Some(m.id),
+            ..row
+        };
+        self.set(c, next)
+    }
+
     /// `read_state`: replaces pointer and counters; the channel being read
     /// keeps no badge.
     pub fn read_state(&mut self, r: &ReadState) -> Vec<DeltaKind> {
         let c = r.channel_id;
         let Some(row) = self.rows.get(&c).copied() else {
-            self.before_follow.remove(&c);
+            if let Some(row) = self.before_follow.get_mut(&c) {
+                *row = UnreadRow {
+                    unread: r.unread_count,
+                    mentions: r.mention_count,
+                    ..UnreadRow::default()
+                };
+            }
             return Vec::new();
         };
         self.counted.remove(&c);
@@ -390,13 +416,13 @@ impl ReadTracker {
     /// `mention_count`: the server's total, ignored for the channel being
     /// read (its marks reset the total).
     pub fn mention_count(&mut self, channel: ChannelId, count: u32) -> Vec<DeltaKind> {
-        if self.reads(channel) {
-            return Vec::new();
-        }
         let Some(row) = self.rows.get(&channel).copied() else {
             self.note_before_follow(channel, |row| row.mentions = count);
             return Vec::new();
         };
+        if self.reads(channel) {
+            return Vec::new();
+        }
         self.counted.remove(&channel);
         let rise = count.saturating_sub(row.mentions);
         if rise > 0 && !self.panes.is_live(channel) {
@@ -430,7 +456,7 @@ impl ReadTracker {
             }
             let Some(row) = self.rows.get(&c).copied() else {
                 self.note_before_follow(c, |row| {
-                    row.last_message = newer(row.last_message, Some(e.message_id));
+                    one_more(row, e.message_id);
                 });
                 continue;
             };

@@ -66,11 +66,9 @@ impl ReadTracker {
             last_message: newer(row.last_message, shown),
             ..row
         };
-        // Deleted: read as far as it, with no mark (it cannot be named).
-        if gone {
-            next.last_read = next.last_message;
-        }
-        if next.last_read >= next.last_message {
+        // A deleted one is read, but it cannot be named in a mark. The
+        // pointer stays, for what comes on screen in its place.
+        if gone || next.last_read >= next.last_message {
             next.unread = 0;
             next.mentions = 0;
         }

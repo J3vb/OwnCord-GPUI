@@ -83,14 +83,18 @@ impl Window {
                 row.refresh_reply(e.message_id, &e.content);
             }
         }
-        // A parent deleted while the page was read: its snippet is gone.
+        self.redact_deleted_parent(&mut row);
+        self.keep_newer_poll(id, &mut row);
+        self.with_marks_since(from, row)
+    }
+
+    /// Takes the snippet out of a row whose parent is known to be deleted.
+    pub(super) fn redact_deleted_parent(&self, row: &mut MessageRow) {
         if let Some(parent) = row.reply.as_ref().map(|r| r.id)
             && self.recent_deletes.contains(&parent)
         {
             row.redact_reply(parent);
         }
-        self.keep_newer_poll(id, &mut row);
-        self.with_marks_since(from, row)
     }
 }
 
