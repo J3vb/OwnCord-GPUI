@@ -15,6 +15,7 @@ use owncord_client::types::{
     SoundShareProblem, UserId, VoiceError, VoiceNotice, VoiceRoomWarning, WsErrorCode,
 };
 use owncord_ui::errors::refusal;
+use owncord_ui::toast::withdraw;
 use owncord_ui::voice::person_name;
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::{KeyReview, ViewModels};
@@ -58,6 +59,14 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
             return;
         }
     }
+    if let VoiceNotice::Device(report) = notice
+        && matches!(
+            report.status,
+            DeviceStatus::Working | DeviceStatus::Switched
+        )
+    {
+        trouble_is_over(report.kind, cx);
+    }
     if let Some((kind, text)) = message(notice, models, cx) {
         let mut toast = Toast::new(kind, text);
         if let Some(review) = key_to_review(notice) {
@@ -73,7 +82,7 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
                 drop(asked);
             });
         }
-        // It stays until it is closed, also when a notification opens another
+        // It stays until it is closed or the device works again, also when a notification opens another
         // server: the user may be away, or the PC only just awake. Trouble
         // with a device is about this PC, not about a server.
         if matches!(
@@ -326,6 +335,19 @@ fn moved(
             .arg("name", by.name.to_string())
             .arg("channel", channel),
         None => Text::new(Key::VoiceMoved).arg("channel", channel),
+    }
+}
+
+/// Takes back what was said about `kind`: one works again.
+fn trouble_is_over(kind: DeviceKind, cx: &mut App) {
+    for status in [
+        DeviceStatus::Missing,
+        DeviceStatus::Failed,
+        DeviceStatus::Refused,
+    ] {
+        if let Some((_, text)) = device(DeviceReport { kind, status }) {
+            withdraw(text, cx);
+        }
     }
 }
 
