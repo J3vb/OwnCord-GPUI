@@ -2494,6 +2494,7 @@ dependencies = [
  "owncord-client",
  "owncord-services",
  "owncord-testserver",
+ "owncord-testutil",
  "owncord-ui",
  "owncord-viewmodel",
 ]

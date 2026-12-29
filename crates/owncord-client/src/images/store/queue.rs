@@ -172,6 +172,12 @@ impl Slots {
         self.0.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// How many stand in the queue.
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> usize {
+        self.lock().waiting.len()
+    }
+
     /// Waits for a slot. Dropping the future leaves the queue, and passes on
     /// a slot that was given meanwhile.
     pub(super) async fn take(&self, wanted: &Arc<Wanted>) -> Result<Slot, LetGo> {
