@@ -319,6 +319,18 @@ fn the_about_page_asks_and_offers(cx: &mut TestAppContext) {
     assert!(!fake.store.bool(registry::UPDATE_CHECKS));
 }
 
+/// The notes of the running version wrap inside the page, as wide as they are.
+#[gpui::test]
+fn the_notes_of_this_version_stay_inside_the_page(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    let first = release_notes::bundled().remove(0);
+    *fake.version.borrow_mut() = first.version.into();
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    let page = vcx.debug_bounds("settings-page").unwrap();
+    let notes = vcx.debug_bounds("about-notes").unwrap();
+    assert!(notes.right() <= page.right(), "{notes:?} in {page:?}");
+}
+
 fn stranger(name: &str) -> ServerEpoch {
     ServerEpoch {
         key: name.to_lowercase(),
