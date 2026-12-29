@@ -65,7 +65,7 @@ jobs:
       - name: libwebrtc
         run: bash scripts/webrtc-toolchain.sh
       # No cache: a package holds only what this run compiled.
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-auditable@0.7.8
       - name: Release build
@@ -139,7 +139,7 @@ jobs:
           /tmp/rustup-init -y --profile minimal --no-modify-path \
             --default-toolchain "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-auditable@0.7.8,cargo-about@0.9.3
       - name: Release build
