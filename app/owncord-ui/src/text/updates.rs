@@ -43,7 +43,7 @@ keys! {
     /// Why: not what was announced, or not signed.
     UpdateFailedDamaged = "The download did not pass its checks, so nothing was installed.";
     /// Why: the disk.
-    UpdateFailedDisk = "Couldn't save it. Is the disk full?";
+    UpdateFailedDisk = "Couldn't save it. Is the disk full, or the app's folder read-only?";
     /// Why: the new files.
     UpdateFailedInstall = "Couldn't put it in place. Your version still works.";
     /// Why: the offer is old.

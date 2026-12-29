@@ -86,14 +86,58 @@ Check 'and started' (Wait-Until { (Has-Window) -and (App).Id -ne $first } 60)
 Stop-Process -Name owncord-native
 Start-Sleep 2
 
+# Updates that go wrong. First without the room for the new version: the old
+# one stays and starts again.
+$disk = "$env:TEMP\oc-small.vhd"
+$mounted = 'O:'
+$megabytes = [int][math]::Ceiling((Get-Item $exe).Length / 1MB) + 40
+@"
+create vdisk file="$disk" maximum=$megabytes type=fixed
+select vdisk file="$disk"
+attach vdisk
+create partition primary
+format fs=ntfs quick
+assign letter=$($mounted[0])
+"@ | diskpart | Out-Host
+Check 'the small disk is there' ($LASTEXITCODE -eq 0)
+$small = "$mounted\OwnCord"
+Check 'it installs on a small disk' ((Run-It $setup @('/S', "/D=$small")) -eq 0)
+$before = (Get-FileHash "$small\owncord-native.exe").Hash
+# -Wait would wait for the app it starts too.
+$setupRun = Start-Process $setup @('/UPDATE', '/S', '/R', "/D=$small") -PassThru
+Check 'an update that does not fit fails' ($setupRun.WaitForExit(60000) -and $setupRun.ExitCode -eq 2)
+Check 'the version that was there starts' (Wait-Until { (App).Path -eq "$small\owncord-native.exe" } 20)
+Check 'and is unchanged' ((Get-FileHash "$small\owncord-native.exe").Hash -eq $before)
+Check 'nothing half is left' (-not (Test-Path "$small\owncord-native.exe.new"))
+Stop-Process -Name owncord-native
+Start-Sleep 2
+Start-Process "$small\uninstall.exe" @('/S')
+Check 'it leaves the small disk' (Wait-Until { -not (Test-Path $small) -and -not (Test-Path $entry) } 60)
+Start-Sleep 2
+
+# The installer is stopped halfway, as when the PC goes off.
+Check 'it installs again' ((Run-It $setup @('/S')) -eq 0)
+$before = (Get-FileHash $exe).Hash
+$setupRun = Start-Process $setup @('/UPDATE', '/S', '/R') -PassThru
+Check 'the update has begun' (Wait-Until { Test-Path "$exe.new" } 30)
+Stop-Process -Id $setupRun.Id
+Start-Sleep 1
+Check 'the version that was there is whole' ((Get-FileHash $exe).Hash -eq $before)
+Check 'the next update works' ((Run-It $setup @('/UPDATE', '/S')) -eq 0 -and -not (Test-Path "$exe.new"))
+
 # A second copy in a folder of its own stays known to Windows when the first
 # one is removed.
 $other = "$env:LOCALAPPDATA\Programs\OwnCord Other"
 Check 'it installs in another folder' ((Run-It $setup @('/S', "/D=$other")) -eq 0 -and (Test-Path "$other\owncord-native.exe"))
+$menuEntry = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\OwnCord (Native).lnk"
+$updates = "$env:LOCALAPPDATA\OwnCordNative\updates"
+New-Item "$updates\OwnCordNative-setup.exe" -Force | Out-Null
 Start-Process "$dir\uninstall.exe" @('/S')
 Check 'the first copy goes away' (Wait-Until { -not (Test-Path $dir) } 60)
 Start-Sleep 2
 Check 'Windows still lists the second' ((Get-ItemProperty $entry).InstallLocation -eq $other)
+Check 'the shortcut of the second is still there' (Test-Path $menuEntry)
+Check 'no downloaded installer is left' (-not (Test-Path $updates))
 $dir = $other
 $exe = "$dir\owncord-native.exe"
 Start-Process $exe
@@ -110,6 +154,7 @@ cmdkey /generic:test.com.owncord.other /user:someone /pass:nothing | Out-Null
 Start-Process "$dir\uninstall.exe" @('/S', '/FORGET')
 Check 'it goes away' (Wait-Until { -not (Test-Path $dir) -and -not (Test-Path $entry) } 60)
 Start-Sleep 2
+Check 'no shortcut is left' (-not (Test-Path $menuEntry))
 Check 'no link handler is left' (-not (Test-Path $scheme))
 Check 'no login entry is left' (-not (Get-Item $run).GetValue('OwnCordNative'))
 Check 'no data is left' (-not (Test-Path "$env:APPDATA\OwnCordNative") -and -not (Test-Path "$env:LOCALAPPDATA\OwnCordNative"))

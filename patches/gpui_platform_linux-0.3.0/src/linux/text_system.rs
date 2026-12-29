@@ -164,5 +164,28 @@ mod tests {
         assert!(named(&system));
     }
 
+    #[test]
+    fn a_font_of_the_app_replaces_an_installed_one_of_the_same_name() {
+        // The installed one differs in its units, to tell the two apart.
+        let mut installed = INTER.to_vec();
+        let head = installed.windows(4).position(|tag| tag == b"head").unwrap();
+        let start = u32::from_be_bytes(installed[head + 8..head + 12].try_into().unwrap());
+        let units = start as usize + 18;
+        installed[units..units + 2].copy_from_slice(&1000_u16.to_be_bytes());
+
+        let system = LateTextSystem::new("IBM Plex Sans");
+        system.add_fonts(vec![Cow::Owned(installed)]).unwrap();
+        system.add_fonts(vec![Cow::Borrowed(FONT)]).unwrap();
+        let units = || {
+            let id = system.font_id(&gpui::font("Inter")).unwrap();
+            system.font_metrics(id).units_per_em
+        };
+        assert_eq!(units(), 1000, "another family leaves it alone");
+        system.add_fonts(vec![Cow::Borrowed(INTER)]).unwrap();
+        assert_eq!(units(), 2048);
+    }
+
+    const INTER: &[u8] =
+        include_bytes!("../../../../app/owncord-ui/assets/fonts/Inter-Regular.ttf");
     const FONT: &[u8] = include_bytes!("../../../gpui-0.3.0/test_fonts/GpuiTestColor.ttf");
 }

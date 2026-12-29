@@ -493,3 +493,32 @@ async fn a_download_starts_over_on_what_a_broken_one_left() {
     drop(pc.download(&offer).await.unwrap());
     assert_eq!(read(&pc.dir.join("app.new")), NEW);
 }
+
+/// Edge case: the app was killed during a download, or was started by the
+/// installer that updated it. Neither file stays; one in use does.
+#[tokio::test]
+async fn the_file_of_an_earlier_update_goes_at_the_next_check() {
+    let pc = Pc::new("leftover");
+    std::fs::write(pc.dir.join("app.new"), "half").unwrap();
+    let updater = pc.updater();
+    let Ok(Verdict::Offer(offer)) = check(&updater).await else {
+        panic!("no offer");
+    };
+    assert_eq!(pc.files(), ["app", "update_state.json"]);
+    let ready = updater.download_at(&offer, Arc::default(), today()).await;
+    check(&updater).await.unwrap();
+    assert_eq!(read(&pc.dir.join("app.new")), NEW, "not put in place yet");
+    drop(ready);
+
+    let mut updater = pc.updater();
+    updater.setup.install = InstallKind::WindowsInstaller;
+    std::fs::create_dir(pc.dir.join("updates")).unwrap();
+    std::fs::write(updater.staged(), "the installer").unwrap();
+    std::fs::write(pc.dir.join("updates/other"), "not ours").unwrap();
+    check(&updater).await.unwrap();
+    assert!(!updater.staged().exists());
+    assert!(pc.dir.join("updates/other").exists());
+    std::fs::remove_file(pc.dir.join("updates/other")).unwrap();
+    check(&updater).await.unwrap();
+    assert!(!pc.dir.join("updates").exists());
+}

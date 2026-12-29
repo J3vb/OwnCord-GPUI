@@ -46,16 +46,12 @@ pub(super) fn is_on_at(path: &Path) -> io::Result<bool> {
     }))
 }
 
-fn exec(exe: &Path) -> io::Result<String> {
-    Ok(format!("{} {MINIMIZED_ARG}", file::quoted(exe)?))
-}
-
 pub(super) fn add_at(path: &Path, entry: LoginEntry<'_>, exe: &Path) -> io::Result<()> {
     let text = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nTerminal=false\n\
+        "[Desktop Entry]\nType=Application\nName={}\n{}Terminal=false\n\
          StartupNotify=false\n",
         entry.display_name,
-        exec(exe)?,
+        file::starting(exe, MINIMIZED_ARG)?,
     );
     file::write(path, &text)
 }
@@ -74,9 +70,11 @@ pub(super) fn repair_at(path: &Path, exe: &Path) -> io::Result<bool> {
     if !file::value(&text, "Exec").is_some_and(gone) {
         return Ok(false);
     }
-    let Some(fixed) = file::with_exec(&text, &exec(exe)?) else {
+    let exec = format!("{} {MINIMIZED_ARG}", file::quoted(exe)?);
+    let Some(fixed) = file::with_value(&text, "Exec", &exec) else {
         return Ok(false);
     };
+    let fixed = file::with_value(&fixed, "TryExec", &file::plain(exe)).unwrap_or(fixed);
     file::write(path, &fixed)?;
     Ok(true)
 }
@@ -125,6 +123,8 @@ mod tests {
         assert!(is_on_at(&path).unwrap());
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("/app\" --minimized\n"), "{text}");
+        let program = file::value(&text, "TryExec").unwrap();
+        assert!(Path::new(program).is_file(), "{program}");
         for off in ["Hidden=true\n", "X-GNOME-Autostart-enabled=false\n"] {
             std::fs::write(&path, format!("{text}{off}")).unwrap();
             assert!(!is_on_at(&path).unwrap(), "{off}");
