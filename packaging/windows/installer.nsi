@@ -152,6 +152,9 @@ Function ${un}WaitForTheApp
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \
       "OwnCord is still running. Close it, also from its icon beside the clock, then choose Retry." \
       /SD IDCANCEL IDRETRY again
+!if "${un}" == ""
+    Call StartTheApp
+!endif
     SetErrorLevel 2
     Quit
     again:

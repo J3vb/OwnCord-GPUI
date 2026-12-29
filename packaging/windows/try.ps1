@@ -112,7 +112,8 @@ Check 'nothing half is left' (-not (Test-Path "$small\owncord-native.exe.new"))
 Stop-Process -Name owncord-native
 Start-Sleep 2
 Start-Process "$small\uninstall.exe" @('/S')
-Check 'it leaves the small disk' (Wait-Until { -not (Test-Path $small) } 60)
+Check 'it leaves the small disk' (Wait-Until { -not (Test-Path $small) -and -not (Test-Path $entry) } 60)
+Start-Sleep 2
 
 # The installer is stopped halfway, as when the PC goes off.
 Check 'it installs again' ((Run-It $setup @('/S')) -eq 0)
