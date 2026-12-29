@@ -178,16 +178,27 @@ fn libraries_html(
             ((id.name.as_str(), id.version.as_str()), l)
         })
         .collect();
-    let mut page = String::new();
+    // One text often differs between libraries in its line breaks only.
+    let mut texts: Vec<(&Licence, Vec<String>)> = Vec::new();
+    let mut places: HashMap<_, usize> = HashMap::new();
     for licence in licences {
-        let mut users = Vec::new();
+        let next = texts.len();
+        let place = *places
+            .entry((&licence.name, words(&licence.text)))
+            .or_insert(next);
+        if place == next {
+            texts.push((licence, Vec::new()));
+        }
         for User { package } in &licence.used_by {
             let library = by_id
                 .get(&(package.name.as_str(), package.version.as_str()))
                 .with_context(|| format!("{} is not in the list of crates", package.name))?;
-            users.push(link(&library.listed.package));
+            texts[place].1.push(link(&library.listed.package));
         }
-        section(&mut page, &licence.name, &users, &licence.text);
+    }
+    let mut page = String::new();
+    for (licence, users) in &texts {
+        section(&mut page, &licence.name, users, &licence.text);
     }
     quote(&mut page, licences, libraries);
     name_holders(&mut page, licences, libraries, holders)?;
@@ -435,6 +446,18 @@ mod tests {
         );
         let page = page(&[form("The Apache License, 2.0", &["d"])], &[d]).unwrap();
         assert!(!page.contains("Notices of"), "{page}");
+    }
+
+    #[test]
+    fn libraries_with_the_same_words_share_a_text() {
+        let both = [library("d", "MIT", &[], &[]), library("e", "MIT", &[], &[])];
+        let licences = [
+            form("The MIT licence", &["d"]),
+            form("The  MIT\nlicence", &["e"]),
+        ];
+        let page = page(&licences, &both).unwrap();
+        assert_eq!(page.matches("<pre>").count(), 1, "{page}");
+        assert!(page.contains(">d 1.0.0<") && page.contains(">e 1.0.0<"));
     }
 
     #[test]
