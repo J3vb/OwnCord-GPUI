@@ -1,0 +1,11 @@
+import fs from 'node:fs';
+const pages = await (await fetch('http://127.0.0.1:9222/json')).json();
+console.log(pages.map(p => [p.type, p.title, p.url]));
+const page = pages.find(p => p.type === 'page' && /tauri/.test(p.url)) ?? pages[0];
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+const seed = JSON.parse(fs.readFileSync('tmp-audit/seed.json', 'utf8'));
+const expression = `(() => { const s = ${JSON.stringify(seed)}; for (const k in s) localStorage.setItem(k, s[k]); return location.origin + ' ' + localStorage.length; })()`;
+const answer = await new Promise(ok => { ws.onmessage = m => ok(m.data); ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression } })); });
+console.log(answer);
+ws.close();

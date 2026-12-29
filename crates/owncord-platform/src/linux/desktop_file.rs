@@ -38,6 +38,22 @@ pub(crate) fn quoted(program: &Path) -> io::Result<String> {
     Ok(quoted)
 }
 
+/// The lines that start `program` with `args`. `TryExec` makes the desktop
+/// pass over the entry once the program is gone.
+///
+/// # Errors
+///
+/// As [`quoted`].
+pub(crate) fn starting(program: &Path, args: &str) -> io::Result<String> {
+    let exec = quoted(program)?;
+    Ok(format!("TryExec={}\nExec={exec} {args}\n", plain(program)))
+}
+
+/// `program` as a `TryExec` value.
+pub(crate) fn plain(program: &Path) -> String {
+    program.to_string_lossy().replace('\\', "\\\\")
+}
+
 /// The program an `Exec` value starts, its escapes and quoting undone;
 /// `None` when its quote is never closed.
 pub(crate) fn program(exec: &str) -> Option<String> {
@@ -89,16 +105,13 @@ pub(crate) fn value<'a>(entry: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-/// `entry` with the main group's `Exec` value replaced; its other lines
+/// `entry` with the main group's value of `key` replaced; its other lines
 /// stay. `None` when it has no such line.
-pub(crate) fn with_exec(entry: &str, exec: &str) -> Option<String> {
+pub(crate) fn with_value(entry: &str, key: &str, value: &str) -> Option<String> {
     let at = main_group(entry)
-        .find(|(_, line)| {
-            line.split_once('=')
-                .is_some_and(|(k, _)| k.trim() == "Exec")
-        })?
+        .find(|(_, line)| line.split_once('=').is_some_and(|(k, _)| k.trim() == key))?
         .0;
-    let new = format!("Exec={exec}");
+    let new = format!("{key}={value}");
     let lines: Vec<&str> = entry
         .split('\n')
         .enumerate()
@@ -175,9 +188,9 @@ mod tests {
                      X-GNOME-Autostart-enabled=false\n[Desktop Action a]\nExec=/other\n";
         assert_eq!(value(entry, "Exec"), Some("/old --minimized"));
         assert_eq!(value(entry, "X-GNOME-Autostart-enabled"), Some("false"));
-        let fixed = with_exec(entry, "/new").unwrap();
+        let fixed = with_value(entry, "Exec", "/new").unwrap();
         assert_eq!(fixed, entry.replace("/old --minimized", "/new"));
         let without = "[Desktop Entry]\nName=x\n[Desktop Action a]\nExec=/other\n";
-        assert_eq!(with_exec(without, "/new"), None);
+        assert_eq!(with_value(without, "Exec", "/new"), None);
     }
 }

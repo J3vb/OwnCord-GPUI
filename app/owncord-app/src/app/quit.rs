@@ -28,7 +28,7 @@ pub(super) fn serve_later_launches(
     if cfg!(debug_assertions) {
         return;
     }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = os::program() {
         // detached: ends by itself; without it the next start repairs the entry.
         tokio::task::spawn_blocking(os::repair_login_entry);
         // detached: ends by itself; without it the next start registers the handler.
