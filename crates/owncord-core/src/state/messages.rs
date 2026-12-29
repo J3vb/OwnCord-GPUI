@@ -136,6 +136,8 @@ impl DomainState {
         };
         let mut row = MessageRow::on_our_clock(m, clock_offset_ms);
         win.keep_newer_poll(m.id, &mut row);
+        // The delete of what it answers can arrive before it.
+        win.redact_deleted_parent(&mut row);
         let row = Arc::new(row);
         let known = win.rows.get(&m.id).cloned();
         // The echo is reconciled whether or not history already brought the

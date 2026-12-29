@@ -72,7 +72,7 @@ impl DomainState {
         };
         let mut out = Vec::new();
         for t in &away.followed {
-            out.extend(self.read.follow(t.id));
+            out.extend(self.read.follow(t.id, false));
         }
         out.extend(self.threads.put_back(away.followed));
         out

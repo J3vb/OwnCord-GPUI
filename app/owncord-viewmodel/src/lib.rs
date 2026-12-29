@@ -73,6 +73,7 @@ pub use channels::tree::{
 pub use conversation::blocked_runs::Fold;
 pub use conversation::composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use conversation::emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
+pub use conversation::forms::{PollForm, PostAnswers, PostForm};
 pub use conversation::pins::PinChanges;
 pub use conversation::places::{Anchor, Places};
 pub use conversation::threads::ThreadList;

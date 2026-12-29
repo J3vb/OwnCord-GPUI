@@ -11,9 +11,12 @@
 use std::collections::{HashMap, HashSet};
 
 use owncord_client::gifs::Gif;
-use owncord_client::types::{ChannelId, MessageId, ReplyTo, SavedDraft, SessionId};
+use owncord_client::types::{
+    ChannelId, ClientMessageId, MessageId, ReplyTo, SavedDraft, SessionId,
+};
 
 use crate::conversation::autocomplete::PickedMention;
+use crate::conversation::forms::{Forms, PollForm, PostForm};
 
 /// The conversation a draft belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -105,6 +108,8 @@ pub struct ComposerDrafts {
     /// Half-written moderation notes, by the report or appeal. They are not
     /// kept across restarts (D-320).
     notes: HashMap<(SessionId, String), String>,
+    /// Half-written posts, polls and thread names.
+    forms: Forms,
 }
 
 impl ComposerDrafts {
@@ -118,9 +123,13 @@ impl ComposerDrafts {
         self.drafts.get(&key).map_or("", |d| d.text.as_str())
     }
 
+    fn is_gone(&self, key: DraftKey) -> bool {
+        self.ended.contains(&key.session) || self.removed.contains(&key)
+    }
+
     /// Parks `draft` as the draft of `key`; an empty one removes it.
     pub fn set(&mut self, key: DraftKey, draft: Draft) {
-        if draft.is_empty() || self.ended.contains(&key.session) || self.removed.contains(&key) {
+        if draft.is_empty() || self.is_gone(key) {
             self.drafts.remove(&key);
         } else {
             self.drafts.insert(key, draft);
@@ -183,6 +192,60 @@ impl ComposerDrafts {
         }
     }
 
+    /// Keeps the post written for the forum `at`; `false` when that is gone.
+    pub fn keep_post(&mut self, at: DraftKey, form: PostForm) -> bool {
+        let there = !self.is_gone(at);
+        if there {
+            self.forms.posts.insert(at, form);
+        }
+        there
+    }
+
+    /// Takes the kept post of the forum `at` back.
+    pub fn take_post(&mut self, at: DraftKey) -> Option<PostForm> {
+        self.forms.posts.remove(&at)
+    }
+
+    /// Keeps the poll written for the conversation `at`.
+    pub fn keep_poll(&mut self, at: DraftKey, form: PollForm) {
+        if !self.is_gone(at) {
+            self.forms.polls.insert(at, form);
+        }
+    }
+
+    /// Takes the kept poll of the conversation `at` back.
+    pub fn take_poll(&mut self, at: DraftKey) -> Option<PollForm> {
+        self.forms.polls.remove(&at)
+    }
+
+    /// The server has the poll sent as `id`: it is forgotten, also by a
+    /// dialog that took it back already ([`Self::was_posted`]).
+    pub fn poll_posted(&mut self, at: DraftKey, id: ClientMessageId) {
+        let posted = |f: &PollForm| f.sent.as_ref().is_some_and(|(_, sent)| *sent == id);
+        if self.forms.polls.get(&at).is_some_and(posted) {
+            self.forms.polls.remove(&at);
+        } else {
+            self.forms.posted.insert(id);
+        }
+    }
+
+    /// Whether the server took the poll `id` after a dialog had it back.
+    pub fn was_posted(&self, id: ClientMessageId) -> bool {
+        self.forms.posted.contains(&id)
+    }
+
+    /// Keeps the name written for a thread on `message` in `at`.
+    pub fn keep_thread_name(&mut self, at: DraftKey, message: MessageId, name: String) {
+        if !self.is_gone(at) {
+            self.forms.threads.insert((at, message), name);
+        }
+    }
+
+    /// Takes the kept name of a thread on `message` in `at` back.
+    pub fn take_thread_name(&mut self, at: DraftKey, message: MessageId) -> Option<String> {
+        self.forms.threads.remove(&(at, message))
+    }
+
     /// Forgets the notes of `session`: the user may not moderate there any
     /// more.
     pub fn drop_notes(&mut self, session: SessionId) {
@@ -196,6 +259,7 @@ impl ComposerDrafts {
         self.removed.retain(|k| k.session != session);
         self.edits.retain(|(s, _), _| *s != session);
         self.drop_notes(session);
+        self.forms.session_ended(session);
         let before = self.drafts.len();
         self.drafts.retain(|k, _| k.session != session);
         self.drafts.len() != before
@@ -205,6 +269,7 @@ impl ComposerDrafts {
     pub fn channel_removed(&mut self, session: SessionId, channel: ChannelId) -> bool {
         let key = DraftKey { session, channel };
         self.removed.insert(key);
+        self.forms.channel_removed(session, channel);
         self.drafts.remove(&key).is_some()
     }
 
@@ -230,6 +295,7 @@ impl ComposerDrafts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owncord_client::types::PollDraft;
 
     fn key(s: u64, c: i64) -> DraftKey {
         DraftKey {
@@ -331,6 +397,46 @@ mod tests {
         d.keep_note(two, "a", "late".into());
         assert_eq!(d.note(two, "a"), "");
         assert!(d.is_empty(), "no composer has a draft");
+    }
+
+    // Edge case: the window closes after the forum or the sign-in went.
+    #[test]
+    fn unfinished_forms_go_with_their_channel_and_sign_in() {
+        let message = MessageId::new(9).unwrap();
+        let (gone, left, other) = (key(1, 10), key(1, 11), key(2, 10));
+        let keep = |d: &mut ComposerDrafts, at| {
+            d.keep_thread_name(at, message, "plans".into());
+            d.keep_poll(
+                at,
+                PollForm {
+                    draft: PollDraft {
+                        question: "Lunch?".into(),
+                        answers: Vec::new(),
+                        hours: 24,
+                        multi: false,
+                    },
+                    sent: None,
+                },
+            );
+            d.keep_post(at, PostForm::default())
+        };
+        let left_in = |d: &mut ComposerDrafts, at| {
+            let name = d.take_thread_name(at, message).is_some();
+            let poll = d.take_poll(at).is_some();
+            assert_eq!((name, poll), (poll, d.take_post(at).is_some()));
+            poll
+        };
+        let mut d = ComposerDrafts::new();
+        for at in [gone, left, other] {
+            assert!(keep(&mut d, at));
+        }
+        d.channel_removed(gone.session, gone.channel);
+        assert!(!left_in(&mut d, gone) && !keep(&mut d, gone));
+        assert!(left_in(&mut d, left), "and it comes back once");
+        assert!(!left_in(&mut d, left));
+        d.session_ended(other.session);
+        assert!(!left_in(&mut d, other) && !keep(&mut d, other));
+        assert!(!left_in(&mut d, other));
     }
 
     // Edge case: a closed DM is opened again under the same id.

@@ -41,12 +41,14 @@ use crate::rows::UNREAD_CAP;
 use crate::rows::UnreadRow;
 use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel};
 use owncord_proto::{ChannelId, MessageId, UserId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 use tokio::time::Instant;
 
 mod marks;
 mod panes;
+
+use threads::one_more;
 
 pub use panes::ReadPanes;
 
@@ -105,6 +107,8 @@ pub struct ReadTracker {
     gone: BTreeMap<ChannelId, MessageId>,
     /// Mentions counted here, until the server next says the total.
     counted: BTreeMap<ChannelId, BTreeSet<MessageId>>,
+    /// The messages counted as unread last, a few of each channel.
+    arrived: BTreeMap<ChannelId, VecDeque<MessageId>>,
     /// Mentions the server's total counted for a channel not live, before
     /// the message itself was heard of.
     ahead: BTreeMap<ChannelId, u32>,
@@ -255,6 +259,7 @@ impl ReadTracker {
             .collect();
         self.held.retain(|c, _| keep.contains(c));
         self.counted.clear();
+        self.arrived.clear();
         self.ahead.clear();
         self.before_follow.clear();
         out
@@ -295,16 +300,18 @@ impl ReadTracker {
         let mine = me == Some(m.user.id);
         let Some(row) = self.rows.get(&c).copied() else {
             self.note_before_follow(c, |row| {
-                row.last_message = newer(row.last_message, Some(m.id));
-                if mine {
-                    row.last_read = newer(row.last_read, Some(m.id));
-                    row.mentions = 0;
+                if one_more(row, m.id) && mine {
+                    *row = read_up_to(*row, m.id);
                 }
             });
             return None;
         };
         if row.last_message >= Some(m.id) {
-            return None;
+            return if mine {
+                self.wrote_before(row, m)
+            } else {
+                None
+            };
         }
         if mine {
             return self.wrote(c, m.id);
@@ -318,6 +325,7 @@ impl ReadTracker {
         };
         if !self.reads(c) {
             next.unread = next.unread.saturating_add(1).min(UNREAD_CAP);
+            self.note_arrived(c, m.id);
             if mention {
                 match self.ahead.get_mut(&c) {
                     Some(n) if *n > 0 => *n -= 1,
@@ -352,7 +360,13 @@ impl ReadTracker {
     pub fn read_state(&mut self, r: &ReadState) -> Vec<DeltaKind> {
         let c = r.channel_id;
         let Some(row) = self.rows.get(&c).copied() else {
-            self.before_follow.remove(&c);
+            if let Some(row) = self.before_follow.get_mut(&c) {
+                *row = UnreadRow {
+                    unread: r.unread_count,
+                    mentions: r.mention_count,
+                    ..UnreadRow::default()
+                };
+            }
             return Vec::new();
         };
         self.counted.remove(&c);
@@ -390,13 +404,13 @@ impl ReadTracker {
     /// `mention_count`: the server's total, ignored for the channel being
     /// read (its marks reset the total).
     pub fn mention_count(&mut self, channel: ChannelId, count: u32) -> Vec<DeltaKind> {
-        if self.reads(channel) {
-            return Vec::new();
-        }
         let Some(row) = self.rows.get(&channel).copied() else {
             self.note_before_follow(channel, |row| row.mentions = count);
             return Vec::new();
         };
+        if self.reads(channel) {
+            return Vec::new();
+        }
         self.counted.remove(&channel);
         let rise = count.saturating_sub(row.mentions);
         if rise > 0 && !self.panes.is_live(channel) {
@@ -430,7 +444,7 @@ impl ReadTracker {
             }
             let Some(row) = self.rows.get(&c).copied() else {
                 self.note_before_follow(c, |row| {
-                    row.last_message = newer(row.last_message, Some(e.message_id));
+                    one_more(row, e.message_id);
                 });
                 continue;
             };

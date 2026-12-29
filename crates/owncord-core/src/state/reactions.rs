@@ -450,8 +450,9 @@ impl DomainState {
             ..ticket
         };
         if win.fetch_gen != ticket.generation {
-            let next = (ticket.attempt < MAX_RECHECK_ATTEMPTS).then(|| again(win));
-            return (Vec::new(), next);
+            // The window was read meanwhile, which may not have reached this
+            // row: however often that happens, it is still to be read.
+            return (Vec::new(), Some(again(win)));
         }
         let Ok(page) = page else {
             let next = (ticket.attempt < MAX_RECHECK_ATTEMPTS).then(|| again(win));

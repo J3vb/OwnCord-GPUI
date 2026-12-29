@@ -16,22 +16,24 @@ use gpui::{
 };
 use owncord_client::types::{
     ActionOutcome, ClientMessageId, MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS,
-    MAX_POLL_QUESTION_CHARS, MIN_POLL_ANSWERS, POLL_HOURS, PollAction, PollDraft, PollProblem,
-    WsErrorCode,
+    MAX_POLL_QUESTION_CHARS, MIN_POLL_ANSWERS, PollAction, PollDraft, PollProblem, WsErrorCode,
 };
 use owncord_ui::components::{emoji_or_text, label_text};
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
 use owncord_ui::errors::refusal;
-use owncord_ui::kit::{IconName, MenuItem, icon, tooltip};
+use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
-    Button, ButtonKind, CheckBox, FieldEvent, Key, OverlayHost, Text, TextField, Theme, pressable,
+    Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, pressable,
 };
-use owncord_viewmodel::DraftKey;
+use owncord_viewmodel::{ComposerDrafts, DraftKey};
 
 use super::messages::{EMOJI_DECODE, Names};
 use super::shell::ServerShell;
 use crate::ChatActions;
+
+mod kept;
+mod options;
 
 /// How long a poll runs unless another time is chosen.
 const DEFAULT_HOURS: u32 = 24;
@@ -59,6 +61,7 @@ pub(crate) struct CreatePollDialog {
     window: AnyWindowHandle,
     /// The conversation it was opened from.
     at: DraftKey,
+    drafts: Entity<ComposerDrafts>,
     question: TextField,
     answers: Vec<Answer>,
     scroll: ScrollHandle,
@@ -71,7 +74,8 @@ pub(crate) struct CreatePollDialog {
     sent: Option<(PollDraft, ClientMessageId)>,
     /// Sending again can help: no answer came.
     again: bool,
-    _events: Subscription,
+    posted: bool,
+    _events: [Subscription; 3],
 }
 
 /// The dialog's line for how a post ended, and whether sending the same
@@ -96,17 +100,6 @@ fn outcome_error(outcome: Option<ActionOutcome>) -> Option<(Key, bool)> {
         Some(ActionOutcome::Unconfirmed) => (Key::PollPostUnconfirmed, true),
         Some(ActionOutcome::NotSent) | None => (Key::ErrorNotConnected, true),
     })
-}
-
-/// "4 hours", "3 days", "1 week".
-fn duration(hours: u32) -> Text {
-    let n = |key, n: u32| Text::new(key).arg("n", n.to_string());
-    match hours {
-        1 => Text::new(Key::PollHourOne),
-        168 => Text::new(Key::PollWeek),
-        h if h > 24 && h % 24 == 0 => n(Key::PollDays, h / 24),
-        h => n(Key::PollHours, h),
-    }
 }
 
 /// "Answer 1" in the first empty field.
@@ -137,12 +130,14 @@ impl CreatePollDialog {
         let (chat, names) = (Rc::clone(&shell.chat), Rc::clone(&shell.names));
         let question = TextField::new(Text::new(Key::PollQuestionHint), false, window, cx);
         let handle = window.window_handle();
+        let drafts = shell.models.read(cx).drafts.clone();
         let dialog = cx.new(|cx| {
             let events =
                 question.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
                     FieldEvent::Submit => this.focus_answer(0, window, cx),
                     FieldEvent::Changed => this.changed(cx),
                 });
+            let took = cx.observe(&drafts, |d: &mut Self, _, cx| d.posted_before(cx));
             let mut dialog = Self {
                 shell: weak,
                 chat,
@@ -150,6 +145,7 @@ impl CreatePollDialog {
                 names,
                 window: handle,
                 at,
+                drafts,
                 question,
                 answers: Vec::new(),
                 scroll: ScrollHandle::new(),
@@ -160,11 +156,13 @@ impl CreatePollDialog {
                 error: None,
                 sent: None,
                 again: false,
-                _events: events,
+                posted: false,
+                _events: [events, cx.on_release(Self::released), took],
             };
             for _ in 0..MIN_POLL_ANSWERS {
                 dialog.add_answer(window, cx);
             }
+            dialog.restore(window, cx);
             dialog
         });
         present(&host, &dialog, window, cx);
@@ -175,9 +173,7 @@ impl CreatePollDialog {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         self.again = false;
-        let written = |s: &str| !s.trim().is_empty();
-        let draft = self.draft(cx);
-        if written(&draft.question) || draft.answers.iter().any(|a| written(&a.0)) {
+        if self.is_written(cx) {
             drop(self.host.update(cx, |o, _| o.keep_on_scrim()));
         }
         cx.notify();
@@ -306,7 +302,7 @@ impl CreatePollDialog {
         }
         self.set_busy(true, cx);
         self.error = None;
-        let (chat, at) = (Rc::clone(&self.chat), self.at);
+        let (chat, at, drafts) = (Rc::clone(&self.chat), self.at, self.drafts.clone());
         let known = (self.sent.as_ref())
             .filter(|(sent, _)| *sent == draft)
             .map(|(_, id)| *id);
@@ -331,7 +327,14 @@ impl CreatePollDialog {
                         .await
                 }
             };
-            drop(me.update(cx, |d, cx| d.answered(outcome, cx)));
+            let told = me.update(cx, |d, cx| d.answered(outcome, cx));
+            // The window closed before the answer came.
+            if let (Err(_), Some(id), Some(ActionOutcome::Done)) = (told, id, outcome) {
+                drafts.update(cx, |d, cx| {
+                    d.poll_posted(at, id);
+                    cx.notify();
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -340,7 +343,10 @@ impl CreatePollDialog {
     fn answered(&mut self, outcome: Option<ActionOutcome>, cx: &mut Context<Self>) {
         self.set_busy(false, cx);
         match outcome_error(outcome) {
-            None => close_later(&self.host, cx.entity_id(), self.window, cx),
+            None => {
+                self.posted = true;
+                close_later(&self.host, cx.entity_id(), self.window, cx);
+            }
             Some((key, again)) => {
                 self.error = Some(key);
                 self.again = again;
@@ -449,57 +455,6 @@ impl CreatePollDialog {
                     }),
             )
     }
-
-    /// How long it runs, and whether a voter may pick several.
-    fn options(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let (me, multi) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let now = self.hours;
-        let hours = Button::new("poll-hours", ButtonKind::Secondary, duration(now))
-            .caret()
-            .disabled(self.busy)
-            .with_menu_from(move |_| {
-                let item = |hours: u32| {
-                    let me = me.clone();
-                    MenuItem::new(duration(hours), move |_, cx| {
-                        drop(me.update(cx, |d, cx| {
-                            d.hours = hours;
-                            d.changed(cx);
-                        }));
-                    })
-                    .picked(hours == now)
-                };
-                POLL_HOURS.into_iter().map(item).collect()
-            });
-        div()
-            .mt(t.space.s4)
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s2)
-                    .text_size(t.text.sm)
-                    .child(Text::new(Key::PollDuration).resolve())
-                    .child(div().debug_selector(|| "poll-hours".into()).child(hours)),
-            )
-            .child(
-                div().debug_selector(|| "poll-multi".into()).child(
-                    CheckBox::new("poll-multi", Text::new(Key::PollMulti))
-                        .checked(self.multi)
-                        .on_change(move |on, _, cx| {
-                            drop(multi.update(cx, |d, cx| {
-                                if !d.busy {
-                                    d.multi = on;
-                                    d.changed(cx);
-                                }
-                            }));
-                        }),
-                ),
-            )
-    }
 }
 
 impl Render for CreatePollDialog {
@@ -594,7 +549,9 @@ impl Render for CreatePollDialog {
 
 #[cfg(test)]
 mod tests {
+    use super::options::duration;
     use super::*;
+    use owncord_client::types::POLL_HOURS;
 
     #[test]
     fn a_failed_post_says_why_and_whether_sending_again_helps() {

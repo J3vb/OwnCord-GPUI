@@ -30,7 +30,7 @@ use proptest::test_runner::{Config, TestCaseError};
 use client::{Client, Shared, chan};
 use run::run;
 use server::Server;
-use steps::{Change, Net, Parts, Step, View, parts, steps};
+use steps::{Act, Change, Net, Parts, Step, View, parts, steps};
 use world::Msg;
 
 /// Compares what is on screen with what is true. With `present` every
@@ -200,4 +200,274 @@ fn a_mention_that_starts_a_follow_marks_the_closed_thread() {
         Step::View(View::Thread(None)),
     ];
     check(p, 0, &script).unwrap();
+}
+
+/// Orders of events that once ended wrong, each as short as it gets.
+#[test]
+fn rare_orders_end_right() {
+    let post = |at, by| {
+        let mention = false;
+        Step::Change(Change::Post { at, by, mention })
+    };
+    let mention = |at, by| {
+        let mention = true;
+        Step::Change(Change::Post { at, by, mention })
+    };
+    let many = |at, n| Step::Change(Change::PostMany { at, n });
+    let delete = |at, which, n| Step::Change(Change::Delete { at, which, n });
+    let react = |which, by| {
+        let (at, emoji, add) = (0, 0, true);
+        Step::Change(Change::React {
+            at,
+            which,
+            by,
+            emoji,
+            add,
+        })
+    };
+    let reply = |by, to| Step::Change(Change::Reply { at: 0, by, to });
+    let send = Step::Act(Act::Send { w: 0, reply: None });
+    let cut = Step::Net(Net::Cut { read: false });
+    let wait = |ms| Step::Net(Net::Wait(ms));
+    let look_away = Step::View(View::Look { focused: false });
+    let start = |at, which| Step::Change(Change::StartThread { at, which });
+    let thread = |t| Step::View(View::Thread(t));
+
+    let threads = Parts {
+        reading: true,
+        threads: true,
+        ..Parts::default()
+    };
+    let drops = Parts {
+        drops: true,
+        marks: true,
+        ..Parts::default()
+    };
+    let paging = Parts {
+        paging: true,
+        marks: true,
+        ..Parts::default()
+    };
+    let cases: Vec<(&str, Parts, usize, Vec<Step>)> = vec![
+        (
+            "others write after the viewer in a thread, before its follow",
+            threads,
+            0,
+            vec![
+                post(0, 0),
+                post(0, 0),
+                look_away,
+                post(0, 0),
+                start(0, 0),
+                thread(Some(0)),
+                post(11, 68),
+                post(5, 27),
+            ],
+        ),
+        (
+            "the mention that started a follow is deleted, a reply stays",
+            Parts {
+                channels: true,
+                ..threads
+            },
+            0,
+            vec![
+                many(46, 3),
+                post(0, 0),
+                start(45, 0),
+                thread(Some(0)),
+                Step::Act(Act::Unread { w: 0, which: 0 }),
+                mention(91, 0),
+                post(31, 0),
+                look_away,
+                delete(191, 187, 1),
+            ],
+        ),
+        (
+            "the viewer wrote before the thread was open",
+            threads,
+            0,
+            vec![
+                post(0, 0),
+                start(0, 0),
+                post(1, 29),
+                Step::Net(Net::Flow),
+                Step::Change(Change::ReadElsewhere { at: 19 }),
+                thread(Some(0)),
+                Step::Act(Act::Unread { w: 0, which: 0 }),
+                thread(None),
+                post(35, 0),
+            ],
+        ),
+        (
+            "a mention in the thread being read, before its follow",
+            Parts {
+                sends: true,
+                drops: true,
+                ..threads
+            },
+            0,
+            vec![
+                post(0, 17),
+                start(0, 0),
+                thread(Some(0)),
+                Step::Net(Net::Answer(43)),
+                Step::Net(Net::Read(1)),
+                mention(19, 3),
+                wait(600),
+                look_away,
+            ],
+        ),
+        (
+            "all that was heard of is deleted, and older messages come",
+            drops,
+            5,
+            vec![
+                post(0, 0),
+                Step::Net(Net::Flow),
+                Step::Net(Net::Serve(0)),
+                post(0, 0),
+                delete(0, 105, 3),
+                delete(0, 60, 3),
+            ],
+        ),
+        (
+            "a reaction whose row a resync does not reach",
+            Parts {
+                reading: true,
+                ..drops
+            },
+            5,
+            vec![
+                delete(0, 0, 1),
+                post(0, 29),
+                react(13, 42),
+                Step::Net(Net::Answer(0)),
+                wait(100),
+                Step::Net(Net::Fail(0)),
+                cut,
+                post(0, 0),
+                post(0, 0),
+            ],
+        ),
+        (
+            "an own reaction that a drop swallowed",
+            Parts {
+                paging: true,
+                sends: true,
+                ..drops
+            },
+            10,
+            vec![
+                send,
+                wait(100),
+                Step::Act(Act::React {
+                    w: 0,
+                    which: 0,
+                    emoji: 0,
+                    add: true,
+                }),
+                cut,
+                Step::Net(Net::Answer(0)),
+                Step::View(View::Jump { w: 0, which: 27 }),
+                send,
+                post(0, 0),
+                post(0, 0),
+                send,
+                post(0, 0),
+                post(0, 0),
+            ],
+        ),
+        (
+            "a page read before an edit lands offline",
+            Parts {
+                channels: true,
+                ..drops
+            },
+            0,
+            vec![
+                post(33, 0),
+                post(40, 0),
+                wait(100),
+                Step::View(View::Main(215)),
+                Step::Net(Net::Serve(19)),
+                Step::Change(Change::Edit { at: 121, which: 0 }),
+                delete(54, 0, 1),
+                Step::Net(Net::Flow),
+                cut,
+                many(97, 5),
+            ],
+        ),
+        (
+            "a reply comes after the delete of what it answers",
+            paging,
+            9,
+            vec![
+                post(0, 0),
+                delete(0, 0, 2),
+                post(0, 0),
+                post(0, 0),
+                post(0, 0),
+                wait(100),
+                post(0, 0),
+                many(0, 4),
+                reply(0, 0),
+                delete(0, 0, 1),
+                many(0, 3),
+                reply(41, 96),
+                delete(0, 101, 2),
+                Step::Net(Net::Swap),
+            ],
+        ),
+        (
+            "an own message comes after a later one",
+            Parts {
+                marks: true,
+                reading: true,
+                ..Parts::default()
+            },
+            2,
+            vec![
+                post(0, 0),
+                Step::Net(Net::Flow),
+                Step::View(View::Bottom {
+                    main: false,
+                    dm: false,
+                    thread: false,
+                }),
+                mention(0, 27),
+                wait(600),
+                post(0, 53),
+                Step::Change(Change::Ask { at: 0 }),
+                Step::Net(Net::Swap),
+            ],
+        ),
+        (
+            "a delete between the two reads of a channel, and new messages",
+            Parts {
+                channels: true,
+                sends: true,
+                threads: true,
+                ..paging
+            },
+            0,
+            vec![
+                many(139, 4),
+                Step::Net(Net::Flow),
+                Step::View(View::Main(35)),
+                send,
+                send,
+                Step::Net(Net::Answer(5)),
+                delete(205, 202, 1),
+                send,
+            ],
+        ),
+    ];
+    let wrong: Vec<String> = (cases.into_iter())
+        .filter_map(|(name, p, before, script)| {
+            let e = check(p, before, &script).err()?;
+            Some(format!("{name}: {e}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

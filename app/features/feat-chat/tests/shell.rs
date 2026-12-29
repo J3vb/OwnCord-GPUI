@@ -701,13 +701,36 @@ fn open_with_models(
         m
     });
     let sent = Rc::new(Sent::default());
-    let chat = Chat(Rc::clone(&sent));
-    let m = models.clone();
+    let (shell, vcx) = shell_window(cx, window, &models, &sent);
+    (shell, sent, vcx, models)
+}
+
+fn shell_window(
+    cx: &mut TestAppContext,
+    window: Size<Pixels>,
+    models: &Entity<ViewModels>,
+    sent: &Rc<Sent>,
+) -> (Entity<ServerShell>, VisualTestContext) {
+    let (m, chat) = (models.clone(), Chat(Rc::clone(sent)));
     let (shell, _, vcx) = owncord_ui::testing::open_window(cx, window, move |w, cx| {
         cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx))
     });
     vcx.run_until_parked();
-    (shell, sent, vcx, models)
+    (shell, vcx)
+}
+
+/// The window goes to the tray and opens again, with the same models.
+fn to_the_tray_and_back(
+    shell: Entity<ServerShell>,
+    mut vcx: VisualTestContext,
+    models: &Entity<ViewModels>,
+    sent: &Rc<Sent>,
+) -> (Entity<ServerShell>, VisualTestContext) {
+    let size = vcx.update(|w, _| w.viewport_size());
+    drop(shell);
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    shell_window(&mut vcx.cx, size, models, sent)
 }
 
 fn open_channel(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<ChannelId> {

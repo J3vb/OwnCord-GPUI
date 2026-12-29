@@ -71,6 +71,13 @@ pub fn close_later(
     });
 }
 
+/// Whether `window` itself is closed, as it is in the tray, and not only a
+/// dialog in it. For a dialog that is released: what the user wrote in it is
+/// kept then (D-521).
+pub fn window_closed(window: AnyWindowHandle, cx: &App) -> bool {
+    !cx.windows().contains(&window)
+}
+
 /// Says a refusal as a toast when the dialog that asked was closed before the
 /// answer came (`told`, the update of its entity, failed): nothing else does.
 pub fn tell_if_closed<T>(told: &gpui::Result<T>, refusal: Option<Text>, cx: &mut App) {

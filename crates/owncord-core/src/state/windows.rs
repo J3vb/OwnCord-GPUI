@@ -267,6 +267,12 @@ impl DomainState {
         self.windows.get(&w).is_some_and(|win| win.needs_fetch)
     }
 
+    /// The oldest message `w` holds.
+    pub fn oldest_row(&self, w: WindowKey) -> Option<MessageId> {
+        let win = self.windows.get(&w)?;
+        win.rows.first_key_value().map(|(id, _)| *id)
+    }
+
     /// The newest known id of `w`.
     pub fn newest(&self, w: WindowKey) -> Option<MessageId> {
         self.windows.get(&w).and_then(Window::newest)

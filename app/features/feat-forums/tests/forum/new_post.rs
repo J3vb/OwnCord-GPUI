@@ -242,3 +242,96 @@ fn a_post_with_files_says_when_none_may_go(cx: &mut TestAppContext) {
     f.click("new-post-submit");
     assert_eq!(f.sent().len(), 1);
 }
+
+/// The window goes to the tray while a post is written: New Post has it
+/// again, and its files are still there. Cancel drops it for good.
+#[gpui::test]
+fn the_tray_keeps_what_was_written(cx: &mut TestAppContext) {
+    let mut f = opened(cx);
+    f.vcx.simulate_input("Chairs");
+    f.click("new-post-tag-3");
+    f.click("new-post-message");
+    f.vcx.simulate_input("Some");
+    f.through_the_tray(|_| {});
+    assert!(!f.seen("new-post"));
+    assert_eq!(f.ended(), [], "the files stay");
+    f.click("forum-new-post");
+    f.offline.set(true);
+    f.click("new-post-submit");
+    f.offline.set(false);
+    f.through_the_tray(|_| {});
+    f.click("forum-new-post");
+    f.click("new-post-submit");
+    let sent = f.sent();
+    assert_eq!((&*sent[0].title, &*sent[0].content), ("Chairs", "Some"));
+    assert_eq!(sent[0].tags, [tag(3)]);
+    f.answer(PostOutcome::NotSent);
+    f.click("new-post-cancel");
+    assert_eq!(f.ended(), [(false, 0)]);
+    f.click("forum-new-post");
+    f.click("new-post-submit");
+    assert_eq!(f.error(), "Give your post a title.");
+
+    // Nothing written: nothing to keep.
+    f.through_the_tray(|_| {});
+    assert_eq!(f.ended(), [(false, 0)]);
+}
+
+/// Edge case: the post is on its way when the window goes, and its answer
+/// comes while there is none.
+#[gpui::test]
+fn an_answer_that_came_in_the_tray_counts(cx: &mut TestAppContext) {
+    let mut f = opened(cx);
+    f.vcx.simulate_input("Chairs");
+    f.files(PostFiles::Ready(vec!["up-1".into()]));
+    f.click("new-post-submit");
+    f.through_the_tray(|f| {
+        f.answer(PostOutcome::Refused {
+            code: Some(WsErrorCode::Forbidden),
+            retry_after: None,
+        });
+    });
+    f.click("forum-new-post");
+    assert_eq!(f.error(), "You can't post in this forum.");
+
+    // Still waiting when the window is back: the answer ends New Post.
+    f.click("new-post-submit");
+    f.through_the_tray(|_| {});
+    f.click("forum-new-post");
+    f.click("new-post-cancel");
+    assert!(f.seen("new-post"), "it is on its way");
+    f.answer(created(70, &[]));
+    assert!(!f.seen("new-post"));
+    assert_eq!(f.open_post(), Some(70));
+    assert_eq!(f.ended(), [(true, 0)]);
+
+    // Made in the meantime: the next New Post is an empty one.
+    f.close_post();
+    f.click("forum-new-post");
+    f.vcx.simulate_input("Tables");
+    f.click("new-post-submit");
+    f.through_the_tray(|f| f.answer(created(71, &["up-1"])));
+    assert_eq!(f.ended(), []);
+    f.click("forum-new-post");
+    assert_eq!(f.ended(), [(true, 1)], "the file left out is withdrawn");
+    f.click("new-post-submit");
+    assert_eq!(f.error(), "Give your post a title.");
+}
+
+/// Edge case: the forum goes while the post waits.
+#[gpui::test]
+fn a_session_that_ends_takes_the_kept_post(cx: &mut TestAppContext) {
+    let mut f = opened(cx);
+    f.vcx.simulate_input("Chairs");
+    f.through_the_tray(Forum::end_session);
+    let models = f.models.clone();
+    let at = owncord_viewmodel::DraftKey {
+        session: super::sample::session(),
+        channel: ChannelId::new(IDEAS).unwrap(),
+    };
+    let kept = f.vcx.update(|_, cx| {
+        let drafts = models.read(cx).drafts.clone();
+        drafts.update(cx, |d, _| d.take_post(at))
+    });
+    assert!(kept.is_none());
+}

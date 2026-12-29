@@ -17,6 +17,7 @@ icu_datetime.workspace = true
 icu_locale_core.workspace = true
 emojis.workspace = true
 unicode-normalization.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 
 [features]
 # A sample session for tests, screenshots and measurements.

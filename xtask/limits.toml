@@ -9,7 +9,7 @@
 "app/features/feat-chat/src/views/call_panel.rs" = 1000
 "app/features/feat-chat/src/views/chrome.rs" = 700
 "app/features/feat-chat/src/views/create_channel.rs" = 650
-"app/features/feat-chat/src/views/create_poll.rs" = 600
+"app/features/feat-chat/src/views/create_poll.rs" = 550
 "app/features/feat-chat/src/views/direct.rs" = 700
 "app/features/feat-chat/src/views/dm_bar.rs" = 600
 "app/features/feat-chat/src/views/dm_requests.rs" = 700
@@ -71,7 +71,7 @@
 "crates/owncord-client/src/settings/registry.rs" = 1100
 "crates/owncord-client/src/uploads.rs" = 900
 "crates/owncord-client/src/uploads/send.rs" = 550
-"crates/owncord-client/src/voice.rs" = 3050
+"crates/owncord-client/src/voice.rs" = 2950
 "crates/owncord-core/src/session/dispatch.rs" = 1000
 "crates/owncord-platform/src/capture/screen.rs" = 550
 

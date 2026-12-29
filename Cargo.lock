@@ -7304,6 +7304,7 @@ dependencies = [
  "owncord-text",
  "proptest",
  "serde_json",
+ "tokio",
  "unicode-normalization",
 ]
 
