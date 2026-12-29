@@ -90,19 +90,16 @@ Start-Sleep 2
 # one stays and starts again.
 $disk = "$env:TEMP\oc-small.vhd"
 $mounted = 'O:'
-function Disk-Part([string]$Commands) {
-    $Commands | diskpart | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'diskpart did not work' }
-}
 $megabytes = [int][math]::Ceiling((Get-Item $exe).Length / 1MB) + 40
-Disk-Part @"
+@"
 create vdisk file="$disk" maximum=$megabytes type=fixed
 select vdisk file="$disk"
 attach vdisk
 create partition primary
 format fs=ntfs quick
 assign letter=$($mounted[0])
-"@
+"@ | diskpart | Out-Host
+Check 'the small disk is there' ($LASTEXITCODE -eq 0)
 $small = "$mounted\OwnCord"
 Check 'it installs on a small disk' ((Run-It $setup @('/S', "/D=$small")) -eq 0)
 $before = (Get-FileHash "$small\owncord-native.exe").Hash
@@ -116,8 +113,6 @@ Stop-Process -Name owncord-native
 Start-Sleep 2
 Start-Process "$small\uninstall.exe" @('/S')
 Check 'it leaves the small disk' (Wait-Until { -not (Test-Path $small) } 60)
-Disk-Part "select vdisk file=`"$disk`"`ndetach vdisk"
-Remove-Item $disk
 
 # The installer is stopped halfway, as when the PC goes off.
 Check 'it installs again' ((Run-It $setup @('/S')) -eq 0)
