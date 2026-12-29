@@ -49,7 +49,7 @@ pub fn program() -> io::Result<PathBuf> {
 }
 
 /// The new file of a program whose own was replaced: Linux then says
-/// "<path> (deleted)".
+/// `<path> (deleted)`.
 #[cfg(target_os = "linux")]
 fn replaced(exe: &Path) -> Option<PathBuf> {
     let path = PathBuf::from(exe.to_str()?.strip_suffix(" (deleted)")?);
