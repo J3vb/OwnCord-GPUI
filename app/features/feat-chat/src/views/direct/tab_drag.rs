@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, DragMoveEvent, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Point, Render, Stateful,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
@@ -39,20 +39,25 @@ pub(super) struct TabDrag {
     grab: Pixels,
     /// Its place among the tabs that show.
     slot: usize,
-    /// Where the pointer was as the drag began, and whether it has left that place.
-    from: Point<Pixels>,
+    /// Whether the pointer has left the place of the press.
     away: bool,
 }
 
 /// The tab under the pointer, as it looked when it was picked up.
-struct Floating(ChatLine);
+struct Floating {
+    line: ChatLine,
+    /// How far the pointer went before the drag began.
+    ahead: Pixels,
+}
 
 impl Render for Floating {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let pictures = DmPictures::of(&self.0, ["dm-tab-drag", "dm-tab-drag-2"]);
+        let pictures = DmPictures::of(&self.line, ["dm-tab-drag", "dm-tab-drag-2"]);
         let tab = div()
             .debug_selector(|| "dm-tab-drag".into())
+            .relative()
+            .left(self.ahead)
             .w(px(TAB_W))
             .h(t.layout.bottom_bar_height - t.space.s2 * 2.)
             .px(t.space.s2)
@@ -64,7 +69,7 @@ impl Render for Floating {
             .border_1()
             .border_color(t.colors.border_strong)
             .shadow_md();
-        tab_content(tab, &self.0, pictures, cx)
+        tab_content(tab, &self.line, pictures, cx)
     }
 }
 
@@ -80,6 +85,10 @@ fn slot_at(left: Pixels, row: Pixels, count: usize) -> usize {
     (step as usize).min(count.saturating_sub(1))
 }
 
+fn is_away(at: Point<Pixels>, press: Point<Pixels>) -> bool {
+    (at - press).magnitude() >= CLICK_WOBBLE
+}
+
 impl DirectDock {
     /// Lets the user drag `tab`, which shows `line` at the place `slot`.
     pub(in crate::views) fn draggable_tab(
@@ -93,22 +102,28 @@ impl DirectDock {
             channel: line.id,
         };
         let (me, line) = (cx.entity().downgrade(), line.clone());
-        tab.on_drag(held, move |held, offset, window, cx| {
-            let drag = TabDrag {
-                held: *held,
-                grab: offset.x,
-                slot,
-                from: window.mouse_position(),
-                away: false,
-            };
-            me.update(cx, |dock, cx| {
-                dock.tab_drag = Some(drag);
-                cx.notify();
-            })
-            .ok();
-            let line = line.clone();
-            cx.new(|_| Floating(line))
-        })
+        let press = cx.listener(|this, ev: &MouseDownEvent, _, _| this.tab_press = ev.position);
+        tab.on_mouse_down(MouseButton::Left, press).on_drag(
+            held,
+            move |held, offset, window, cx| {
+                // gpui starts the drag, and measures `offset`, a move late.
+                let at = window.mouse_position();
+                let ahead = me.update(cx, |dock, cx| {
+                    let ahead = at.x - dock.tab_press.x;
+                    let (tab, step) = (at.x - offset.x, px(TAB_W + GAP));
+                    dock.tab_drag = Some(TabDrag {
+                        held: *held,
+                        grab: offset.x - ahead,
+                        slot: slot_at(tab + ahead, tab - step * slot, usize::MAX),
+                        away: is_away(at, dock.tab_press),
+                    });
+                    cx.notify();
+                    ahead
+                });
+                let (line, ahead) = (line.clone(), ahead.unwrap_or_default());
+                cx.new(|_| Floating { line, ahead })
+            },
+        )
     }
 
     /// The tabs `ids` in the order to draw, of which the first `fit` show:
@@ -158,7 +173,7 @@ impl DirectDock {
                 let Some(drag) = &mut this.tab_drag else {
                     return;
                 };
-                drag.away |= (ev.event.position - drag.from).magnitude() >= CLICK_WOBBLE;
+                drag.away |= is_away(ev.event.position, this.tab_press);
                 let left = ev.event.position.x - drag.grab;
                 let slot = slot_at(left, ev.bounds.left(), count);
                 if drag.slot != slot {
@@ -169,8 +184,7 @@ impl DirectDock {
         )
     }
 
-    /// Keeps the order the row shows; a release where the drag began is a
-    /// click.
+    /// Keeps the order the row shows; a release where the press was is a click.
     fn drop_tab(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.tab_drag.take().filter(|_| cx.has_active_drag()) else {
             return;

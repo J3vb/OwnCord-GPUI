@@ -122,6 +122,21 @@ fn a_shaky_click_is_a_click(cx: &mut TestAppContext) {
     assert_eq!(r.tabs(), [dm(1)]);
 }
 
+/// A quick drag whose first move is already past the next tab.
+#[gpui::test]
+fn one_quick_move_is_a_drag(cx: &mut TestAppContext) {
+    let mut r = with_tabs(cx, 1280., 3);
+    let (from, to) = (r.bounds("dm-tab-0").center(), r.bounds("dm-tab-2").center());
+    let none = Modifiers::none();
+    r.vcx.simulate_mouse_move(from, None, none);
+    r.vcx.simulate_mouse_down(from, MouseButton::Left, none);
+    hold(&mut r, to);
+    assert_eq!(r.bounds("dm-tab-drag").center().x, to.x);
+    let_go(&mut r, to);
+    assert_eq!(r.tabs(), [dm(1), dm(0), dm(2)]);
+    assert_eq!(r.open_dm(), None);
+}
+
 /// Edge case: the tabs behind "+N" stay there, in their order.
 #[gpui::test]
 fn a_drag_stays_among_the_tabs_that_show(cx: &mut TestAppContext) {

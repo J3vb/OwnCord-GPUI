@@ -101,6 +101,8 @@ pub struct DirectDock {
     /// The tab the keys act on; the first one until an arrow moved.
     key_tab: Option<ChannelId>,
     tab_drag: Option<tab_drag::TabDrag>,
+    /// Where the mouse went down on a tab.
+    tab_press: gpui::Point<Pixels>,
     /// A drag of a handle, and the size it has reached so far.
     pub(super) drag: Option<Drag>,
     pub(super) live_size: Option<PopupSize>,
@@ -239,6 +241,7 @@ impl DirectDock {
             chat_rows: super::dm_rows::ChatRows::default(),
             key_tab: None,
             tab_drag: None,
+            tab_press: gpui::Point::default(),
             drag: None,
             live_size: None,
             popup_max: PopupSize {
