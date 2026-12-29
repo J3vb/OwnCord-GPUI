@@ -1,10 +1,34 @@
 //! Who is fetched first, and who not at all.
 
+use owncord_testutil::until;
+
+use super::super::queue::MOST_WAITING;
 use super::*;
 
-/// Long enough for the loads just asked for to reach the queue.
-async fn queued() {
+/// Waits until `fetching` loads fetch and `waiting` stand in a queue.
+async fn queued<P>(s: &ImageStore<P>, fake: &Fake, fetching: usize, waiting: usize)
+where
+    P: Clone + Send + Sync + 'static,
+{
+    until("the loads are in the queue", || {
+        let per_session: usize = {
+            let state = s.inner.lock();
+            state.sessions.values().map(|l| l.permits.waiting()).sum()
+        };
+        per_session + s.inner.global.waiting() == waiting
+            && fake.in_flight.load(Ordering::SeqCst) == fetching
+    })
+    .await;
+}
+
+/// Longer than a draw lasts, and than a picture that is given up after 50 ms
+/// may go unasked. On a busy machine it is longer still, which is as good.
+async fn a_while() {
     tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+async fn all_done<P: Clone + Send + Sync + 'static>(s: &ImageStore<P>) {
+    until("nothing loads", || s.inner.lock().loading.is_empty()).await;
 }
 
 fn paths(fake: &Fake) -> Vec<String> {
@@ -25,12 +49,17 @@ async fn what_is_on_screen_is_fetched_before_what_was_scrolled_past() {
     for i in 0..300 {
         s.get(&key(1, &format!("past-{i}")));
     }
-    queued().await;
+    // One is fetched, and those that found the queue full left it.
+    let in_line = || s.inner.lock().loading.len() == 1 + MOST_WAITING;
+    until("the others left", in_line).await;
+    queued(&s, &fake, 1, MOST_WAITING).await;
+    a_while().await;
     let shown: Vec<_> = (0..6).map(|i| key(1, &format!("shown-{i}"))).collect();
     for k in &shown {
         assert_eq!(s.get(k), ImageState::Loading);
     }
-    queued().await;
+    until("these took the place of six", in_line).await;
+    queued(&s, &fake, 1, MOST_WAITING).await;
     fake.release();
     for k in &shown {
         assert!(matches!(settled(&s, k).await, ImageState::Ready(_)));
@@ -54,14 +83,14 @@ async fn a_picture_nobody_asks_for_any_more_is_not_fetched() {
     let s = store(&fake, config);
     let (busy, past) = (key(1, "busy"), key(1, "past"));
     s.get(&busy);
-    queued().await;
+    queued(&s, &fake, 1, 0).await;
     s.get(&past);
-    queued().await;
-    let mut told = s.subscribe();
+    queued(&s, &fake, 1, 1).await;
+    a_while().await;
+    let told = s.subscribe();
     fake.release();
-    queued().await;
-    assert!(told.has_changed().unwrap());
-    told.mark_unchanged();
+    all_done(&s).await;
+    until("whoever waits is told", || told.has_changed().unwrap()).await;
     assert!(matches!(s.get(&busy), ImageState::Ready(_)));
     assert_eq!(fake.fetches.load(Ordering::SeqCst), 1);
     assert!(s.inner.lock().loading.is_empty());
@@ -109,8 +138,7 @@ async fn a_picture_on_disk_does_not_wait_for_the_network() {
     for i in 0..10 {
         s.get(&key(1, &format!("slow-{i}")));
     }
-    queued().await;
-    assert_eq!(fake.in_flight.load(Ordering::SeqCst), 6);
+    queued(&s, &fake, 6, 4).await;
     assert!(matches!(settled(&s, &kept).await, ImageState::Ready(_)));
     assert_eq!(fake.fetches.load(Ordering::SeqCst), 6);
     fake.release();
@@ -130,10 +158,10 @@ async fn a_disk_cache_that_opens_while_a_picture_waits_is_used() {
     let s = store(&fake, config);
     let (kept, new) = (key(1, "kept"), key(1, "new"));
     s.get(&key(1, "busy"));
-    queued().await;
+    queued(&s, &fake, 1, 0).await;
     s.get(&kept);
     s.get(&new);
-    queued().await;
+    queued(&s, &fake, 1, 2).await;
     let name = |k: &ImageKey| k.source.blob_key().unwrap();
     disk.cache.put(&name(&kept), &png(8, 8)).unwrap();
     *fake.disk.lock().unwrap() = Some(Arc::clone(&disk.cache));
@@ -142,13 +170,10 @@ async fn a_disk_cache_that_opens_while_a_picture_waits_is_used() {
         assert!(matches!(settled(&s, k).await, ImageState::Ready(_)));
     }
     assert!(!paths(&fake).contains(&kept.source.path().unwrap()));
-    for _ in 0..200 {
-        if disk.cache.get(&name(&new)).is_some() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the picture is not kept on the disk");
+    until("the picture is kept on the disk", || {
+        disk.cache.get(&name(&new)).is_some()
+    })
+    .await;
 }
 
 /// A picture loaded ahead: whoever shows it later can tell one that waits, or
@@ -166,13 +191,13 @@ async fn a_load_that_left_the_queue_is_not_finished() {
     let next = key(1, "next");
     assert!(!s.unfinished(&next), "not asked for");
     s.get(&key(1, "busy"));
-    queued().await;
+    queued(&s, &fake, 1, 0).await;
     s.get(&next);
     assert!(s.unfinished(&next));
-    queued().await;
+    queued(&s, &fake, 1, 1).await;
+    a_while().await;
     fake.release();
-    queued().await;
-    assert!(s.inner.lock().loading.is_empty());
+    all_done(&s).await;
     assert!(s.unfinished(&next), "it left the queue");
     assert!(matches!(settled(&s, &next).await, ImageState::Ready(_)));
     s.next_round();
@@ -195,18 +220,18 @@ async fn the_pictures_of_a_session_that_ended_leave_the_queue() {
     let s = store(&fake, config);
     let other = key(2, "other");
     s.get(&key(1, "a0"));
-    queued().await;
+    queued(&s, &fake, 1, 0).await;
     s.get(&other);
-    queued().await;
+    queued(&s, &fake, 1, 1).await;
     for i in 1..10 {
         s.get(&key(1, &format!("a{i}")));
     }
-    queued().await;
+    queued(&s, &fake, 1, 10).await;
     s.end_session(session(1));
     fake.release();
     assert!(matches!(settled(&s, &other).await, ImageState::Ready(_)));
-    queued().await;
+    all_done(&s).await;
+    a_while().await;
     let other = other.source.path().unwrap();
     assert_eq!(paths(&fake).get(1..), Some([other].as_slice()));
-    assert!(s.inner.lock().loading.is_empty());
 }
