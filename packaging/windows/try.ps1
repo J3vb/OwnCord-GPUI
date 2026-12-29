@@ -106,7 +106,9 @@ assign letter=$($mounted[0])
 $small = "$mounted\OwnCord"
 Check 'it installs on a small disk' ((Run-It $setup @('/S', "/D=$small")) -eq 0)
 $before = (Get-FileHash "$small\owncord-native.exe").Hash
-Check 'an update that does not fit fails' ((Run-It $setup @('/UPDATE', '/S', '/R', "/D=$small")) -eq 2)
+# -Wait would wait for the app it starts too.
+$setupRun = Start-Process $setup @('/UPDATE', '/S', '/R', "/D=$small") -PassThru
+Check 'an update that does not fit fails' ($setupRun.WaitForExit(60000) -and $setupRun.ExitCode -eq 2)
 Check 'the version that was there starts' (Wait-Until { (App).Path -eq "$small\owncord-native.exe" } 20)
 Check 'and is unchanged' ((Get-FileHash "$small\owncord-native.exe").Hash -eq $before)
 Check 'nothing half is left' (-not (Test-Path "$small\owncord-native.exe.new"))
