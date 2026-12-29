@@ -1,0 +1,11 @@
+# Libraries that name no copyright holder themselves: no text of their own, a
+# licence with a blank in it, and no authors in their manifest. `cargo xtask
+# notices` fails on a new one, and on a line here that nothing needs.
+harfrust = "HarfBuzz developers; 2020 Yevhenii Reizner"
+pbjson = "Raphael Taylor-Davies and the pbjson contributors"
+pbjson-types = "Raphael Taylor-Davies and the pbjson contributors"
+rust-i18n-macro = "2021 Longbridge"
+rust-i18n-support = "2021 Longbridge"
+webview2-com = "wravery and the webview2-rs contributors"
+webview2-com-macros = "wravery and the webview2-rs contributors"
+webview2-com-sys = "wravery and the webview2-rs contributors"

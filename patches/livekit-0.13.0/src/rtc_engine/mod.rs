@@ -43,6 +43,7 @@ use crate::{
         lk_runtime::LkRuntime,
         rtc_session::{RtcSession, SessionEvent, SessionEvents},
     },
+    utils::event_name::event_name,
     DataPacketKind,
 };
 
@@ -657,7 +658,7 @@ impl EngineInner {
                     let Some(inner) = this.upgrade() else {
                         break;
                     };
-                    let debug = format!("{:?}", event);
+                    let name = event_name(&event);
                     let (tx, rx) = oneshot::channel();
                     let task = tokio::spawn(async move {
                         if let Err(err) = inner.on_session_event(event).await {
@@ -670,7 +671,7 @@ impl EngineInner {
                     tokio::select! {
                         _ = rx => {},
                         _ = tokio::time::sleep(Duration::from_secs(10)) => {
-                            log::error!("session_event is taking too much time: {}", debug);
+                            log::error!("session_event is taking too much time: {}", name);
                         }
                     }
 
