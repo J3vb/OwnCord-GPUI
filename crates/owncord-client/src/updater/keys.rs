@@ -1,4 +1,4 @@
-//! The keys that sign releases (minisign, Ed25519).
+//! The keys that sign releases (minisign 2, SLH-DSA; D-593).
 //!
 //! A list, so a key can be replaced: a release signed with the old key adds
 //! the new one, and a later release drops the old one. They are this app's
@@ -6,9 +6,9 @@
 
 use minisign_verify::PublicKey;
 
-/// The public keys, as `minisign -G` prints them. Empty until the first
-/// release is prepared: without a key the updater asks for nothing.
-const RELEASE_KEYS: &[&str] = &[];
+/// The public keys: the second line of the `.pub` file. With an empty list
+/// the updater asks for nothing.
+const RELEASE_KEYS: &[&str] = &["U0zamgY83+ao7MlMdHI4FBPQQNwdFlazL3dNJ2gmCA0A2y/18wRDvOae"];
 
 pub(super) fn release_keys() -> Vec<PublicKey> {
     RELEASE_KEYS

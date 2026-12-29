@@ -1,16 +1,17 @@
 # Releasing
 
 Decisions: D-362 (updater), D-364 (packages), D-365 (version and build), D-366
-(release workflows).
+(release workflows), D-593 (kind of key).
 
 ## Once, before the first release
 
 These need @J3vb: they make or hold a secret, or cannot be undone.
 
 1. Make the signing key on a PC that is not a build machine, with a password:
-   `minisign -G -p owncord-native.pub -s owncord-native.key`. Keep a copy of the
-   key and the password offline, in two places. When both are lost, installed
-   apps can never be updated again.
+   `minisign -G -p owncord-native.pub -s owncord-native.key`. Use minisign 2 or
+   later, in a folder outside every repository. Keep a copy of the key and the
+   password offline, in two places. When both are lost, installed apps can never
+   be updated again.
 2. In the repository settings, make an environment `release` with @J3vb as
    required reviewer, for the tags `v*` and the branch `main` only. Give it two
    secrets: `OWNCORD_SIGNING_KEY` (the whole key file) and
