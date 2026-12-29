@@ -51,6 +51,8 @@ use owncord_viewmodel::{NotifyLevels, SettingsTab, ViewModels, fixtures};
 pub const SOUND_LENGTH: Duration = Duration::from_millis(200);
 
 pub struct Fake {
+    /// The version the app says it is.
+    pub version: RefCell<SharedString>,
     pub store: Arc<SettingsStore>,
     pub log_outs: RefCell<Vec<SessionId>>,
     pub statuses: RefCell<Vec<(SessionId, UserStatus)>>,
@@ -356,7 +358,7 @@ impl SettingsActions for Actions {
         Some(Rc::clone(keys) as Rc<dyn VoiceKeysApi>)
     }
     fn version(&self) -> SharedString {
-        "9.9.9".into()
+        self.0.version.borrow().clone()
     }
 }
 
@@ -416,6 +418,7 @@ pub fn fake() -> Fake {
         pictures: RefCell::default(),
         standing: Arc::default(),
         log: Arc::default(),
+        version: RefCell::new("9.9.9".into()),
         no_folder: std::cell::Cell::default(),
         tests: RefCell::default(),
         steps: RefCell::default(),

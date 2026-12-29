@@ -228,7 +228,12 @@ impl AboutPage {
     fn notes_section(&self, cx: &App) -> AnyElement {
         let releases = format!("{REPO_URL}/releases");
         let body = match &self.current {
-            Some(release) => lines().child(release_notes::view("about-notes", &release.notes)),
+            // As wide as the page, or its lines do not wrap.
+            Some(release) => lines().items_stretch().child(
+                div()
+                    .debug_selector(|| "about-notes".into())
+                    .child(release_notes::view("about-notes", &release.notes)),
+            ),
             None => lines().child(link(
                 "about-notes-missing",
                 Key::AboutNotesMissing,
