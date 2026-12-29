@@ -98,7 +98,7 @@ jobs:
           retention-days: 7
 
   # The only job with the key. It takes the packages from the jobs that made
-  # them, and runs minisign and nothing of ours but sign.sh.
+  # them, and runs minisign and nothing of ours but get-minisign.sh and sign.sh.
   sign:
     name: Sign
     needs: [ready, prepare, packages]
@@ -124,9 +124,7 @@ jobs:
           name: package-linux
           path: out
       - name: minisign
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends minisign
+        run: packaging/release/get-minisign.sh
       - name: Sign
         env:
           OWNCORD_SIGNING_KEY: ${{ secrets.OWNCORD_SIGNING_KEY }}
