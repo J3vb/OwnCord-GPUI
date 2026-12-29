@@ -72,14 +72,17 @@ jobs:
         run: cargo nextest run --locked --workspace --profile nightly
       # The crates whose tests wait for real threads and the real clock, again
       # and again on a machine that is too busy: what fails here one night
-      # fails on somebody's pull request one day (D-555).
+      # fails on somebody's pull request one day (D-555). Also after a property
+      # test found a case above, or that one hides every other (G-930).
       - name: Hunt for flaky tests
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           trap 'kill $(jobs -p)' EXIT
           for _ in $(seq "$(nproc)"); do yes > /dev/null & done
           cargo nextest run --locked --profile nightly --stress-duration 15m \
-            -p owncord-voice -p owncord-client -p owncord-bridge -p feat-chat -p owncord-app
+            -p owncord-voice -p owncord-client -p owncord-bridge -p owncord-transport \
+            -p owncord-platform -p feat-chat -p feat-voice-ui -p owncord-app
 
   realserver:
     name: Real-server scenarios x3, pinned commit (Linux)
