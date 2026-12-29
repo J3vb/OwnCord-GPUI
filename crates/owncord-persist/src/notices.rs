@@ -7,7 +7,7 @@ const FILE: &str = "third-party-notices.html";
 /// The file of this app; `None` in a build that did not come from a package.
 #[must_use]
 pub fn third_party_notices() -> Option<PathBuf> {
-    beside(&std::env::current_exe().ok()?)
+    beside(&owncord_platform::install::program().ok()?)
 }
 
 /// Beside the app on Windows, in the share folder of the same tree in a .deb

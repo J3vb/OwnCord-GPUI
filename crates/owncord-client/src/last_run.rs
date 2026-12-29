@@ -177,7 +177,7 @@ impl LeftRun {
     pub fn look_up(self) -> LastRun {
         let seen = self.run.seen_ms / 1_000;
         let record = SystemRecord::read(self.run.pid, seen);
-        let program = std::env::current_exe().ok();
+        let program = owncord_platform::install::program().ok();
         let program = program.as_deref().and_then(Path::file_name);
         let program = program.unwrap_or_default().to_string_lossy();
         self.judge(&program, &record)

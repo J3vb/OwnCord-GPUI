@@ -15,6 +15,11 @@ cargo run --release -p owncord-app
 
 The script downloads the libwebrtc build that voice and video need and checks its hash. On Linux it may also install packages and clang 21 with `sudo`.
 
+## Remove it
+
+- **Windows:** Settings > Apps > OwnCord (Native). The uninstaller asks whether your settings, saved servers and sign-ins go too.
+- **Linux:** remove the `owncord-native` package, or delete the AppImage and the `.old` file beside it. Your data stays in `~/.config/owncord-native`, `~/.local/share/owncord-native` and `~/.cache/owncord-native`, and your sign-ins in the desktop's password store. Delete those too if you don't want to come back.
+
 ## Docs
 
 - [docs/README.md](docs/README.md): where the documents start.

@@ -62,7 +62,7 @@ pub struct ErrorFile {
 ///
 /// When the program did not start.
 pub fn start_again() -> std::io::Result<()> {
-    let exe = std::env::current_exe()?;
+    let exe = crate::install::program()?;
     #[cfg(target_os = "linux")]
     let exe = crate::scheme::launcher(&exe);
     std::process::Command::new(exe).spawn().map(drop)

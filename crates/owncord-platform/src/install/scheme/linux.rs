@@ -103,10 +103,10 @@ pub(crate) fn launcher(exe: &Path) -> PathBuf {
 
 pub(super) fn link_entry(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<String> {
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nExec={program} -- %u\n\
+        "[Desktop Entry]\nType=Application\nName={name}\n{start}\
          NoDisplay=true\nTerminal=false\nMimeType={mime};\n",
         name = spec.display_name,
-        program = file::quoted(exe)?,
+        start = file::starting(exe, "-- %u")?,
         mime = mime_type(spec),
     ))
 }
@@ -171,6 +171,11 @@ mod tests {
         // the string value.
         assert!(
             text.contains(r#"Exec="/opt/Own Cord/\\$bin%%\\\\x" -- %u"#),
+            "{text}"
+        );
+        // Without the app nothing offers to open its links.
+        assert!(
+            text.contains("TryExec=/opt/Own Cord/$bin%\\\\x\n"),
             "{text}"
         );
         assert!(text.contains("MimeType=x-scheme-handler/owncord-next;\n"));

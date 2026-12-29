@@ -8,7 +8,8 @@
 ;   /S       no window at all
 ;   /P       only a progress window, which closes by itself
 ;   /UPDATE  the app started this and is closing: wait for it
-;   /R       with /S or /P: start the app at the end
+;   /R       with /S or /P: start the app at the end, the old one when the
+;            new one could not be put in place
 ;   /D=path  the folder (the last argument, without quotes)
 
 Unicode true
@@ -151,6 +152,9 @@ Function ${un}WaitForTheApp
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \
       "OwnCord is still running. Close it, also from its icon beside the clock, then choose Retry." \
       /SD IDCANCEL IDRETRY again
+!if "${un}" == ""
+    Call StartTheApp
+!endif
     SetErrorLevel 2
     Quit
     again:
@@ -193,6 +197,16 @@ Function DesktopShortcut
   Call IdOfShortcut
 FunctionEnd
 
+Function StartTheApp
+  ${If} $Start = 1
+  ${AndIf} ${FileExists} "$INSTDIR\${EXE}"
+    ${If} $Passive = 1
+    ${OrIf} ${Silent}
+      Exec '"$INSTDIR\${EXE}"'
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 Section "Install"
   ${If} $Passive = 1
     SetAutoClose true
@@ -218,6 +232,7 @@ Section "Install"
   ${If} ${Errors}
     Delete "$INSTDIR\${EXE}.new"
     MessageBox MB_ICONSTOP "OwnCord could not be replaced. Nothing was changed." /SD IDOK
+    Call StartTheApp
     SetErrorLevel 2
     Quit
   ${EndIf}
@@ -249,12 +264,13 @@ Section "Install"
 SectionEnd
 
 Function .onInstSuccess
-  ${If} $Start = 1
-    ${If} $Passive = 1
-    ${OrIf} ${Silent}
-      Exec '"$INSTDIR\${EXE}"'
-    ${EndIf}
-  ${EndIf}
+  Call StartTheApp
+FunctionEnd
+
+; A file could not be written, before or after the program was replaced.
+Function .onInstFailed
+  Delete "$INSTDIR\${EXE}.new"
+  Call StartTheApp
 FunctionEnd
 
 Function un.onInit
@@ -298,6 +314,25 @@ Function un.ForgetSignIns
   ${EndIf}
 FunctionEnd
 
+; Deletes the shortcut in $R7, unless it starts another copy.
+Function un.DeleteShortcut
+  StrCpy $6 ""
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("$R7", 0)'
+      ${IShellLink::GetPath} $0 '(.r6,${NSIS_MAX_STRLEN},0,0)'
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+  ${If} $6 == ""
+  ${OrIf} $6 == "$INSTDIR\${EXE}"
+    Delete "$R7"
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
   Call un.WaitForTheApp
 
@@ -308,8 +343,12 @@ Section "Uninstall"
   Delete "$INSTDIR\third-party-notices.html"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\${NAME}.lnk"
-  Delete "$DESKTOP\${NAME}.lnk"
+  ; An installer that the updater downloaded.
+  RMDir /r "$LOCALAPPDATA\${DATA_FOLDER}\updates"
+  StrCpy $R7 "$SMPROGRAMS\${NAME}.lnk"
+  Call un.DeleteShortcut
+  StrCpy $R7 "$DESKTOP\${NAME}.lnk"
+  Call un.DeleteShortcut
 
   ; What the app itself wrote, unless another copy of it took it over.
   StrLen $1 '"$INSTDIR\${EXE}"'
