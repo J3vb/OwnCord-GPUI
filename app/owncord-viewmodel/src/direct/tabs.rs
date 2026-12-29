@@ -1,7 +1,7 @@
-//! The open DM tabs of one session (design UI-12), newest first, with the
-//! rules of the current client's `dmTabs/openTabs.ts` (J3vb/OwnCord):
+//! The open DM tabs of one session (design UI-12): a new one goes in front,
+//! and a drag along the row puts a tab anywhere. They follow the rules of the current client's `dmTabs/openTabs.ts` (J3vb/OwnCord):
 //! picking a conversation gives it a tab, x closes it, picking a tab that
-//! did not fit makes it the newest, a new message in a conversation
+//! did not fit puts it in front, a new message in a conversation
 //! without a tab brings the tab back, and a conversation that leaves the
 //! DM list loses its tab.
 
@@ -9,8 +9,19 @@ use std::collections::HashMap;
 
 use owncord_client::types::ChannelId;
 
-/// More tabs than this are dropped from the end: the oldest go first.
+/// More tabs than this are dropped from the end of the row.
 const MAX_OPEN_TABS: usize = 20;
+
+/// `ids` with `id` in the place of `target` and the rest closed up around it;
+/// `None` when that changes nothing.
+pub fn moved_to(ids: &[ChannelId], id: ChannelId, target: ChannelId) -> Option<Vec<ChannelId>> {
+    let place = |c| ids.iter().position(|i| *i == c);
+    let (from, to) = (place(id)?, place(target)?);
+    let mut next = ids.to_vec();
+    next.remove(from);
+    next.insert(to, id);
+    (from != to).then_some(next)
+}
 
 /// One session's open tabs and the DM list they were last checked against.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -25,7 +36,7 @@ pub struct DmTabs {
 }
 
 impl DmTabs {
-    /// The open tabs, newest first.
+    /// The open tabs, in the order of the row.
     pub fn ids(&self) -> &[ChannelId] {
         &self.ids
     }
@@ -46,7 +57,7 @@ impl DmTabs {
         true
     }
 
-    /// Makes `channel`'s tab the newest, opening it when it has none.
+    /// Puts `channel`'s tab in front, opening it when it has none.
     pub fn promote(&mut self, channel: ChannelId) -> bool {
         if self.ids.first() == Some(&channel) {
             return false;
@@ -55,6 +66,16 @@ impl DmTabs {
         self.ids.insert(0, channel);
         self.ids.truncate(MAX_OPEN_TABS);
         true
+    }
+
+    /// Moves `channel`'s tab to the place `slot`. Returns whether anything
+    /// changed.
+    pub fn move_to(&mut self, channel: ChannelId, slot: usize) -> bool {
+        let target = self.ids.get(slot).copied();
+        let next = target.and_then(|t| moved_to(&self.ids, channel, t));
+        let moved = next.is_some();
+        self.ids = next.unwrap_or_else(|| std::mem::take(&mut self.ids));
+        moved
     }
 
     /// Takes over the tabs saved at the last run, behind the ones opened
@@ -156,6 +177,26 @@ mod tests {
         assert!(t.close(&[c(39), c(5)]));
         assert!(!t.close(&[c(5)]));
         assert_eq!(t.ids()[0], c(38));
+    }
+
+    #[test]
+    fn a_tab_moves_to_another_place_and_the_rest_keeps_its_order() {
+        let mut t = DmTabs::default();
+        assert!(!t.move_to(c(1), 0));
+        for n in (1..=4).rev() {
+            t.open(c(n));
+        }
+        assert!(t.move_to(c(1), 2));
+        assert_eq!(t.ids(), [c(2), c(3), c(1), c(4)]);
+        assert!(t.move_to(c(4), 0));
+        assert_eq!(t.ids(), [c(4), c(2), c(3), c(1)]);
+        assert!(!t.move_to(c(4), 0), "it is there");
+        assert!(!t.move_to(c(4), 4), "no such place");
+        assert!(!t.move_to(c(9), 1), "no such tab");
+        assert_eq!(t.ids(), [c(4), c(2), c(3), c(1)]);
+        // A new one still comes in front.
+        t.open(c(5));
+        assert_eq!(t.ids()[0], c(5));
     }
 
     /// Edge case: the counts a sign-in reports open nothing, a later rise

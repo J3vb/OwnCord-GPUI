@@ -82,6 +82,7 @@ pub use conversation::window::{JumpTo, ListChange, MessageWindow, WindowRow};
 pub use device_label::{DeviceLabel, device_label};
 pub use direct::messages::{DirectMessages, DmEntry};
 pub use direct::requests::DmRequests;
+pub use direct::tabs::moved_to;
 pub use direct::view::DirectTab;
 pub use forums::pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
 pub use forums::settings::{ForumEditor, ForumProblem, TagDraft, TagKey};

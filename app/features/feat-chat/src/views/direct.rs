@@ -8,6 +8,7 @@
 
 mod escape;
 mod presses;
+mod tab_drag;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -99,6 +100,9 @@ pub struct DirectDock {
     pub(super) chat_rows: super::dm_rows::ChatRows,
     /// The tab the keys act on; the first one until an arrow moved.
     key_tab: Option<ChannelId>,
+    tab_drag: Option<tab_drag::TabDrag>,
+    /// Where the mouse went down on a tab.
+    tab_press: gpui::Point<Pixels>,
     /// A drag of a handle, and the size it has reached so far.
     pub(super) drag: Option<Drag>,
     pub(super) live_size: Option<PopupSize>,
@@ -236,6 +240,8 @@ impl DirectDock {
             tabs_focus: cx.focus_handle().tab_stop(true),
             chat_rows: super::dm_rows::ChatRows::default(),
             key_tab: None,
+            tab_drag: None,
+            tab_press: gpui::Point::default(),
             drag: None,
             live_size: None,
             popup_max: PopupSize {
@@ -526,6 +532,31 @@ impl DirectDock {
     }
 }
 
+impl DirectDock {
+    /// The row of the drawn `tabs`, which are those of `on_row`.
+    fn tab_row(
+        &self,
+        tabs: Vec<AnyElement>,
+        on_row: Vec<ChannelId>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        Self::follows_drag(div().id("dm-tabs"), tabs.len(), cx)
+            .track_focus(&self.tabs_focus)
+            .flex_none()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                let plain = !ev.keystroke.modifiers.modified();
+                if plain && this.tabs_key(&ev.keystroke.key, &on_row, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .children(tabs)
+    }
+}
+
 impl Render for DirectDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
@@ -565,6 +596,7 @@ impl Render for DirectDock {
         } else {
             tabs_fit(self.width.get(), tab_ids.len())
         };
+        let tab_ids = self.arranged_tabs(session, tab_ids, fit, window, cx);
         let (shown_ids, hidden_ids) = tab_ids.split_at(fit.min(tab_ids.len()));
         let (mut visible, mut hidden, mut unread) = (Vec::new(), Vec::new(), (false, 0));
         let waiting = self.waiting(cx);
@@ -599,27 +631,14 @@ impl Render for DirectDock {
             .iter()
             .enumerate()
             .map(|(i, line)| {
+                if self.holds(line) {
+                    return tab_drag::landing(Rc::clone(&self.tab_bounds), cx);
+                }
                 let shown = open_dm == Some(line.id);
                 self.tab(i, line, shown, ring == Some(i), cx)
             })
             .collect();
-        let tabs = (!tabs.is_empty()).then(|| {
-            div()
-                .id("dm-tabs")
-                .track_focus(&self.tabs_focus)
-                .flex_none()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap(px(GAP))
-                .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                    let plain = !ev.keystroke.modifiers.modified();
-                    if plain && this.tabs_key(&ev.keystroke.key, &on_row, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-                .children(tabs)
-        });
+        let tabs = (!tabs.is_empty()).then(|| self.tab_row(tabs, on_row, cx));
         let more_button = more.then(|| self.more(&hidden, cx));
         let more_menu = (more && self.more_open).then(|| self.more_menu(&hidden, bottom, cx));
         let ringing = session.is_some_and(|s| {
@@ -659,6 +678,7 @@ impl Render for DirectDock {
             .gap(px(GAP))
             .child(width_probe(Rc::clone(&self.width)))
             .children(tabs)
+            .children(self.tab_release(cx))
             .children(more_button)
             .children(button)
             .children(more_menu)

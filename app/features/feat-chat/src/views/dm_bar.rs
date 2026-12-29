@@ -134,9 +134,10 @@ impl DirectDock {
         let t = *Theme::of(cx);
         let c = t.colors;
         let id = line.id;
+        let key = id.get().unsigned_abs();
         let group = SharedString::from(format!("dm-tab-{ix}"));
         let pictures = DmPictures::of(line, ["dm-tab", "dm-tab-2"]);
-        let tab = play_on_hover(div().id(("dm-tab", ix)), pictures.all())
+        let tab = play_on_hover(div().id(("dm-tab", key)), pictures.all())
             .group(group.clone())
             .debug_selector(move || format!("dm-tab-{ix}"))
             .relative()
@@ -161,27 +162,8 @@ impl DirectDock {
                 if ring { c.focus_ring } else { c.border },
                 t.radius.lg,
             ))
-            .child(tab_probe(Rc::clone(&self.tab_bounds)))
-            .child(dm_face(line, pictures, px(28.), c.bg_secondary))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(title_color(line, cx))
-                            .child(line.title.clone()),
-                    )
-                    .child(sub_line(line, cx)),
-            )
-            .when(line.count > 0, |d| {
-                d.child(count_pill(line.count, line.pill(), cx))
-            })
+            .child(tab_probe(Rc::clone(&self.tab_bounds)));
+        let tab = tab_content(tab, line, pictures, cx)
             .when(shown, |d| {
                 d.child(
                     div()
@@ -196,7 +178,7 @@ impl DirectDock {
             })
             .child(
                 div()
-                    .id(("dm-tab-close", ix))
+                    .id(("dm-tab-close", key))
                     .debug_selector(move || format!("dm-tab-close-{ix}"))
                     .absolute()
                     .top(px(-6.))
@@ -216,12 +198,15 @@ impl DirectDock {
                     .tooltip(owncord_ui::kit::tooltip(
                         Text::new(Key::DmCloseTab).resolve(),
                     ))
+                    // The x is no handle to drag the tab by.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.close_tab(id, cx);
                     }))
                     .child(icon(IconName::X).size(px(10.))),
             );
+        let tab = Self::draggable_tab(tab, ix, line, cx);
         // A right click on a tab: its DM's menu (D-133).
         let (models, shell) = (self.models.clone(), self.shell.clone());
         owncord_ui::kit::context_menu(tab, move |cx| {
@@ -306,7 +291,7 @@ impl DirectDock {
             let id = line.id;
             let group = SharedString::from(format!("dm-more-row-{i}"));
             let pictures = DmPictures::of(line, ["dm-more", "dm-more-2"]);
-            play_on_hover(
+            let row = play_on_hover(
                 owncord_ui::pressable(div().id(("dm-more-row", i)), cx),
                 pictures.all(),
             )
@@ -321,28 +306,8 @@ impl DirectDock {
             .rounded(t.radius.sm)
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
-            .on_click(cx.listener(move |this, _, _, cx| this.pick_hidden(id, cx)))
-            .child(dm_face(line, pictures, px(28.), c.bg_secondary))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(title_color(line, cx))
-                            .child(line.title.clone()),
-                    )
-                    .child(sub_line(line, cx)),
-            )
-            .when(line.count > 0, |d| {
-                d.child(count_pill(line.count, line.pill(), cx))
-            })
-            .child(
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_hidden(id, cx)));
+            tab_content(row, line, pictures, cx).child(
                 owncord_ui::pressable(div().id(("dm-more-close", i)), cx)
                     .debug_selector(move || format!("dm-more-close-{i}"))
                     .flex_none()
@@ -506,6 +471,36 @@ impl DirectDock {
     }
 }
 
+/// Fills `tab` with a conversation's picture, name, second line and count.
+pub(super) fn tab_content<E: gpui::ParentElement + gpui::prelude::FluentBuilder>(
+    tab: E,
+    line: &ChatLine,
+    pictures: DmPictures,
+    cx: &App,
+) -> E {
+    let t = Theme::of(cx);
+    tab.child(dm_face(line, pictures, px(28.), t.colors.bg_secondary))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(t.text.sm)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(title_color(line, cx))
+                        .child(line.title.clone()),
+                )
+                .child(sub_line(line, cx)),
+        )
+        .when(line.count > 0, |d| {
+            d.child(count_pill(line.count, line.pill(), cx))
+        })
+}
+
 /// The second line of a tab, a row or a menu entry: its call, "typing…"
 /// while someone types, else the last line.
 pub(super) fn sub_line(line: &ChatLine, cx: &App) -> gpui::Div {
@@ -575,7 +570,7 @@ pub(super) fn width_probe(cell: Rc<Cell<f32>>) -> impl IntoElement {
 
 /// An invisible element that adds the tab's bounds, and the 6 px its x
 /// sticks out by, to the strip `cell` holds each frame.
-fn tab_probe(cell: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+pub(super) fn tab_probe(cell: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
     canvas(
         move |bounds, _, _| {
             let mut b = bounds;
