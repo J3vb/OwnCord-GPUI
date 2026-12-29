@@ -99,9 +99,17 @@ fn fit(sent: PictureSize, space: PictureSize) -> PictureSize {
 fn painted(size: PictureSize, hue: u8, number: u64) -> Picture {
     let (w, h) = (size.width.max(1), size.height.max(1));
     let band = u32::try_from(number * 7 % u64::from(w)).unwrap_or(0);
-    let mut bgra = Vec::with_capacity(w as usize * h as usize * 4);
+    let row = w as usize * 4;
+    let mut bgra = Vec::with_capacity(row * h as usize);
+    let mut above = None;
     for y in 0..h {
         let down = u8::try_from(y * 110 / h).unwrap_or(0);
+        // Most rows are the one above again: pixel by pixel, debug code would
+        // spend more time here than on all the rest of a call's tests.
+        if above.replace(down) == Some(down) {
+            bgra.extend_from_within(bgra.len() - row..);
+            continue;
+        }
         for x in 0..w {
             let across = u8::try_from(x * 90 / w).unwrap_or(0);
             let light = if x.abs_diff(band) < w / 40 + 1 { 40 } else { 0 };

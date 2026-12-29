@@ -210,6 +210,11 @@ await_holding_lock = "deny"
 overflow-checks = true
 panic = "unwind"
 
+# Tests record minutes of sound; as debug code that takes half a minute on a
+# busy machine.
+[profile.dev.package.opus-pure]
+opt-level = 3
+
 # Patched upstream crates; see patches/README.md and decision D-70.
 [patch.crates-io]
 gpui = { path = "patches/gpui-0.3.0" }
