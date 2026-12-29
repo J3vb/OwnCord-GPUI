@@ -327,8 +327,8 @@ impl RowFocus {
         }
         let rows = self.rows.borrow();
         let has = |id: &ElementId| rows.iter().any(|r| r.id == *id);
-        let stop = (self.stop.borrow().clone().filter(&has))
-            .or_else(|| active.cloned().filter(&has))
+        let stop = (self.stop.borrow().clone().filter(has))
+            .or_else(|| active.cloned().filter(has))
             .or_else(|| rows.first().map(|r| r.id.clone()));
         self.stops_at.take();
         for row in &*rows {
