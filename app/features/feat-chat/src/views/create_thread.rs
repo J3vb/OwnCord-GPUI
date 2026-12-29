@@ -76,6 +76,22 @@ pub(crate) fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
     }
 }
 
+/// The answer to a dialog that was closed before it came: a refusal is told,
+/// and a name that waits for the next window is forgotten with its thread made.
+fn unseen_answer(
+    outcome: Option<ActionOutcome>,
+    drafts: &Entity<ComposerDrafts>,
+    at: DraftKey,
+    message: MessageId,
+    cx: &mut App,
+) {
+    if let Some(key) = outcome_error(outcome) {
+        Toast::new(ToastKind::Error, Text::new(key)).show(cx);
+    } else {
+        drafts.update(cx, |d, _| d.take_thread_name(at, message));
+    }
+}
+
 /// "Create thread" over the shell.
 pub(crate) struct CreateThreadDialog {
     shell: WeakEntity<ServerShell>,
@@ -213,16 +229,8 @@ impl CreateThreadDialog {
         cx.spawn(async move |me, cx| {
             let outcome = task.await;
             let told = me.update(cx, |d, cx| d.answered(outcome, cx));
-            // The dialog was closed before the answer came.
             if told.is_err() {
-                cx.update(|cx| match outcome_error(outcome) {
-                    Some(key) => {
-                        Toast::new(ToastKind::Error, Text::new(key)).show(cx);
-                    }
-                    None => drafts.update(cx, |d, _| {
-                        d.take_thread_name(at, message);
-                    }),
-                });
+                cx.update(|cx| unseen_answer(outcome, &drafts, at, message, cx));
             }
         })
         .detach();
