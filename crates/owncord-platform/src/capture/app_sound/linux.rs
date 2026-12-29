@@ -30,14 +30,14 @@ const TICK: Duration = Duration::from_millis(10);
 /// Further behind than this, the clock starts again instead of giving many
 /// blocks at once.
 const MOST_BEHIND: Duration = Duration::from_millis(100);
-/// For the greeting of a new connection.
-const HELLO_WAIT: Duration = Duration::from_millis(500);
-/// For the answer to anything else.
+/// For the answer to anything but the greeting.
 const REPLY_WAIT: Duration = Duration::from_secs(2);
 
-/// How often things are looked at again.
+/// How often things are looked at again, and how long a greeting may take.
 #[derive(Clone, Copy)]
 struct Timing {
+    /// The answer to the greeting of a new connection.
+    hello: Duration,
     /// The streams: an app that starts playing is heard within this.
     list: Duration,
     /// A sound server that went away.
@@ -45,6 +45,7 @@ struct Timing {
 }
 
 const TIMING: Timing = Timing {
+    hello: Duration::from_millis(500),
     list: Duration::from_secs(1),
     connect: Duration::from_secs(2),
 };
@@ -65,7 +66,7 @@ fn ask<T>(
     let mut out = Out::new(&stop, &mut ignored);
     let answer = server::connect()
         .map_err(Fail::from)
-        .and_then(|socket| Link::open(socket, &mut out))
+        .and_then(|socket| Link::open(socket, &mut out, TIMING.hello))
         .and_then(|mut link| question(&mut link, &mut out));
     answer.map_err(|error| {
         tracing::info!(target: "owncord_platform", %error, "sound server not asked");
@@ -92,7 +93,7 @@ fn run_with(
     while !stop.stopped() {
         let end = connect()
             .map_err(Fail::from)
-            .and_then(|socket| Link::open(socket, &mut out))
+            .and_then(|socket| Link::open(socket, &mut out, timing.hello))
             .and_then(|mut link| link.serve(&mut out, timing, target, &mut started));
         out.mix = Mix::default();
         if stop.stopped() {
@@ -184,13 +185,13 @@ struct Link {
 }
 
 impl Link {
-    fn open(socket: UnixStream, out: &mut Out<'_>) -> Result<Self, Fail> {
+    fn open(socket: UnixStream, out: &mut Out<'_>, hello: Duration) -> Result<Self, Fail> {
         let mut link = Self {
             wire: Wire::new(socket)?,
             recorded: BTreeMap::new(),
             refused: BTreeSet::new(),
         };
-        let until = Instant::now() + HELLO_WAIT;
+        let until = Instant::now() + hello;
         let reply: AuthReply = link.ask_until(out, &server::hello(), until)?;
         link.wire.version = reply.version.min(MAX_VERSION);
         let _: SetClientNameReply = link.ask_until(out, &server::name(), until)?;
