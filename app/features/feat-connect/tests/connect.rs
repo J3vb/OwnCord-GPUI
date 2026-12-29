@@ -1869,10 +1869,10 @@ fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
     // judges its certificate.
     vcx.update(|_, cx| {
         models.read(cx).servers.clone().update(cx, |s, _| {
-            s.signed_in("open.example:443", "Open", session());
+            s.signed_in("open.example:8443", "Open", session());
         });
     });
-    for host in ["home:8443", "open.example:443"] {
+    for host in ["home:8443", "open.example:8443"] {
         let pasted = with(host, "ef");
         let form = ["x", "alice", "long enough", &pasted];
         vcx.update(|w, cx| dialog.update(cx, |d, cx| d.fill(form, w, cx)));
