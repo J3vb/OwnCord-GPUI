@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: names of events for the log. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,6 +20,7 @@ use livekit_protocol as proto;
 use crate::participant::ParticipantKindDetail;
 
 pub mod debouncer;
+pub mod event_name;
 pub mod observer;
 pub mod promise;
 pub mod take_cell;

@@ -15,6 +15,7 @@ on:
     paths:
       - ".github/workflows/packages.yml"
       - "packaging/**"
+      - "xtask/src/notices.rs"
       - "app/owncord-app/build.rs"
       - "scripts/webrtc-toolchain.sh"
       - "scripts/check-budgets.sh"
