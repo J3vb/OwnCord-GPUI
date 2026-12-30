@@ -36,7 +36,7 @@ pub const SEARCH_DELAY: Duration = Duration::from_millis(300);
 const WARN_PERCENT: u64 = 90;
 
 /// The side of a row's picture, px.
-const THUMB: f32 = 40.;
+const THUMB: f32 = 48.;
 
 /// What the settings search finds on the page.
 pub const SEARCH_LABELS: &[Setting] = &[
@@ -473,11 +473,11 @@ impl UploadsPage {
         let sel = format!("uploads-file-{}", a.id);
         div()
             .debug_selector(move || sel.clone())
-            .py(px(8.))
+            .py(t.space.s3)
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(10.))
+            .gap(t.space.s3)
             .child(thumb)
             .child(
                 div()
@@ -487,7 +487,7 @@ impl UploadsPage {
                         div()
                             .truncate()
                             .text_ellipsis_middle()
-                            .text_size(t.text.sm)
+                            .text_size(t.text.md)
                             .text_color(c.text_normal)
                             .child(shown_name(&a.filename)),
                     )
@@ -497,6 +497,13 @@ impl UploadsPage {
                             .text_color(c.text_muted)
                             .child(meta),
                     )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(t.text.xs)
+                            .text_color(c.text_muted)
+                            .child(self.place(file, cx)),
+                    )
                     .children(self.refused.get(&a.id).map(|line| {
                         div()
                             .text_size(t.text.xs)
@@ -504,23 +511,7 @@ impl UploadsPage {
                             .child(Text::new(*line).resolve())
                     })),
             )
-            .child(
-                div()
-                    .w(px(150.))
-                    .flex_none()
-                    .truncate()
-                    .text_size(t.text.xs)
-                    .text_color(c.text_muted)
-                    .child(self.place(file, cx)),
-            )
-            .child(
-                div()
-                    .w(px(90.))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .children(button),
-            )
+            .children(button)
             .into_any_element()
     }
 

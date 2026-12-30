@@ -23,9 +23,10 @@ use owncord_ui::{Key, Text, Theme, focus_ring};
 use owncord_viewmodel::ViewModels;
 
 use crate::SettingsActions;
+use crate::controls::{SetSwitch, on_off};
 use crate::narrow::tight;
 use crate::notify_lists::Lists;
-use crate::pages::{self, ON_OFF, SetSegment, Setting, row, section};
+use crate::pages::{self, SetSegment, Setting, row, section};
 use crate::search::marked;
 
 mod play_button;
@@ -155,7 +156,6 @@ pub struct NotificationsPage {
     actions: Rc<dyn SettingsActions>,
     volume: SliderField,
     level_focus: [FocusHandle; 3],
-    alert_focus: Vec<[FocusHandle; 2]>,
     style_focus: [FocusHandle; 2],
     /// Each tile, and its arrow.
     tile_focus: Vec<[FocusHandle; 2]>,
@@ -210,7 +210,6 @@ impl NotificationsPage {
             volume,
             level_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             lists: Lists::new(cx),
-            alert_focus: ALERTS.iter().map(|_| pair(cx)).collect(),
             style_focus: pair(cx),
             tile_focus: SoundSwitch::ALL.iter().map(|_| pair(cx)).collect(),
             preview: None,
@@ -361,21 +360,15 @@ impl NotificationsPage {
     }
 
     fn alerts(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let flash = can_flash(cx);
         let rows: Vec<AnyElement> = ALERTS
             .iter()
-            .zip(&self.alert_focus)
-            .filter(|((key, ..), _)| *key != registry::FLASH_TASKBAR || can_flash(cx))
-            .map(|(&(key, label, desc), focus)| {
-                let me = cx.entity().downgrade();
-                let set: SetSegment = Rc::new(move |i, _, cx| {
-                    me.update(cx, |this, cx| {
-                        this.set(key, SettingValue::Bool(i == 0), cx);
-                    })
-                    .ok();
+            .filter(|(key, ..)| *key != registry::FLASH_TASKBAR || flash)
+            .map(|&(key, label, desc)| {
+                let set: SetSwitch<Self> = Rc::new(move |this, on, cx| {
+                    this.set(key, SettingValue::Bool(on), cx);
                 });
-                let chosen = usize::from(!self.is_on(key));
-                let control =
-                    pages::segments(short(key), ON_OFF, focus, chosen, true, set, window, cx);
+                let control = on_off(short(key), self.is_on(key), true, set, cx);
                 let blocked = key == registry::DESKTOP_NOTIFICATIONS && self.allowed == Some(false);
                 let desc = if blocked {
                     Key::SettingsDesktopNotificationsBlocked

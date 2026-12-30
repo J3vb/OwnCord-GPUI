@@ -82,7 +82,7 @@ SCENES = (
     Scene("moderation", (("click", 249, 89),), "Reports"),
     Scene("announcements", go("announcements"), "announcements"),
     Scene("forum", go("ideas"), "Crash on start"),
-    settings("account", "Account", "Password", rust_see="Username"),
+    settings("account", "Account", "Password"),
     settings("privacy", "Privacy", "Direct messages"),
     settings("uploads", "My uploads", "uploads"),
     settings("appearance", "Appearance", "Theme"),

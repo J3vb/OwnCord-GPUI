@@ -20,8 +20,8 @@ keys! {
     ProfileAbout = "About me";
     /// "A little about you".
     ProfileAboutPlaceholder = "A little about you";
-    /// "Banner colour".
-    ProfileBannerColour = "Banner colour";
+    /// "Banner color".
+    ProfileBannerColour = "Banner color";
     /// "No colour".
     ProfileBannerNone = "No colour";
     /// "Save profile".
@@ -50,16 +50,14 @@ keys! {
     ProfileCounter = "{count} / {max}";
     /// "@{username}".
     ProfileHandle = "@{username}";
-    /// "Leaving with unsaved changes asks first".
-    ProfileLeaveHint = "Leaving with unsaved changes asks first";
     /// Picks another profile picture, banner or group icon.
-    PictureChange = "Change picture";
-    /// Takes the profile picture or banner away.
-    PictureRemove = "Remove";
+    PictureChange = "Change avatar";
+    /// Takes the profile picture away.
+    PictureRemove = "Remove avatar";
+    /// Takes the banner away.
+    PictureRemoveBanner = "Remove banner";
     /// The banner's row: picks a picture for it.
-    PictureChangeBanner = "Change banner";
-    /// The banner's label.
-    PictureBanner = "Banner";
+    PictureChangeBanner = "Upload banner";
     /// The title of the window that cuts a picture.
     PictureChoose = "Choose what shows";
     /// How that window works.
@@ -385,6 +383,9 @@ keys! {
     /// Privacy & safety text.
     PrivacyDmHeading = "Direct messages";
     /// Privacy & safety text.
+    PrivacyDmDesc =
+        "Choose who can start a direct message with you. People you've already accepted or messaged first can still reach you.";
+    /// Privacy & safety text.
     PrivacyDmLoading = "Loading your direct message settings…";
     /// Privacy & safety text.
     PrivacyDmLoadFailed = "Couldn't load your direct message settings.";
@@ -403,7 +404,7 @@ keys! {
     PrivacyRequests = "Message requests";
     /// Privacy & safety text.
     PrivacyRequestsDesc =
-        "When this is off, a first message from someone you haven't accepted goes straight to your direct messages instead of Requests.";
+        "When this is off, a first message from someone you haven't accepted goes straight to your direct messages instead of Requests. A request you already ignored stays ignored.";
     /// Privacy & safety text.
     PrivacyRequestsDisabled = "Turn on direct messages from server members to change this.";
     /// Privacy & safety text.

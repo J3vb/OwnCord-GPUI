@@ -1,5 +1,7 @@
 //! How the security part of the Account tab is drawn (UI-41).
 
+mod security_row;
+
 use std::rc::Rc;
 
 use gpui::{
@@ -18,6 +20,7 @@ use owncord_ui::{
 use owncord_viewmodel::{device_label, server_time_label};
 
 use super::{AccountPage, Copy, Form, Row, Setup, grouped};
+
 use crate::kept_secret::code_box;
 use crate::pages::{section, section_with};
 use crate::privacy::Load;
@@ -362,10 +365,9 @@ impl AccountPage {
                 .px(px(8.))
                 .py(px(2.))
                 .rounded_full()
-                .border_1()
-                .border_color(color)
+                .bg(c.bg_active)
                 .text_size(t.text.xs)
-                .font_weight(FontWeight::NORMAL)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c.text_normal)
                 .child(icon(glyph).size(px(13.)).text_color(color))
                 .child(label)
@@ -402,57 +404,6 @@ impl AccountPage {
                     }),
             )
             .into_any_element()
-    }
-
-    fn security_row(&self, line: Line, cx: &mut Cx) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let (glyph, color) = match line.state {
-            _ if line.row == Row::Phone => (IconName::Smartphone, c.text_muted),
-            State::Ok => (IconName::CircleCheck, c.text_positive),
-            State::Warn => (IconName::TriangleAlert, c.text_warning),
-            State::Unknown => (IconName::CircleCheck, c.text_faint),
-        };
-        let name = name_of(line.row);
-        let el = div()
-            .py(px(8.))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .min_h(px(28.))
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(icon(glyph).size(px(16.)).text_color(color))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(160.))
-                            .flex()
-                            .flex_wrap()
-                            .items_baseline()
-                            .gap_x(px(10.))
-                            .text_size(t.text.sm)
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.text_normal)
-                                    .child(marked(text(line.title), cx)),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(move || format!("account-{name}-state"))
-                                    .min_w_0()
-                                    .text_color(c.text_muted)
-                                    .child(line.result),
-                            ),
-                    )
-                    .child(self.row_button(line.row, line.action, line.next, cx)),
-            )
-            .children(self.under(line.row, px(INDENT), cx));
-        self.revealed(line.row, el)
     }
 
     fn danger_row(&self, cx: &mut Cx) -> AnyElement {
@@ -581,21 +532,19 @@ impl AccountPage {
     /// A form that asks for the password only.
     fn password_form(
         &self,
-        about: Key,
+        about: Option<Key>,
         send: Key,
         kind: ButtonKind,
         cancel: bool,
         cx: &mut Cx,
     ) -> AnyElement {
-        let mut parts = vec![
-            note(about, cx),
-            self.field(
-                Key::AccountSecurityOwnPassword,
-                &self.password,
-                "account-field-password",
-                cx,
-            ),
-        ];
+        let mut parts: Vec<_> = about.map(|about| note(about, cx)).into_iter().collect();
+        parts.push(self.field(
+            Key::AccountSecurityOwnPassword,
+            &self.password,
+            "account-field-password",
+            cx,
+        ));
         parts.extend(self.why(cx));
         parts.push(self.send_row(send, kind, cancel, cx));
         column(parts)
@@ -605,7 +554,7 @@ impl AccountPage {
         match form {
             Form::Name => self.name_form(cx),
             Form::TotpStart => self.password_form(
-                Key::AccountTwoFactorAbout,
+                None,
                 Key::AccountTwoFactorEnable,
                 ButtonKind::Primary,
                 false,
@@ -614,14 +563,14 @@ impl AccountPage {
             Form::TotpSetup(setup) => self.setup_form(setup, cx),
             Form::TotpManage => self.manage_form(cx),
             Form::TotpOff => self.password_form(
-                Key::AccountTwoFactorProtected,
+                Some(Key::AccountTwoFactorProtected),
                 Key::AccountTwoFactorDisable,
                 ButtonKind::Danger,
                 true,
                 cx,
             ),
             Form::NewCodes => self.password_form(
-                Key::AccountCodesAbout,
+                Some(Key::AccountCodesAbout),
                 Key::AccountCodesNew,
                 ButtonKind::Primary,
                 true,
@@ -638,7 +587,7 @@ impl AccountPage {
                     Load::Ready(kit) if kit.enrolled => Key::AccountKitReplace,
                     _ => Key::AccountKitCreate,
                 };
-                self.password_form(Key::AccountKitAbout, send, ButtonKind::Primary, false, cx)
+                self.password_form(None, send, ButtonKind::Primary, false, cx)
             }
             Form::KitSecret(secret) => self.shown_once(
                 Key::AccountKitSave,
@@ -650,7 +599,7 @@ impl AccountPage {
             Form::Devices { end_all } => self.devices_form(*end_all, cx),
             Form::AddPhone(form) => form.clone().into_any_element(),
             Form::Delete => self.password_form(
-                Key::AccountDeleteWarning,
+                Some(Key::AccountDeleteWarning),
                 Key::AccountDeleteConfirm,
                 ButtonKind::Danger,
                 false,
