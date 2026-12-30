@@ -242,16 +242,17 @@ impl Run {
     fn reader_does(&mut self) {
         let channel = self.channel();
         let kind = self.rng.u32(0..4);
-        self.note("reader", (kind, channel));
         match kind {
             0 => {
                 let text = self.words();
                 let h = self.stays.h();
                 let _ = h.send_message(self.stays.sid(), ch(channel), text);
+                self.note("reader writes", channel);
             }
             _ => {
                 let focused = self.rng.u32(0..4) > 0;
                 self.show(channel, focused);
+                self.note("reader opens (channel, focused)", (channel, focused));
             }
         }
     }

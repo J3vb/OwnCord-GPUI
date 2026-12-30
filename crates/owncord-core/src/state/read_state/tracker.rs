@@ -4,7 +4,9 @@
 //! `ready` gives each text, announcement and voice channel its counters.
 //! Afterwards they move by `read_state` (replaces outright), `mention_count`
 //! (a total), `channel_activity` (one more unread message in a channel this
-//! connection is not subscribed to) and live `chat_message`s.
+//! connection is not subscribed to) and live `chat_message`s. A message
+//! written just before its channel is opened comes with neither: the read of
+//! the channel says that it is there ([`ReadTracker::found`]).
 //!
 //! The channel being **read** is the main pane's channel while the window is
 //! focused and scrolled to the bottom (derived from `VisiblePanes` only).
@@ -46,6 +48,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 mod deletes;
+mod found;
 mod marks;
 mod panes;
 
@@ -113,6 +116,9 @@ pub struct ReadTracker {
     counted: BTreeMap<ChannelId, BTreeSet<MessageId>>,
     /// The messages counted as unread last, a few of each channel.
     arrived: BTreeMap<ChannelId, VecDeque<MessageId>>,
+    /// The messages of each channel that a read brought first: after the
+    /// one id (all, without one), up to the other.
+    found: BTreeMap<ChannelId, (Option<MessageId>, MessageId)>,
     /// Mentions the server's total counted for a channel not live, before
     /// the message itself was heard of.
     ahead: BTreeMap<ChannelId, u32>,
@@ -230,6 +236,7 @@ impl ReadTracker {
         self.held.retain(|c, _| keep.contains(c));
         self.counted.clear();
         self.arrived.clear();
+        self.found.clear();
         self.ahead.clear();
         self.before_follow.clear();
         out
@@ -278,10 +285,10 @@ impl ReadTracker {
             return None;
         };
         if row.last_message >= Some(m.id) {
-            return if mine {
-                self.wrote_before(row, m)
-            } else {
-                None
+            return match (mine, mention) {
+                (true, _) => self.wrote_before(row, m),
+                (_, true) => self.mentioned_in_found(c, m.id),
+                _ => None,
             };
         }
         if mine {
@@ -342,6 +349,7 @@ impl ReadTracker {
             return Vec::new();
         };
         self.counted.remove(&c);
+        self.found.remove(&c);
         self.ahead.remove(&c);
         let last_read = r.last_read();
         // A pointer moved back was marked unread on another device: an
@@ -385,6 +393,7 @@ impl ReadTracker {
             return Vec::new();
         }
         self.counted.remove(&channel);
+        self.found.remove(&channel);
         let rise = count.saturating_sub(row.mentions);
         if rise > 0 && !self.panes.is_live(channel) {
             let ahead = self.ahead.entry(channel).or_default();
@@ -442,6 +451,7 @@ impl ReadTracker {
         self.furthest.remove(&channel);
         self.gone.remove(&channel);
         self.counted.remove(&channel);
+        self.found.remove(&channel);
         self.ahead.remove(&channel);
         self.queued.remove(&channel);
         self.repeats.remove(&channel);

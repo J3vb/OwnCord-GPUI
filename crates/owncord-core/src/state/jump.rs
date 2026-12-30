@@ -222,11 +222,13 @@ impl DomainState {
             None => Coverage::Never,
         };
         let edges = win.edges(w);
+        let mut new = None;
         if live && !revalidate {
-            let last = win.newest();
-            Self::note_gone(&mut self.read, w, win, ticket.heard, last);
+            let (read, me, last) = (&mut self.read, self.me.as_ref(), win.newest());
+            new = Self::end_was_read(read, me, w, win, ticket.heard, last);
         }
         let mut deltas = vec![self.snapshot(w, rev), edges];
+        deltas.extend(new);
         deltas.extend(self.read_sync());
         if let Some(win) = self.windows.get_mut(&w)
             && std::mem::take(&mut win.jump_owed)

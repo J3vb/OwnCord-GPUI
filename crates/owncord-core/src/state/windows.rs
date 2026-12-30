@@ -278,21 +278,29 @@ impl DomainState {
         self.windows.get(&w).and_then(Window::newest)
     }
 
-    /// The newest message heard of before a read that reached the end is not
-    /// in it: it was deleted.
-    pub(super) fn note_gone(
+    /// A read of `w` landed. When it reached the end, what the window shows
+    /// is what there is: the newest message heard of before it and not in it
+    /// was deleted, and one in it that nobody told of is new. In a DM every
+    /// message is told.
+    pub(super) fn end_was_read(
         read: &mut ReadTracker,
+        me: Option<&Me>,
         w: WindowKey,
         win: &Window,
         heard: Option<MessageId>,
         newest_fetched: Option<MessageId>,
-    ) {
+    ) -> Option<DeltaKind> {
+        if win.newer != HistoryEdge::End {
+            return None;
+        }
         if let Some(heard) = heard
-            && win.newer == HistoryEdge::End
             && newest_fetched.is_none_or(|n| heard > n)
         {
             read.gone(w.0, heard);
         }
+        let me = me.filter(|_| !win.dm)?.id;
+        let rows = win.rows.iter().map(|(id, row)| (*id, row.author == me));
+        read.found(w.0, rows)
     }
 
     /// The window as a snapshot followed by its history edges: what a view
