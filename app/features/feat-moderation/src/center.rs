@@ -24,15 +24,15 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use owncord_client::moderation::{Decision, ModerationApi, Outcome};
 use owncord_client::types::{ModerationChanges, SessionId, UserId};
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::tabs::TabLook;
 use owncord_ui::{
-    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, OverlayHost, RowFocus, Text, Theme,
-    VirtualRows,
+    Button, ComposerEditor, ComposerEvent, Key, OverlayHost, RowFocus, Text, Theme, VirtualRows,
 };
 use owncord_viewmodel::ViewModels;
 
@@ -308,30 +308,14 @@ impl ModerationCenter {
             (Tab::Reports, "mod-tab-reports", Key::ModReports),
             (Tab::Appeals, "mod-tab-appeals", Key::ModAppeals),
         ];
-        div()
+        let look = TabLook::Queue;
+        look.strip(cx)
             .flex_none()
             .px(t.space.s3)
-            .flex()
-            .gap(t.space.s1)
-            .border_b_1()
-            .border_color(t.colors.border)
             .children(tabs.map(|(tab, id, label)| {
-                let on = self.tab == tab;
                 let run = Self::on_use(cx, move |this, window, cx| this.show_tab(tab, window, cx));
-                div()
-                    .debug_selector(move || id.into())
-                    .py(t.space.s1)
-                    .border_b_2()
-                    .border_color(if on {
-                        t.colors.accent
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .child(
-                        Button::new(id, ButtonKind::Ghost, Text::new(label))
-                            .small()
-                            .on_click(move |window, cx| run(window, cx)),
-                    )
+                look.tab(id, Text::new(label), self.tab == tab, cx)
+                    .on_click(move |_, window, cx| run(window, cx))
             }))
             .into_any_element()
     }
