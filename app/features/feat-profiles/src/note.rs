@@ -32,6 +32,9 @@ impl EventEmitter<NoteSaved> for NoteField {}
 pub struct NoteField {
     actions: Rc<dyn ProfileActions>,
     person: Person,
+    /// Whether it stands beside a direct message: a filled box there, a
+    /// dashed one on a card.
+    docked: bool,
     editor: ComposerEditor,
     /// What the server holds, as far as this field knows.
     saved: String,
@@ -52,6 +55,7 @@ impl NoteField {
     pub(crate) fn new(
         actions: Rc<dyn ProfileActions>,
         person: Person,
+        docked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -66,6 +70,7 @@ impl NoteField {
         let mut this = Self {
             actions,
             person,
+            docked,
             editor,
             saved: String::new(),
             problem: None,
@@ -258,15 +263,15 @@ impl Render for NoteField {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(
-                div()
-                    .min_h(px(48.))
-                    .rounded(t.radius.sm)
-                    .border_1()
-                    .border_dashed()
-                    .border_color(c.border_strong)
-                    .child(self.editor.render_area_bare("profile-note-field".into())),
-            )
+            .child({
+                let field = div().min_h(px(48.)).rounded(t.radius.sm);
+                let field = if self.docked {
+                    field.bg(c.bg_primary)
+                } else {
+                    (field.border_1().border_dashed()).border_color(c.border_control)
+                };
+                field.child(self.editor.render_area_bare("profile-note-field".into()))
+            })
             .children(problem.map(|text| {
                 div()
                     .debug_selector(|| "profile-note-problem".into())

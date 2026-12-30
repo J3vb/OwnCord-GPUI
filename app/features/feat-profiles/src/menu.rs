@@ -59,7 +59,7 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
         items.push(unless(
             off,
             MenuItem::new(Text::new(Key::PersonMessage), run(Profiles::message))
-                .icon(IconName::Send),
+                .icon(IconName::MessageSquare),
         ));
         items.push(unless(
             off,
@@ -76,8 +76,7 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
                     .icon(IconName::Volume2)
             })
         }));
-    }
-    if !me {
+        let voice = chat.map_or_else(Vec::new, |chat| chat.voice_items(person, cx));
         // Their dialogs open over the main window.
         let home = profiles.clone();
         let there: MenuWrap = Rc::new(move |run, window, cx| {
@@ -85,22 +84,19 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
             at_home(&home, person.session, window, cx, move |w, cx| run(w, cx));
         });
         let moderate = this.actions.moderate(person, &this.overlay, cx);
-        let mut moderate: Vec<MenuItem> = moderate.into_iter().map(|i| i.through(&there)).collect();
-        let roles = this.actions.roles(person, cx);
-        if !roles.is_empty() {
-            let roles = MenuItem::submenu(Text::new(Key::PersonRoles), roles);
-            moderate.push(roles.icon(IconName::Shield));
-        }
-        let voice = chat.map_or_else(Vec::new, |chat| chat.voice_items(person, cx));
-        for group in [moderate, voice] {
+        let moderate = moderate.into_iter().map(|i| i.through(&there)).collect();
+        for group in [voice, moderate] {
             if !group.is_empty() {
                 items.push(MenuItem::separator());
                 items.extend(group);
             }
         }
     }
-    items.push(MenuItem::separator());
-    if this.actions.developer_mode() {
+    let developer = this.actions.developer_mode();
+    if developer || !me {
+        items.push(MenuItem::separator());
+    }
+    if developer {
         items.push(
             MenuItem::new(Text::new(Key::PersonCopyId), move |_, cx| {
                 toast::copy(person.user.to_string(), Key::ToastUserIdCopied, cx);
@@ -108,18 +104,16 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
             .icon(IconName::Copy),
         );
     }
-    if me {
-        let edit = run(|p, _, window, cx| p.edit_own(window, cx));
-        items.push(MenuItem::new(Text::new(Key::EditProfile), edit).icon(IconName::Pencil));
-    } else {
+    if !me {
         let blocked = (m.blocks.read(cx)).is_blocked(person.session, person.user);
-        let key = if blocked {
-            Key::PersonUnblock
+        let item = if blocked {
+            MenuItem::new(Text::new(Key::PersonUnblock), run(Profiles::toggle_block))
+                .icon(IconName::Ban)
         } else {
-            Key::PersonBlock
+            MenuItem::new(Text::new(Key::PersonBlock), run(Profiles::toggle_block))
+                .icon(IconName::UserX)
+                .danger()
         };
-        let item = MenuItem::new(Text::new(key), run(Profiles::toggle_block)).icon(IconName::Ban);
-        let item = if blocked { item } else { item.danger() };
         items.push(unless(offline(m, person, cx), item));
     }
     items

@@ -101,7 +101,25 @@ keys! {
     /// Refused: the member is gone.
     ModRefusedMember = "This member isn't on the server any more.";
     /// The entry of a member's menu that changes their nickname.
-    ModNicknameItem = "Change nickname";
+    ModNicknameItem = "Change Nickname";
+    /// The entry of a member's menu that times them out, over the lengths.
+    MemberTimeout = "Timeout";
+    /// A length of a timeout in a member's menu.
+    MemberTimeout60s = "60 Seconds";
+    /// A length of a timeout in a member's menu.
+    MemberTimeout5m = "5 Minutes";
+    /// A length of a timeout in a member's menu.
+    MemberTimeout10m = "10 Minutes";
+    /// A length of a timeout in a member's menu.
+    MemberTimeout1h = "1 Hour";
+    /// A length of a timeout in a member's menu.
+    MemberTimeout1d = "1 Day";
+    /// A length of a timeout in a member's menu.
+    MemberTimeout1w = "1 Week";
+    /// The entry that ends a timeout.
+    MemberRemoveTimeout = "Remove Timeout";
+    /// The entry that signs a member out on every device.
+    MemberForceLogout = "Force Logout";
     /// The window that changes a nickname: its title.
     ModNicknameTitle = "Change nickname for {name}";
     /// What it does.

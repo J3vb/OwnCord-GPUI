@@ -84,6 +84,7 @@ pub struct Avatar {
     ring: Option<Hsla>,
     status: Option<(UserStatus, Hsla)>,
     phone: bool,
+    dot: Option<Pixels>,
 }
 
 impl Avatar {
@@ -96,6 +97,7 @@ impl Avatar {
             ring: None,
             status: None,
             phone: false,
+            dot: None,
         }
     }
 
@@ -117,6 +119,14 @@ impl Avatar {
     #[must_use]
     pub fn phone(mut self, phone: bool) -> Self {
         self.phone = phone;
+        self
+    }
+
+    /// How wide the presence dot is, where it is not three tenths of the
+    /// avatar.
+    #[must_use]
+    pub fn dot(mut self, side: Pixels) -> Self {
+        self.dot = Some(side);
         self
     }
 
@@ -278,7 +288,7 @@ impl RenderOnce for Avatar {
                 )
             })
             .when_some(self.status, |d, (status, surface)| {
-                let dot = (self.size * 0.3).max(px(10.));
+                let dot = self.dot.unwrap_or_else(|| (self.size * 0.3).max(px(10.)));
                 let fill = status_color(status, &t.colors);
                 if self.phone && status.is_present() {
                     return d.child(phone_mark(dot, fill, surface));

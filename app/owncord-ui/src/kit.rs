@@ -134,6 +134,7 @@ gpui_kit::assets::icon_assets!(
         Plus,
         Link,
         UserPlus,
+        UserX,
         CheckCheck,
         Timer,
         Funnel,
