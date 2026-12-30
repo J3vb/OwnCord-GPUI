@@ -32,6 +32,9 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
 - A comment says how the code is now and why: no plans, phases, lanes or review
   ids. Ids defined in `docs/` may be cited.
 - Prefer a maintained library; when we write our own, a decision says why.
+- A text on screen that the current client has too is copied from it letter by
+  letter: find it in `xtask/words/current.json` (`cargo xtask check-words`,
+  D-710).
 - Code copied from J3vb/OwnCord (AGPL-3.0) names its source path in a comment
   at the top of the file.
 - Pin `gpui` and `livekit` versions exactly (`=x.y.z`).

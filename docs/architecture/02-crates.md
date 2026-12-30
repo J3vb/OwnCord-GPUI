@@ -190,3 +190,7 @@ Enforcement:
     name no work package, lane or phase (D-554).
 10. `cargo xtask check-unused`: no `pub` item or UI text that nothing uses
     (D-556).
+11. `cargo xtask check-words`: every text on screen is one of the current
+    client, letter by letter. The ones that are not are on a list that only
+    shrinks, apart from texts for things the current client does not have
+    (D-710).

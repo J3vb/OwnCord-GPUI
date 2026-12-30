@@ -244,6 +244,9 @@ jobs:
       - name: Protocol copy matches the pinned OwnCord commit
         if: ${{ !cancelled() }}
         run: scripts/update-protocol.sh --check
+      - name: Copy of the current client's texts matches the pinned OwnCord commit
+        if: ${{ !cancelled() }}
+        run: scripts/update-words.sh --check
       - name: Patched crates match upstream + patch
         if: ${{ !cancelled() }}
         run: bash patches/verify.sh
