@@ -226,6 +226,8 @@ const AS_THERE: &[Key] = &[
     Key::RoomTempHint,
     Key::ServerModeration,
     Key::ShareCrisp,
+    Key::ShareSetWindowsPicker,
+    Key::ShareSetWindowsPickerDesc,
     Key::ShareSmooth,
     Key::VoiceConnected,
     Key::VoicePanelNoise,

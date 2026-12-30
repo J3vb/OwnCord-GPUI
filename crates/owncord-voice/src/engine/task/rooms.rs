@@ -173,7 +173,11 @@ impl EngineTask {
             Done::VideoWithdrawn { id, which } => self.video_withdrawn(id, which),
             Done::SharePublished { id, sound, result } => self.share_published(id, sound, result),
             Done::ShareWithdrawn { id, sound } => self.share_withdrawn(id, sound),
-            Done::Counted { id, counters } => self.counted(id, counters).await,
+            Done::Counted {
+                id,
+                counters,
+                camera,
+            } => self.counted(id, counters, camera).await,
             Done::StreamRead {
                 id,
                 source,
@@ -236,7 +240,10 @@ impl EngineTask {
             stats: Box::new(LiveStats::new(&self.stop)),
             restoring: None,
         };
-        // A new room receives none by itself.
+        // A new room repairs no video and receives no sounds by itself.
+        if call.video.rules.repair {
+            call.repair_video();
+        }
         if call.sounds.any() {
             call.want_sounds();
         }

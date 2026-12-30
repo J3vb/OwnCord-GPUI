@@ -10,16 +10,17 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
     ScreenShareState, ScreenSource, SoundShareState, VideoKind, VideoSource,
 };
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Theme, Toggle};
+use owncord_ui::{ArrowInk, CardButton, Key, Theme, Toggle};
 use owncord_viewmodel::ViewModels;
 
+use super::marks::{live_pill, pill, sharing, sound_words};
 use super::{
     ScreenShares, ShareChoice, modes, qualities, rate_text, segments, sending, size_text,
     waits_for, words,
@@ -41,6 +42,10 @@ pub struct ShareCard {
     picture: Option<(Entity<Surface>, Subscription)>,
     /// Where it ends in the window: it has the room above that.
     bottom: Rc<Cell<Option<Pixels>>>,
+    /// It fills that room: without the arrow, as what scrolls has none.
+    tight: Rc<Cell<bool>>,
+    /// The button it is above.
+    button: Entity<CardButton>,
     focus: FocusHandle,
     /// What had the focus before.
     back: Option<Back>,
@@ -51,7 +56,7 @@ impl ShareCard {
     pub(super) fn new(
         models: Entity<ViewModels>,
         actions: Rc<dyn CallActions>,
-        shares: WeakEntity<ScreenShares>,
+        (shares, button): (WeakEntity<ScreenShares>, Entity<CardButton>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -72,6 +77,8 @@ impl ShareCard {
             shares,
             picture: None,
             bottom: Rc::default(),
+            tight: Rc::default(),
+            button,
             back: Some(Back::take(&focus, window, cx)),
             focus,
             _subscriptions: subs,
@@ -234,25 +241,6 @@ fn button(
         .child(icon(glyph).size(size))
 }
 
-fn pill(text: SharedString, good: bool, cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    let c = t.colors;
-    div()
-        .px(t.space.s2)
-        .py(px(3.))
-        .rounded_full()
-        .bg(c.bg_input)
-        .border_1()
-        .border_color(if good {
-            c.text_positive.opacity(0.45)
-        } else {
-            c.border
-        })
-        .text_size(t.text.xxs)
-        .text_color(if good { c.text_positive } else { c.text_normal })
-        .child(text)
-}
-
 fn eyebrow(key: Key, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     div()
@@ -268,40 +256,16 @@ fn heading(key: Key, cx: &App) -> gpui::Div {
     eyebrow(key, cx).mt(px(12.)).mb(px(6.))
 }
 
-/// LIVE, a red pill with a white dot.
-fn live_pill(cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    div()
-        .debug_selector(|| "share-card-live".into())
-        .flex()
-        .items_center()
-        .gap(px(5.))
-        .px(px(6.))
-        .py(px(2.))
-        .rounded(t.radius.sm)
-        .bg(t.colors.danger_fill)
-        .text_size(t.text.xxs)
-        .font_weight(gpui::FontWeight::EXTRA_BOLD)
-        .text_color(t.colors.on_fill)
-        .child(div().size(px(6.)).rounded_full().bg(t.colors.on_fill))
-        .child(words(Key::Live))
-}
-
 /// Whether the share is on its way or the desktop still asks what to share,
 /// and under that what is shared.
 fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
-    let what = match source {
-        ScreenSource::Screen { .. } => Key::ShareCardScreen,
-        ScreenSource::Desktop { .. } => Key::ShareCardAny,
-        _ => Key::ShareCardWindow,
-    };
     let head = div()
         .flex()
         .items_center()
         .gap(t.space.s2)
         .child(if live {
-            live_pill(cx)
+            live_pill(cx).debug_selector(|| "share-card-live".into())
         } else {
             pill(words(Key::ShareStarting), false, cx)
                 .debug_selector(|| "share-card-starting".into())
@@ -317,25 +281,34 @@ fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
                 .text_size(t.text.md)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(t.colors.header_primary)
-                .child(words(what)),
+                .child(sharing(source)),
         )
 }
 
-impl Render for ShareCard {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
+impl ShareCard {
+    /// What the card is in: it measures the room that has.
+    fn slot(&self, cx: &Context<Self>) -> gpui::Div {
         let (me, bottom) = (cx.entity().downgrade(), Rc::clone(&self.bottom));
+        let (tight, edge) = (Rc::clone(&self.tight), Theme::of(cx).space.s2);
         let measured = move |bounds: Vec<Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
             let now = bounds.first().map(Bounds::bottom);
-            if bottom.replace(now) != now {
+            let fills = (bounds.first()).is_some_and(|b| b.top() <= edge + px(0.5));
+            if bottom.replace(now) != now || tight.replace(fills) != fills {
                 let me = me.clone();
                 cx.defer(move |cx| {
                     me.update(cx, |_, cx| cx.notify()).ok();
                 });
             }
         };
-        let slot = div().on_children_prepainted(measured);
+        div().relative().on_children_prepainted(measured)
+    }
+}
+
+impl Render for ShareCard {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let slot = self.slot(cx);
         let body = div().id("share-card").track_focus(&self.focus).occlude();
         let shared = self
             .shares
@@ -350,10 +323,11 @@ impl Render for ShareCard {
             let voice = self.models.read(cx).voice.read(cx);
             (voice.screen() == ScreenShareState::On, voice.share_sound())
         };
-        let (sound_key, sound_name) = match sound {
-            SoundShareState::On => (Key::ShareSoundOn, "share-card-sound-on"),
-            SoundShareState::Starting => (Key::ShareSoundStarting, "share-card-sound-starting"),
-            _ => (Key::ShareSoundOff, "share-card-sound-off"),
+        let (sound_text, with_sound) = sound_words(sound);
+        let sound_name = match sound {
+            SoundShareState::On => "share-card-sound-on",
+            SoundShareState::Starting => "share-card-sound-starting",
+            _ => "share-card-sound-off",
         };
         let shares = self.shares.clone();
         let set = move |choice: ShareChoice, cx: &mut App| {
@@ -407,8 +381,7 @@ impl Render for ShareCard {
                     .child(pill(size_text(choice.quality), false, cx))
                     .child(pill(rate_text(choice.rate(choice.fps)), false, cx))
                     .child(
-                        pill(words(sound_key), sound == SoundShareState::On, cx)
-                            .debug_selector(move || sound_name.into()),
+                        pill(sound_text, with_sound, cx).debug_selector(move || sound_name.into()),
                     ),
             )
             .children(sending::line(live, &self.models, &self.actions, window, cx))
@@ -463,6 +436,7 @@ impl Render for ShareCard {
             .child(title(shared.share.source, live, cx))
             .child(rest)
             .child(self.buttons(cx));
-        slot.child(body)
+        let arrow = (!self.tight.get()).then(|| self.button.read(cx).arrow(ArrowInk::strong(cx)));
+        slot.child(body).children(arrow)
     }
 }

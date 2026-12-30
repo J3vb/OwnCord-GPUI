@@ -60,12 +60,12 @@ impl Call {
             Own::Screen => self.own_video_spec(Own::Screen)?,
             Own::Camera => return None,
         };
-        let budget = budget(self.video.cap, Own::Screen, self.camera.on);
+        let budget = budget(self.video.rules.cap, Own::Screen, self.camera.on);
         let chosen = bitrate(self.screen.share.as_ref()?);
         Some(Allowed {
             fps: spec.fps,
             bitrate: spec.bitrate,
-            server: (budget != 0 && budget < chosen).then_some(self.video.cap),
+            server: (budget != 0 && budget < chosen).then_some(self.video.rules.cap),
         })
     }
 }
@@ -132,10 +132,12 @@ impl EngineTask {
         if !matches!(call.media, Media::Live { id: live, .. } if live == id) {
             return;
         }
-        let mut info = counters.map_or_else(StreamInfo::default, |counters| {
+        let own_screen = call.own_source(source) == Some(Own::Screen);
+        let mut info = counters.map_or_else(StreamInfo::default, |mut counters| {
+            counters.captured = self.screen.given().filter(|_| own_screen);
             reading.meter.next(counters, call.allowed(source), now)
         });
-        if call.own_source(source) == Some(Own::Screen) && call.screen.unwatched() {
+        if own_screen && call.screen.unwatched() {
             info.limit = Some(StreamLimit::Unwatched);
         }
         self.video.tell_info(call.owner.session_id, source, info);

@@ -66,7 +66,12 @@ impl VoicePanelView {
             }
         };
         let press = Rc::clone(press);
+        let mark = (self.calls.as_ref())
+            .filter(|_| what == CallExtra::Screen)
+            .map(|calls| calls.share_button.read(cx).mark(cx));
         button(id, glyph, extra_text(what, on, off), cx)
+            .relative()
+            .children(mark)
             .map(|d| {
                 if on {
                     d.bg(c.red.opacity(0.2)).text_color(c.text_danger)

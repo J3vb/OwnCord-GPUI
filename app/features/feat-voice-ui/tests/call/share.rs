@@ -33,6 +33,8 @@ pub(super) struct Screens {
     taken: Rc<RefCell<Vec<Taken>>>,
     /// The desktop's own dialog picks: the number of its next question.
     asks: Rc<Cell<Option<u32>>>,
+    /// It is there, but the user has to want it (Windows).
+    may_ask: Rc<Cell<bool>>,
     /// The user sees that they are taken.
     pub(super) show: Rc<Cell<bool>>,
 }
@@ -56,14 +58,15 @@ impl Default for Screens {
             dark: Rc::default(),
             taken: Rc::default(),
             asks: Rc::default(),
+            may_ask: Rc::default(),
             show: Rc::default(),
         }
     }
 }
 
 impl Screens {
-    pub(super) fn asked_by_the_desktop(&self) -> Option<ScreenSource> {
-        let ask = self.asks.get()?;
+    pub(super) fn asked_by_the_desktop(&self, wanted: bool) -> Option<ScreenSource> {
+        let ask = self.asks.get().filter(|_| wanted || !self.may_ask.get())?;
         self.asks.set(Some(ask + 1));
         Some(ScreenSource::Desktop { ask })
     }
@@ -198,6 +201,44 @@ fn the_desktops_own_dialog_takes_the_place_of_the_picker(cx: &mut TestAppContext
         ..motion
     };
     assert_eq!(c.asked(), [Asked::Share(Some(next), true)]);
+}
+
+/// With the setting on, the picker only asks how to share; Windows' own then
+/// asks what. Another source is asked for at once, and never brings along
+/// more sound than before.
+#[gpui::test]
+fn the_picker_of_windows_comes_after_the_choices(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.screens.asks.set(Some(5));
+    c.screens.may_ask.set(true);
+    let ask = |ask| ScreenSource::Desktop { ask };
+
+    // Off, the list is there.
+    c.click("call-screen");
+    assert!(c.shown("share-source-0") && !c.shown("share-windows-asks"));
+    c.click("share-go");
+    let own = share(SCREEN, ShareMode::Detail, ShareQuality::High, 30);
+    assert_eq!(c.asked(), [Asked::Share(Some(own), true)]);
+    c.sharing(ScreenShareState::On, SoundShareState::On);
+    (c.store)
+        .set(registry::SHARE_WINDOWS_PICKER, SettingValue::Bool(true))
+        .unwrap();
+    c.click("call-screen");
+    c.click("share-change");
+    assert!(!c.shown("share-picker"));
+    let next = share(ask(5), ShareMode::Detail, ShareQuality::High, 30);
+    assert_eq!(c.asked(), [Asked::Share(Some(next), false)]);
+    c.sharing(ScreenShareState::Off, SoundShareState::Off);
+
+    c.click("call-screen");
+    assert!(c.shown("share-windows-asks") && !c.shown("share-source-0"));
+    assert_eq!(c.asked(), [], "it waits for the choices");
+    c.click("share-mode-1");
+    c.click("share-sound");
+    c.click("share-go");
+    let motion = share(ask(6), ShareMode::Motion, ShareQuality::High, 60);
+    assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
+    assert!(!c.shown("share-picker"));
 }
 
 #[gpui::test]
@@ -506,8 +547,11 @@ fn the_card_changes_and_stops_what_is_shared(cx: &mut TestAppContext) {
     c.sharing(ScreenShareState::On, SoundShareState::On);
     assert!(!c.shown("share-card"), "only when it is asked for");
 
+    assert!(!c.shown("card-ring"));
     c.click("call-screen");
     assert!(c.shown("share-card") && !c.shown("share-picker"));
+    let ringed = c.vcx.debug_bounds("card-ring").unwrap().center();
+    assert_eq!(ringed, c.vcx.debug_bounds("call-screen").unwrap().center());
     assert!(c.shown("share-preview"));
     c.click("share-preview-toggle");
     assert!(!c.shown("share-preview"));
@@ -518,7 +562,7 @@ fn the_card_changes_and_stops_what_is_shared(cx: &mut TestAppContext) {
     // Another window goes on in the same way.
     c.click("share-change");
     assert!(c.shown("share-picker") && !c.shown("share-mode-0"));
-    assert!(!c.shown("share-card"));
+    assert!(!c.shown("share-card") && !c.shown("card-ring"));
     c.click("share-source-1");
     c.click("share-go");
     let notes = ScreenShare {
