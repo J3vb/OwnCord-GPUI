@@ -1,25 +1,22 @@
 //! The voice gate: decides per 10 ms frame whether the microphone is open.
 //!
-//! Ported from J3vb/OwnCord `Client/src-tauri/src/native_voice/capture.rs`
-//! (`VoiceGate`) and `Client/src/lib/voice/gateScale.ts` (AGPL-3.0): the
-//! same timing, hysteresis, speech rule and slider scale. New here: a gate
-//! that just started is open but lights no ring until it heard speech.
+//! Ported from J3vb/OwnCord `Client/public/vad-worklet.js` (its gate with the
+//! speech models) and `Client/src/lib/voice/gateScale.ts` (AGPL-3.0): the same
+//! timing, hysteresis and slider scale.
 
 use super::noise_floor::from_db;
 
-/// Quiet frames before an open gate closes.
-const HOLD: u32 = 50;
-/// Frames at the threshold before a closed gate opens.
-const ATTACK: u32 = 3;
-/// Frames a new gate stays open whatever it hears.
-const GRACE: u32 = 50;
-/// An open gate counts a frame as quiet only this far below the threshold,
-/// so the quieter stretches of a word do not close it.
+/// Verdicts in a row (each of 32 ms) that hear a voice before a closed gate
+/// opens.
+const ATTACK: u32 = 2;
+/// Verdicts without a voice before an open gate closes: 250 ms of silence and
+/// a tail of 150 ms.
+const HOLD: u32 = 13;
+/// A voice holds an open gate down to this far below the threshold, so the
+/// quieter stretches of a word do not close it.
 const HYSTERESIS_DB: f32 = 6.0;
-/// RNNoise's probability that a frame is a voice: from the first on it
-/// counts toward opening, under the second toward closing.
-const SPEECH_OPEN: f32 = 0.5;
-const SPEECH_CLOSE: f32 = 0.15;
+/// A frame this far below the threshold is part of a pause.
+const PAUSE_DB: f32 = 9.0;
 
 /// The slider's scale, linear in decibels: its level at 0 and at 100.
 const SLIDER_TOP_DB: f32 = -10.0;
@@ -33,95 +30,99 @@ pub(crate) fn slider_db(sensitivity: u8) -> Option<f32> {
     })
 }
 
-/// The gate on one capture stream.
+/// The gate on one capture stream. It starts closed.
 #[derive(Debug)]
 pub(crate) struct VoiceGate {
-    /// The levels (RMS, 0 to 1) that open and close the gate.
+    /// The levels (RMS, 0 to 1) that open the gate, hold it, and end a pause.
     open_at: f32,
-    close_at: f32,
-    grace: u32,
+    hold_at: f32,
+    pause_at: f32,
+    /// The loudest frame since the last verdict.
+    peak: f32,
+    /// Verdicts in a row that heard a voice, up to [`ATTACK`], and the loudest
+    /// frame among them.
+    voiced: u32,
+    loudest: f32,
+    /// Verdicts since one held the open gate.
     silent: u32,
-    /// Counts up on a voiced frame and down on another one, so a single dip
-    /// inside an onset does not start the attack over.
-    speech: u32,
-    closed: bool,
-    /// Speech was heard since the gate started.
-    heard: bool,
+    /// Frames of the pause an open gate is in.
+    quiet: u32,
+    open: bool,
 }
 
 impl VoiceGate {
-    /// A gate that starts open, with its threshold at `db` dBFS.
+    /// A closed gate with its threshold at `db` dBFS.
     pub(crate) fn new(db: f32) -> Self {
         let mut gate = Self {
             open_at: 0.0,
-            close_at: 0.0,
-            grace: 0,
+            hold_at: 0.0,
+            pause_at: 0.0,
+            peak: 0.0,
+            voiced: 0,
+            loudest: 0.0,
             silent: 0,
-            speech: 0,
-            closed: false,
-            heard: false,
+            quiet: 0,
+            open: false,
         };
         gate.retune(db);
         gate
     }
 
-    /// Closes it, also one that just started: it opens on speech.
-    pub(crate) fn close(&mut self) {
-        self.grace = GRACE;
-        self.silent = 0;
-        self.speech = 0;
-        self.closed = true;
-    }
-
     /// Moves the threshold; the gate keeps its state and counts.
     pub(crate) fn retune(&mut self, db: f32) {
         self.open_at = from_db(db);
-        self.close_at = from_db(db - HYSTERESIS_DB);
+        self.hold_at = from_db(db - HYSTERESIS_DB);
+        self.pause_at = from_db(db - PAUSE_DB);
     }
 
-    /// Whether the speaking ring is lit: the gate is open for speech, not
-    /// only because it just started.
-    pub(crate) fn speaking(&self) -> bool {
-        !self.closed && self.heard
+    /// The level that opens it.
+    pub(crate) fn opens_at(&self) -> f32 {
+        self.open_at
     }
 
     /// For how many frames it has heard nothing while it is open.
     pub(crate) fn quiet(&self) -> u32 {
-        self.silent
+        self.quiet
     }
 
-    /// Takes one frame's level and RNNoise's speech probability; returns
-    /// whether the gate is open for it.
-    pub(crate) fn update(&mut self, rms: f32, probability: f32) -> bool {
-        let voiced = rms >= self.open_at && probability >= SPEECH_OPEN;
-        if self.closed || !self.heard {
-            self.speech = if voiced {
-                self.speech + 1
-            } else {
-                self.speech.saturating_sub(1)
-            };
-            if self.speech >= ATTACK {
-                self.speech = 0;
-                self.silent = 0;
-                self.closed = false;
-                self.heard = true;
-            }
+    /// Takes one frame's level, and with the last frame of every 32 ms whether
+    /// they held a voice; returns whether the gate is open for it.
+    pub(crate) fn update(&mut self, rms: f32, voice: Option<bool>) -> bool {
+        self.peak = self.peak.max(rms);
+        if let Some(voice) = voice {
+            self.judge(voice);
+            // The frame can reach into the next 32 ms.
+            self.peak = rms;
         }
-        if self.grace < GRACE {
-            self.grace += 1;
-        } else if !self.closed {
-            if rms < self.close_at || probability < SPEECH_CLOSE {
-                self.silent += 1;
-            } else {
-                self.silent = 0;
-            }
+        self.quiet = if self.open && self.voiced == 0 && rms < self.pause_at {
+            self.quiet.saturating_add(1)
+        } else {
+            0
+        };
+        self.open
+    }
+
+    fn judge(&mut self, voice: bool) {
+        if voice {
+            self.voiced = ATTACK.min(self.voiced + 1);
+            self.loudest = self.loudest.max(self.peak);
+        } else {
+            self.voiced = 0;
+            self.loudest = 0.0;
+        }
+        if !self.open {
+            self.open = self.voiced == ATTACK && self.loudest >= self.open_at;
+            self.silent = 0;
+        } else if voice && self.peak >= self.hold_at {
+            self.silent = 0;
+        } else {
+            self.silent += 1;
             if self.silent >= HOLD {
-                self.silent = 0;
-                self.speech = 0;
-                self.closed = true;
+                self.voiced = 0;
+                self.loudest = 0.0;
+                self.open = false;
             }
         }
-        !self.closed
     }
 }
 
@@ -132,10 +133,14 @@ mod tests {
     const LOUD: f32 = 0.1;
     const QUIET: f32 = 0.001;
 
-    /// `n` frames; how many of them were open.
-    fn feed(gate: &mut VoiceGate, n: u32, rms: f32, probability: f32) -> u32 {
+    /// `n` verdicts, each after three frames; how many left the gate open.
+    fn feed(gate: &mut VoiceGate, n: u32, rms: f32, voice: bool) -> u32 {
         (0..n)
-            .map(|_| u32::from(gate.update(rms, probability)))
+            .map(|_| {
+                gate.update(rms, None);
+                gate.update(rms, None);
+                u32::from(gate.update(rms, Some(voice)))
+            })
             .sum()
     }
 
@@ -148,50 +153,52 @@ mod tests {
     }
 
     #[test]
-    fn a_new_gate_is_open_without_a_ring_and_closes_when_nobody_speaks() {
+    fn only_a_voice_opens_it_and_only_one_that_is_loud_enough() {
         let mut gate = VoiceGate::new(-40.0);
-        assert_eq!(feed(&mut gate, GRACE + HOLD - 1, QUIET, 0.0), 99);
-        assert!(!gate.speaking());
-        assert_eq!(feed(&mut gate, 10, QUIET, 0.0), 0);
-        assert!(!gate.speaking());
-        assert_eq!(feed(&mut gate, 10, LOUD, 0.9), 8);
-        assert!(gate.speaking());
-        // Speech within the grace lights the ring at once.
+        assert_eq!(feed(&mut gate, 100, LOUD, false), 0, "a loud noise");
+        feed(&mut gate, 1, QUIET, false);
+        assert_eq!(feed(&mut gate, 100, from_db(-41.0), true), 0, "a whisper");
+        feed(&mut gate, 1, QUIET, false);
+        assert_eq!(feed(&mut gate, 10, LOUD, true), 9, "the second verdict");
+    }
+
+    /// Edge case: one verdict by mistake between two that hear nothing.
+    #[test]
+    fn two_verdicts_in_a_row_open_it() {
         let mut gate = VoiceGate::new(-40.0);
-        feed(&mut gate, ATTACK, LOUD, 0.9);
-        assert!(gate.speaking());
+        for _ in 0..10 {
+            assert_eq!(feed(&mut gate, 1, LOUD, true), 0);
+            assert_eq!(feed(&mut gate, 1, LOUD, false), 0);
+        }
     }
 
     #[test]
-    fn a_loud_sound_that_is_no_voice_does_not_open_it_and_a_soft_tail_stays() {
+    fn a_soft_tail_holds_it_and_a_noise_does_not() {
         let mut gate = VoiceGate::new(-40.0);
-        feed(&mut gate, GRACE + HOLD, QUIET, 0.0);
-        assert_eq!(feed(&mut gate, 100, LOUD, 0.3), 0);
-        feed(&mut gate, ATTACK, LOUD, 0.9);
+        feed(&mut gate, ATTACK, LOUD, true);
         // 4 dB under the threshold: not enough to open, enough to stay.
-        assert_eq!(feed(&mut gate, 200, from_db(-44.0), 0.3), 200);
-        assert_eq!(feed(&mut gate, HOLD, from_db(-47.0), 0.9), HOLD - 1);
-        assert_eq!(feed(&mut gate, 10, from_db(-44.0), 0.9), 0);
+        assert_eq!(feed(&mut gate, 50, from_db(-44.0), true), 50);
+        assert_eq!(feed(&mut gate, 20, LOUD, false), HOLD - 1, "typing");
+        feed(&mut gate, ATTACK, LOUD, true);
+        // The first of these still has the end of the loud one in it.
+        assert_eq!(feed(&mut gate, 20, from_db(-47.0), true), HOLD);
+        assert_eq!(feed(&mut gate, 10, from_db(-44.0), true), 0);
         // Another threshold keeps the state.
         gate.retune(-50.0);
-        assert_eq!(feed(&mut gate, ATTACK, from_db(-44.0), 0.9), 1);
+        assert_eq!(feed(&mut gate, 1, from_db(-44.0), true), 1);
     }
 
     #[test]
-    fn a_gate_that_was_closed_opens_on_speech_only() {
+    fn a_pause_counts_only_the_frames_without_a_voice() {
         let mut gate = VoiceGate::new(-40.0);
-        gate.close();
-        assert_eq!(feed(&mut gate, 100, LOUD, 0.3), 0);
-        assert_eq!(feed(&mut gate, ATTACK, LOUD, 0.9), 1);
-        assert!(gate.speaking());
-    }
-
-    #[test]
-    fn one_dip_does_not_start_the_attack_over() {
-        let mut gate = VoiceGate::new(-40.0);
-        feed(&mut gate, GRACE + HOLD, QUIET, 0.0);
-        feed(&mut gate, 2, LOUD, 0.9);
-        feed(&mut gate, 1, QUIET, 0.9);
-        assert_eq!(feed(&mut gate, 2, LOUD, 0.9), 1);
+        feed(&mut gate, 2, QUIET, false);
+        assert_eq!(gate.quiet(), 0, "closed");
+        feed(&mut gate, ATTACK, LOUD, true);
+        gate.update(QUIET, None);
+        assert_eq!(gate.quiet(), 0, "the last verdict heard a voice");
+        feed(&mut gate, 3, QUIET, false);
+        assert_eq!(gate.quiet(), 7);
+        gate.update(LOUD, None);
+        assert_eq!(gate.quiet(), 0);
     }
 }

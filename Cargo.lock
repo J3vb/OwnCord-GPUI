@@ -7283,6 +7283,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "owncord-speech"
+version = "0.1.0"
+dependencies = [
+ "owncord-testutil",
+]
+
+[[package]]
 name = "owncord-testserver"
 version = "0.1.0"
 dependencies = [
@@ -7394,6 +7401,7 @@ dependencies = [
  "owncord-parse",
  "owncord-platform",
  "owncord-proto",
+ "owncord-speech",
  "owncord-testutil",
  "owncord-transport",
  "owncord-voice-api",

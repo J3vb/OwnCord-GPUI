@@ -3,6 +3,7 @@
 
 use livekit::webrtc::native::apm::AudioProcessingModule;
 use nnnoiseless::DenoiseState;
+use owncord_speech::Speech;
 use owncord_voice_api::{AudioProcessing, Sensitivity};
 
 use super::frames::{FRAME, clamp_i16};
@@ -12,10 +13,6 @@ use super::noise_floor::NoiseFloor;
 
 /// Frames whose loudest level makes one report to the noise-floor estimate.
 const REPORT_FRAMES: u32 = 5;
-
-/// Frames after RNNoise starts whose verdict is not trusted: its state
-/// settles in its first 100 ms and reads as a voice.
-const DENOISE_WARMUP: u32 = 15;
 
 /// The parts of the settings libwebrtc's module is built from.
 pub(super) fn module_parts(s: &AudioProcessing) -> (bool, bool, bool) {
@@ -64,7 +61,6 @@ pub(super) fn rms(frame: &[i16; FRAME]) -> f32 {
 /// RNNoise over one capture stream.
 pub(super) struct Denoiser {
     state: Box<DenoiseState<'static>>,
-    frames: u32,
     input: [f32; FRAME],
     output: [f32; FRAME],
 }
@@ -76,31 +72,20 @@ impl Denoiser {
     pub(super) fn new() -> Self {
         Self {
             state: DenoiseState::new(),
-            frames: 0,
             input: [0.0; FRAME],
             output: [0.0; FRAME],
         }
     }
 
-    /// Runs over `frame`; writes the result back only when `apply` is set.
-    /// Returns the probability that the frame is a voice (0 while warming
-    /// up).
-    pub(super) fn process(&mut self, frame: &mut [i16; FRAME], apply: bool) -> f32 {
+    /// Puts what RNNoise leaves of `frame` in its place.
+    pub(super) fn process(&mut self, frame: &mut [i16; FRAME]) {
         // RNNoise takes floats in the 16-bit range.
         for (i, s) in self.input.iter_mut().zip(frame.iter()) {
             *i = f32::from(*s);
         }
-        let probability = self.state.process_frame(&mut self.output, &self.input);
-        if apply {
-            for (s, o) in frame.iter_mut().zip(&self.output) {
-                *s = clamp_i16(*o);
-            }
-        }
-        self.frames = self.frames.saturating_add(1);
-        if self.frames > DENOISE_WARMUP {
-            probability
-        } else {
-            0.0
+        self.state.process_frame(&mut self.output, &self.input);
+        for (s, o) in frame.iter_mut().zip(&self.output) {
+            *s = clamp_i16(*o);
         }
     }
 }
@@ -158,31 +143,39 @@ pub(super) struct Gated {
     pub(super) auto: Option<Auto>,
     /// The voice behind the gate's detector.
     pub(super) late: Lookahead,
+    /// What tells it whether somebody speaks.
+    pub(super) speech: Speech,
 }
 
 impl Gated {
     /// The gate `settings` ask for (`None`: everything is sent). It starts
-    /// open; automatic sensitivity starts from what was `learned`.
+    /// closed; automatic sensitivity starts from what was `learned`.
     pub(super) fn new(settings: &AudioProcessing, learned: Option<f32>) -> Option<Self> {
-        let sensitivity = settings.sensitivity;
-        let auto = (sensitivity == Sensitivity::Auto).then(|| Auto::new(learned));
-        let db = match (&auto, sensitivity) {
-            (Some(auto), _) => auto.floor.threshold_db(),
-            (None, Sensitivity::Manual(at)) => slider_db(at)?,
-            (None, Sensitivity::Auto) => return None,
-        };
+        let (threshold_db, auto) = threshold(settings.sensitivity, learned)?;
         Some(Self {
-            gate: VoiceGate::new(db),
-            threshold_db: db,
+            gate: VoiceGate::new(threshold_db),
+            threshold_db,
             auto,
             late: Lookahead::new(buffer(settings)),
+            speech: Speech::new(),
         })
     }
 
-    /// Closed until it hears speech: what follows push-to-talk, where the
-    /// microphone was closed too.
-    pub(super) fn closed(mut self) -> Self {
-        self.gate.close();
-        self
+    /// The same gate at another sensitivity: a voice on its way is not cut.
+    pub(super) fn at(mut self, sensitivity: Sensitivity, learned: Option<f32>) -> Option<Self> {
+        (self.threshold_db, self.auto) = threshold(sensitivity, learned)?;
+        self.gate.retune(self.threshold_db);
+        Some(self)
+    }
+}
+
+/// Where the gate opens (dBFS), and what moves that; `None`: no gate runs.
+fn threshold(sensitivity: Sensitivity, learned: Option<f32>) -> Option<(f32, Option<Auto>)> {
+    match sensitivity {
+        Sensitivity::Manual(at) => Some((slider_db(at)?, None)),
+        Sensitivity::Auto => {
+            let auto = Auto::new(learned);
+            Some((auto.floor.threshold_db(), Some(auto)))
+        }
     }
 }
