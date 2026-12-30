@@ -67,10 +67,7 @@ fn the_people_tab_lists_filters_and_messages(cx: &mut TestAppContext) {
     // The search box, by name.
     r.click("dm-people-search");
     r.vcx.simulate_input("OT");
-    assert_eq!(
-        people(&mut r),
-        Some(([2, 4], vec!["otter".to_owned()]))
-    );
+    assert_eq!(people(&mut r), Some(([2, 4], vec!["otter".to_owned()])));
     assert!(r.drawn("dm-person-0") && !r.drawn("dm-person-1"));
     // The button on otter: the client is asked, and a press in the panel
     // does not close it.

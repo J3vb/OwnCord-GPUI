@@ -80,9 +80,8 @@ impl ProfileCard {
         cx: &mut Context<Self>,
     ) -> Self {
         let docked = matches!(shape, Shape::Panel(_));
-        let note = (!is_me(models.read(cx), person, cx)).then(|| {
-            cx.new(|cx| NoteField::new(Rc::clone(&actions), person, docked, window, cx))
-        });
+        let note = (!is_me(models.read(cx), person, cx))
+            .then(|| cx.new(|cx| NoteField::new(Rc::clone(&actions), person, docked, window, cx)));
         let view = cx.entity_id();
         let mut _subscriptions = ViewModels::follow(&models, Audience::Everything, view, cx);
         let servers = models.read(cx).servers.clone();
@@ -231,13 +230,7 @@ impl Render for ProfileCard {
 }
 
 impl ProfileCard {
-    fn card(
-        &self,
-        anchor: Bounds<Pixels>,
-        content: Div,
-        window: &Window,
-        cx: &App,
-    ) -> AnyElement {
+    fn card(&self, anchor: Bounds<Pixels>, content: Div, window: &Window, cx: &App) -> AnyElement {
         let t = Theme::of(cx);
         let window_size = window.viewport_size();
         let place = beside(anchor, window_size.width);

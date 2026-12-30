@@ -21,8 +21,8 @@ use gpui::{
 };
 use owncord_client::PrivacyError;
 use owncord_client::types::{
-    AttemptId, ChannelId, ConnectionState, DeltaGroup, DeltaKind, GameActivity, ListeningActivity, MemberRow,
-    PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId, UserStatus,
+    AttemptId, ChannelId, ConnectionState, DeltaGroup, DeltaKind, GameActivity, ListeningActivity,
+    MemberRow, PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId, UserStatus,
 };
 use owncord_services::{
     HidePanel, PeopleChat, Person, open_profile, person_menu, profile_panel, set_people_chat,
@@ -135,7 +135,10 @@ impl ProfileActions for Actions {
     fn roles(&self, person: Person, _: &App) -> Vec<(RoleId, bool, MenuItem)> {
         let role = RoleId::new(4).unwrap();
         let entries = self.entry(Key::ModBan, Asked::Role(person));
-        entries.into_iter().map(|item| (role, false, item)).collect()
+        entries
+            .into_iter()
+            .map(|item| (role, false, item))
+            .collect()
     }
     fn developer_mode(&self) -> bool {
         self.0.developer.get()

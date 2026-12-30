@@ -6,8 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Styled as _, Window, div, prelude::FluentBuilder as _,
-    px,
+    Pixels, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
 use owncord_ui::components::Segments;

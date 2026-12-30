@@ -43,63 +43,59 @@ impl ProfileCard {
                     .debug_selector(|| "profile-custom-status".into())
                     .child(streamer::line(s, cx).0)
             });
-        div()
-            .flex()
-            .flex_col()
-            .child(self.face(member, t))
-            .child(
-                div()
-                    .px(px(16.))
-                    .pb(px(16.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .debug_selector(|| "profile-name".into())
-                            .flex()
-                            .justify_center()
-                            .text_size(t.text.xl)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(div().truncate().child(name)),
-                    )
-                    .children(handle)
-                    .children(custom)
-                    .child(status(member, t))
-                    .children(playing(member, t, cx))
-                    .children(song(member, true, t, cx).map(|song| song.mt(px(8.)).text_center()))
-                    .children(about.map(|about| {
-                        section(t)
-                            .debug_selector(|| "profile-about".into())
-                            .child(eyebrow(Key::PersonAbout, t).text_size(t.text.xs).mb(px(8.)))
-                            .child(
-                                div()
-                                    .text_size(t.text.md)
-                                    .child(streamer::written(about, cx)),
-                            )
-                    }))
-                    .children(self.joined(member, cx).map(|joined| {
-                        section(t)
-                            .debug_selector(|| "profile-joined".into())
-                            .child(
-                                eyebrow(Key::PersonMemberSince, t)
-                                    .text_size(t.text.xs)
-                                    .mb(px(8.)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(t.text.md)
-                                    .child(SharedString::from(joined.date)),
-                            )
-                    }))
-                    .children(self.note.clone().map(|note| {
-                        section(t)
-                            .child(eyebrow(Key::PersonNote, t).text_size(t.text.xs).mb(px(8.)))
-                            .child(note)
-                    }))
-                    .child(section(t).child(self.panel_actions(t, cx))),
-            )
+        div().flex().flex_col().child(self.face(member, t)).child(
+            div()
+                .px(px(16.))
+                .pb(px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .debug_selector(|| "profile-name".into())
+                        .flex()
+                        .justify_center()
+                        .text_size(t.text.xl)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.header_primary)
+                        .child(div().truncate().child(name)),
+                )
+                .children(handle)
+                .children(custom)
+                .child(status(member, t))
+                .children(playing(member, t, cx))
+                .children(song(member, true, t, cx).map(|song| song.mt(px(8.)).text_center()))
+                .children(about.map(|about| {
+                    section(t)
+                        .debug_selector(|| "profile-about".into())
+                        .child(eyebrow(Key::PersonAbout, t).text_size(t.text.xs).mb(px(8.)))
+                        .child(
+                            div()
+                                .text_size(t.text.md)
+                                .child(streamer::written(about, cx)),
+                        )
+                }))
+                .children(self.joined(member, cx).map(|joined| {
+                    section(t)
+                        .debug_selector(|| "profile-joined".into())
+                        .child(
+                            eyebrow(Key::PersonMemberSince, t)
+                                .text_size(t.text.xs)
+                                .mb(px(8.)),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.text.md)
+                                .child(SharedString::from(joined.date)),
+                        )
+                }))
+                .children(self.note.clone().map(|note| {
+                    section(t)
+                        .child(eyebrow(Key::PersonNote, t).text_size(t.text.xs).mb(px(8.)))
+                        .child(note)
+                }))
+                .child(section(t).child(self.panel_actions(t, cx))),
+        )
     }
 
     /// The banner, when they have one, and the picture over its edge.
@@ -116,28 +112,24 @@ impl ProfileCard {
         let picture = (row.avatar.as_deref()).and_then(|a| moving_picture(session, a, spot));
         let top = if strip.is_some() { -40. } else { 24. };
         let word = Text::new(status_label(member.status())).resolve();
-        div()
-            .flex()
-            .flex_col()
-            .children(strip)
-            .child(
-                div().flex().justify_center().mt(px(top)).mb(px(12.)).child(
-                    div()
-                        .id("profile-picture")
-                        .debug_selector(|| "profile-picture".into())
-                        .p(px(RIM))
-                        .rounded_full()
-                        .bg(c.bg_secondary)
-                        .tooltip(tooltip(word))
-                        .child(
-                            Avatar::new(member.name.to_string(), px(PICTURE))
-                                .picture(picture)
-                                .status(member.status(), c.bg_secondary)
-                                .dot(px(16.))
-                                .phone(member.presence.mobile),
-                        ),
-                ),
-            )
+        div().flex().flex_col().children(strip).child(
+            div().flex().justify_center().mt(px(top)).mb(px(12.)).child(
+                div()
+                    .id("profile-picture")
+                    .debug_selector(|| "profile-picture".into())
+                    .p(px(RIM))
+                    .rounded_full()
+                    .bg(c.bg_secondary)
+                    .tooltip(tooltip(word))
+                    .child(
+                        Avatar::new(member.name.to_string(), px(PICTURE))
+                            .picture(picture)
+                            .status(member.status(), c.bg_secondary)
+                            .dot(px(16.))
+                            .phone(member.presence.mobile),
+                    ),
+            ),
+        )
     }
 }
 
@@ -174,7 +166,9 @@ fn status(member: &Member, t: &ThemeTokens) -> Div {
 fn playing(member: &Member, t: &ThemeTokens, cx: &App) -> Option<Div> {
     let game = member.presence.activity.as_ref()?;
     let name = streamer::line(&game.name, cx).0;
-    let line = Text::new(Key::PersonPlayingGame).arg("game", name).resolve();
+    let line = Text::new(Key::PersonPlayingGame)
+        .arg("game", name)
+        .resolve();
     let since = playing_for(game.started_at_ms, now_unix_ms()).resolve();
     Some(
         div()

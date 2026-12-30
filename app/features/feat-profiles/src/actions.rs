@@ -38,7 +38,13 @@ pub trait ProfileActions: 'static {
     fn moderate(&self, person: Person, overlay: &Entity<OverlayHost>, cx: &App) -> Vec<MenuItem>;
 
     /// Opens the window that reports `person` on `overlay`.
-    fn report(&self, person: Person, overlay: &Entity<OverlayHost>, window: &mut Window, cx: &mut App);
+    fn report(
+        &self,
+        person: Person,
+        overlay: &Entity<OverlayHost>,
+        window: &mut Window,
+        cx: &mut App,
+    );
 
     /// The roles the viewer may give `person` or take from them: each with
     /// whether they have it and the entry that changes that.

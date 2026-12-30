@@ -367,7 +367,14 @@ impl DirectDock {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(div().flex_none().flex().gap(px(6.)).py(px(2.)).children(chips))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap(px(6.))
+                    .py(px(2.))
+                    .children(chips),
+            )
             .child(
                 div()
                     .debug_selector(|| "dm-people-search".into())

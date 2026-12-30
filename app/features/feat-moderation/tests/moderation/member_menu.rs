@@ -122,10 +122,7 @@ fn each_right_adds_its_own_entries(cx: &mut TestAppContext) {
         ]
     );
     let few = [Right::MODERATE_MEMBERS];
-    assert_eq!(
-        labels(&few, true, 2, cx),
-        ["Warn", "Remove Timeout"]
-    );
+    assert_eq!(labels(&few, true, 2, cx), ["Warn", "Remove Timeout"]);
 }
 
 /// Edge case: the right alone is not enough against an equal or somebody

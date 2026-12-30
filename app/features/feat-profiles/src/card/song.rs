@@ -27,13 +27,20 @@ pub(super) fn song(member: &Member, centred: bool, t: &ThemeTokens, cx: &App) ->
         .text_color(c.text_muted)
         .text_size(t.text.sm)
         .child(icon(IconName::Music).size(px(14.)).flex_none())
-        .child(line().child(Text::new(Key::PersonListeningTo).arg("player", player).resolve()));
+        .child(
+            line().child(
+                Text::new(Key::PersonListeningTo)
+                    .arg("player", player)
+                    .resolve(),
+            ),
+        );
     let artist = (!song.artist.is_empty()).then(|| {
         let artist = streamer::line(&song.artist, cx).0;
-        line()
-            .text_size(t.text.xs)
-            .text_color(c.text_muted)
-            .child(Text::new(Key::PersonListeningBy).arg("artist", artist).resolve())
+        line().text_size(t.text.xs).text_color(c.text_muted).child(
+            Text::new(Key::PersonListeningBy)
+                .arg("artist", artist)
+                .resolve(),
+        )
     });
     let gone = now_unix_ms().saturating_sub(song.started_at_ms);
     Some(

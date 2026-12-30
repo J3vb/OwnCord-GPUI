@@ -92,7 +92,10 @@ mod tests {
         let line = ProgressLine::new(65_400, 185_000);
         assert_eq!(line.words(), "1:05 / 3:05");
         assert!((line.share() - 65_400. / 185_000.).abs() < 1e-6);
-        assert_eq!(ProgressLine::new(3_723_000, 7_200_000).words(), "1:02:03 / 2:00:00");
+        assert_eq!(
+            ProgressLine::new(3_723_000, 7_200_000).words(),
+            "1:02:03 / 2:00:00"
+        );
     }
 
     #[test]

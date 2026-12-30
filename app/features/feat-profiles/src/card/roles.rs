@@ -77,9 +77,17 @@ impl ProfileCard {
         let cross = take.map(|item| {
             let label = Text::new(Key::PersonRemoveRole).arg("role", name.clone());
             let id = format!("profile-role-take-{}", role.id.get());
-            let button = Button::tool(gpui::SharedString::from(id), IconName::X, label, (16., 10.), cx)
-                .on_click(move |window, cx| item.activate(window, cx));
-            div().debug_selector(|| "profile-role-take".into()).child(button)
+            let button = Button::tool(
+                gpui::SharedString::from(id),
+                IconName::X,
+                label,
+                (16., 10.),
+                cx,
+            )
+            .on_click(move |window, cx| item.activate(window, cx));
+            div()
+                .debug_selector(|| "profile-role-take".into())
+                .child(button)
         });
         div()
             .max_w_full()

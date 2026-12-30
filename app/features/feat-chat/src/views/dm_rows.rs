@@ -193,10 +193,9 @@ impl DirectDock {
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
             .when(line.active, |d| {
-                d.bg(c.bg_active).text_color(c.header_primary).child(mark(
-                    "direct-row-active",
-                    ix,
-                ))
+                d.bg(c.bg_active)
+                    .text_color(c.header_primary)
+                    .child(mark("direct-row-active", ix))
             })
             .when(line.tab, |d| {
                 d.border_l_2()
@@ -232,7 +231,9 @@ impl DirectDock {
                         .child(icon(IconName::Pin).size(px(12.))),
                 )
             })
-            .when(line.count > 0, |d| d.child(count_pill(line.count, pill, cx)));
+            .when(line.count > 0, |d| {
+                d.child(count_pill(line.count, pill, cx))
+            });
         let place = self.chat_rows.keys.drawn_row(ix, row_key(id), cx);
         let row = place.on(row, cx);
         // A right click on a row: its DM's menu (D-133).

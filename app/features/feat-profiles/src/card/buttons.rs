@@ -105,13 +105,8 @@ impl ProfileCard {
                 .child(shown(
                     "profile-report",
                     None,
-                    square(
-                        "profile-report-button",
-                        IconName::Flag,
-                        Key::MenuReport,
-                        cx,
-                    )
-                    .on_click(self.on(Profiles::report)),
+                    square("profile-report-button", IconName::Flag, Key::MenuReport, cx)
+                        .on_click(self.on(Profiles::report)),
                 ))
                 .child(shown(
                     "profile-block",

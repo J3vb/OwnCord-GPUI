@@ -111,12 +111,7 @@ pub fn member_items(
 
 /// The lengths to time `member` out for, or the entry that ends the timeout
 /// they have.
-fn timeout(
-    m: &ViewModels,
-    actions: &Rc<dyn MemberActions>,
-    member: &Member,
-    cx: &App,
-) -> MenuItem {
+fn timeout(m: &ViewModels, actions: &Rc<dyn MemberActions>, member: &Member, cx: &App) -> MenuItem {
     let now = now_unix().saturating_mul(1000);
     let timeouts = (m.members_of(member.session, cx)).map_or(&[][..], |l| l.timeouts());
     if timeouts
