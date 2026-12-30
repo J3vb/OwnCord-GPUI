@@ -52,7 +52,7 @@ fn a_photo_the_server_did_not_convert_can_be_saved(cx: &mut TestAppContext) {
 
 /// A saver whose downloads never end; it keeps the last one's progress.
 #[derive(Default)]
-struct Endless(std::sync::Mutex<Option<Arc<Progress>>>);
+pub(super) struct Endless(std::sync::Mutex<Option<Arc<Progress>>>);
 
 impl FileSaver for Endless {
     fn save(

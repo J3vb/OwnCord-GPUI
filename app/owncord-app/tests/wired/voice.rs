@@ -317,7 +317,7 @@ fn what_can_be_shared_is_the_engines_answer(cx: &mut TestAppContext) {
     let apps = rig.answer(|cx| call.sound_apps(cx));
     assert_eq!(apps, Err(SoundShareProblem::Unsupported));
     assert_eq!(rig.answer(|cx| call.cameras(cx)), []);
-    assert!(call.desktop_picks().is_none() && !call.previews_show());
+    assert!(call.desktop_picks(false).is_none() && !call.previews_show());
     assert!(call.can_share_screens());
     assert!(std::sync::Arc::ptr_eq(
         &call.store(),

@@ -79,12 +79,8 @@ impl Task {
                     }
                 }
             }
-            SessionCommand::Playing(game) => {
-                self.game.want(game);
-                if let Some(l) = live {
-                    self.flush_game(l);
-                }
-            }
+            SessionCommand::Playing(game) => self.share_game(game, live),
+            SessionCommand::Listening(song) => self.share_song(song, live),
             SessionCommand::Send {
                 request,
                 channel,

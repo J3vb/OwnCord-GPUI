@@ -61,6 +61,14 @@ pub struct Picture {
     pub bgra: Vec<u8>,
 }
 
+impl Picture {
+    /// The picture as the frame GPUI's `RenderImage` takes. `None` when its
+    /// bytes do not match its size.
+    pub fn into_frame(self) -> Option<image::Frame> {
+        image::RgbaImage::from_raw(self.width, self.height, self.bgra).map(image::Frame::new)
+    }
+}
+
 impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Picture({} x {})", self.width, self.height)

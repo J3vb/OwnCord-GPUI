@@ -33,3 +33,6 @@ make "${from[@]}" -c:v libaom-av1 -crf 12 -cpu-used 8 -pix_fmt yuv420p10le -an a
 make "${from[@]}" -c:v libx265 -x265-params log-level=error -tag:v hvc1 -pix_fmt yuv420p "${aac[@]}" hevc.mov
 # Every third picture, all from one place to start at, and a longer sound.
 make -i all.mkv -vf "select=not(mod(n\,3))" -r 5 -g 100 "${x264[@]}" -bf 0 -af apad=pad_dur=1 "${aac[@]}" slow.mp4
+# Cut without encoding it again: it starts at the seventh picture, and the file
+# has the six before it as well.
+make -ss 0.4 -i h264.mp4 -c copy cut.mp4

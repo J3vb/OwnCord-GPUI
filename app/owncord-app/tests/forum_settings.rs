@@ -100,7 +100,8 @@ fn click(vcx: &mut VisualTestContext, name: &'static str) {
     vcx.run_until_parked();
 }
 
-/// Opens the settings from the forum's own menu, on the forum's part.
+/// Opens the settings from the forum's own menu; the forum's part is under
+/// the channel's own.
 fn open_part(vcx: &mut VisualTestContext) {
     let at = vcx.debug_bounds("channel-2").unwrap().center();
     vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
@@ -109,7 +110,6 @@ fn open_part(vcx: &mut VisualTestContext) {
     // Edit Channel, above Delete Channel at the end.
     vcx.simulate_keystrokes("up up enter");
     vcx.run_until_parked();
-    click(vcx, "edit-part-forum");
     assert!(shown(vcx, "forum-settings"));
 }
 
@@ -148,7 +148,7 @@ fn edit_channel_holds_the_settings_of_a_forum(cx: &mut TestAppContext) {
     });
     let registry = Rc::new(registry);
     let (_, _, mut vcx) =
-        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(1600.)), move |w, cx| {
             cx.new(|cx| AppShell::new(models, registry, w, cx))
         });
     let vcx = &mut vcx;

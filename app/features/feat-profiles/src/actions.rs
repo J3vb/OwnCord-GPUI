@@ -1,7 +1,8 @@
 //! What a profile and a person's menu ask of the app.
 
-use gpui::{App, Entity, Task};
+use gpui::{App, Entity, Task, Window};
 use owncord_client::PrivacyError;
+use owncord_client::types::RoleId;
 use owncord_services::Person;
 use owncord_ui::{MenuItem, OverlayHost};
 
@@ -32,13 +33,22 @@ pub trait ProfileActions: 'static {
     /// Opens the direct message with `person` and calls them there.
     fn call(&self, person: Person, cx: &mut App);
 
-    /// What the viewer may do about `person` as a moderator, and reporting
-    /// them; the windows open on `overlay`.
+    /// What the viewer may do about `person` as a moderator; the windows
+    /// open on `overlay`.
     fn moderate(&self, person: Person, overlay: &Entity<OverlayHost>, cx: &App) -> Vec<MenuItem>;
 
-    /// The roles the viewer may give `person` or take from them, ticked when
-    /// they have it.
-    fn roles(&self, person: Person, cx: &App) -> Vec<MenuItem>;
+    /// Opens the window that reports `person` on `overlay`.
+    fn report(
+        &self,
+        person: Person,
+        overlay: &Entity<OverlayHost>,
+        window: &mut Window,
+        cx: &mut App,
+    );
+
+    /// The roles the viewer may give `person` or take from them: each with
+    /// whether they have it and the entry that changes that.
+    fn roles(&self, person: Person, cx: &App) -> Vec<(RoleId, bool, MenuItem)>;
 
     /// Whether ids can be copied (Settings > Advanced).
     fn developer_mode(&self) -> bool;

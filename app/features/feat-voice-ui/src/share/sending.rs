@@ -5,22 +5,19 @@ use std::rc::Rc;
 
 use gpui::{
     App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Task, Window, div, px,
+    SharedString, Styled as _, Window, div, px,
 };
-use owncord_client::types::{InfoWatch, StreamInfo, StreamLimit, VideoKind, VideoSource};
+use owncord_client::types::{StreamInfo, StreamLimit, VideoKind, VideoSource};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use super::words;
 use crate::CallActions;
-use crate::view::stream_info::bitrate_text;
+use crate::view::stream_info::{Reading, bitrate_text};
 
 /// The line. What it says is read only while it is drawn.
-pub(super) struct Sending {
-    watch: Rc<InfoWatch>,
-    _reading: Task<()>,
-}
+pub(super) struct Sending(Reading);
 
 /// The line under the pills of the card, once the screen is `live`.
 pub(super) fn line(
@@ -34,28 +31,10 @@ pub(super) fn line(
     let session = grid.place().filter(|_| live)?.0;
     let user = grid.people().iter().find(|p| p.me)?.user;
     let kind = VideoKind::Screen;
-    let watch = || {
-        Rc::new(
-            actions
-                .videos()
-                .watch_info(session, VideoSource { user, kind }),
-        )
-    };
     Some(window.use_keyed_state("share-sending", cx, |_, cx| {
-        let watch = watch();
-        let reads = Rc::clone(&watch);
-        let reading = cx.spawn(async move |this: gpui::WeakEntity<Sending>, cx| {
-            loop {
-                reads.changed().await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
-                }
-            }
-        });
-        Sending {
-            watch,
-            _reading: reading,
-        }
+        let videos = actions.videos();
+        let watch = videos.watch_info(session, VideoSource { user, kind });
+        Sending(Reading::new(watch, cx))
     }))
 }
 
@@ -108,7 +87,7 @@ impl Render for Sending {
             .mt(px(6.))
             .gap(t.space.s2)
             .text_size(t.text.xs);
-        match said(&self.watch.now()) {
+        match said(&self.0.now()) {
             // The card keeps its height when the first numbers come.
             Said::Nothing => line.child("\u{a0}"),
             Said::Well(words) => line

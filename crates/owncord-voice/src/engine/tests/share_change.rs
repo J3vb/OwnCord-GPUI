@@ -31,7 +31,7 @@ fn kept(picked: ScreenSource) -> String {
 }
 
 fn went_back(picked: ScreenSource, kept: ScreenSource) -> String {
-    format!("error:ScreenShareKept {{ picked: {picked:?}, kept: {kept:?} }}")
+    format!("error:ScreenShareKept {{ picked: {picked:?}, kept: {kept:?}, declined: false }}")
 }
 
 /// A window that is gone since it was listed: at once, or found out a little
@@ -161,6 +161,23 @@ async fn a_pick_in_the_desktops_dialog_hides_the_share_before() {
     h.settle().await;
     h.screens.tell(Event::Ended(ScreenProblem::Declined));
     assert_eq!(told(&mut h, a).await, [""; 0]);
+    assert_eq!(sent_of_the_first(&h).await, 1);
+    h.engine.close().await;
+}
+
+/// The dialog of Windows opens over a share from the client's own list. A no
+/// leaves that one as it is, under its own name.
+#[tokio::test(start_paused = true)]
+async fn a_no_in_the_dialog_keeps_the_share_from_the_list() {
+    let (mut h, a) = on_air().await;
+    share(&h, a, Some(desktop(1)));
+    h.settle().await;
+    assert_eq!(told(&mut h, a).await, [""; 0]);
+    h.screens.tell(Event::Ended(ScreenProblem::Declined));
+    let back = went_back(desktop(1).source, SHARE.source);
+    let back = back.replace("declined: false", "declined: true");
+    assert_eq!(told(&mut h, a).await, [back]);
+    assert_eq!(h.screens.captures()[0], (FIRST, Some(1080)));
     assert_eq!(sent_of_the_first(&h).await, 1);
     h.engine.close().await;
 }

@@ -94,6 +94,9 @@ pub struct ServerPolicies {
     pub link_cards: bool,
     /// `ready.capabilities.game_activity`; [`Self::shows_games`] decides.
     pub games_supported: bool,
+    /// `ready.capabilities.listening_activity`, `None` for a server that knows
+    /// no songs; [`Self::shows_songs`] decides.
+    pub songs_supported: Option<bool>,
     /// The server has threads (`ready.capabilities.threads`): only then
     /// may a message start one.
     pub threads: bool,
@@ -111,11 +114,18 @@ pub struct ServerPolicies {
 }
 
 impl ServerPolicies {
-    /// Whether the server shows what a member plays or listens to: its
-    /// switch, or `ready` for a server that states none.
+    /// Whether the server shows what a member plays: its switch, or `ready`
+    /// for a server that states none.
     #[must_use]
     pub fn shows_games(&self) -> bool {
         self.game_activity.unwrap_or(self.games_supported)
+    }
+
+    /// Whether the server shows what a member listens to: the switch of games
+    /// is that of songs too, on a server that knows songs.
+    #[must_use]
+    pub fn shows_songs(&self) -> bool {
+        (self.songs_supported).is_some_and(|on| self.game_activity.unwrap_or(on))
     }
 }
 
@@ -138,6 +148,7 @@ impl Default for ServerPolicies {
             threads: false,
             forums: false,
             games_supported: false,
+            songs_supported: None,
             sidebar_pins: false,
             new_member_wait_until_ms: None,
             welcome: None,

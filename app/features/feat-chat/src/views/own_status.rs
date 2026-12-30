@@ -7,31 +7,30 @@
 //! `selfProfileCustomStatus.ts`, `selfProfileStatusList.ts` and
 //! `Client/src/lib/text/statusChoices.ts`.
 
-use std::rc::Rc;
-
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, ClickEvent, Context, FontWeight,
     InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
-    point, prelude::FluentBuilder as _, px,
+    point, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{PresenceChange, SessionId, UserStatus};
 use owncord_services::avatars::{Spot, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::components::status_color;
 use owncord_ui::dialog::popup;
-use owncord_ui::kit::{self, Button, ButtonKind, IconName, MenuItem, MenuSide, icon};
+use owncord_ui::kit::{self, Button, IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::status_end::{is_midnight, midnight, status_clears};
 use owncord_ui::{Key, Text, TextField, Theme};
 use owncord_viewmodel::now_unix_ms;
 
 use super::channel_menu::until;
-use super::chat_bar::{Place, note_place};
+use super::chat_bar::Place;
 use super::shell::ServerShell;
-use ends::when;
+use custom::{clear_row, custom_row};
 use times::status_times;
 
+mod custom;
 mod ends;
 mod times;
 use super::status_menu::{CUSTOM_STATUS_MAX, OwnPresence, one_line, status_name};
@@ -48,9 +47,6 @@ const TIMES: [(&str, Key, Option<i64>); 6] = [
     ("3d", Key::StatusFor3d, Some(72 * HOUR)),
     ("forever", Key::StatusForever, None),
 ];
-
-/// From how many characters on the counter shows.
-const COUNT_FROM: usize = CUSTOM_STATUS_MAX - 28;
 
 /// When the custom status goes away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,16 +294,22 @@ fn header(
             .text_color(c.text_muted)
             .child(text)
     };
+    let custom = own.custom.as_ref().map(|s| {
+        div()
+            .mt(t.space.s1)
+            .overflow_hidden()
+            .line_clamp(2)
+            .child(SharedString::from(s.to_string()))
+    });
     div()
-        .p(t.space.s3)
-        .pb(t.space.s2)
+        .mb(t.space.s3)
         .flex()
         .items_center()
         .gap(t.space.s3)
         .child(
-            Avatar::new(name.clone(), px(48.))
+            Avatar::new(name.clone(), px(56.))
                 .picture(picture)
-                .status(own.status, c.bg_secondary),
+                .status(own.status, c.bg_primary),
         )
         .child(
             div()
@@ -316,171 +318,14 @@ fn header(
                 .child(
                     div()
                         .truncate()
-                        .text_size(t.text.md)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(t.text.lg)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(c.header_primary)
                         .child(name),
                 )
-                .children(username.map(small))
-                .children(own.custom.as_ref().map(|s| small(s.to_string().into())))
+                .children(username.map(|u| div().truncate().text_color(c.text_muted).child(u)))
+                .children(custom)
                 .children(clears.map(|line| small(line).debug_selector(|| "status-clears".into()))),
-        )
-        .into_any_element()
-}
-
-/// The custom status field with its emoji button, the X that empties it and,
-/// near the limit, how much of it is used.
-fn custom_row(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let field = &shell.own_status.field;
-    let text = field.value(cx);
-    let count = length(&text);
-    let over = count > CUSTOM_STATUS_MAX;
-    let me = cx.entity().downgrade();
-    let emoji = me.clone();
-    let row = div()
-        .debug_selector(|| "custom-status".into())
-        .px(px(4.))
-        .h(px(34.))
-        .flex()
-        .items_center()
-        .rounded(t.radius.sm)
-        .bg(c.bg_tertiary)
-        .border_1()
-        .border_color(if over { c.red } else { c.border })
-        .child(
-            div()
-                .debug_selector(|| "custom-status-emoji".into())
-                .relative()
-                .child(note_place(&shell.own_status.emoji_at))
-                .child(
-                    Button::icon(
-                        "custom-status-emoji",
-                        IconName::FaceSlightlySmiling,
-                        Text::new(Key::StatusEmoji),
-                    )
-                    .small()
-                    .on_click(move |window, cx| {
-                        emoji
-                            .update(cx, |s, cx| s.open_status_emoji(window, cx))
-                            .ok();
-                    }),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(field.render_plain("custom-status".into())),
-        )
-        .when(!text.is_empty() || !shell.own_status.sent.is_empty(), |d| {
-            d.child(
-                div().debug_selector(|| "status-clear-custom".into()).child(
-                    Button::icon(
-                        "status-clear-custom",
-                        IconName::Close,
-                        Text::new(Key::StatusClearCustom),
-                    )
-                    .small()
-                    .on_click(move |window, cx| {
-                        me.update(cx, |s, cx| s.clear_custom(window, cx)).ok();
-                    }),
-                ),
-            )
-        });
-    div()
-        .px(t.space.s3)
-        .child(row)
-        .when(count >= COUNT_FROM, |d| {
-            let line = if over {
-                Text::new(Key::StatusTooLong).arg("max", CUSTOM_STATUS_MAX.to_string())
-            } else {
-                Text::new(Key::ProfileCounter)
-                    .arg("count", count.to_string())
-                    .arg("max", CUSTOM_STATUS_MAX.to_string())
-            };
-            d.child(
-                div()
-                    .debug_selector(|| "custom-status-count".into())
-                    .pt(px(2.))
-                    .text_size(t.text.xs)
-                    .text_color(if over { c.text_danger } else { c.text_muted })
-                    .child(line.resolve()),
-            )
-        })
-        .into_any_element()
-}
-
-/// "Clear after" and its list.
-fn clear_row(
-    shell: &ServerShell,
-    now: i64,
-    midnight: i64,
-    cx: &mut Context<ServerShell>,
-) -> AnyElement {
-    let t = *Theme::of(cx);
-    let picked = shell.clear_after(now, midnight, cx);
-    // The end it has stays on offer after another is picked.
-    let kept = match ClearAfter::of(shell.own_presence(cx).custom_until_ms, now, midnight) {
-        ClearAfter::AsSet(at) => Some(at),
-        _ => None,
-    }
-    .or(match picked {
-        ClearAfter::AsSet(at) => Some(at),
-        _ => None,
-    });
-    let keep = kept.map(|at| {
-        let label =
-            Text::new(Key::StatusClearKeep).arg("when", when(shell.models.read(cx), at, cx));
-        (ClearAfter::AsSet(at), label)
-    });
-    let choices: Rc<[(ClearAfter, Text)]> = keep
-        .into_iter()
-        .chain(ClearAfter::CHOICES.map(|(choice, key)| (choice, Text::new(key))))
-        .collect();
-    let label = (choices.iter().find(|(choice, _)| *choice == picked)).map_or_else(
-        || Text::new(Key::StatusClearNever),
-        |(_, label)| label.clone(),
-    );
-    let me = cx.entity().downgrade();
-    let items = move |_: &App| {
-        choices
-            .iter()
-            .map(|(choice, label)| {
-                let (me, choice) = (me.clone(), *choice);
-                MenuItem::new(label.clone(), move |_, cx| {
-                    me.update(cx, |s, cx| s.pick_clear(choice, cx)).ok();
-                })
-                .picked(choice == picked)
-            })
-            .collect()
-    };
-    div()
-        .px(t.space.s3)
-        .py(t.space.s2)
-        .flex()
-        .items_center()
-        .gap(t.space.s2)
-        .child(
-            div()
-                .flex_none()
-                .text_size(t.text.xs)
-                .text_color(t.colors.text_muted)
-                .child(Text::new(Key::StatusClearAfter).resolve()),
-        )
-        .child(
-            div()
-                .debug_selector(|| "status-clear-after".into())
-                .flex_1()
-                .min_w_0()
-                .child(
-                    Button::new("status-clear-after", ButtonKind::Secondary, label)
-                        .small()
-                        .caret()
-                        .full_width()
-                        .with_menu_at(MenuSide::Below, items, |_, _, _| {}),
-                ),
         )
         .into_any_element()
 }
@@ -512,12 +357,12 @@ fn status_entry(
         .debug_selector(move || format!("status-{name}"))
         .flex_1()
         .min_w_0()
-        .px(t.space.s2)
-        .py(px(6.))
+        .px(px(10.))
+        .py(t.space.s2)
         .rounded(t.radius.sm)
         .flex()
         .items_center()
-        .gap(t.space.s2)
+        .gap(px(10.))
         .cursor_pointer()
         .hover(move |s| s.bg(c.bg_hover))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -579,16 +424,15 @@ fn status_entry(
         .into_any_element()
 }
 
-/// Edit profile, Copy User ID (Developer Mode, as the current client) and
-/// Log out.
+/// Edit Profile, and Copy User ID in Developer Mode.
 fn actions(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let action = |id: &'static str, key: Key| {
         owncord_ui::pressable(div().id(id), cx)
             .debug_selector(move || id.into())
-            .px(t.space.s2)
-            .py(px(6.))
+            .px(px(10.))
+            .py(t.space.s2)
             .rounded(t.radius.sm)
             .cursor_pointer()
             .text_color(c.text_normal)
@@ -596,7 +440,6 @@ fn actions(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
             .child(Text::new(key).resolve())
     };
     div()
-        .p(t.space.s2)
         .child(
             action("edit-profile", Key::EditProfile)
                 .on_click(cx.listener(|this, _, _, cx| this.edit_profile(cx))),
@@ -607,11 +450,6 @@ fn actions(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
                     .on_click(cx.listener(|this, _, _, cx| this.copy_user_id(cx))),
             )
         })
-        .child(
-            action("log-out", Key::LogOut)
-                .text_color(c.text_danger)
-                .on_click(cx.listener(|this, _, window, cx| this.confirm_log_out(window, cx))),
-        )
         .into_any_element()
 }
 
@@ -634,7 +472,7 @@ pub(super) fn status_menu(
         (UserStatus::Invisible, Some(Key::StatusInvisibleNote)),
     ]
     .map(|entry| status_entry(shell, &own, entry, cx));
-    let divider = || div().h(px(1.)).bg(t.colors.border);
+    let divider = || div().my(t.space.s2).h(px(1.)).bg(t.colors.border);
     let room = window.viewport_size().height - t.layout.bottom_bar_height - px(16.);
     deferred(
         anchored()
@@ -644,18 +482,21 @@ pub(super) fn status_menu(
             .snap_to_window()
             .child(
                 popup(&t)
+                    .bg(t.colors.bg_primary)
+                    .p(t.space.s3)
                     .id("status-menu")
                     .debug_selector(|| "status-menu".into())
                     .w(px(300.))
                     .max_h(room)
                     .overflow_y_scroll()
                     .text_size(t.text.sm)
+                    .line_height(relative(1.2))
                     .on_mouse_down_out(cx.listener(ServerShell::press_outside_status))
                     .child(header(shell, &own, clears, cx))
                     .child(custom_row(shell, cx))
                     .child(clear_row(shell, now, midnight, cx))
                     .child(divider())
-                    .child(div().p(t.space.s2).children(rows))
+                    .child(div().children(rows))
                     .child(divider())
                     .child(actions(shell, cx))
                     .with_bar(Bar::List),

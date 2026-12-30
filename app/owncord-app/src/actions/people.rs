@@ -2,8 +2,9 @@
 
 use feat_chat::ChatActions;
 use feat_profiles::ProfileActions;
-use gpui::{App, Entity, Task};
+use gpui::{App, Entity, Task, Window};
 use owncord_client::PrivacyError;
+use owncord_client::types::RoleId;
 use owncord_services::Person;
 use owncord_ui::{MenuItem, OverlayHost};
 
@@ -59,7 +60,24 @@ impl ProfileActions for ClientChat {
         crate::actions::moderation::member_items(&self.client, &self.models, overlay, person, cx)
     }
 
-    fn roles(&self, person: Person, cx: &App) -> Vec<MenuItem> {
+    fn report(
+        &self,
+        person: Person,
+        overlay: &Entity<OverlayHost>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        crate::actions::moderation::report_member(
+            &self.client,
+            &self.models,
+            overlay,
+            person,
+            window,
+            cx,
+        );
+    }
+
+    fn roles(&self, person: Person, cx: &App) -> Vec<(RoleId, bool, MenuItem)> {
         crate::actions::moderation::role_items(&self.client, &self.models, person, cx)
     }
 

@@ -1451,7 +1451,8 @@
       "default_notification_level": "string",
       "game_activity_enabled": "bool",
       "voice_max_video_kbps": "number",
-      "voice_text_chat_enabled": "bool"
+      "voice_text_chat_enabled": "bool",
+      "voice_video_fec_enabled": "bool"
     }
   },
   "sidebar_pin_ok": {

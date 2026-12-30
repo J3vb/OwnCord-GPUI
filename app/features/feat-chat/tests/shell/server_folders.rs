@@ -302,7 +302,7 @@ fn streamer_mode_masks_a_server_without_a_name(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let found = |vcx: &mut VisualTestContext| -> Vec<String> {
         vcx.read_entity(&models, |m, cx| {
-            let all = feat_chat::views::search::jump_results("", m, cx);
+            let all = feat_chat::views::switcher::jump_results("", m, cx);
             all.iter().map(|i| i.label.to_string()).collect()
         })
     };

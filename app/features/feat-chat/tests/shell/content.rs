@@ -63,6 +63,42 @@ pub(super) fn draw_posts(shell: &Entity<ServerShell>, vcx: &mut VisualTestContex
     vcx.run_until_parked();
 }
 
+/// What the app does with every step of the navigator.
+fn step(models: &Entity<ViewModels>, vcx: &mut VisualTestContext) {
+    vcx.update(|_, cx| models.update(cx, |m, cx| m.refresh_chat_shown(cx)));
+    vcx.run_until_parked();
+}
+
+/// A forum and the Moderation Center take the width of the member list; its
+/// button shows the list for the moment, and a chat has it back.
+#[gpui::test]
+fn the_members_make_room_for_what_takes_the_chat(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1400.), px(800.)));
+    apply(&models, &mut vcx, 2, with_forum());
+    draw_posts(&shell, &mut vcx);
+    assert!(vcx.debug_bounds("member-list").is_some());
+
+    select(&shell, &mut vcx, IDEAS);
+    step(&models, &mut vcx);
+    assert!(vcx.debug_bounds("member-list").is_none());
+    click(&mut vcx, "toggle-members");
+    assert!(vcx.debug_bounds("member-list").is_some());
+
+    select(&shell, &mut vcx, 1);
+    step(&models, &mut vcx);
+    assert!(vcx.debug_bounds("member-list").is_some());
+
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.toggle_moderation();
+            cx.notify();
+        });
+    });
+    step(&models, &mut vcx);
+    assert!(vcx.debug_bounds("member-list").is_none());
+}
+
 fn select(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, channel: i64) {
     vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(channel), cx)));
     vcx.run_until_parked();
@@ -78,7 +114,7 @@ fn a_message_beside_a_forum_is_forwarded_and_reported(cx: &mut TestAppContext) {
     select(&shell, &mut vcx, IDEAS);
     assert_eq!(open_channel(&shell, &mut vcx), None);
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Report");
+    pick(&mut vcx, &menu, "Report Message");
     assert_eq!(sent.server_calls.borrow().len(), 1);
     pick(&mut vcx, &menu, "Forward");
     assert!(vcx.debug_bounds("forward").is_some());
@@ -99,7 +135,7 @@ fn a_forum_takes_the_place_of_the_chat(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("the-posts").is_some());
     assert!(vcx.debug_bounds("main-title").is_some());
     assert!(vcx.debug_bounds("composer").is_none());
-    assert!(vcx.debug_bounds("channel-topic").is_none());
+    assert!(vcx.debug_bounds("channel-topic").is_some());
     assert!(vcx.debug_bounds("toggle-pins").is_none());
     assert_eq!(open_channel(&shell, &mut vcx), None);
     let panes = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).visible_panes());
@@ -193,7 +229,7 @@ fn a_post_beside_its_forum_works_as_a_thread(cx: &mut TestAppContext) {
     let weak = shell.downgrade();
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &own, cx));
     assert!(has(&menu, "Reply"));
-    assert!(!has(&menu, "Create thread"));
+    assert!(!has(&menu, "Create Thread"));
     vcx.update(|_, cx| {
         shell.update(cx, |s, cx| {
             s.set_pinned(ch(50), own.server_id().unwrap(), true, cx);

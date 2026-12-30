@@ -943,6 +943,7 @@ fn menu_items(
         })
         .icon(IconName::FaceSlightlySmilingPlus);
         items.push(usable(add, react_off.as_ref(), None));
+        items.push(MenuItem::separator());
     }
     if gates.reply {
         let (shell, row) = (shell.clone(), Arc::clone(row));
@@ -990,9 +991,9 @@ fn menu_items(
     let pin = row.server_id().filter(|_| gates.pin).map(|message| {
         let (shell, pinned, channel) = (shell.clone(), row.pinned, row.channel);
         let (icon, label) = if pinned {
-            (IconName::PinOff, Key::MenuUnpin)
+            (IconName::MapPinOff, Key::MenuUnpin)
         } else {
-            (IconName::Pin, Key::MenuPin)
+            (IconName::MapPin, Key::MenuPin)
         };
         MenuItem::new(Text::new(label), move |_, cx| {
             drop(shell.update(cx, |s, cx| s.set_pinned(channel, message, !pinned, cx)));
@@ -1021,21 +1022,18 @@ fn menu_items(
         })
         .icon(IconName::Link)
     });
-    if copy.is_some() || pin.is_some() || link.is_some() {
+    items.extend(copy);
+    items.extend(pin);
+    items.extend(unread);
+    items.extend(link);
+    if gates.delete || gates.report {
         divide(&mut items);
-        items.extend(copy);
-        items.extend(pin);
-        items.extend(unread);
-        items.extend(link);
+        items.push(MenuItem::heading(Text::new(Key::MenuModerate)));
     }
     if gates.delete {
-        divide(&mut items);
         items.push(delete_item(row, off, shell));
     }
     if gates.report {
-        if !gates.delete {
-            divide(&mut items);
-        }
         items.push(report_item(row, shell));
     }
     if let Some(copy) = copy_id_item(row, &gates) {
@@ -1072,7 +1070,7 @@ fn copy_id_item(row: &MessageRow, can: &Affordances) -> Option<MenuItem> {
 
 fn report_item(row: &Arc<MessageRow>, shell: &WeakEntity<ServerShell>) -> MenuItem {
     let (shell, row) = (shell.clone(), Arc::clone(row));
-    MenuItem::new(Text::new(Key::MenuReport), move |window, cx| {
+    MenuItem::new(Text::new(Key::MenuReportMessage), move |window, cx| {
         drop(shell.update(cx, |s, cx| s.ask_report(&row, window, cx)));
     })
     .icon(IconName::Flag)

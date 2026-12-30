@@ -14,7 +14,7 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Render, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
+    Pixels, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
     prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::SettingValue;
@@ -24,26 +24,26 @@ use owncord_ui::voice::mic_closed;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
+use crate::controls::{SetSwitch, on_off};
 use crate::mic_test::{MicMeter, TestState};
-use crate::pages::{ON_OFF, SetSegment, Setting, section, segments};
+use crate::pages::{self, SetSegment, Setting, section, segments, segments_control};
 use crate::voice_buffer::VoiceBuffer;
 use crate::{KeysNow, SettingsActions};
 
-pub(crate) const INPUT_MODE: Setting = Setting::noted(
-    registry::INPUT_MODE,
-    Key::MicInputMode,
-    Key::MicInputModeDesc,
-);
-pub(crate) const AUTOMATIC: Setting = Setting::new(registry::AUTO_SENSITIVITY, Key::MicSensitivity);
-pub(crate) const SENSITIVITY: Setting = Setting::noted(
-    registry::SENSITIVITY,
-    Key::MicSensitivity,
-    Key::MicSensitivityDesc,
-);
+pub(crate) const INPUT_MODE: Setting = Setting::new(registry::INPUT_MODE, Key::MicInputMode);
+pub(crate) const AUTOMATIC: Setting =
+    Setting::new(registry::AUTO_SENSITIVITY, Key::MicAutoSensitivity);
+pub(crate) const SENSITIVITY: Setting =
+    Setting::new(registry::SENSITIVITY, Key::MicSensitivityHeading);
 pub(crate) const NOISE: Setting = Setting::noted(
     registry::NOISE_SUPPRESSION,
     Key::MicNoise,
     Key::MicNoiseDesc,
+);
+pub(crate) const SOFT_SPEECH: Setting = Setting::noted(
+    registry::SOFT_SPEECH,
+    Key::MicSoftSpeech,
+    Key::MicSoftSpeechDesc,
 );
 pub(crate) const ECHO: Setting =
     Setting::noted(registry::ECHO_CANCELLATION, Key::MicEcho, Key::MicEchoDesc);
@@ -141,10 +141,7 @@ pub struct MicrophoneSettings {
     dragging: bool,
     handle: FocusHandle,
     input_focus: [FocusHandle; 2],
-    mode_focus: [FocusHandle; 2],
     noise_focus: [FocusHandle; 3],
-    echo_focus: [FocusHandle; 2],
-    gain_focus: [FocusHandle; 2],
     _tick: Task<()>,
     _keys: Option<Subscription>,
 }
@@ -189,10 +186,7 @@ impl MicrophoneSettings {
             dragging: false,
             handle: cx.focus_handle().tab_stop(true),
             input_focus: stops(cx),
-            mode_focus: stops(cx),
             noise_focus: stops(cx),
-            echo_focus: stops(cx),
-            gain_focus: stops(cx),
             _tick: tick,
         }
     }
@@ -457,6 +451,17 @@ impl MicrophoneSettings {
     }
 }
 
+/// The microphone's parts of Voice & video. The window draws them between
+/// its device rows.
+pub(crate) struct MicParts {
+    pub(crate) input_mode: AnyElement,
+    /// What goes under the input volume; nothing while a key opens the
+    /// microphone.
+    pub(crate) sensitivity: Option<AnyElement>,
+    pub(crate) test: AnyElement,
+    pub(crate) processing: AnyElement,
+}
+
 /// Why the chosen mode does not work here.
 fn mode_problem(why: Key, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
@@ -469,8 +474,24 @@ fn mode_problem(why: Key, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-impl Render for MicrophoneSettings {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl MicrophoneSettings {
+    fn mode_control(&self, talk: bool, set: SetSegment, cx: &App) -> AnyElement {
+        let options = [("voice", Key::MicModeVoice), ("key", Key::VoiceKeyTalk)];
+        let chosen = usize::from(talk);
+        segments_control(
+            "input_mode",
+            &options,
+            &self.input_focus,
+            chosen,
+            true,
+            set,
+            cx,
+        )
+        .pill()
+        .into_any_element()
+    }
+
+    pub(crate) fn parts(&mut self, window: &Window, cx: &mut Context<Self>) -> MicParts {
         let me = cx.entity().downgrade();
         let pick = |set: fn(&Self, usize)| -> SetSegment {
             let me = me.clone();
@@ -482,12 +503,8 @@ impl Render for MicrophoneSettings {
             })
         };
         let (talk, problem) = self.talk(cx);
-        let input = segments(
-            "input_mode",
-            &[("voice", Key::MicModeVoice), ("key", Key::VoiceKeyTalk)],
-            &self.input_focus,
-            usize::from(talk),
-            true,
+        let input = self.mode_control(
+            talk,
             pick(|m, i| {
                 let mode = if i == 0 {
                     registry::VOICE_ACTIVITY
@@ -499,20 +516,21 @@ impl Render for MicrophoneSettings {
                     .set(registry::INPUT_MODE, SettingValue::Text(mode.into()))
                     .ok();
             }),
-            window,
             cx,
         );
+        let strong = self.noise() == Noise::Strong;
+        let flag = |name: &str, key: &'static str, works: bool, cx: &mut Context<Self>| {
+            let set: SetSwitch<Self> = Rc::new(move |m, on, cx| {
+                m.set_on(key, on);
+                cx.notify();
+            });
+            on_off(name, self.on(key), works, set, cx)
+        };
         let auto = self.on(registry::AUTO_SENSITIVITY);
-        let mode = segments(
-            "sensitivity",
-            &[("auto", Key::MicAutomatic), ("manual", Key::MicManual)],
-            &self.mode_focus,
-            usize::from(!auto),
-            true,
-            pick(|m, i| m.set_on(registry::AUTO_SENSITIVITY, i == 0)),
-            window,
-            cx,
-        );
+        let automatic = flag("sensitivity", registry::AUTO_SENSITIVITY, true, cx);
+        let echo = flag("echo_cancellation", registry::ECHO_CANCELLATION, true, cx);
+        let gain = flag("auto_gain", registry::AUTO_GAIN, true, cx);
+        let soft = flag("soft_speech", registry::SOFT_SPEECH, strong, cx);
         let noise = segments(
             "noise",
             &[
@@ -532,26 +550,6 @@ impl Render for MicrophoneSettings {
             window,
             cx,
         );
-        let echo = segments(
-            "echo_cancellation",
-            ON_OFF,
-            &self.echo_focus,
-            usize::from(!self.on(registry::ECHO_CANCELLATION)),
-            true,
-            pick(|m, i| m.set_on(registry::ECHO_CANCELLATION, i == 0)),
-            window,
-            cx,
-        );
-        let gain = segments(
-            "auto_gain",
-            ON_OFF,
-            &self.gain_focus,
-            usize::from(!self.on(registry::AUTO_GAIN)),
-            true,
-            pick(|m, i| m.set_on(registry::AUTO_GAIN, i == 0)),
-            window,
-            cx,
-        );
         // Only a key that works takes the sensitivity's place.
         let by_key = talk && problem.is_none();
         let bar = self.level_bar(
@@ -563,30 +561,35 @@ impl Render for MicrophoneSettings {
             window,
             cx,
         );
-        let input = INPUT_MODE.row(input, cx);
         let test = self.test_row(cx);
-        let buffer = self.buffer.row(self.noise() == Noise::Strong, cx);
+        let buffer = self.buffer.row(strong, cx);
         let problem = problem.map(|why| mode_problem(why, cx));
-        let (first, second) = if by_key {
-            (vec![input, bar, test], None)
+        let input = div().py(px(8.)).flex().child(input).into_any_element();
+        let (mode_rows, sensitivity) = if by_key {
+            (vec![input, bar], None)
         } else {
-            let first = std::iter::once(input).chain(problem).collect();
-            let sensitivity = SENSITIVITY.row(mode, cx);
-            (first, Some([sensitivity, bar, test]))
+            let rows = std::iter::once(input).chain(problem).collect();
+            let automatic = AUTOMATIC.row(automatic, cx);
+            let under = div().child(automatic).child(bar);
+            let field = pages::field(SENSITIVITY.label, under, cx);
+            (rows, Some(field))
         };
-        div()
-            .child(section(Key::MicInputMode, first, cx))
-            .children(second.map(|rows| section(Key::MicSensitivityHeading, rows, cx)))
-            .child(section(
+        MicParts {
+            input_mode: section(Key::MicInputMode, mode_rows, cx),
+            sensitivity,
+            test,
+            processing: section(
                 Key::MicProcessingHeading,
                 [
                     NOISE.row(noise, cx),
+                    SOFT_SPEECH.row(soft, cx),
                     buffer,
                     ECHO.row(echo, cx),
                     GAIN.row(gain, cx),
                 ],
                 cx,
-            ))
+            ),
+        }
     }
 }
 

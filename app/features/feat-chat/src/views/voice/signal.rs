@@ -63,14 +63,7 @@ impl VoicePanelView {
                 if !open {
                     return d.tooltip(tooltip(Text::new(Key::LinkOpen).resolve()));
                 }
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(t.radius.sm)
-                        .border_1()
-                        .border_color(c.accent),
-                )
+                d.child(owncord_ui::card_ring(cx))
             })
     }
 

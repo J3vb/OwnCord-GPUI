@@ -234,9 +234,9 @@ async fn a_camera_that_fails_goes_off_with_its_reason_and_can_be_tried_again() {
 #[tokio::test(start_paused = true)]
 async fn another_limit_goes_on_in_the_same_publication_and_another_size_does_not() {
     let (mut h, a) = on_air().await;
-    h.submit(VoiceDirective::SetVideoCap {
+    h.submit(VoiceDirective::SetVideoRules {
         owner: a,
-        bps: 300_000,
+        rules: capped_at(300_000),
     });
     h.settle().await;
     let capped = VideoSpec {

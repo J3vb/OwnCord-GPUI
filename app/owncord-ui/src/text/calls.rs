@@ -95,6 +95,10 @@ keys! {
     CallResize = "Resize call";
     /// The button that calls a DM.
     CallStart = "Call";
+    /// The tooltip of the Call button in a direct message's header.
+    CallStartInDm = "Start a call";
+    /// The tooltip of the video call button in a direct message's header.
+    CallStartVideo = "Start a video call";
     /// That button while the user is in the call.
     CallRunning = "In this call";
     /// "Stage": one video large, the others small below it (UI-68).

@@ -160,24 +160,10 @@ impl ServerShell {
         self.status_menu = false;
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
-            if n.open_settings(owncord_viewmodel::SettingsTab::Account) {
-                cx.notify();
-            }
+            n.open_settings(owncord_viewmodel::SettingsTab::Account);
+            n.request_profile_editor();
+            cx.notify();
         });
-    }
-
-    /// Asks before logging out of the active session (UI-17): Cancel has
-    /// the focus; Escape or a click outside cancels.
-    pub fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.status_menu = false;
-        cx.notify();
-        let Some(session) = self.own_presence(cx).session else {
-            return;
-        };
-        // The dialog hands the focus back on close. The menu that had it
-        // is closed now, so the composer takes it.
-        self.focus_composer(window, cx);
-        self.confirm_log_out_of(session, window, cx);
     }
 
     /// Whether an open confirm dialog has Cancel focused; `None` when no

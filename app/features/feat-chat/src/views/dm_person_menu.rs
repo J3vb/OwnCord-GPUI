@@ -23,7 +23,7 @@ const SHARED: [Key; 5] = [
 
 impl MenuSource {
     /// The entries about `user`, whom a 1:1 conversation is with: Profile,
-    /// Call, Copy user ID and Block, as their own menu has them. Somebody who
+    /// Call, Copy User ID and Block, as their own menu has them. Somebody who
     /// left the server has no such menu, only an id.
     pub(super) fn partner(&self, user: UserId, cx: &App) -> Vec<MenuItem> {
         let session = self.session;

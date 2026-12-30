@@ -6,14 +6,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    StyledText, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
-use crate::dialog::frame;
-use crate::kit::{Button, ButtonKind};
+use crate::dialog::{How, card, closable_title, frame, row};
+use crate::kit::ButtonKind;
 use crate::text::{Key, Text};
-use crate::theme::Theme;
+use crate::theme::{Theme, ThemeTokens};
 
 /// Asks before the saved server shown as `name` leaves this app; `open` when
 /// it is signed in to.
@@ -46,19 +47,54 @@ pub struct Question {
     pub title: Text,
     /// The lines under it.
     pub lines: Vec<Text>,
+    /// What it is about, quoted under them.
+    pub quote: Option<Quote>,
+    /// A quieter last line.
+    pub tip: Option<Text>,
+    /// The words of a line written bold, such as the name of what goes.
+    pub strong: Option<SharedString>,
+    /// Whether a close button stands at the heading.
+    pub closable: bool,
     /// The button that does it.
     pub confirm: Text,
+}
+
+/// Something somebody wrote, shown in a question about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Quote {
+    /// Who wrote it.
+    pub author: SharedString,
+    /// What it says.
+    pub text: SharedString,
 }
 
 impl Question {
     /// A question with one line.
     #[must_use]
     pub fn new(title: Text, line: Text, confirm: Key) -> Self {
+        Self::lines(title, vec![line], confirm)
+    }
+
+    /// A question with `lines` and nothing quoted.
+    #[must_use]
+    pub fn lines(title: Text, lines: Vec<Text>, confirm: Key) -> Self {
         Self {
             title,
-            lines: vec![line],
+            lines,
+            quote: None,
+            tip: None,
+            strong: None,
+            closable: false,
             confirm: Text::new(confirm),
         }
+    }
+
+    /// The question about `what`, written bold, with a close button.
+    #[must_use]
+    pub fn about(mut self, what: SharedString) -> Self {
+        self.strong = Some(what);
+        self.closable = true;
+        self
     }
 
     /// Whether to take the saved server `name` out of the app; `open` when
@@ -67,24 +103,21 @@ impl Question {
     pub fn remove_server(name: SharedString, open: bool) -> Self {
         let body = Text::new(Key::ServersRemoveBody).arg("name", name);
         let tab = open.then(|| Text::new(Key::ServersRemoveOpen));
-        Self {
-            title: Text::new(Key::ServersRemoveTitle),
-            lines: std::iter::once(body).chain(tab).collect(),
-            confirm: Text::new(Key::ServersRemoveConfirm),
-        }
+        Self::lines(
+            Text::new(Key::ServersRemoveTitle),
+            std::iter::once(body).chain(tab).collect(),
+            Key::ServersRemoveConfirm,
+        )
     }
 
     /// Whether to log out of `server`, which forgets the sign-in.
     #[must_use]
     pub fn log_out(server: SharedString) -> Self {
-        Self {
-            title: Text::new(Key::LogOut),
-            lines: vec![
-                Text::new(Key::LogOutBody).arg("server", server),
-                Text::new(Key::LogOutForgets),
-            ],
-            confirm: Text::new(Key::LogOut),
-        }
+        let lines = vec![
+            Text::new(Key::LogOutBody).arg("server", server),
+            Text::new(Key::LogOutForgets),
+        ];
+        Self::lines(Text::new(Key::LogOut), lines, Key::LogOut)
     }
 }
 
@@ -187,50 +220,96 @@ impl Render for ConfirmDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let (on_confirm, on_cancel) = (Rc::clone(&self.on_confirm), Rc::clone(&self.on_cancel));
-        let (cancel_id, confirm_id) = (
-            format!("{}-cancel", self.id),
-            format!("{}-confirm", self.id),
+        let labels = (
+            self.cancel_label.clone(),
+            self.kind,
+            self.question.confirm.clone(),
         );
-        let (cancel_sel, confirm_sel) = (cancel_id.clone(), confirm_id.clone());
-        frame(&t, self.question.title.clone())
-            .children(self.question.lines.iter().enumerate().map(|(i, line)| {
-                let name = format!("{}-line-{i}", self.id);
-                div()
-                    .debug_selector(move || name)
-                    .mb(t.space.s2)
-                    .text_size(t.text.sm)
-                    .text_color(t.colors.text_muted)
-                    .child(line.resolve())
+        let how = How {
+            cancel_focus: Some(&self.cancel_focus),
+            ..How::default()
+        };
+        let line = |name: String, text: &Text| {
+            div()
+                .debug_selector(move || name)
+                .mb(t.space.s2)
+                .text_color(t.colors.text_muted)
+                .child(bolded(text.resolve(), self.question.strong.as_ref()))
+        };
+        let lines = self.question.lines.iter().enumerate();
+        let lines = lines.map(|(i, text)| {
+            line(format!("{}-line-{i}", self.id), text)
+                .text_size(t.text.md)
+                .line_height(relative(1.6))
+        });
+        let tip = self.question.tip.as_ref().map(|text| {
+            line(format!("{}-tip", self.id), text)
+                .mt(t.space.s2)
+                .text_size(t.text.sm)
+        });
+        let heading = self.question.title.clone();
+        let head = if self.question.closable {
+            let close = Rc::clone(&on_cancel);
+            let id = format!("{}-close", self.id);
+            card(&t).child(closable_title(&t, heading, id, move |window, cx| {
+                close(window, cx);
             }))
-            .child(
-                div()
-                    .mt(t.space.s5)
-                    .flex()
-                    .justify_end()
-                    .gap(t.space.s2)
-                    .child(
-                        div().debug_selector(move || cancel_sel.clone()).child(
-                            Button::new(
-                                gpui::SharedString::from(cancel_id),
-                                ButtonKind::Secondary,
-                                self.cancel_label.clone(),
-                            )
-                            .track_focus(&self.cancel_focus)
-                            .on_click(move |window, cx| on_cancel(window, cx)),
-                        ),
-                    )
-                    .child(
-                        div().debug_selector(move || confirm_sel.clone()).child(
-                            Button::new(
-                                gpui::SharedString::from(confirm_id),
-                                self.kind,
-                                self.question.confirm.clone(),
-                            )
-                            .on_click(move |window, cx| on_confirm(window, cx)),
-                        ),
-                    ),
-            )
+        } else {
+            frame(&t, heading)
+        };
+        head.children(lines)
+            .children(self.question.quote.as_ref().map(|q| quoted(&t, self.id, q)))
+            .children(tip)
+            .child(row(
+                &t,
+                self.id,
+                labels,
+                (true, false),
+                how,
+                move |window, cx| on_cancel(window, cx),
+                move |window, cx| on_confirm(window, cx),
+            ))
     }
+}
+
+/// `line` with `strong`, where it stands in it, in bold.
+fn bolded(line: SharedString, strong: Option<&SharedString>) -> StyledText {
+    let at = strong.and_then(|s| line.find(s.as_ref()).map(|at| at..at + s.len()));
+    let bold = HighlightStyle {
+        font_weight: Some(FontWeight::BOLD),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(line).with_highlights(at.map(|r| (r, bold)))
+}
+
+/// The quote, with a bar at its left (`.msg-delete-preview`).
+fn quoted(t: &ThemeTokens, id: &'static str, quote: &Quote) -> Div {
+    div()
+        .debug_selector(move || format!("{id}-quote"))
+        .my(t.space.s2)
+        .px(t.space.s3)
+        .py(t.space.s2)
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .border_l(px(3.))
+        .border_color(t.colors.border)
+        .rounded(t.radius.sm)
+        .bg(t.colors.bg_secondary)
+        .text_size(t.text.md)
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.colors.header_primary)
+                .child(quote.author.clone()),
+        )
+        .when(!quote.text.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_color(t.colors.text_normal)
+                    .child(quote.text.clone()),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -254,11 +333,8 @@ mod tests {
     #[test]
     fn a_log_out_names_the_server_and_what_goes() {
         let line = Text::new(Key::LogOutBody).arg("server", "Home");
-        let question = Question {
-            title: Text::new(Key::LogOut),
-            lines: vec![line, Text::new(Key::LogOutForgets)],
-            confirm: Text::new(Key::LogOut),
-        };
+        let lines = vec![line, Text::new(Key::LogOutForgets)];
+        let question = Question::lines(Text::new(Key::LogOut), lines, Key::LogOut);
         assert_eq!(Question::log_out("Home".into()), question);
     }
 }

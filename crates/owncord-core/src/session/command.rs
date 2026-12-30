@@ -176,6 +176,9 @@ pub enum SessionCommand {
     /// The game that runs on this device, `None` for none or while the user
     /// does not share it ([`crate::session::GameOut`]).
     Playing(Option<crate::session::PlayedGame>),
+    /// The song that plays on this device, `None` for none or while the user
+    /// does not share it ([`crate::session::SongOut`]).
+    Listening(Option<crate::session::PlayedSong>),
     /// The OS reports the network came back, or the user pressed Retry
     /// now: probe at once (section 4.5). A backoff wait ends at once; an
     /// announced restart or `SERVER_BUSY` wait does not.
@@ -445,6 +448,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::SetPresence(_) => "SetPresence",
             Self::Away(_) => "Away",
             Self::Playing(_) => "Playing",
+            Self::Listening(_) => "Listening",
             Self::NetworkUp => "NetworkUp",
             Self::Woke { .. } => "Woke",
             Self::ResumeAfterCert => "ResumeAfterCert",

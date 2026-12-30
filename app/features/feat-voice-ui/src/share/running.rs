@@ -76,7 +76,7 @@ impl ScreenShares {
         }
     }
 
-    pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
         self.actions.share_screen(None, false, cx);
         self.close_card(cx);
     }

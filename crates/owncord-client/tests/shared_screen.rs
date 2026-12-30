@@ -408,12 +408,14 @@ async fn a_change_that_does_not_work_brings_the_earlier_share_back() {
     };
     h.share_screen(Some(whole), false);
     asked(&engine, call);
-    let error = VoiceError::ScreenShareKept {
-        picked: whole.source,
-        kept: SHARE.source,
+    let kept = |declined| {
+        VoiceOutputKind::Error(VoiceError::ScreenShareKept {
+            picked: whole.source,
+            kept: SHARE.source,
+            declined,
+        })
     };
-    let kept = || VoiceOutputKind::Error(error.clone());
-    emit(&engine, call, kept()).await;
+    emit(&engine, call, kept(false)).await;
     assert_eq!(asked(&engine, call), [Asked::Sound(Some(SOUND))]);
     assert_eq!(notices.try_recv().unwrap(), VoiceNotice::ScreenShareKept);
     let status = h.call_status();
@@ -425,6 +427,14 @@ async fn a_change_that_does_not_work_brings_the_earlier_share_back() {
     assert_eq!(went_back(&status.borrow()), both);
     assert_eq!(told(&server), [true]);
 
+    // The user closed the dialog: as it was, without a message.
+    h.share_screen(Some(whole), false);
+    asked(&engine, call);
+    emit(&engine, call, kept(true)).await;
+    assert_eq!(asked(&engine, call), [Asked::Sound(Some(SOUND))]);
+    assert!(notices.try_recv().is_err());
+    assert_eq!(went_back(&status.borrow()), both);
+
     // Said when something else was picked already: nothing changes.
     h.share_screen(Some(whole), false);
     let other = ScreenShare {
@@ -433,7 +443,7 @@ async fn a_change_that_does_not_work_brings_the_earlier_share_back() {
     };
     h.share_screen(Some(other), false);
     asked(&engine, call);
-    emit(&engine, call, kept()).await;
+    emit(&engine, call, kept(false)).await;
     assert_eq!(asked(&engine, call), []);
     assert!(notices.try_recv().is_err());
     assert_eq!(went_back(&status.borrow()), None);

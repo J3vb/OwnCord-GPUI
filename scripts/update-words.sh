@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The copy of the current client's texts in xtask/words (D-710).
+# The copy of the current client's texts in xtask/words (D-713).
 #   scripts/update-words.sh --check  fail when the copy differs from the pinned
 #                                    commit
 #   scripts/update-words.sh <sha>    copy from that commit and pin it

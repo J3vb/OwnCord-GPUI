@@ -116,7 +116,7 @@ async fn give_back(bus: &Connection, given: Given) {
 /// Holds the timer that turns the display off by itself, which not every
 /// desktop on X11 looks after. `None` on Wayland and without a server. Blocks.
 fn suspend_x11() -> Option<RustConnection> {
-    if crate::screen::desktop_picks().is_some() {
+    if crate::screen::desktop_picks(false).is_some() {
         return None;
     }
     let (x, _) = x11rb::connect(None).ok()?;

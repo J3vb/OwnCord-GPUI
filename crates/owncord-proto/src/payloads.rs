@@ -115,8 +115,9 @@ pub use polls::{
     PollEnd, PollEndOk, PollResults, PollUpdate, PollVote, PollVoteOk,
 };
 pub use presence::{
-    ActivityUpdate, Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening,
-    SharedGame, Typing, TypingStart, UserStatus, WireActivity, WireListening,
+    ActivityUpdate, ListeningUpdate, Presence, PresenceBatch, PresenceUpdate, ReadyActivity,
+    ReadyListening, SharedGame, SharedSong, Typing, TypingStart, UserStatus, WireActivity,
+    WireListening,
 };
 pub use read_state::{
     ActivityEntry, ChannelActivity, MarkRead, MarkUnread, MentionCount, ReadState,

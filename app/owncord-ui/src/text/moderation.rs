@@ -5,7 +5,75 @@
 
 keys! {
     /// The screen's title.
-    ModTitle = "Moderation centre";
+    ModTitle = "Moderation";
+    /// Over the list of reports.
+    ModIntro = "Reports sent to this server's moderators. Reports about you are never shown here, and reports you sent show no internal notes.";
+    /// Over the list of appeals.
+    ModAppealIntro = "Appeals members filed against moderator actions. Your own appeals are never shown here.";
+    /// Under a report or an appeal in the list.
+    ModRowSent = "Sent {date}";
+    /// The same, for an appeal.
+    ModRowFiled = "Filed {date}";
+    /// A closed report in the list: acted on.
+    ModRowActioned = "Closed: action taken";
+    /// Closed without action.
+    ModRowNoAction = "Closed: no action taken";
+    /// Closed as reported before.
+    ModRowDuplicate = "Closed: already reported";
+    /// Closed because the account is gone.
+    ModRowErased = "Closed: the reported account was deleted";
+    /// How many reports the filter has.
+    ModCountActive = "{count} reports open or in review";
+    /// The same, for one.
+    ModCountActiveOne = "{count} report open or in review";
+    /// Reports nobody took.
+    ModCountOpen = "{count} reports waiting for review";
+    /// The same, for one.
+    ModCountOpenOne = "{count} report waiting for review";
+    /// Reports a moderator took.
+    ModCountAssigned = "{count} reports in review";
+    /// The same, for one.
+    ModCountAssignedOne = "{count} report in review";
+    /// Closed reports.
+    ModCountClosed = "{count} closed reports";
+    /// The same, for one.
+    ModCountClosedOne = "{count} closed report";
+    /// How many appeals the filter has.
+    ModAppealCountActive = "{count} appeals open or in review";
+    /// The same, for one.
+    ModAppealCountActiveOne = "{count} appeal open or in review";
+    /// Appeals nobody took.
+    ModAppealCountOpen = "{count} appeals waiting for review";
+    /// The same, for one.
+    ModAppealCountOpenOne = "{count} appeal waiting for review";
+    /// Appeals a moderator took.
+    ModAppealCountAssigned = "{count} appeals in review";
+    /// The same, for one.
+    ModAppealCountAssignedOne = "{count} appeal in review";
+    /// Decided appeals.
+    ModAppealCountDecided = "{count} decided appeals";
+    /// The same, for one.
+    ModAppealCountDecidedOne = "{count} decided appeal";
+    /// The heading over taking, noting and closing.
+    ModReview = "Review";
+    /// Over the reason of a warning.
+    ModWarnLabel = "Warning reason, shown to the member";
+    /// Sends the warning.
+    ModWarnIssue = "Issue warning";
+    /// Over the reason of a timeout.
+    ModTimeoutLabel = "Timeout reason, shown to the member";
+    /// Under it.
+    ModReasonHint = "Optional, up to 500 characters.";
+    /// Over the reason of a removal, sign-out or ban.
+    ModEnforceLabel = "Reason for a removal, log-out or ban";
+    /// Under it.
+    ModEnforceHint = "Optional, up to 500 characters. Recorded with this report; the member sees the reason for a removal or ban.";
+    /// Removes what was reported.
+    ModRemoveReported = "Remove reported message";
+    /// Signs the member out.
+    ModKickEvery = "Log out of every session";
+    /// Bans the member.
+    ModBanMember = "Ban member";
     /// The reports tab.
     ModReports = "Reports";
     /// The appeals tab.
@@ -23,7 +91,7 @@ keys! {
     /// A filter: decided appeals.
     ModFilterDecided = "Decided";
     /// Asks again.
-    ModRetry = "Retry";
+    ModRetry = "Try again";
     /// A list or an item on its way.
     ModLoading = "Loading…";
     /// The user may not moderate any more.
@@ -32,14 +100,6 @@ keys! {
     ModReportsFailed = "Couldn't load reports.";
     /// The list of appeals did not come.
     ModAppealsFailed = "Couldn't load appeals.";
-    /// Nothing in the list of reports.
-    ModReportsNone = "No reports here. Reports about you are never shown.";
-    /// Nothing in the list of appeals.
-    ModAppealsNone = "No appeals here. Your own appeals are never shown.";
-    /// Nothing is open.
-    ModPickReport = "Choose a report on the left.";
-    /// Nothing is open.
-    ModPickAppeal = "Choose an appeal on the left.";
     /// The open report did not come.
     ModReportFailed = "Couldn't load this report.";
     /// The open appeal did not come.
@@ -49,16 +109,16 @@ keys! {
     /// The open appeal does not exist any more.
     ModAppealGone = "This appeal is no longer available.";
     /// An item stays open outside the list.
-    ModOutsideList = "This one is not in the list on the left. It stays open here.";
+    ModOutsideList = "Your change moved this out of the current filter. It stays open here.";
     /// The user's own appeal.
     ModAppealOwn = "You filed this appeal, so another moderator has to decide it.";
 
     /// What a report is about: a message.
     ModTargetMessage = "Message";
     /// A person.
-    ModTargetUser = "Person";
+    ModTargetUser = "User";
     /// A file.
-    ModTargetFile = "File";
+    ModTargetFile = "Attachment";
     /// Something newer.
     ModTargetUnknown = "Something else";
     /// Why: spam.
@@ -66,14 +126,12 @@ keys! {
     /// Why: harassment.
     ModReasonHarassment = "Harassment";
     /// Why: adult content without the label.
-    ModReasonAdult = "Adult content without a label";
+    ModReasonAdult = "Adult content that isn't marked as age-restricted";
     /// Why: illegal content.
     ModReasonIllegal = "Illegal content";
     /// Why: something else.
-    ModReasonOther = "Other";
+    ModReasonOther = "Something else";
 
-    /// Signs them out.
-    ModKick = "Sign out everywhere";
     /// Ends it.
     ModLiftTimeout = "End the timeout";
     /// The window that signs out: its title.
@@ -101,7 +159,7 @@ keys! {
     /// Refused: the member is gone.
     ModRefusedMember = "This member isn't on the server any more.";
     /// The entry of a member's menu that changes their nickname.
-    ModNicknameItem = "Change nickname";
+    ModNicknameItem = "Change Nickname";
     /// The window that changes a nickname: its title.
     ModNicknameTitle = "Change nickname for {name}";
     /// What it does.
@@ -131,7 +189,7 @@ keys! {
     /// Refused: rank or right.
     ModRoleRefused = "The server refused this: the role or the member isn't below your own role, or it has rights you don't have.";
     /// A report's title: what and why.
-    ModReportTitle = "{target} · {reason}";
+    ModReportTitle = "{target} reported for {reason}";
     /// Under a report's title in the list.
     ModReportWho = "About {subject}, reported by {reporter}";
     /// An account that is not in the member list.
@@ -144,7 +202,7 @@ keys! {
     ModBothNames = "{name} (@{username})";
 
     /// A short state in the list: nobody took it.
-    ModStateOpen = "Waiting";
+    ModStateOpen = "Waiting for review";
     /// A moderator took it.
     ModStateAssigned = "In review";
     /// A state this build does not know.
@@ -182,119 +240,6 @@ keys! {
     ModFactClosed = "Closed";
     /// What the reporter wrote.
     ModReporterDetails = "What the reporter wrote";
-
-    /// The heading over the evidence.
-    ModEvidence = "Evidence";
-    /// Under the evidence.
-    ModEvidenceHint = "Copied when the report was sent. Links, pictures and files are not loaded.";
-    /// No messages.
-    ModEvidenceNone = "No messages were saved with this report.";
-    /// The server sent messages this build cannot read.
-    ModEvidenceUnread = "Some of the saved messages can't be read by this version of OwnCord.";
-    /// Beside the reported message's author.
-    ModEvidenceReported = "Reported message";
-    /// A message without text.
-    ModEvidenceNoText = "No text";
-    /// A file: name, type and size.
-    ModEvidenceFile = "{name} ({type}, {size})";
-    /// The evidence is from a channel for adults.
-    ModEvidenceConsent = "This evidence comes from an age-restricted channel. It is shown only after you confirm that you want to see content from that channel.";
-    /// Shows it.
-    ModEvidenceAgree = "Show content from this channel";
-    /// It cannot be shown.
-    ModEvidenceUnavailable = "This evidence can't be shown: the channel it came from can no longer be checked.";
-
-    /// The heading over the actions.
-    ModActions = "Actions";
-    /// The window of an action that did not go out.
-    ModNotSent = "Nothing was sent: the report changed while this window was open. Close it and look again.";
-    /// Instead of the actions, for a member of the same or a higher role.
-    ModAsHigh = "Their role isn't below yours, so somebody with a higher role has to act on them.";
-    /// Under the actions.
-    ModActionsHint = "Only on members whose role is below yours.";
-    /// Warns the member.
-    ModWarn = "Warn";
-    /// Times them out.
-    ModTimeOut = "Time out";
-    /// Deletes the message.
-    ModRemove = "Remove message";
-    /// Bans them.
-    ModBan = "Ban";
-    /// The message is gone.
-    ModRemoved = "The reported message was already removed.";
-    /// A timeout from this report runs.
-    ModTimeoutRuns = "The timeout from this report runs until {time}.";
-    /// Nobody took the report.
-    ModTakeHint = "No one is reviewing this report yet. Take it to act on it, add notes and close it.";
-    /// Takes it.
-    ModTake = "Take this report";
-    /// Somebody else took it.
-    ModTakenHint = "Another moderator is reviewing this report. Only they can act on it.";
-    /// The user sent it.
-    ModOwnReport = "You sent this report, so another moderator has to review it.";
-
-    /// The heading over the notes.
-    ModNotes = "Internal notes";
-    /// No notes.
-    ModNotesNone = "No notes yet.";
-    /// The notes are kept from the reporter.
-    ModNotesHidden = "Internal notes are hidden from you because you sent this report.";
-    /// The notes of a closed report are gone.
-    ModNotesGone = "The notes are no longer kept: this server removes them some time after a report closes.";
-    /// The empty note field.
-    ModNotePlaceholder = "Only moderators can read notes";
-    /// Adds it.
-    ModNoteAdd = "Add note";
-    /// It is empty.
-    ModNoteEmpty = "Write a note first.";
-    /// A text over its limit.
-    ModTooLong = "This can have at most {max} characters.";
-    /// Who wrote it and when.
-    ModNoteBy = "{name} · {time}";
-
-    /// The heading over the outcomes.
-    ModClose = "Close the report";
-    /// Closes it.
-    ModCloseButton = "Close report";
-    /// Under it.
-    ModCloseHint = "A closed report can't be reopened.";
-    /// Nothing is picked.
-    ModClosePick = "Choose an outcome first.";
-
-    /// The heading over the history.
-    ModHistory = "History";
-    /// A line of it with its time.
-    ModHistoryLine = "{what} · {time}";
-    /// The report was sent.
-    ModHistorySent = "Report sent for {reason}";
-    /// It was taken.
-    ModHistoryTaken = "{name} took the report";
-    /// A note was added.
-    ModHistoryNoted = "{name} added a note";
-    /// It was closed.
-    ModHistoryClosed = "{name} closed the report: {outcome}";
-    /// Something newer.
-    ModHistoryOther = "{name} changed the report";
-    /// An action was taken.
-    ModHistoryAction = "{name}: {action}";
-    /// Its reason.
-    ModHistoryReason = "Reason: {reason}";
-    /// Until when.
-    ModHistoryUntil = "Until {time}";
-    /// When it was taken back.
-    ModHistoryLifted = "Ended early {time}";
-    /// An action: a warning.
-    ModKindWarning = "Warning";
-    /// A timeout.
-    ModKindTimeout = "Timeout";
-    /// A removed message.
-    ModKindRemoval = "Message removed";
-    /// Signed out.
-    ModKindKick = "Signed out everywhere";
-    /// A ban.
-    ModKindBan = "Ban";
-    /// A newer action.
-    ModKindOther = "Moderator action";
 
     /// The window that warns: its title.
     ModWarnTitle = "Warn {name}";

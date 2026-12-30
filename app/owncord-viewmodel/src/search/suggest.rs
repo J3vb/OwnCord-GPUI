@@ -118,6 +118,17 @@ impl FilterSuggestion {
         matches!(self, Self::Word(_))
     }
 
+    /// Whether the value being typed before the caret is this row's, in full.
+    pub fn is_typed(&self, before_caret: &str) -> bool {
+        let value = match self {
+            Self::Member { username, .. } => username,
+            Self::Channel { name, .. } => &**name,
+            Self::Value(v) => *v,
+            Self::Word(_) => return false,
+        };
+        caret_token(before_caret).query.to_lowercase() == value.to_lowercase()
+    }
+
     /// Where the row's text goes and what it is: it replaces the query from
     /// the returned byte offset up to the caret.
     pub fn completion(&self, before_caret: &str) -> (usize, String) {
@@ -311,6 +322,16 @@ mod tests {
         assert_eq!(completed(r#"mentions:"ann l"#), r#"mentions:"ann lee" "#);
         assert_eq!(completed("has:im"), "has:image ");
         assert_eq!(completed("pinned:"), "pinned:true ");
+    }
+
+    #[test]
+    fn a_value_is_typed_once_it_is_whole() {
+        let typed = |before: &str| rows(before).iter().any(|r| r.is_typed(before));
+        assert!(!typed("from:jo"));
+        assert!(typed("from:@Jonas"));
+        assert!(typed(r#"from:"ann lee""#));
+        assert!(!typed("pinned:"));
+        assert!(!typed("jonas"), "a word is no value");
     }
 
     #[test]

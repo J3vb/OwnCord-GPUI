@@ -118,7 +118,8 @@ Sequence of one attempt:
 6. **Replay frames or `ready`** go through the reducer. On `ready`:
    capabilities are replaced from `ready.capabilities` (kept across replay
    resumes; reset per session; `auth_ok.game_activity_policy` outranks
-   `capabilities.game_activity`), snapshots replaced by diff (unchanged rows
+   `capabilities.game_activity`, and decides for songs too on a server that has
+   `capabilities.listening_activity`), snapshots replaced by diff (unchanged rows
    keep their `Arc`), server clock set from `server_time_ms`.
 7. **Post-auth re-sends**, in this order: `channel_focus` for the main pane's
    channel with `read: false`; `thread_focus` for the open thread, if any (the

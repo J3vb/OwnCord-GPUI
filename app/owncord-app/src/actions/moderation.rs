@@ -14,7 +14,7 @@ use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use owncord_client::member_actions::MemberApi;
 use owncord_client::moderation::ModerationApi;
 use owncord_client::standing::StandingApi;
-use owncord_client::types::{MessageRow, SessionId};
+use owncord_client::types::{MessageRow, RoleId, SessionId};
 use owncord_client::{AdminSection, ClientHandle, admin_panel_url};
 use owncord_services::Person;
 use owncord_ui::chrome::under_top_bar;
@@ -168,13 +168,30 @@ pub(crate) fn member_items(
     feat_moderation::member_items(m.read(cx), &actions, overlay, who, cx)
 }
 
+/// Opens the window on `overlay` that reports `person`.
+pub(crate) fn report_member(
+    client: &ClientHandle,
+    models: &WeakEntity<ViewModels>,
+    overlay: &Entity<OverlayHost>,
+    person: Person,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(m) = models.upgrade() else {
+        return;
+    };
+    let actions: Rc<dyn MemberActions> = ClientModeration::over(client, models.clone());
+    let who = (person.session, person.user);
+    feat_moderation::report_member(&m, &actions, overlay, who, window, cx);
+}
+
 /// The roles the user may give `person` or take from them.
 pub(crate) fn role_items(
     client: &ClientHandle,
     models: &WeakEntity<ViewModels>,
     person: Person,
     cx: &App,
-) -> Vec<MenuItem> {
+) -> Vec<(RoleId, bool, MenuItem)> {
     let Some(m) = models.upgrade() else {
         return Vec::new();
     };

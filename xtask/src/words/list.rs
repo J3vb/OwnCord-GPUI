@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 const HEADER: &str = "\
 # The texts of `app/owncord-ui/src/text/` that the current client does not
-# have letter by letter (D-710). `cargo xtask update-lists` takes out what is
+# have letter by letter (D-713). `cargo xtask update-lists` takes out what is
 # no longer needed. After a merge conflict keep the rows of both sides and run
 # it.
 #

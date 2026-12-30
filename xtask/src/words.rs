@@ -1,5 +1,5 @@
 //! `check-words`: every text of the app is, letter by letter, one of the
-//! current client (D-597, D-710).
+//! current client (D-597, D-713).
 //!
 //! `xtask/words/current.json` holds the texts of the current client at the
 //! commit in `xtask/words/OWNCORD_COMMIT`; `scripts/update-words.sh` writes

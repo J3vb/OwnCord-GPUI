@@ -30,9 +30,9 @@ async fn the_copy_of_a_share_stays_while_the_camera_goes_on_and_off() {
     let mut h = Harness::new();
     let a = owner(1);
     h.start(a, KeyRole::Holder);
-    h.submit(VoiceDirective::SetVideoCap {
+    h.submit(VoiceDirective::SetVideoRules {
         owner: a,
-        bps: 2_500_000,
+        rules: capped_at(2_500_000),
     });
     let copy = ScreenShare {
         copy: true,

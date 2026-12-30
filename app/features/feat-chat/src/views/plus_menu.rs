@@ -11,7 +11,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use owncord_services::uploads::UploadDesk;
-use owncord_ui::kit::{IconName, MenuItem, MenuSide, icon, tooltip};
+use owncord_ui::kit::{IconName, MenuItem, MenuSide, MenuTile, TileInk, icon, tooltip};
 use owncord_ui::{Button, Key, Text, Theme};
 
 use super::chat_bar::ChatBar;
@@ -21,35 +21,44 @@ use super::upload_tray::{Gate, UploadTray};
 
 impl UploadTray {
     /// The rows that can be used now, from the top.
-    fn plus_rows(&self, gate: &Gate, cx: &Context<Self>) -> Vec<MenuItem> {
+    fn plus_rows(&self, gate: &Gate, cx: &Context<Self>) -> Vec<MenuTile> {
         if self.locked() {
             return Vec::new();
         }
         let me = cx.entity().downgrade();
         let upload = (UploadDesk::get(cx).is_some() && gate.refused.is_none()).then(|| {
-            MenuItem::new(Text::new(Key::PlusUpload), move |_, cx| {
-                drop(me.update(cx, |t, cx| t.pick(cx)));
-            })
-            .icon(IconName::Upload)
+            MenuTile::big(
+                IconName::Upload,
+                TileInk::Plain,
+                Text::new(Key::PlusUpload),
+                move |_, cx| {
+                    drop(me.update(cx, |t, cx| t.pick(cx)));
+                },
+            )
         });
         let open = !self.composer.is_locked();
         let stickers = (ChatBar::get(cx).stickers && open).then(|| {
-            MenuItem::new(
+            MenuTile::big(
+                IconName::Sticker,
+                TileInk::Accent,
                 Text::new(Key::PlusSticker),
                 Self::open_tab(PickerTab::Stickers, cx),
             )
-            .icon(IconName::Sticker)
         });
         let polls = ChatBar::get(cx).polls && open;
         let poll = self.at.filter(|_| polls).map(|at| {
             let shell = self.shell.clone();
-            MenuItem::new(Text::new(Key::PollCreateTitle), move |window, cx| {
-                drop(shell.update(cx, |s, cx| {
-                    let weak = cx.entity().downgrade();
-                    CreatePollDialog::open(s, weak, at, window, cx);
-                }));
-            })
-            .icon(IconName::ChartBar)
+            MenuTile::big(
+                IconName::ChartBar,
+                TileInk::Yellow,
+                Text::new(Key::PlusPoll),
+                move |window, cx| {
+                    drop(shell.update(cx, |s, cx| {
+                        let weak = cx.entity().downgrade();
+                        CreatePollDialog::open(s, weak, at, window, cx);
+                    }));
+                },
+            )
         });
         upload.into_iter().chain(poll).chain(stickers).collect()
     }
@@ -61,13 +70,17 @@ impl UploadTray {
     }
 }
 
+/// The tiles of the menu beside each other.
+const COLUMNS: usize = 2;
+
 /// The side of the button, and of its icon.
 const PLUS: (f32, f32) = (36., 15.);
 
 /// The button over `rows`. Without any it is off, and its tooltip says why
 /// files are refused. A single row that is not the upload stays behind a
-/// menu, so nobody who wants a file gets something else.
-fn button(name: String, rows: Vec<MenuItem>, refused: Option<Key>, cx: &App) -> Option<AnyElement> {
+/// menu, so nobody who wants a file gets something else. The menu shows the
+/// rows as tiles, two beside each other.
+fn button(name: String, rows: Vec<MenuTile>, refused: Option<Key>, cx: &App) -> Option<AnyElement> {
     let selector = name.clone();
     // A press leaves the focus in the message box.
     let el = div()
@@ -95,7 +108,14 @@ fn button(name: String, rows: Vec<MenuItem>, refused: Option<Key>, cx: &App) -> 
             let only = only.clone();
             el.child(on().on_click(move |window, cx| only.activate(window, cx)))
         }
-        _ => el.child(on().with_menu_at(MenuSide::Above, move |_| rows.clone(), |_, _, _| {})),
+        _ => {
+            let menu = move |_: &App| {
+                (rows.chunks(COLUMNS))
+                    .map(|pair| MenuItem::tiles(pair.to_vec()))
+                    .collect()
+            };
+            el.child(on().with_menu_at(MenuSide::Above, menu, |_, _, _| {}))
+        }
     };
     Some(el.into_any_element())
 }
@@ -122,7 +142,8 @@ mod tests {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
             let rows = self.rows.iter().map(|name| {
                 let (name, ran) = (*name, Rc::clone(&self.ran));
-                MenuItem::user(owncord_ui::UserText::new(name), move |_, _| {
+                let label = Text::new(Key::PlusPoll);
+                MenuTile::big(IconName::Upload, TileInk::Plain, label, move |_, _| {
                     ran.borrow_mut().push(name);
                 })
             });
@@ -160,7 +181,7 @@ mod tests {
         vcx.run_until_parked();
         press(vcx);
         assert_eq!(ran.borrow().len(), 1, "a menu first");
-        vcx.simulate_keystrokes("down down enter");
+        vcx.simulate_keystrokes("down right enter");
         vcx.run_until_parked();
         assert_eq!(*ran.borrow(), ["upload", "poll"]);
 

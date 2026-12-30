@@ -4,24 +4,27 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::moderation::QueueState;
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme};
 
 use super::ModerationCenter;
 use crate::center::queue::{Load, Queue, Said, Source};
-use crate::parts::{button, hint_key, pill};
+use crate::parts::{button, hint_key};
 
 pub(super) mod rows;
 
-/// The width of the list.
-const LIST: f32 = 280.;
+/// The height of a row of the list.
+const ROW: f32 = 56.;
+/// The height of the word that the list is an old one.
+const STALE: f32 = 80.;
+/// The part of the window the list takes at most.
+const LIST_SHARE: f32 = 0.4;
 
 impl ModerationCenter {
-    /// The list and the open item of one tab.
+    /// One tab: what it is, its filter, the list and under it the open item.
     pub(super) fn queue<S: Drafts>(
         &self,
         queue: &Entity<Queue<S>>,
@@ -29,44 +32,48 @@ impl ModerationCenter {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
-        let list = self.list(queue, cx);
+        let list = self.list(queue, window, cx);
         let said = said(queue, cx);
         let pane = self.pane(queue, window, cx);
+        let q = queue.read(cx);
+        let count = (q.rows().ready()).map(|rows| S::count(q.filter(), rows.len()).resolve());
+        let block = || div().flex_none();
         div()
             .flex_1()
             .min_h_0()
             .flex()
+            .flex_col()
+            .children(said)
             .child(
                 div()
-                    .w(px(LIST))
-                    .h_full()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .bg(t.colors.bg_secondary)
-                    .border_r_1()
-                    .border_color(t.colors.border)
-                    .child(filter_menu(queue, cx))
-                    .child(list),
-            )
-            .child(
-                div()
+                    .id("mod-pane")
+                    .debug_selector(|| "mod-pane".into())
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(t.space.s4)
+                    .py(t.space.s3)
                     .flex()
                     .flex_col()
-                    .children(said)
+                    .gap(t.space.s2)
+                    .text_size(t.text.lg)
                     .child(
-                        div()
-                            .id("mod-pane")
-                            .debug_selector(|| "mod-pane".into())
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .p(t.space.s4)
-                            .children(pane),
-                    ),
+                        block()
+                            .text_color(t.colors.text_muted)
+                            .child(Text::new(S::INTRO).resolve()),
+                    )
+                    .child(filter_menu(queue, cx))
+                    .children(count.map(|count| {
+                        block()
+                            .debug_selector(|| "mod-count".into())
+                            .text_color(t.colors.text_muted)
+                            .child(count)
+                    }))
+                    .child(list)
+                    .when(!pane.is_empty(), |d| {
+                        let open = block().border_t_1().border_color(t.colors.border);
+                        d.child(open.pt(t.space.s2).children(pane))
+                    }),
             )
             .into_any_element()
     }
@@ -86,50 +93,47 @@ impl ModerationCenter {
         let sel = row_name(&line.id);
         let handle = self.keys.drawn_row(ix, SharedString::from(sel.clone()), cx);
         let (queue, id) = (queue.clone(), line.id.clone());
-        let small = |text: SharedString, color| {
-            div()
-                .truncate()
-                .text_size(t.text.xs)
-                .text_color(color)
-                .child(text)
-        };
         let row = div().id(SharedString::from(sel.clone()));
+        let muted = |text: SharedString| div().min_w_0().truncate().child(text);
         (handle.on(row, cx))
             .debug_selector(move || sel.clone())
-            .px(t.space.s3)
-            .py(t.space.s2)
+            .h(px(ROW))
+            .pl(t.space.s2 + px(3.))
+            .pr(t.space.s2)
+            .relative()
+            .flex()
+            .flex_col()
+            .justify_center()
             .border_b_1()
             .border_color(c.border)
             .cursor_pointer()
             .when(on, |d| {
-                let bar = div().absolute().left_0().top_0().bottom_0().w(px(2.));
+                let bar = div().absolute().left_0().top_0().bottom_0().w(px(3.));
                 d.bg(c.bg_active).child(bar.bg(c.accent))
             })
             .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s2)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text_normal)
-                            .child(line.title),
-                    )
-                    .child(pill(line.state, cx)),
+                    .truncate()
+                    .text_size(t.text.lg)
+                    .text_color(c.header_primary)
+                    .child(line.title),
             )
-            .children(line.who.map(|who| small(who, c.text_muted)))
-            .child(small(line.time, c.text_muted))
+            .child(
+                div()
+                    .flex()
+                    .gap(t.space.s3)
+                    .text_size(t.text.sm)
+                    .text_color(c.text_muted)
+                    .children(line.who.map(muted))
+                    .child(muted(line.state))
+                    .child(muted(line.time)),
+            )
             .on_click(move |_, _, cx| queue.update(cx, |q, cx| q.open(&id, cx)))
             .into_any_element()
     }
 
-    /// What stands on the right.
+    /// What stands under the list.
     fn pane<S: Drafts>(
         &self,
         queue: &Entity<Queue<S>>,
@@ -140,7 +144,7 @@ impl ModerationCenter {
         let q = queue.read(cx);
         let mut out = Vec::new();
         match q.detail() {
-            None => out.push(hint_key(S::PICK, cx)),
+            None => {}
             Some(Load::Loading) => out.push(hint_key(Key::ModLoading, cx)),
             Some(Load::Failed) => {
                 let queue = queue.clone();
@@ -171,8 +175,8 @@ fn row_name(id: &str) -> String {
     format!("mod-row-{id}")
 }
 
-/// The words for the last answer. They stand over the open item and don't
-/// scroll with it: the button that was pressed may be far down.
+/// The words for the last answer. They stand over everything and don't
+/// scroll: the button that was pressed may be far down.
 fn said<S: Drafts>(queue: &Entity<Queue<S>>, cx: &App) -> Option<AnyElement> {
     let t = *Theme::of(cx);
     let (key, good) = queue.read(cx).said().and_then(S::say)?;
@@ -196,7 +200,7 @@ pub(crate) struct Line {
     pub(super) id: String,
     pub(super) title: SharedString,
     pub(super) who: Option<SharedString>,
-    pub(super) state: QueueState,
+    pub(super) state: SharedString,
     pub(super) time: SharedString,
 }
 
@@ -204,10 +208,11 @@ pub(crate) struct Line {
 pub(crate) trait Drafts: Source {
     const FILTERS: &'static [(Self::Filter, Key)];
     const LIST_FAILED: Key;
-    const LIST_EMPTY: Key;
+    const INTRO: Key;
     const DETAIL_FAILED: Key;
-    const PICK: Key;
 
+    /// "3 reports open or in review".
+    fn count(filter: Self::Filter, count: usize) -> Text;
     fn line(center: &ModerationCenter, row: &Self::Row, cx: &App) -> Line;
     /// The words for the last answer, and whether it is good news.
     fn say(said: &Said<Self>) -> Option<(Key, bool)>;
@@ -253,14 +258,10 @@ fn filter_menu<S: Drafts>(queue: &Entity<Queue<S>>, cx: &App) -> AnyElement {
         .map_or(Key::ModFilterActive, |(_, label)| *label);
     div()
         .flex_none()
-        .px(t.space.s3)
-        .py(t.space.s2)
         .flex()
         .items_center()
         .gap(t.space.s2)
-        .border_b_1()
-        .border_color(t.colors.border)
-        .child(hint_key(Key::ModShow, cx))
+        .child(Text::new(Key::ModShow).resolve())
         .child(
             div().debug_selector(|| "mod-filter".into()).child(
                 Button::new("mod-filter", ButtonKind::Secondary, Text::new(label))

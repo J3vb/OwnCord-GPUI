@@ -1,5 +1,5 @@
-//! The settings of a channel (UI-110): General, Chat and, for a voice
-//! channel, Voice on the left, with one Save for all of them.
+//! The settings of a channel (UI-110): one column of them, with one Save for
+//! all.
 //!
 //! A setting the user did not touch follows the server while the dialog is
 //! open, and only touched ones are sent: what somebody else changes
@@ -10,31 +10,29 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, ScrollHandle, Window,
 };
 use owncord_client::types::{
     CategoryId, ChannelCategory, ChannelChanges, ChannelId, ChannelKind, ChannelOp,
     ChannelPassword, ChannelRow,
 };
-use owncord_ui::dialog::{buttons, close_later, error_line, tell_if_closed};
-use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem, Toggle, icon};
+use owncord_ui::dialog::{close_later, tell_if_closed};
+use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::overlay::OnDismiss;
-use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{FieldEvent, Ground, Key, Text, TextField, Theme};
+use owncord_ui::{FieldEvent, Key, Text, TextField};
 use owncord_viewmodel::Right;
 
-use super::channel_fields::{MAX_NAME_CHARS, MAX_USERS, label, limit};
+use super::channel_fields::{MAX_NAME_CHARS, MAX_USERS, limit};
 use super::channel_menu::MenuSource;
 use super::content::ForumSettings;
-use super::create_channel::{MAX_TOPIC_CHARS, category_button};
-use super::panels::glyph;
+use super::create_channel::MAX_TOPIC_CHARS;
 use super::refused::{channel_change, close_without, keep_changed};
 
 /// The server's caps.
 const MAX_VIDEO: u32 = 99;
 const MAX_PASSWORD_CHARS: usize = 64;
+
+mod form;
 
 /// The choices of slow mode, in seconds.
 const SLOW: [u32; 14] = [
@@ -47,14 +45,6 @@ const TEXT_CHAT: [(Option<bool>, Key); 3] = [
     (Some(true), Key::ChannelTextChatOn),
     (Some(false), Key::ChannelTextChatOff),
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Part {
-    General,
-    Chat,
-    Voice,
-    Forum,
-}
 
 /// What happens to the password on Save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,7 +101,8 @@ struct EditChannel {
     focus: FocusHandle,
     /// The channel as the server last told it.
     row: Arc<ChannelRow>,
-    part: Part,
+    /// Where the column of settings is.
+    scroll: ScrollHandle,
     name: TextField,
     topic: TextField,
     users: TextField,
@@ -203,7 +194,7 @@ impl EditChannel {
                 focus: cx.focus_handle(),
                 picked: Picked::of(&row),
                 row,
-                part: Part::General,
+                scroll: ScrollHandle::new(),
                 name,
                 topic,
                 users,
@@ -217,8 +208,23 @@ impl EditChannel {
                 _subs: subs,
             }
         });
+        Self::add_forum(&dialog, window, cx);
         Self::show(&dialog, window, cx);
         dialog.read(cx).name.clone().focus(window, cx);
+    }
+
+    /// A forum's settings are a part another feature builds.
+    fn add_forum(dialog: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        let d = dialog.read(cx);
+        if d.row.kind != ChannelKind::Forum {
+            return;
+        }
+        let (session, channel) = (d.source.session, d.row.id);
+        let Some(build) = d.source.forum_settings.clone() else {
+            return;
+        };
+        let forum = build(session, channel, window, cx);
+        dialog.update(cx, |d, _| d.forum = forum);
     }
 
     /// Escape and a click outside ask as Cancel does: the dialog comes back
@@ -227,7 +233,7 @@ impl EditChannel {
         let host = dialog.read(cx).source.overlay.clone();
         let again = dialog.clone();
         let left: OnDismiss = Box::new(move |window, cx| {
-            if again.update(cx, |d, cx| d.warns(window, cx)) {
+            if again.update(cx, |d, cx| d.warns(cx)) {
                 Self::show(&again, window, cx);
             }
         });
@@ -238,42 +244,23 @@ impl EditChannel {
 
     /// Whether the user has yet to hear that the forum's part holds changes;
     /// says so once.
-    fn warns(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn warns(&mut self, cx: &mut Context<Self>) -> bool {
         let unsaved = (self.forum.as_ref()).and_then(|f| (f.unsaved)(cx));
         let warns = unsaved.is_some() && unsaved != self.warned;
         self.warned = unsaved;
         if warns {
-            self.show_part(Part::Forum, window, cx);
+            self.scroll.scroll_to_bottom();
             self.error = Some(Text::new(Key::ChannelForumUnsaved));
+            cx.notify();
         }
         warns
     }
 
     /// Cancel, the cross, and a Save that went through.
-    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.warns(window, cx) {
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        if !self.warns(cx) {
             self.close(cx);
         }
-    }
-
-    fn open_part(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
-        if part == Part::Forum && self.forum.is_none() {
-            let build = self.source.forum_settings.clone();
-            self.forum = build.and_then(|b| b(self.source.session, self.row.id, window, cx));
-            if self.forum.is_none() {
-                return;
-            }
-        }
-        self.show_part(part, window, cx);
-    }
-
-    fn show_part(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
-        if self.part != part {
-            self.part = part;
-            // The field that had it is gone, and Escape with it.
-            window.focus(&self.focus, cx);
-        }
-        cx.notify();
     }
 
     fn close(&self, cx: &mut Context<Self>) {
@@ -329,10 +316,9 @@ impl EditChannel {
         self.password.set_value("", window, cx);
         if to == Password::Type {
             self.password.focus(window, cx);
-        } else if self.part == Part::Voice
-            && ![&self.users, &self.video]
-                .map(|f| f.is_focused(window, cx))
-                .contains(&true)
+        } else if ![&self.name, &self.topic, &self.users, &self.video]
+            .map(|f| f.is_focused(window, cx))
+            .contains(&true)
         {
             // The password's field and buttons go, and Escape with them.
             window.focus(&self.focus, cx);
@@ -354,12 +340,11 @@ impl EditChannel {
         self.row.kind == ChannelKind::Voice
     }
 
-    /// What Save would send, or the part to look at and what is wrong there.
-    fn changes(&self, cx: &App) -> Result<ChannelChanges, (Part, Text)> {
-        let chars = |text: &str, most: usize, part| {
+    /// What Save would send, or what is wrong.
+    fn changes(&self, cx: &App) -> Result<ChannelChanges, Text> {
+        let chars = |text: &str, most: usize| {
             if text.chars().count() > most {
-                let text = Text::new(Key::CategoryNameTooLong).arg("max", most.to_string());
-                return Err((part, text));
+                return Err(Text::new(Key::CategoryNameTooLong).arg("max", most.to_string()));
             }
             Ok(())
         };
@@ -367,10 +352,10 @@ impl EditChannel {
         let name = self.name.value(cx).trim().to_owned();
         let topic = self.topic.value(cx).trim().to_owned();
         if name.is_empty() {
-            return Err((Part::General, Text::new(Key::ChannelNameRequired)));
+            return Err(Text::new(Key::ChannelNameRequired));
         }
-        chars(&name, MAX_NAME_CHARS, Part::General)?;
-        chars(&topic, MAX_TOPIC_CHARS, Part::General)?;
+        chars(&name, MAX_NAME_CHARS)?;
+        chars(&topic, MAX_TOPIC_CHARS)?;
         let (mine, was) = (self.picked, Picked::of(&self.row));
         let mut changes = ChannelChanges {
             name: (name != was_name).then_some(name),
@@ -388,10 +373,7 @@ impl EditChannel {
         }
         let limit = |field: &TextField, most: u32, was: u32| match limit(&field.value(cx), most) {
             Some(now) => Ok((now != was).then_some(now)),
-            None => {
-                let text = Text::new(Key::ChannelLimitRange).arg("max", most.to_string());
-                Err((Part::Voice, text))
-            }
+            None => Err(Text::new(Key::ChannelLimitRange).arg("max", most.to_string())),
         };
         changes.max_users = limit(&self.users, MAX_USERS, self.row.voice.max_users)?;
         changes.max_video = limit(&self.video, MAX_VIDEO, self.row.voice.max_video)?;
@@ -399,7 +381,7 @@ impl EditChannel {
         changes.join_to_create =
             (mine.join_to_create != was.join_to_create).then_some(mine.join_to_create);
         let password = self.password.value(cx).to_string();
-        chars(&password, MAX_PASSWORD_CHARS, Part::Voice)?;
+        chars(&password, MAX_PASSWORD_CHARS)?;
         changes.password = match self.on_password {
             Password::Remove => Some(ChannelPassword::default()),
             Password::Type if !password.is_empty() => Some(ChannelPassword::new(password)),
@@ -415,15 +397,14 @@ impl EditChannel {
         cx.notify();
         let changes = match self.changes(cx) {
             Ok(changes) => changes,
-            Err((part, text)) => {
-                self.show_part(part, window, cx);
+            Err(text) => {
                 self.error = Some(text);
                 return;
             }
         };
         self.error = None;
         if changes == ChannelChanges::default() {
-            self.leave(window, cx);
+            self.leave(cx);
             return;
         }
         self.busy = true;
@@ -435,451 +416,17 @@ impl EditChannel {
         cx.spawn_in(window, async move |me, cx| {
             let why = |e| Text::new(channel_change(e, Key::ChannelUpdateFailed));
             let why = answer.await.err().map(why);
-            let told = me.update_in(cx, |d, window, cx| {
+            let told = me.update_in(cx, |d, _, cx| {
                 d.busy = false;
                 d.error.clone_from(&why);
                 if d.error.is_none() {
-                    d.leave(window, cx);
+                    d.leave(cx);
                 }
                 cx.notify();
             });
             cx.update(|_, cx| tell_if_closed(&told, why, cx)).ok();
         })
         .detach();
-    }
-
-    /// The parts, and Delete Channel under them.
-    fn parts(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let all = [
-            (Part::General, IconName::Settings, Key::ChannelPartGeneral),
-            (Part::Chat, IconName::MessageSquare, Key::ChannelPartChat),
-            (Part::Voice, IconName::Volume2, Key::ChannelPartVoice),
-            (Part::Forum, IconName::MessagesSquare, Key::ChannelPartForum),
-        ];
-        let line = |id: &'static str, mark: IconName, text: Key| {
-            owncord_ui::pressable(div().id(id), cx)
-                .debug_selector(move || id.into())
-                .px(t.space.s3)
-                .py(px(6.))
-                .flex()
-                .items_center()
-                .gap(t.space.s2)
-                .rounded(t.radius.sm)
-                .cursor_pointer()
-                .hover(move |s| s.bg(c.bg_hover))
-                .child(icon(mark).size(px(15.)))
-                .child(Text::new(text).resolve())
-        };
-        let mut rows = Vec::new();
-        for (part, mark, text) in all {
-            let has = match part {
-                Part::General | Part::Chat => true,
-                Part::Voice => self.is_voice(),
-                Part::Forum => {
-                    self.row.kind == ChannelKind::Forum && self.source.forum_settings.is_some()
-                }
-            };
-            if !has {
-                continue;
-            }
-            let id = match part {
-                Part::General => "edit-part-general",
-                Part::Chat => "edit-part-chat",
-                Part::Voice => "edit-part-voice",
-                Part::Forum => "edit-part-forum",
-            };
-            let on = self.part == part;
-            rows.push(
-                line(id, mark, text)
-                    .text_color(if on { c.header_primary } else { c.text_muted })
-                    .border_l_2()
-                    .border_color(if on { c.accent } else { c.accent.opacity(0.) })
-                    .when(on, |d| d.bg(c.bg_active).font_weight(FontWeight::SEMIBOLD))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        // The keyboard stays on the part, to go on from there.
-                        let row = window.focused(cx).filter(|_| event.is_keyboard());
-                        this.open_part(part, window, cx);
-                        if let Some(row) = row {
-                            window.focus(&row, cx);
-                        }
-                    })),
-            );
-        }
-        div()
-            .w(px(188.))
-            .flex_none()
-            .p(t.space.s2)
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .border_r_1()
-            .border_color(c.border)
-            .text_size(t.text.md)
-            .children(rows)
-            .child(div().flex_1())
-            .child(
-                line("edit-delete-channel", IconName::Trash, Key::ChannelDelete)
-                    .text_color(c.text_danger)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.source.ask_delete_channel(this.row.id, window, cx);
-                    })),
-            )
-            .into_any_element()
-    }
-
-    fn general(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let t = *Theme::of(cx);
-        let name = self.name.value(cx).trim().chars().count();
-        let topic = self.topic.value(cx).trim().chars().count();
-        let me = cx.entity().downgrade();
-        let tree = self.source.models.read(cx).tree_of(self.source.session, cx);
-        vec![
-            div()
-                .child(label(&t, Key::ChannelName, Some((name, MAX_NAME_CHARS))))
-                .child(self.name.render("edit-channel-name".into())),
-            div()
-                .child(label(
-                    &t,
-                    Key::ChannelTopicOptional,
-                    Some((topic, MAX_TOPIC_CHARS)),
-                ))
-                .child(self.topic.render("edit-channel-topic".into())),
-            div()
-                .child(label(&t, Key::ChannelCategory, None))
-                .child(category_button(
-                    "edit-channel-category",
-                    tree,
-                    self.category(cx),
-                    move |category, cx| {
-                        me.update(cx, |d, cx| {
-                            d.picked.category = category;
-                            cx.notify();
-                        })
-                        .ok();
-                    },
-                )),
-        ]
-    }
-
-    /// A button that lists `choices` and puts the one picked in place.
-    fn choice<T: Copy + PartialEq + 'static>(
-        id: &'static str,
-        now: T,
-        choices: impl IntoIterator<Item = (T, Text)>,
-        put: fn(&mut Picked, T),
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let mut shown = Text::new(Key::ChannelSlowOff);
-        let mut items = Vec::new();
-        for (value, text) in choices {
-            if value == now {
-                shown = text.clone();
-            }
-            let me = cx.entity().downgrade();
-            let item = MenuItem::new(text, move |_, cx| {
-                me.update(cx, |d, cx| {
-                    put(&mut d.picked, value);
-                    cx.notify();
-                })
-                .ok();
-            });
-            items.push(item.picked(value == now));
-        }
-        div()
-            .debug_selector(move || id.into())
-            .w(px(156.))
-            .child(
-                Button::new(id, ButtonKind::Secondary, shown)
-                    .full_width()
-                    .caret()
-                    .with_menu(items),
-            )
-            .into_any_element()
-    }
-
-    fn switch(
-        id: &'static str,
-        on: bool,
-        put: fn(&mut Picked, bool),
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let me = cx.entity().downgrade();
-        div()
-            .debug_selector(move || id.into())
-            .child(Toggle::new(id, on).on_change(move |on, _, cx| {
-                me.update(cx, |d, cx| {
-                    put(&mut d.picked, on);
-                    cx.notify();
-                })
-                .ok();
-            }))
-            .into_any_element()
-    }
-
-    fn chat(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let now = self.picked.slow_mode;
-        let mut choices = SLOW.to_vec();
-        // One set another way keeps its place in the list.
-        choices.extend([now, self.row.slow_mode]);
-        choices.sort_unstable();
-        choices.dedup();
-        let choices = choices.into_iter().map(|s| (s, slow_label(s)));
-        let slow = Self::choice("edit-slow-mode", now, choices, |p, v| p.slow_mode = v, cx);
-        let nsfw = Self::switch("edit-nsfw", self.picked.nsfw, |p, on| p.nsfw = on, cx);
-        vec![
-            setting(Key::ChannelSlowMode, Key::ChannelSlowModeHint, slow, cx),
-            setting(Key::ChannelNsfw, Key::ChannelNsfwHint, nsfw, cx),
-        ]
-    }
-
-    fn voice(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let number = |field: &TextField, id: &'static str| {
-            div()
-                .debug_selector(move || id.into())
-                .w(px(92.))
-                .child(field.render(id.into()))
-                .into_any_element()
-        };
-        let chat = Self::choice(
-            "edit-text-chat",
-            self.picked.text_chat,
-            TEXT_CHAT.map(|(v, key)| (v, Text::new(key))),
-            |p, v| p.text_chat = v,
-            cx,
-        );
-        let mut rows = vec![
-            setting(
-                Key::ChannelUserLimit,
-                Key::ChannelUserLimitHint,
-                number(&self.users, "edit-user-limit"),
-                cx,
-            ),
-            setting(
-                Key::ChannelVideoLimit,
-                Key::ChannelVideoLimitHint,
-                number(&self.video, "edit-video-limit"),
-                cx,
-            ),
-            setting(Key::ChannelTextChat, Key::ChannelTextChatHint, chat, cx),
-            self.password_row(cx),
-        ];
-        // A temporary room and the AFK channel cannot be one.
-        if !self.row.voice.temporary && !self.row.voice.afk {
-            let hub = Self::switch(
-                "edit-join-to-create",
-                self.picked.join_to_create,
-                |p, on| p.join_to_create = on,
-                cx,
-            );
-            rows.push(setting(
-                Key::ChannelJoinToCreate,
-                Key::ChannelJoinToCreateHint,
-                hub,
-                cx,
-            ));
-        }
-        rows
-    }
-
-    fn password_row(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let t = *Theme::of(cx);
-        let button = |id: &'static str, text: Key, to: Password| {
-            let me = cx.entity().downgrade();
-            div().debug_selector(move || id.into()).child(
-                Button::new(id, ButtonKind::Secondary, Text::new(text)).on_click(
-                    move |window, cx| {
-                        (me.update(cx, |d, cx| d.set_password(to, window, cx))).ok();
-                    },
-                ),
-            )
-        };
-        let locked = self.row.voice.locked;
-        let keep = || {
-            button(
-                "edit-password-keep",
-                Key::ChannelPasswordKeep,
-                Password::Keep,
-            )
-        };
-        let (hint, controls) = match self.on_password {
-            Password::Keep if locked => (
-                Key::ChannelPasswordIsSet,
-                vec![
-                    button(
-                        "edit-password-type",
-                        Key::ChannelPasswordChange,
-                        Password::Type,
-                    ),
-                    button(
-                        "edit-password-remove",
-                        Key::ChannelPasswordRemove,
-                        Password::Remove,
-                    ),
-                ],
-            ),
-            Password::Keep => (
-                Key::ChannelPasswordHint,
-                vec![button(
-                    "edit-password-type",
-                    Key::ChannelPasswordSet,
-                    Password::Type,
-                )],
-            ),
-            Password::Type => (Key::ChannelPasswordTyping, vec![keep()]),
-            Password::Remove => (Key::ChannelPasswordGone, vec![keep()]),
-        };
-        let controls = div().flex().gap(t.space.s2).children(controls);
-        let row = setting(
-            Key::ChannelPasswordLabel,
-            hint,
-            controls.into_any_element(),
-            cx,
-        );
-        let typing = self.on_password == Password::Type;
-        div().child(row).when(typing, |d| {
-            let field = self.password.render_password("edit-password-field".into());
-            d.child(div().mt(t.space.s2).child(field))
-        })
-    }
-}
-
-/// A setting: its name and what it does, with the control at the right.
-fn setting(name: Key, hint: Key, control: AnyElement, cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    div()
-        .flex()
-        .items_center()
-        .gap(t.space.s4)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(t.text.md)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.colors.header_primary)
-                        .child(Text::new(name).resolve()),
-                )
-                .child(
-                    div()
-                        .text_size(t.text.sm)
-                        .text_color(t.colors.text_muted)
-                        .child(Text::new(hint).resolve()),
-                ),
-        )
-        .child(div().flex_none().child(control))
-}
-
-impl Render for EditChannel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let (rows, lines) = match self.part {
-            Part::General => (self.general(cx), false),
-            Part::Chat => (self.chat(cx), true),
-            Part::Voice => (self.voice(cx), true),
-            Part::Forum => {
-                let view = self.forum.as_ref().map(|f| f.view.clone());
-                (vec![div().children(view)], false)
-            }
-        };
-        let rows = rows.into_iter().enumerate().map(|(i, row)| {
-            row.when(lines && i > 0, |d| {
-                d.pt(t.space.s3).border_t_1().border_color(c.border)
-            })
-        });
-        let (shut, cancel, save) = (
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-        );
-        div()
-            .debug_selector(|| "edit-channel".into())
-            .track_focus(&self.focus)
-            .w(px(660.))
-            .max_w_full()
-            .rounded(t.radius.lg)
-            .bg(c.bg_primary)
-            .border_1()
-            .border_color(c.border)
-            .child(
-                div()
-                    .px(t.space.s5)
-                    .py(t.space.s3)
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s2)
-                    .border_b_1()
-                    .border_color(c.border)
-                    .text_size(t.text.xl)
-                    .text_color(c.text_muted)
-                    .child(glyph(&self.row).draw(16., &Ground::new(c.bg_primary), cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c.header_primary)
-                            .child(SharedString::from(self.row.name.to_string())),
-                    )
-                    .child(
-                        Button::icon(
-                            "edit-channel-close",
-                            IconName::X,
-                            Text::new(Key::AccountSecurityClose),
-                        )
-                        .small()
-                        .on_click(move |window, cx| {
-                            shut.update(cx, |d, cx| d.leave(window, cx)).ok();
-                        }),
-                    ),
-            )
-            .child(
-                div().min_h(px(310.)).flex().child(self.parts(cx)).child(
-                    div()
-                        .id("edit-channel-body")
-                        .flex_1()
-                        .min_w_0()
-                        .max_h(window.viewport_size().height - px(190.))
-                        .overflow_y_scroll()
-                        .p(t.space.s5)
-                        .flex()
-                        .flex_col()
-                        .gap(if lines { t.space.s3 } else { t.space.s4 })
-                        .children(rows)
-                        .with_bar(Bar::Page),
-                ),
-            )
-            .child(
-                div()
-                    .px(t.space.s5)
-                    .pb(t.space.s4)
-                    .border_t_1()
-                    .border_color(c.border)
-                    .when_some(self.error.clone(), |d, e| {
-                        d.child(error_line(&t, "edit-channel-error", e))
-                    })
-                    .child(
-                        buttons(
-                            &t,
-                            "edit-channel",
-                            Text::new(Key::ChannelSave),
-                            true,
-                            self.busy,
-                            move |window, cx| {
-                                cancel.update(cx, |d, cx| d.leave(window, cx)).ok();
-                            },
-                            move |window, cx| {
-                                save.update(cx, |d, cx| d.submit(window, cx)).ok();
-                            },
-                        )
-                        .mt(t.space.s4),
-                    ),
-            )
     }
 }
 

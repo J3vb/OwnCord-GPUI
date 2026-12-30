@@ -15,24 +15,6 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.close_popout(cx);
-        // With the results open the toggle shows the member list instead,
-        // also one that was hidden before the search.
-        if self.search_panel.is_some() {
-            self.replace_search_panel(window, cx);
-            if Self::fold(window) != Fold::Wide {
-                self.members_overlay = true;
-                self.sidebar_overlay = false;
-            } else {
-                let navigator = self.models.read(cx).navigator.clone();
-                navigator.update(cx, |n, cx| {
-                    if n.show_members(true) {
-                        cx.notify();
-                    }
-                });
-            }
-            cx.notify();
-            return;
-        }
         if Self::fold(window) != Fold::Wide {
             self.members_overlay = !self.members_overlay;
             self.sidebar_overlay = false;
@@ -79,9 +61,12 @@ impl ServerShell {
             cx.stop_propagation();
             return;
         }
-        let search_overlay = self.search_panel.is_some() && Self::fold(window) != Fold::Wide;
         let sidebar = self.sidebar_overlay || Self::fold(window) != Fold::Narrow;
-        if self.close_skin_tones(window, cx)
+        if self.switcher.open || self.search_window.is_some() {
+            self.close_switcher(window, cx);
+            self.close_search(window, cx);
+            cx.stop_propagation();
+        } else if self.close_skin_tones(window, cx)
             || self.close_reaction_picker(window, cx)
             || self.close_volume_menu(window, cx)
             || self.cancel_room_status(window, cx)
@@ -89,11 +74,7 @@ impl ServerShell {
             || self.close_popout(cx)
         {
             cx.stop_propagation();
-        } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay
-        {
-            if search_overlay {
-                self.close_search_panel(window, cx);
-            }
+        } else if self.members_overlay || self.sidebar_overlay || self.status_menu {
             self.members_overlay = false;
             self.sidebar_overlay = false;
             self.status_menu = false;

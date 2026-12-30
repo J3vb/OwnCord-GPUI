@@ -126,9 +126,7 @@ fn members_button(shell: &ServerShell, fold: Fold, cx: &Context<ServerShell>) ->
     } else {
         Key::MemberListToggle
     };
-    let docked = shell.models.read(cx).navigator.read(cx).members_open();
-    let on = shell.members_overlay
-        || (ServerShell::members_docked(fold, docked) && shell.search_panel.is_none());
+    let on = shell.right_column_shown(fold, cx);
     let me = cx.entity().downgrade();
     let glyph = IconName::Users;
     div()
@@ -165,7 +163,7 @@ pub(in crate::views) fn top_bar(
     // Every other page has it in its own header.
     let page = shell.content(cx) == Some(MainContent::Moderation);
     let menu = (fold == Fold::Narrow && page).then(|| sidebar_menu(cx).into_any_element());
-    let search = super::super::search::search_field(shell, window, cx);
+    let search = super::super::search_window::search_button(shell, window, cx);
     // Both sides are as wide as each other, so search stands in the middle.
     let side = || div().flex_1().w_0().min_w_0().flex().items_center();
     let start = side()

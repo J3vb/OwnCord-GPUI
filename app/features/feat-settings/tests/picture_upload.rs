@@ -76,6 +76,7 @@ fn start(cx: &mut TestAppContext) -> Rig {
         init_picture_upload(Rc::new(send), cx);
     });
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     Rig {
         vcx,
         models,

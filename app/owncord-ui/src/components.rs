@@ -22,19 +22,27 @@ pub use crate::clean::{body_text, label_text, line_text};
 use crate::fonts::MONO_FONT;
 use crate::kit::IconName;
 use crate::message_row::ROW_GROUP;
-use crate::row_focus::{pressable_if, stops};
+
 use crate::text::{Key, Text};
 use crate::theme::{Colors, Theme, ThemeTokens};
 
 mod channel_glyph;
 mod channel_row;
 mod member_row;
+mod progress_line;
+mod reaction_chips;
+mod segments;
+mod setting;
 mod tree;
 mod voice_row;
 
 pub use channel_glyph::ChannelGlyph;
 pub use channel_row::{CategoryHeader, ChannelRowView, ClickHandler};
 pub use member_row::{MemberLine, MemberRowView};
+pub use progress_line::ProgressLine;
+pub use reaction_chips::{ChipTooltip, OnChip, ReactionChips};
+pub use segments::Segments;
+pub use setting::{section_card, setting_row};
 pub use tree::{in_group, tree_line, under_channel};
 pub use voice_row::{ParticipantMark, VoiceParticipantRow, live_badge};
 
@@ -309,6 +317,17 @@ pub fn opens_person(el: Stateful<gpui::Div>, on_press: OnPerson) -> Stateful<gpu
         })
 }
 
+/// A small heading in capitals, over a group or in a bar
+/// (`.deck-eyebrow`).
+pub fn eyebrow(text: &str, t: &crate::theme::ThemeTokens) -> gpui::Div {
+    div()
+        .flex_none()
+        .text_size(t.text.xxs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.text_muted)
+        .child(text.to_uppercase())
+}
+
 /// A key as the current client writes it (`.kbd` in J3vb/OwnCord's
 /// `Client/src/styles/app/settings.css`): mono letters in a bordered box. A
 /// smaller place overrides its padding, size and ink.
@@ -391,182 +410,6 @@ impl RenderOnce for EmojiBox {
                     .object_fit(gpui::ObjectFit::Contain),
             )
             .into_any_element()
-    }
-}
-
-/// Called with the index of the chip clicked.
-pub type OnChip = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
-
-/// Builds the hover tooltip of the chip at the index.
-pub type ChipTooltip = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App) -> gpui::AnyView>;
-
-/// The reaction chips under a message (UI-27): emoji and count, the
-/// viewer's own outlined in the accent with a tinted fill. A click toggles
-/// the viewer's reaction.
-#[derive(IntoElement)]
-pub struct ReactionChips {
-    id: ElementId,
-    chips: Vec<Chip>,
-    on_click: Option<OnChip>,
-    on_add: Option<OnPress>,
-    /// Why the + chip does nothing now.
-    add_off: Option<SharedString>,
-    dimmed: bool,
-    tooltip: Option<ChipTooltip>,
-    /// Whether Tab stops at the chips.
-    stops: bool,
-}
-
-impl ReactionChips {
-    /// The chips of one message; `id` must be unique in the list.
-    pub fn new(id: impl Into<ElementId>, chips: Vec<Chip>) -> Self {
-        Self {
-            id: id.into(),
-            chips,
-            on_click: None,
-            on_add: None,
-            add_off: None,
-            dimmed: false,
-            tooltip: None,
-            stops: stops(),
-        }
-    }
-
-    /// Hovering a chip shows the view `f` builds (who reacted).
-    #[must_use]
-    pub fn tooltip(mut self, f: ChipTooltip) -> Self {
-        self.tooltip = Some(f);
-        self
-    }
-
-    /// Clicks toggle the viewer's reaction; without it the chips only show.
-    #[must_use]
-    pub fn on_click(mut self, f: OnChip) -> Self {
-        self.on_click = Some(f);
-        self
-    }
-
-    /// Greys the chips out: the viewer may not react now.
-    #[must_use]
-    pub fn dimmed(mut self) -> Self {
-        self.dimmed = true;
-        self
-    }
-
-    /// Adds the + chip greyed out, with `why` as its tooltip.
-    #[must_use]
-    pub fn add_off(mut self, why: SharedString) -> Self {
-        self.add_off = Some(why);
-        self
-    }
-
-    /// Adds the + chip after the others ("Add reaction"), which calls `f`.
-    #[must_use]
-    pub fn on_add(mut self, f: OnPress) -> Self {
-        self.on_add = Some(f);
-        self
-    }
-}
-
-impl RenderOnce for ReactionChips {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = Theme::of(cx);
-        let c = t.colors;
-        let mut tint = c.accent;
-        tint.a = 0.15;
-        let (dimmed, stops) = (self.dimmed, self.stops);
-        let add_id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "add".into());
-        let add_chip = move || {
-            div()
-                .debug_selector(|| "reaction-add".into())
-                .id(add_id)
-                .h(px(24.))
-                .px(t.space.s2)
-                .flex()
-                .items_center()
-                .rounded(t.radius.md)
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .bg(c.bg_secondary)
-                .text_color(c.text_muted)
-                .child(crate::kit::icon(IconName::FaceSlightlySmilingPlus).size(px(16.)))
-        };
-        let add = match (self.add_off, self.on_add) {
-            (Some(why), _) => Some(
-                add_chip()
-                    .opacity(LOCKED_OPACITY)
-                    .tooltip(crate::kit::tooltip(why)),
-            ),
-            (None, Some(f)) => Some(
-                pressable_if(self.stops, add_chip(), cx)
-                    .cursor_pointer()
-                    .hover(move |s| s.border_color(c.border_strong).text_color(c.text_normal))
-                    .tooltip(crate::kit::tooltip(
-                        Text::new(Key::MenuAddReaction).resolve(),
-                    ))
-                    .on_click(move |_, window, cx| f(window, cx)),
-            ),
-            (None, None) => None,
-        };
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(t.space.s1)
-            .mt(t.space.s1)
-            .children(self.chips.into_iter().enumerate().map(|(ix, chip)| {
-                let chip_el = div()
-                    .debug_selector(move || format!("reaction-chip-{ix}"))
-                    .id(ElementId::NamedChild(
-                        std::sync::Arc::new(self.id.clone()),
-                        ix.to_string().into(),
-                    ))
-                    .h(px(24.))
-                    .px(t.space.s2)
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s1)
-                    .rounded(t.radius.md)
-                    .border_1()
-                    .text_size(t.text.sm)
-                    .when(dimmed, |d| d.opacity(LOCKED_OPACITY))
-                    .map(|d| {
-                        if chip.mine {
-                            d.border_color(c.accent).bg(tint).text_color(c.accent_text)
-                        } else {
-                            d.border_color(gpui::transparent_black())
-                                .bg(c.bg_secondary)
-                                .text_color(c.text_muted)
-                        }
-                    })
-                    .child(emoji_or_text(
-                        chip.picture,
-                        label_text(&chip.emoji),
-                        px(18.),
-                    ))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(chip.count.to_string()),
-                    );
-                let chip_el = match &self.tooltip {
-                    Some(f) => {
-                        let f = std::rc::Rc::clone(f);
-                        chip_el.tooltip(move |window, cx| f(ix, window, cx))
-                    }
-                    None => chip_el,
-                };
-                match &self.on_click {
-                    Some(f) => {
-                        let f = std::rc::Rc::clone(f);
-                        pressable_if(stops, chip_el, cx)
-                            .cursor_pointer()
-                            .hover(move |s| s.border_color(c.border_strong))
-                            .on_click(move |_, window, cx| f(ix, window, cx))
-                    }
-                    None => chip_el,
-                }
-            }))
-            .children(add)
     }
 }
 

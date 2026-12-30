@@ -552,9 +552,7 @@ impl Forum {
 
     /// Picks the second entry of the order's menu.
     pub fn pick_newest(&mut self) {
-        self.click("forum-sort");
-        self.vcx.simulate_keystrokes("down down enter");
-        self.settle();
+        self.click("forum-sort-created");
     }
 
     pub fn open_post(&mut self) -> Option<i64> {

@@ -22,7 +22,7 @@ use crate::parts::{OnPick, chips, field_label};
 use crate::questions;
 
 /// The lengths to pick from, in seconds; the last choice is another length.
-const LENGTHS: [(Key, u32); 6] = [
+pub(crate) const LENGTHS: [(Key, u32); 6] = [
     (Key::ModLength60s, 60),
     (Key::ModLength5m, 300),
     (Key::ModLength10m, 600),
@@ -34,7 +34,7 @@ const LENGTHS: [(Key, u32); 6] = [
 const FIRST: usize = 2;
 
 /// The units of another length, with their seconds.
-const UNITS: [(Key, u32); 3] = [
+pub(crate) const UNITS: [(Key, u32); 3] = [
     (Key::ModUnitMinutes, 60),
     (Key::ModUnitHours, 3_600),
     (Key::ModUnitDays, 86_400),

@@ -217,9 +217,9 @@ fn many_links_build_the_rows_in_view(cx: &mut TestAppContext) {
         rows.collect::<Vec<_>>()
     };
     let rows = built(&mut vcx);
-    assert!((5..30).contains(&rows.len()), "{rows:?}");
+    assert!((3..30).contains(&rows.len()), "{rows:?}");
     let at = bounds(&mut vcx, format!("invite-{}", rows[0]).leak()).center();
-    for _ in 0..90 {
+    for _ in 0..150 {
         vcx.simulate_event(ScrollEvent {
             position: at,
             delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-150.))),

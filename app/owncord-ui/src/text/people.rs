@@ -10,7 +10,7 @@ keys! {
     /// "Playing".
     PersonPlaying = "Playing";
     /// The voice row of somebody in no voice channel.
-    PersonNoVoice = "Not in a voice channel";
+    PersonNoVoice = "Not in a room";
     /// The playing row without a game.
     PersonNoGame = "Nothing right now";
     /// Closes the profile beside a direct message.
@@ -20,7 +20,19 @@ keys! {
     /// "About me".
     PersonAbout = "About me";
     /// The heading of the viewer's own note about someone.
-    PersonNote = "Note, only you see this";
+    PersonNote = "Note";
+    /// The heading of that note on a profile card.
+    PersonNoteMine = "Note · only you see it";
+    /// The playing row of a profile with a game.
+    PersonPlayingGame = "Playing {game}";
+    /// The first line of a song on a profile.
+    PersonListeningTo = "Listening to {player}";
+    /// Under the song's title.
+    PersonListeningBy = "by {artist}";
+    /// The heading of when somebody joined, beside a direct message.
+    PersonMemberSince = "Member Since";
+    /// Takes one role from somebody.
+    PersonRemoveRole = "Remove role {role}";
     /// The empty note.
     PersonNotePlaceholder = "Click to add a note";
     /// Under the note when the server did not give it.
@@ -57,14 +69,10 @@ keys! {
     PersonBlock = "Block";
     /// "Unblock".
     PersonUnblock = "Unblock";
-    /// The entry of a person's menu that changes their roles.
-    PersonRoles = "Roles";
     /// The button beside the roles on a profile.
-    PersonChangeRoles = "Change roles";
-    /// The button on a profile with what is done less often.
-    PersonMore = "More";
-    /// "Copy user ID".
-    PersonCopyId = "Copy user ID";
+    PersonChangeRoles = "Add a role";
+    /// "Copy User ID".
+    PersonCopyId = "Copy User ID";
     /// Why Message and Call are grey without a connection.
     PersonOffline = "You are not connected to the server right now.";
     /// Why Message and Call are grey for a blocked person.

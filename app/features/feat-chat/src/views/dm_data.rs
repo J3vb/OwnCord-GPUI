@@ -7,7 +7,9 @@ use std::sync::Arc;
 use gpui::{App, SharedString};
 use owncord_client::types::{ChannelId, DmRow, SessionId, UserStatus, WindowKey};
 use owncord_ui::{Key, RichText, Text, one_line, streamer};
-use owncord_viewmodel::{CallMark, DmEntry, Member, RelUnit, ViewModels, parse_rfc3339, relative};
+use owncord_viewmodel::{
+    CallMark, DmEntry, Member, TimeFormats, TimeZone, ViewModels, local_time, parse_rfc3339,
+};
 
 use super::rich::{ChatResolve, NameIndex};
 
@@ -23,8 +25,7 @@ pub(super) const MORE_W: f32 = 56.;
 /// The Direct button's width as an icon, where the user card leaves less
 /// than it needs.
 pub(super) const DIRECT_ICON_W: f32 = 38.;
-pub(super) const PANEL_W: f32 = 380.;
-pub(super) const PANEL_H: f32 = 420.;
+pub(super) const PANEL_W: f32 = 330.;
 pub(super) const MORE_MENU_W: f32 = 300.;
 
 /// How many of `tabs` tabs fit in a dock `avail` px wide: all of them when
@@ -100,25 +101,33 @@ pub(super) fn dm_placeholder(
     )
 }
 
-/// A DM's age as the Direct panel writes it: "now", "5m", "2h", "3d".
-pub(super) fn ago_text(last_at: &str, now: i64) -> Option<SharedString> {
-    let unix = parse_rfc3339(last_at)?;
-    let key = match relative(unix, now) {
-        None | Some((true, ..) | (_, _, RelUnit::Second)) => {
-            return Some(Text::new(Key::DmAgoNow).resolve());
-        }
-        Some((false, n, unit)) => (
-            match unit {
-                RelUnit::Second | RelUnit::Minute => Key::DmAgoMinutes,
-                RelUnit::Hour => Key::DmAgoHours,
-                RelUnit::Day => Key::DmAgoDays,
-                RelUnit::Month => Key::DmAgoMonths,
-                RelUnit::Year => Key::DmAgoYears,
-            },
-            n,
-        ),
+/// When a conversation's newest message came, as its row writes it: the
+/// time today, else the day ("Sep 29"), with the year for an older one.
+pub(super) fn row_time(
+    last_at: &str,
+    now: i64,
+    times: &TimeFormats,
+    tz: &TimeZone,
+) -> Option<SharedString> {
+    let at = local_time(parse_rfc3339(last_at)?, tz)?;
+    let today = local_time(now, tz)?.date();
+    let date = at.date();
+    let shown = if date == today {
+        times.clock(at)
+    } else if date.year() == today.year() {
+        date.strftime("%b %-d").to_string()
+    } else {
+        date.strftime("%b %-d, %Y").to_string()
     };
-    Some(Text::new(key.0).arg("n", key.1.to_string()).resolve())
+    Some(shown.into())
+}
+
+/// When a message request was made, as its row writes it ("Sep 29, 2026,
+/// 14:05").
+pub(super) fn request_time(at: &str, times: &TimeFormats, tz: &TimeZone) -> Option<SharedString> {
+    let at = local_time(parse_rfc3339(at)?, tz)?;
+    let day = at.date().strftime("%b %-d, %Y");
+    Some(format!("{day}, {}", times.clock(at)).into())
 }
 
 /// One conversation as the tabs, the menu and the panel show it.
@@ -348,7 +357,7 @@ pub(super) fn chat_line(
         count: if mentions > 0 { mentions } else { unread },
         mentions,
         muted: m.muted(session, entry.id(), cx).is_some(),
-        time: ago_text(&entry.row.last_at, now),
+        time: row_time(&entry.row.last_at, now, m.times.read(cx), m.tz()),
     }
 }
 
@@ -385,19 +394,20 @@ mod tests {
     }
 
     #[test]
-    fn ages_are_short_words() {
+    fn a_row_says_the_time_today_and_else_the_day() {
+        // 2026-12-19T10:00:00Z, seen in UTC.
         let now = 1_797_674_400;
+        let (times, tz) = (TimeFormats::default(), TimeZone::UTC);
         let at = |secs: i64| {
             let t = jiff_free_rfc3339(now - secs);
-            ago_text(&t, now).map(|s| s.to_string())
+            row_time(&t, now, &times, &tz).map(|s| s.to_string())
         };
-        assert_eq!(at(10).as_deref(), Some("now"));
-        assert_eq!(at(5 * 60).as_deref(), Some("5m"));
-        assert_eq!(at(3 * 3_600).as_deref(), Some("3h"));
-        assert_eq!(at(2 * 86_400).as_deref(), Some("2d"));
-        assert_eq!(ago_text("", now), None);
-        // A clock a little ahead of ours is "now", not "in 2m".
-        assert_eq!(at(-120).as_deref(), Some("now"));
+        let clock = local_time(now - 3_600, &tz).map(|t| times.clock(t));
+        assert_eq!(at(3_600), clock);
+        assert_eq!(at(2 * 86_400).as_deref(), Some("Dec 17"));
+        let old = row_time("2025-03-02T10:00:00Z", now, &times, &tz);
+        assert_eq!(old.map(|s| s.to_string()).as_deref(), Some("Mar 2, 2025"));
+        assert_eq!(row_time("", now, &times, &tz), None);
     }
 
     /// `unix` as an RFC 3339 UTC time, without a date library (the sample

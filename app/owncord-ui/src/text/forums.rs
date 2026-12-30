@@ -6,12 +6,8 @@
 keys! {
     /// Opens the forum's topic under the bar.
     ForumGuidelines = "Guidelines";
-    /// What the order button is for (tooltip).
-    ForumSortLabel = "Sort posts";
     /// By the last message.
     ForumSortActivity = "Latest activity";
-    /// The same, where the bar is narrow.
-    ForumSortActivityShort = "Latest";
     /// By when the post was made.
     ForumSortCreated = "Newest";
     /// Layout: cards.
@@ -24,14 +20,12 @@ keys! {
     ForumFeed = "Feed";
     /// Takes every tag out of the filter.
     ForumClearFilter = "Clear filter";
-    /// The rest of the tags, in a menu.
-    ForumMoreTags = "+{n}";
     /// The heading over the archived posts.
     ForumOlder = "Older posts";
     /// A page is on its way.
     ForumLoading = "Loading posts\u{2026}";
     /// A page did not come.
-    ForumFailed = "Couldn't load posts.";
+    ForumFailed = "Couldn't load posts";
     /// Asks for it again.
     ForumRetry = "Retry";
     /// A forum without posts.
@@ -40,6 +34,14 @@ keys! {
     ForumEmptyTags = "No posts with these tags";
     /// A post without replies.
     ForumNoReplies = "No replies yet";
+    /// A post answered under a minute ago.
+    ForumAgoNow = "just now";
+    /// The same, minutes ago.
+    ForumAgoMinutes = "{count} min ago";
+    /// Hours ago.
+    ForumAgoHours = "{count} h ago";
+    /// Days ago.
+    ForumAgoDays = "{count} d ago";
     /// Stands for the preview of a deleted opening message.
     ForumOpeningDeleted = "The opening message was deleted";
     /// Stands for the preview of an opening message without words.
@@ -57,9 +59,9 @@ keys! {
     /// Replies the user has not read.
     ForumNewReplies = "+{count} new";
     /// Writes a post (button), and the window's title.
-    ForumNewPost = "New post";
+    ForumNewPost = "New Post";
     /// Under "No posts yet", for who can post.
-    ForumEmptyHint = "Start the first conversation with New post.";
+    ForumEmptyHint = "Start the first conversation with New Post.";
     /// The post's title.
     ForumPostTitle = "Title";
     /// Placeholder of the title.

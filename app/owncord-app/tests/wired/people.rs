@@ -180,13 +180,9 @@ fn a_chosen_status_is_sent(cx: &mut TestAppContext) {
 fn a_members_menu_follows_the_users_rights(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
     for (rights, menu, roles) in [
-        (
-            Right::KICK_MEMBERS,
-            &["Report", "Sign out everywhere"][..],
-            0,
-        ),
-        (Right::BAN_MEMBERS, &["Report", "Ban"], 0),
-        (Right::MANAGE_ROLES, &["Report"], 1),
+        (Right::KICK_MEMBERS, &["Force Logout"][..], 0),
+        (Right::BAN_MEMBERS, &["Ban"], 0),
+        (Right::MANAGE_ROLES, &[], 1),
     ] {
         let rig = Rig::new(cx, |s| grant(s, rights));
         let who = Person {
@@ -201,7 +197,10 @@ fn a_members_menu_follows_the_users_rights(cx: &mut TestAppContext) {
                 (labels, rig.people.roles(who, cx).len())
             })
         };
-        rig.wait("the members", || !menu_now().0.is_empty());
+        rig.wait("the members", || {
+            let (labels, roles) = menu_now();
+            !labels.is_empty() || roles > 0
+        });
         let (labels, given) = menu_now();
         assert_eq!(labels, menu);
         assert_eq!(given, roles);

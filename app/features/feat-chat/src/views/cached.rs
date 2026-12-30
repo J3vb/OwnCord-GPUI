@@ -14,7 +14,6 @@ use owncord_viewmodel::{Audience, ViewModels};
 use super::buddies;
 use super::message_box::MessageBox;
 use super::panels;
-use super::search_panel::search_panel;
 use super::shell::ServerShell;
 
 type Draw = fn(&ServerShell, &mut Window, &mut Context<ServerShell>) -> AnyElement;
@@ -110,16 +109,6 @@ impl CachedColumn {
     ) -> Entity<Self> {
         let shows = ServerShell::members_show;
         Self::new((models, Audience::Members), shows, buddies::column, cx)
-    }
-
-    /// The results of a message search.
-    pub(crate) fn search(
-        models: &Entity<ViewModels>,
-        cx: &mut Context<ServerShell>,
-    ) -> Entity<Self> {
-        let shows = ServerShell::search_shows;
-        let draw: Draw = |shell, _, cx| search_panel(shell, cx);
-        Self::new((models, Audience::Messages), shows, draw, cx)
     }
 
     fn new<M: PartialEq + 'static>(

@@ -147,13 +147,13 @@ fn a_long_hint_of_the_message_box_is_shortened(cx: &mut TestAppContext) {
 
 /// At 200 % zoom the smallest window is 320 by 240.
 #[gpui::test]
-fn the_search_panel_is_no_wider_than_the_window(cx: &mut TestAppContext) {
+fn the_search_window_is_no_wider_than_the_window(cx: &mut TestAppContext) {
     let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
     script(&sent, 0, Err(SearchFailure::Network));
     search_for(&mut vcx, "words");
     vcx.simulate_resize(size(px(320.), px(480.)));
     vcx.run_until_parked();
-    let panel = bounds(&mut vcx, "search-panel");
+    let panel = bounds(&mut vcx, "search-window");
     assert!(
         panel.left() >= px(0.) && panel.right() <= px(320.),
         "{panel:?}"

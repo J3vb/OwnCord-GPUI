@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 use owncord_persist::{
     DocFile, Document, GamesFile, IdentityPinFile, ImportStateFile, LayoutFile, NotifyChoicesFile,
-    PeerVolumeFile, PinFile, ProfileFile, SettingsFile, SnapshotFile, ThemesFile, TrustedSitesFile,
-    UnsentFile, update_state::UpdateStateFile,
+    PeerVolumeFile, PinFile, PlayersFile, ProfileFile, SettingsFile, SnapshotFile, ThemesFile,
+    TrustedSitesFile, UnsentFile, update_state::UpdateStateFile,
 };
 use serde_json::Value;
 
@@ -28,6 +28,7 @@ const DOCUMENTS: &[(&str, Check)] = &[
     ("notify_choices", check::<NotifyChoicesFile>),
     ("peer_volumes", check::<PeerVolumeFile>),
     ("pins", check::<PinFile>),
+    ("players", check::<PlayersFile>),
     ("profiles", check::<ProfileFile>),
     ("settings", check::<SettingsFile>),
     ("snapshot", check::<SnapshotFile>),

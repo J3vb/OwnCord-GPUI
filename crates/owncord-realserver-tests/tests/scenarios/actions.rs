@@ -496,6 +496,14 @@ async fn files_up_and_down() {
     let path = owncord_client::downloads::file_path(&attachment.id).unwrap();
     let head = h.text_fetch().head(sid, path, 4).await.unwrap();
     assert_eq!(&head[..], &bytes[..4]);
+    // A part of a video, from its middle.
+    let part = h
+        .video_fetch()
+        .fetch_part(sid, attachment.id.clone(), 7..12, 0)
+        .await
+        .unwrap();
+    assert_eq!((part.start, part.total), (7, bytes.len() as u64));
+    assert_eq!(&part.bytes[..], &bytes[7..12]);
     let dest: PathBuf = std::env::temp_dir().join(format!("owncord-{}.txt", attachment.id));
     let written = h
         .file_saver()

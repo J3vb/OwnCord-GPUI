@@ -54,8 +54,8 @@ fn on_wayland() -> bool {
     wayland(|name| std::env::var(name).ok())
 }
 
-pub(super) fn desktop_picks() -> Option<SourceId> {
-    on_wayland().then(portal::source)
+pub(super) fn desktop_picks(_wanted: bool) -> Option<SourceId> {
+    on_wayland().then(SourceId::ask)
 }
 
 pub(super) fn sources() -> Result<Vec<Source>, ScreenProblem> {
