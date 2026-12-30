@@ -857,7 +857,7 @@ pub fn all() -> &'static [SettingDef] {
                 FORUM_GUIDELINES,
                 TextImages,
                 Bool,
-                SettingValue::Bool(false),
+                SettingValue::Bool(true),
                 &[],
             ),
             def(

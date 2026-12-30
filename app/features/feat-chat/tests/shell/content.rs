@@ -99,7 +99,7 @@ fn a_forum_takes_the_place_of_the_chat(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("the-posts").is_some());
     assert!(vcx.debug_bounds("main-title").is_some());
     assert!(vcx.debug_bounds("composer").is_none());
-    assert!(vcx.debug_bounds("channel-topic").is_none());
+    assert!(vcx.debug_bounds("channel-topic").is_some());
     assert!(vcx.debug_bounds("toggle-pins").is_none());
     assert_eq!(open_channel(&shell, &mut vcx), None);
     let panes = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).visible_panes());

@@ -10,8 +10,8 @@ use owncord_client::moderation::{
 use owncord_client::types::{SessionId, UserId};
 use owncord_ui::components::label_text;
 use owncord_ui::moderation_words::state_key;
-use owncord_ui::{Key, Text, UserText, time_text};
-use owncord_viewmodel::{ViewModels, files, server_time_label};
+use owncord_ui::{Key, Text, UserText};
+use owncord_viewmodel::{ViewModels, files, local_time, parse_server_time};
 
 use crate::center::appeals::AppealWrite;
 use crate::center::reports::ReportWrite;
@@ -197,11 +197,12 @@ impl Names<'_> {
         ))
     }
 
-    /// A time the server wrote ("Today at 14:34").
+    /// A time the server wrote ("14 Dec 2026, 14:34").
     pub fn time(&self, at: &str, cx: &App) -> SharedString {
         let models = self.models.read(cx);
-        server_time_label(at, models.times.read(cx), models.tz())
-            .map(time_text)
+        parse_server_time(at)
+            .and_then(|unix| local_time(unix, models.tz()))
+            .map(|local| models.times.read(cx).medium_date_time(local).into())
             .unwrap_or_default()
     }
 }

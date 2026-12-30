@@ -406,7 +406,7 @@ pub(super) fn switcher(
         .px(t.space.s4)
         .py(px(14.))
         .border_b_1()
-        .border_color(c.border)
+        .border_color(c.accent)
         .text_size(t.text.lg)
         .child(shell.switcher.field.render_plain("switcher-input".into()));
     let panel = div()

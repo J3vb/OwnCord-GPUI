@@ -25,7 +25,7 @@ use crate::new_post::NewPostDialog;
 use crate::post::author;
 use crate::rows::{self, RowKey, Shape};
 
-/// How often "4 minutes ago" is written again.
+/// How often "4 min ago" is written again.
 const TICK: Duration = Duration::from_secs(30);
 
 /// The forum in the main pane.

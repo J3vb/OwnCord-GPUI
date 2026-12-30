@@ -29,7 +29,7 @@ use gpui::{
 };
 use owncord_client::moderation::{Decision, ModerationApi, Outcome};
 use owncord_client::types::{ModerationChanges, SessionId, UserId};
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::IconName;
 use owncord_ui::tabs::TabLook;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, Key, OverlayHost, RowFocus, Text, Theme, VirtualRows,
@@ -287,11 +287,10 @@ impl ModerationCenter {
             .gap(t.space.s2)
             .border_b_1()
             .border_color(t.colors.border)
-            .child(icon(IconName::Shield).text_color(t.colors.text_muted))
             .child(
                 div()
                     .flex_1()
-                    .text_size(t.text.md)
+                    .text_size(t.text.lg)
                     .font_weight(FontWeight::BOLD)
                     .text_color(t.colors.header_primary)
                     .child(Text::new(Key::ModTitle).resolve()),

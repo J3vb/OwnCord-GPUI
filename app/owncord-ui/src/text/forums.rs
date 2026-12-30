@@ -34,6 +34,14 @@ keys! {
     ForumEmptyTags = "No posts with these tags";
     /// A post without replies.
     ForumNoReplies = "No replies yet";
+    /// A post answered under a minute ago.
+    ForumAgoNow = "just now";
+    /// The same, minutes ago.
+    ForumAgoMinutes = "{count} min ago";
+    /// Hours ago.
+    ForumAgoHours = "{count} h ago";
+    /// Days ago.
+    ForumAgoDays = "{count} d ago";
     /// Stands for the preview of a deleted opening message.
     ForumOpeningDeleted = "The opening message was deleted";
     /// Stands for the preview of an opening message without words.

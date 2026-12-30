@@ -170,12 +170,12 @@ fn the_list_follows_what_happens(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_guidelines_open_and_are_kept(cx: &mut TestAppContext) {
     let mut f = Forum::open(cx, size(px(1000.), px(700.)));
-    assert!(!f.seen("forum-guidelines-text"));
+    assert!(f.seen("forum-guidelines-text"), "open until it is closed");
     f.click("forum-guidelines");
-    assert!(f.seen("forum-guidelines-text"));
+    assert!(!f.seen("forum-guidelines-text"));
     assert_eq!(
         f.store.get(registry::FORUM_GUIDELINES),
-        Some(SettingValue::Bool(true))
+        Some(SettingValue::Bool(false))
     );
     f.go(sample::HELP);
     assert!(!f.seen("forum-guidelines") && !f.seen("forum-guidelines-text"));

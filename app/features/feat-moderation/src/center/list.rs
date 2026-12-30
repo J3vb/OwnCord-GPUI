@@ -12,7 +12,7 @@ use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme};
 
 use super::ModerationCenter;
 use crate::center::queue::{Load, Queue, Said, Source};
-use crate::parts::{button, hint, hint_key};
+use crate::parts::{button, hint_key};
 
 pub(super) mod rows;
 
@@ -56,12 +56,18 @@ impl ModerationCenter {
                     .flex()
                     .flex_col()
                     .gap(t.space.s2)
-                    .child(block().child(hint_key(S::INTRO, cx)))
+                    .text_size(t.text.lg)
+                    .child(
+                        block()
+                            .text_color(t.colors.text_muted)
+                            .child(Text::new(S::INTRO).resolve()),
+                    )
                     .child(filter_menu(queue, cx))
                     .children(count.map(|count| {
                         block()
                             .debug_selector(|| "mod-count".into())
-                            .child(hint(count, cx))
+                            .text_color(t.colors.text_muted)
+                            .child(count)
                     }))
                     .child(list)
                     .when(!pane.is_empty(), |d| {
@@ -92,23 +98,24 @@ impl ModerationCenter {
         (handle.on(row, cx))
             .debug_selector(move || sel.clone())
             .h(px(ROW))
-            .px(t.space.s2)
+            .pl(t.space.s2 + px(3.))
+            .pr(t.space.s2)
+            .relative()
             .flex()
             .flex_col()
             .justify_center()
             .border_b_1()
-            .border_l_3()
             .border_color(c.border)
             .cursor_pointer()
             .when(on, |d| {
-                let bar = div().absolute().left(px(-3.)).top_0().bottom_0().w(px(3.));
-                d.relative().bg(c.bg_active).child(bar.bg(c.accent))
+                let bar = div().absolute().left_0().top_0().bottom_0().w(px(3.));
+                d.bg(c.bg_active).child(bar.bg(c.accent))
             })
             .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
             .child(
                 div()
                     .truncate()
-                    .text_size(t.text.md)
+                    .text_size(t.text.lg)
                     .text_color(c.header_primary)
                     .child(line.title),
             )
@@ -254,7 +261,7 @@ fn filter_menu<S: Drafts>(queue: &Entity<Queue<S>>, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .gap(t.space.s2)
-        .child(hint_key(Key::ModShow, cx))
+        .child(Text::new(Key::ModShow).resolve())
         .child(
             div().debug_selector(|| "mod-filter".into()).child(
                 Button::new("mod-filter", ButtonKind::Secondary, Text::new(label))

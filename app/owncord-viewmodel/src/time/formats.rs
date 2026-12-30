@@ -54,6 +54,9 @@ struct Icu {
     /// "14 December 2026", with and without the time.
     written: DateTimeFormatter<YMD>,
     written_time: DateTimeFormatter<YMDT>,
+    /// "14 Dec 2026", with and without the time.
+    medium: DateTimeFormatter<YMD>,
+    medium_time: DateTimeFormatter<YMDT>,
     /// "Monday, 14 December 2026", with and without the time.
     full: DateTimeFormatter<YMDE>,
     full_time: DateTimeFormatter<YMDET>,
@@ -117,6 +120,24 @@ impl TimeFormats {
             "%F",
             |f, at| f.numeric.format(at).to_string(),
         )
+    }
+
+    /// The date with a short month ("14 Dec 2026"), as the search results
+    /// show it.
+    #[must_use]
+    pub fn medium_date(&self, date: Date) -> String {
+        self.write(
+            date.to_datetime(jiff::civil::Time::midnight()),
+            "%F",
+            |f, at| f.medium.format(at).to_string(),
+        )
+    }
+
+    /// The date with a short month and the time ("14 Dec 2026, 18:14"), as
+    /// the Moderation Center shows it.
+    #[must_use]
+    pub fn medium_date_time(&self, local: DateTime) -> String {
+        self.write(local, "%F %R", |f, at| f.medium_time.format(at).to_string())
     }
 
     /// The label of `local` seen on `today`.
@@ -224,6 +245,8 @@ impl Icu {
             numeric: DateTimeFormatter::try_new(prefs, numeric).ok()?,
             written: DateTimeFormatter::try_new(prefs, YMD::long()).ok()?,
             written_time: DateTimeFormatter::try_new(prefs, YMD::long().with_time_hm()).ok()?,
+            medium: DateTimeFormatter::try_new(prefs, YMD::medium()).ok()?,
+            medium_time: DateTimeFormatter::try_new(prefs, YMD::medium().with_time_hm()).ok()?,
             full: DateTimeFormatter::try_new(prefs, YMDE::long()).ok()?,
             full_time: DateTimeFormatter::try_new(prefs, YMDE::long().with_time_hm()).ok()?,
         })
@@ -277,6 +300,13 @@ mod tests {
 
     fn region(tag: &str) -> TimeFormats {
         TimeFormats::new(Some(tag), DateOrder::Region, ClockCycle::Region)
+    }
+
+    #[test]
+    fn a_short_month_writes_a_date_and_a_date_and_time() {
+        let us = region("en-US");
+        assert_eq!(us.medium_date(at().date()), "Jan 4, 2026");
+        assert_eq!(plain(&us.medium_date_time(at())), "Jan 4, 2026, 6:04 PM");
     }
 
     #[test]

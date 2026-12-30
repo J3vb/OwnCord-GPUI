@@ -123,7 +123,7 @@ impl Rows<'_> {
         let times = models.times.read(cx);
         Some(format!(
             "{} {}",
-            times.date(local.date()),
+            times.medium_date(local.date()),
             times.clock(local)
         ))
     }
