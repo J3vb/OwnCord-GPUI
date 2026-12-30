@@ -33,7 +33,7 @@ use super::rich::NameIndex;
 use super::shell::ServerShell;
 
 /// As wide as the current client's card.
-const WIDTH: f32 = 420.;
+const WIDTH: f32 = 460.;
 /// Polls remembered; past it the ones with nothing on their way go.
 const ROOM: usize = 200;
 
@@ -227,9 +227,9 @@ pub(super) fn poll_card(
         .my(t.space.s1)
         .w_full()
         .max_w(px(WIDTH))
-        .p(t.space.s4)
+        .p(t.space.s3)
         .rounded(t.radius.md)
-        .bg(t.colors.bg_tertiary)
+        .bg(t.colors.bg_secondary)
         .border_1()
         .border_color(t.colors.border)
         .child(
@@ -309,15 +309,15 @@ fn choice(
     let (ix, id, multi) = (place.ix, a.id, poll.multi);
     let at = (place.session, place.message);
     let on = may_vote && !card.busy;
-    let hover = t.colors.bg_hover;
+    let hover = t.colors.accent;
     div()
         .id(ElementId::Name(format!("poll-choice-{ix}-{id}").into()))
         .debug_selector(move || format!("poll-choice-{ix}-{id}"))
         .flex()
         .items_center()
         .gap(t.space.s2)
-        .px(t.space.s3)
-        .py(px(7.))
+        .px(px(10.))
+        .py(t.space.s2)
         .rounded(t.radius.sm)
         .border_1()
         .border_color(if picked {
@@ -339,7 +339,7 @@ fn choice(
             }
             pressable(d, cx)
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
+                .hover(move |s| s.border_color(hover))
                 .on_click(move |_, _, cx| cx.default_global::<PollCards>().pick(at, id, multi))
         })
         .into_any_element()
