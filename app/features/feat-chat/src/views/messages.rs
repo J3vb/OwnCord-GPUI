@@ -310,7 +310,8 @@ fn reactions(
     let view = ReactionChips::new(
         ElementId::NamedInteger("reactions".into(), ix as u64),
         chips,
-    );
+    )
+    .log(ctx.look.get().is_log());
     let view = match row.server_id() {
         Some(message) if row.state == RowState::Delivered => {
             let (ctx, list, channel) = (Rc::clone(ctx), Arc::clone(&row.reactions), row.channel);
