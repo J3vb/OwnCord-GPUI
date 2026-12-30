@@ -2,18 +2,18 @@
 //! built only as far as they are in view.
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use owncord_client::invites::Invite;
 use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::invites::InviteState;
 
-use super::{Invites, Links};
+use super::{Invites, Links, section_title};
 
 /// The height of the box.
-const MAX_HEIGHT: f32 = 240.;
+const MAX_HEIGHT: f32 = 320.;
 /// Less than a row is high.
 const LEAST_ROW: f32 = 40.;
 
@@ -46,17 +46,14 @@ impl Invites {
             None => Key::InviteActiveLinks,
         };
         let heading = Text::new(heading).arg("count", shown.len().to_string());
-        let heading = div()
-            .mt(t.space.s4)
-            .pt(t.space.s4)
-            .border_t_1()
-            .border_color(t.colors.border)
-            .text_size(t.text.xs)
-            .font_weight(FontWeight::BOLD)
-            .text_color(t.colors.text_muted)
-            .child(heading.resolve().to_uppercase());
-        let links = self.links_box(all, shown, now, window, cx);
-        Some(div().child(heading).child(links))
+        let links = div()
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(t.colors.border_control)
+            .overflow_hidden()
+            .child(self.links_box(all, shown, now, window, cx));
+        let heading = section_title(&t, heading);
+        Some(div().mt(t.space.s4).child(heading).child(links))
     }
 
     /// The links `shown` of `all`, by their places.
