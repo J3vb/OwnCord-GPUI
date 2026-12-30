@@ -48,7 +48,7 @@ keys! {
     CountOver99 = "99+";
     /// "Idle" (UI-14 status menu).
     StatusIdle = "Idle";
-    /// "Do not disturb".
+    /// "Do Not Disturb".
     StatusDnd = "Do Not Disturb";
     /// "Invisible".
     StatusInvisible = "Invisible";
@@ -73,6 +73,7 @@ keys! {
     StatusEmoji = "Add an emoji to your custom status";
     /// A custom status past the limit: `{max}`.
     StatusTooLong = "At most {max} characters";
+    /// A custom status past the limit, under its field: `{max}`.
     StatusCustomTooLong = "Custom status must be at most {max} characters.";
     /// The server did not take the custom status.
     CustomStatusRefused = "Couldn't set your custom status. Try again.";
@@ -117,7 +118,7 @@ keys! {
     StatusTimes = "Choose how long";
     /// Opens the status menu (the user bar's tooltip).
     StatusChange = "Change status";
-    /// "Copy user ID".
+    /// "Copy User ID".
     CopyUserId = "Copy User ID";
     /// "Close".
     Close = "Close";

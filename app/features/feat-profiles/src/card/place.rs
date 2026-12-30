@@ -1,9 +1,7 @@
-//! Where the card goes beside what was pressed, and the arrow to it.
+//! Where the card goes beside what was pressed.
 
-use gpui::{
-    Anchor, Bounds, IntoElement, PathBuilder, Pixels, Point, Styled as _, canvas, point, px,
-};
-use owncord_ui::theme::ThemeTokens;
+use gpui::{Anchor, Bounds, Pixels, Point, point, px};
+use owncord_ui::ArrowSide;
 
 use super::WIDTH;
 
@@ -12,11 +10,6 @@ pub(super) const EDGE: Pixels = px(8.);
 
 /// Space to what the card points at; the arrow lies in it.
 pub(crate) const GAP: Pixels = px(10.);
-
-/// How near the arrow comes to the card's corners.
-const ARROW_INSET: Pixels = px(18.);
-
-const ARROW: Pixels = px(7.);
 
 /// Where the card goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,43 +38,14 @@ pub(super) fn beside(anchor: Bounds<Pixels>, width: Pixels) -> Place {
     }
 }
 
-/// The arrow from the card's edge to the middle of `anchor`; it learns where
-/// the card is when it is drawn.
-pub(super) fn arrow(
-    anchor: Bounds<Pixels>,
-    place: Place,
-    t: &ThemeTokens,
-) -> impl IntoElement + use<> {
-    let (fill, line) = (t.colors.bg_secondary, t.colors.border);
-    canvas(
-        |_, _, _| {},
-        move |card, (), window, _| {
-            let low = (card.bottom() - ARROW_INSET).max(card.top() + ARROW_INSET);
-            let y = anchor.center().y.clamp(card.top() + ARROW_INSET, low);
-            let (x, out) = match place.corner {
-                Anchor::TopLeft => (card.left() + px(1.), -ARROW),
-                _ => (card.right() - px(1.), ARROW),
-            };
-            let corners = [point(x, y - ARROW), point(x + out, y), point(x, y + ARROW)];
-            let mut shape = PathBuilder::fill();
-            let mut edge = PathBuilder::stroke(px(1.));
-            for (i, corner) in corners.into_iter().enumerate() {
-                if i == 0 {
-                    shape.move_to(corner);
-                    edge.move_to(corner);
-                } else {
-                    shape.line_to(corner);
-                    edge.line_to(corner);
-                }
-            }
-            if let (Ok(shape), Ok(edge)) = (shape.build(), edge.build()) {
-                window.paint_path(shape, fill);
-                window.paint_path(edge, line);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
+impl Place {
+    /// The edge of the card that faces what it is about.
+    pub(super) fn arrow_side(self) -> ArrowSide {
+        match self.corner {
+            Anchor::TopLeft => ArrowSide::Left,
+            _ => ArrowSide::Right,
+        }
+    }
 }
 
 #[cfg(test)]

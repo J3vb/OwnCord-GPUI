@@ -27,11 +27,11 @@ use owncord_services::{HidePanel, Person};
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName};
 use owncord_ui::status_end::status_clears;
-use owncord_ui::{Button, Key, Text, Theme};
+use owncord_ui::{ArrowInk, Button, Key, Text, Theme, card_arrow};
 use owncord_viewmodel::{Audience, Member, ViewModels, now_unix_ms};
 
 pub(crate) use self::place::GAP;
-use self::place::{EDGE, arrow, beside};
+use self::place::{EDGE, beside};
 use crate::ProfileActions;
 use crate::layer::{Profiles, connected, is_me, member};
 use crate::note::NoteField;
@@ -270,7 +270,11 @@ impl ProfileCard {
                 .anchor(place.corner)
                 .position(place.at)
                 .snap_to_window_with_margin(EDGE)
-                .child(div().relative().child(card).child(arrow(anchor, place, t))),
+                .child(div().relative().child(card).child(card_arrow(
+                    anchor,
+                    place.arrow_side(),
+                    ArrowInk::strong(cx),
+                ))),
         )
         .with_priority(1)
         .into_any_element()

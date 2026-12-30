@@ -194,6 +194,7 @@ keys! {
     DmRenameSave = "Save";
     /// The hint under a one-line field, "Up to {max} characters, on one line.".
     LimitLineHint = "Up to {max} characters, on one line.";
+    /// That hint once a field is full.
     LimitReached = "Limit of {max} characters reached.";
     /// A group name over the limit.
     LimitGroupNameTooLong = "Group name must be at most {max} characters.";

@@ -8,7 +8,7 @@ keys! {
     /// What a log out forgets on this PC.
     LogOutForgets =
         "This also forgets the saved password and turns off Auto connect for this account on this PC.";
-    /// "Edit profile".
+    /// "Edit Profile".
     EditProfile = "Edit Profile";
     /// "Profile".
     ProfileHeading = "Profile";
