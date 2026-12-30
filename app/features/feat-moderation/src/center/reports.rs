@@ -228,6 +228,7 @@ impl Drafts for Reports {
         cx: &mut Context<ModerationCenter>,
     ) {
         center.show_note(Tab::Reports, window, cx);
+        center.act.clear(None, window, cx);
         center.outcome = None;
         center.missing = None;
     }
@@ -255,6 +256,9 @@ impl Drafts for Reports {
     ) {
         if Self::takes_note(write) {
             center.clear_note(Tab::Reports, window, cx);
+        }
+        if let ReportWrite::Act(act, _) = write {
+            center.act.clear(Some(*act), window, cx);
         }
     }
 }

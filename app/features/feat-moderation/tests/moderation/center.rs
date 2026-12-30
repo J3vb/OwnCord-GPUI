@@ -234,63 +234,61 @@ fn a_draft_belongs_to_its_report(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_act_window_asks_and_sends(cx: &mut TestAppContext) {
+fn the_action_fields_check_and_send(cx: &mut TestAppContext) {
     let mut s = screen(cx);
+    s.vcx.simulate_resize(size(px(1100.), px(2400.)));
     s.open("mod-row-b");
     s.click("mod-act-warn");
-    s.click("mod-act-confirm");
     assert!(s.shows("mod-act-error"), "a warning needs a reason");
+    assert!(s.api.calls().is_empty());
+    s.click("mod-warn-reason");
     s.vcx.simulate_input("be kind");
+    assert!(!s.shows("mod-act-error"), "typing takes it away");
     s.api.fail_write(Some(ModerationError::RateLimited));
-    s.click("mod-act-confirm");
-    assert!(s.shows("mod-act-error"), "a refusal keeps the window");
+    s.click("mod-act-warn");
+    assert!(s.shows("mod-said"));
     s.api.fail_write(None);
     s.api.calls();
-    s.api.hold();
-    s.click("mod-act-confirm");
-    assert!(s.shows("mod-act"), "it waits for the answer");
-    s.api.release();
-    assert!(!s.shows("mod-act"));
-    assert_eq!(s.api.calls()[0], "act b Warning be kind");
+    s.click("mod-act-warn");
+    assert_eq!(
+        s.api.calls()[0],
+        "act b Warning be kind",
+        "a refusal keeps it"
+    );
+    s.click("mod-act-warn");
+    assert!(s.shows("mod-act-error"), "it was sent");
 
-    // Closed before the answer: a refusal is told all the same.
-    s.click("mod-act-timeout");
-    s.api.fail_write(Some(ModerationError::Unconfirmed));
-    s.api.hold();
-    s.click("mod-act-confirm");
-    s.vcx.simulate_keystrokes("escape");
-    assert!(!s.shows("mod-act"));
-    s.api.release();
-    s.vcx.run_until_parked();
-    let told = s.vcx.update(|_, cx| owncord_ui::toast::shown(cx).len());
-    assert_eq!(told, 1);
-    s.api.fail_write(None);
     s.api.calls();
-
     s.click("mod-act-timeout");
-    s.click("mod-length-6");
+    assert!(s.shows("mod-act-error"), "a timeout needs a length");
+    assert!(s.api.calls().is_empty());
+    s.click("mod-timeout-amount");
     s.vcx.simulate_input("90");
-    s.click("mod-act-confirm");
+    s.click("mod-act-timeout");
     assert_eq!(s.api.calls()[0], "act b Timeout 5400 ");
 
+    s.click("mod-enforce-reason");
+    s.vcx.simulate_input("spam");
     s.click("mod-act-ban");
-    s.click("mod-act-cancel");
-    assert!(!s.shows("mod-act"));
+    s.click("mod-confirm-cancel");
+    assert!(!s.shows("mod-confirm-confirm"));
     assert!(s.api.calls().is_empty());
+    s.click("mod-act-ban");
+    s.click("mod-confirm-confirm");
+    assert_eq!(s.api.calls()[0], "act b Ban spam");
 }
 
-/// The report can change hands, or the right can go, while the window is
+/// The report can change hands, or the right can go, while the question is
 /// open.
 #[gpui::test]
-fn the_act_window_sends_nothing_that_is_no_longer_offered(cx: &mut TestAppContext) {
+fn a_yes_sends_nothing_that_is_no_longer_offered(cx: &mut TestAppContext) {
     let mut s = screen(cx);
     s.open("mod-row-b");
     s.click("mod-act-ban");
     s.rights(ActRights::default());
-    s.click("mod-act-confirm");
+    s.click("mod-confirm-confirm");
     assert!(s.api.calls().is_empty());
-    assert!(s.shows("mod-act-error"), "and the window says so");
-    s.click("mod-act-cancel");
+    assert_eq!(s.toasts(), 1, "and it is said");
 
     s.rights(ALL);
     s.click("mod-act-ban");
@@ -298,9 +296,9 @@ fn the_act_window_sends_nothing_that_is_no_longer_offered(cx: &mut TestAppContex
         .put(report("b", r#"{"state":"assigned","assignee_id":3}"#));
     s.moved(1, 0);
     s.api.calls();
-    s.click("mod-act-confirm");
+    s.click("mod-confirm-confirm");
     assert!(!s.api.calls().iter().any(|c| c.starts_with("act")));
-    assert!(s.shows("mod-act-error"));
+    assert_eq!(s.toasts(), 1, "the same notice is not stacked");
 }
 
 #[gpui::test]
@@ -531,11 +529,13 @@ fn an_answer_shows_over_a_scrolled_report(cx: &mut TestAppContext) {
     s.vcx.simulate_resize(size(px(1100.), px(420.)));
     s.open("mod-row-b");
     let pane = s.vcx.debug_bounds("mod-pane").unwrap();
+    let close = s.vcx.debug_bounds("mod-close-report").unwrap();
     s.vcx.simulate_event(gpui::ScrollEvent {
-        position: pane.center(),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+        position: pane.origin + gpui::point(px(4.), px(4.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), pane.center().y - close.center().y)),
         ..Default::default()
     });
+    s.vcx.run_until_parked();
     s.api.fail_write(Some(ModerationError::RateLimited));
     s.click("mod-outcome-0");
     s.click("mod-close-report");

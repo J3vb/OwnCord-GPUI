@@ -66,6 +66,7 @@ mod music;
 mod people;
 mod polls;
 mod profile;
+mod report;
 mod search;
 mod servers;
 mod settings;

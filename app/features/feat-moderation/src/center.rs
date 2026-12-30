@@ -36,6 +36,7 @@ use owncord_ui::{
 };
 use owncord_viewmodel::ViewModels;
 
+use self::acts::ActForm;
 use self::list::Drafts;
 use crate::ModerationActions;
 use crate::center::appeals::Appeals;
@@ -87,6 +88,7 @@ pub struct ModerationCenter {
     pub(crate) decision: Option<Decision>,
     pub(crate) decision_note: ComposerEditor,
     pub(crate) missing: Option<Missing>,
+    pub(crate) act: ActForm,
     pub(crate) outcome_focus: Vec<FocusHandle>,
     pub(crate) decision_focus: Vec<FocusHandle>,
     focus: FocusHandle,
@@ -153,9 +155,11 @@ impl ModerationCenter {
             );
         }
         let seen = queues.read(cx).changes(session);
+        let act = ActForm::new(window, cx);
         let stops = |n| (0..n).map(|_| cx.focus_handle().tab_stop(true)).collect();
         let focus = cx.focus_handle();
         Self {
+            act,
             outcome_focus: stops(3),
             decision_focus: stops(2),
             keys: RowFocus::within(focus.clone()),
