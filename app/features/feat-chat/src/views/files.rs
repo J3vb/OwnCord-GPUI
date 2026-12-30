@@ -9,8 +9,10 @@
 //! the card of any other marked file says so (D-492). A voice message has a
 //! card of its own (`voice_message`).
 
+mod download_button;
 mod file_preview;
 
+pub(crate) use download_button::download_button;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -221,31 +223,6 @@ fn head(
             state.as_ref(),
             move |cx| Downloads::save(session, &on_button, cx),
         ))
-}
-
-/// A file's download button. While the file downloads it stops that
-/// instead (D-691); a fetch that cannot be stopped only spins.
-pub(crate) fn download_button(
-    (id, label): (impl Into<ElementId>, Key),
-    (session, file): (SessionId, &str),
-    state: Option<&Download>,
-    save: impl Fn(&mut App) + 'static,
-) -> Div {
-    let file: Arc<str> = Arc::from(file);
-    let stoppable = matches!(state, Some(Download::Running { task: Some(_), .. }));
-    let button = if stoppable {
-        let file = Arc::clone(&file);
-        Button::icon(id, IconName::X, Text::new(Key::DownloadStop))
-            .on_click(move |_, cx| Downloads::cancel(session, &file, cx))
-    } else {
-        Button::icon(id, IconName::Download, Text::new(label))
-            .loading(matches!(state, Some(Download::Running { .. })))
-            .on_click(move |_, cx| save(cx))
-    };
-    let mark = if stoppable { "stop" } else { "save" };
-    div()
-        .debug_selector(move || format!("download-{mark}-{file}"))
-        .child(button)
 }
 
 /// The 16:9 box of a video.
