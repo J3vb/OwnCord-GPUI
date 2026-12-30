@@ -321,7 +321,7 @@ fn row(thread: &ThreadRow, place: RowHandle, cx: &Context<ServerShell>) -> AnyEl
             // Beside the name, not the line under it.
             div()
                 .flex_none()
-                .h(t.text.md * 1.4)
+                .h(t.text.sm * 1.4)
                 .flex()
                 .items_center()
                 .child(icon(glyph).size(px(14.)).text_color(c.text_muted)),
@@ -335,7 +335,8 @@ fn row(thread: &ThreadRow, place: RowHandle, cx: &Context<ServerShell>) -> AnyEl
                 .child(
                     div()
                         .truncate()
-                        .line_height(t.text.md * 1.4)
+                        .text_size(t.text.sm)
+                        .line_height(t.text.sm * 1.4)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text_normal)
                         .child(streamer::line(&thread.name, cx).0),
@@ -393,6 +394,7 @@ fn foot(foot: PagesFoot, cx: &Context<ServerShell>) -> Option<AnyElement> {
                         .py(px(4.))
                         .rounded(t.radius.sm)
                         .bg(c.bg_hover)
+                        .text_size(t.text.sm)
                         .text_color(c.text_normal)
                         .cursor_pointer()
                         .child(Text::new(key).resolve())
