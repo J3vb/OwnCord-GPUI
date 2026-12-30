@@ -21,6 +21,9 @@ use crate::sharing::{Now, Sharing, follow_changes};
 
 /// Between two looks: the server takes a new song once in this time.
 pub const LISTEN_EVERY: Duration = Duration::from_secs(10);
+/// Before the second look when the first got no answer: a read that an earlier
+/// look began may have been in its way.
+const LISTEN_AGAIN: Duration = Duration::from_secs(2);
 
 /// The song a look heard, `Some(None)` for silence; `None` when the system did
 /// not say.
@@ -139,7 +142,9 @@ impl MusicDesk {
 
     /// The user changed a choice: a look under way does not know it.
     fn chosen(&mut self, cx: &mut Context<Self>) {
-        self.sharing.look_anew();
+        if (self.sharing).look_anew(|song| self.store.is_hidden(&song.player_id)) {
+            self.jukebox.share(None);
+        }
         self.follow(cx);
     }
 
@@ -158,6 +163,7 @@ impl MusicDesk {
 
     fn keep_listening(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
+            let mut wait = LISTEN_AGAIN;
             loop {
                 let listen =
                     |this: &mut Self, cx: &mut Context<Self>| this.jukebox.listen(&this.store, cx);
@@ -165,22 +171,23 @@ impl MusicDesk {
                     return;
                 };
                 let heard = heard.await;
+                let next = if heard.is_some() { LISTEN_EVERY } else { wait };
                 if this.update(cx, |this, cx| this.hear(heard, cx)).is_err() {
                     return;
                 }
-                cx.background_executor().timer(LISTEN_EVERY).await;
+                cx.background_executor().timer(next).await;
+                wait = LISTEN_EVERY;
             }
         })
     }
 
     fn hear(&mut self, heard: Heard, cx: &mut Context<Self>) {
-        let song = match (heard, self.sharing.found()) {
-            (Some(song), _) => song,
-            // Not known is not silence: what is shown stays, unless the user
-            // just hid its player.
-            (None, Some(shown)) if !self.store.is_hidden(&shown.player_id) => return,
-            (None, _) => None,
-        };
+        // Not known is not silence: what is shown stays.
+        let unknown = heard.is_none() && self.sharing.found().is_some();
+        if unknown || !self.sharing.is_on(cx) {
+            return;
+        }
+        let song = heard.flatten();
         let shared = song.as_ref().and_then(|song| self.store.to_share(song));
         self.jukebox.share(shared.as_ref());
         let now = song.filter(|_| shared.is_some()).map(|song| SongNow {

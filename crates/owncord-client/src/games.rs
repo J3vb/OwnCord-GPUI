@@ -175,6 +175,12 @@ impl GameStore {
         rows
     }
 
+    /// Whether `game` is never shown to others.
+    #[must_use]
+    pub fn is_hidden(&self, game: &str) -> bool {
+        has(&self.read().hidden, game)
+    }
+
     /// Shows `game` to others, or never.
     pub fn set_hidden(&self, game: &str, hidden: bool) {
         self.choices.change(true, |f| {

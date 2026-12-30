@@ -20,6 +20,8 @@ use common::shares::{drawn, open_connected, server_shows};
 use common::{click, open_tab};
 use gpui::{App, Entity, Task, TestAppContext, VisualTestContext};
 use owncord_client::players::{PlayedSong, PlayerStore, Song};
+use owncord_client::settings::registry;
+use owncord_client::{SettingValue, SettingsStore};
 use owncord_services::music::{Heard, Jukebox, LISTEN_EVERY, init_music_with};
 use owncord_viewmodel::{SettingsTab, ViewModels};
 
@@ -32,6 +34,8 @@ struct Computer {
     /// Player and title; `None` when the system does not say.
     plays: RefCell<Option<Vec<(&'static str, &'static str)>>>,
     slow: Cell<bool>,
+    /// The switch goes off in the moment that a slow look answers.
+    off_with: RefCell<Option<Arc<SettingsStore>>>,
     looks: Cell<u32>,
     told: RefCell<Vec<Option<String>>>,
 }
@@ -57,6 +61,15 @@ impl Jukebox for Fakes {
             return Task::ready(heard);
         }
         let answer = cx.background_executor().timer(SLOW);
+        if let Some(store) = self.0.off_with.borrow().clone() {
+            let answers = cx.background_executor().timer(SLOW);
+            let off = async move {
+                answers.await;
+                let off = SettingValue::Bool(false);
+                store.set(registry::SHARE_MUSIC, off).unwrap();
+            };
+            cx.background_executor().spawn(off).detach();
+        }
         cx.background_executor().spawn(async move {
             answer.await;
             heard
@@ -64,12 +77,16 @@ impl Jukebox for Fakes {
     }
 
     fn share(&self, song: Option<&PlayedSong>) {
+        let off = self.0.off_with.borrow();
+        let on = (off.as_ref()).is_none_or(|store| store.bool(registry::SHARE_MUSIC));
+        assert!(on || song.is_none(), "shared after off");
         self.0.told.borrow_mut().push(song.map(|s| s.title.clone()));
     }
 }
 
 struct Page {
     computer: Rc<Computer>,
+    store: Arc<SettingsStore>,
     models: Entity<ViewModels>,
 }
 
@@ -85,7 +102,15 @@ impl Page {
             init_music_with(Arc::default(), fake.store.clone(), &models, fakes, cx);
         });
         open_tab(&mut vcx, &models, SettingsTab::Advanced);
-        (Self { computer, models }, vcx)
+        let store = fake.store.clone();
+        (
+            Self {
+                computer,
+                store,
+                models,
+            },
+            vcx,
+        )
     }
 
     /// The next look hears `plays`.
@@ -155,6 +180,7 @@ fn a_player_hidden_during_a_look_is_not_shared(cx: &mut TestAppContext) {
     let looks = page.computer.looks.get();
     click(&mut vcx, "settings-player-vlc-off");
     assert_eq!(page.computer.looks.get(), looks + 1, "looks again at once");
+    assert_eq!(page.told(), None, "taken back before the look answers");
     wait(SLOW, &mut vcx);
     assert_eq!(page.told().as_deref(), Some("Two"));
     let new = Some("New".to_owned());
@@ -163,4 +189,16 @@ fn a_player_hidden_during_a_look_is_not_shared(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-player-vlc-on");
     wait(SLOW, &mut vcx);
     assert_eq!(page.told(), new);
+}
+
+/// Edge case: the switch goes off in the moment that a look answers. Whichever
+/// is told first, nothing is shared once the switch is off.
+#[gpui::test(iterations = 20)]
+fn an_answer_after_off_is_not_shared(cx: &mut TestAppContext) {
+    let (page, mut vcx) = Page::open(cx);
+    page.computer.slow.set(true);
+    *page.computer.off_with.borrow_mut() = Some(Arc::clone(&page.store));
+    page.play(Some(vec![("vlc", "New")]), &mut vcx);
+    wait(SLOW, &mut vcx);
+    assert_eq!(page.told(), None);
 }

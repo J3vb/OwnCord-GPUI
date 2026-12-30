@@ -85,24 +85,34 @@ impl<W, T: PartialEq> Sharing<W, T> {
     }
 
     /// Drops an answer that is still on its way: it does not know the choice
-    /// the user just made. What was found stays until the next look.
-    pub(crate) fn look_anew(&mut self) {
+    /// the user just made. What was found stays until the next look, unless it
+    /// is `hidden` now: then this returns true and it is to be taken back
+    /// before anything else, for a server may refuse what comes next.
+    pub(crate) fn look_anew(&mut self, hidden: impl FnOnce(&T) -> bool) -> bool {
         self.looking = None;
+        let hidden = self.found().is_some_and(hidden);
+        if hidden {
+            self.found = Some(None);
+        }
+        hidden
     }
 
     /// Whether the looking has to start (`true`) or just ended (`false`), which
     /// drops an answer that is still on its way; `None` when it goes on as it
     /// was.
     pub(crate) fn turn(&mut self, cx: &App) -> Option<bool> {
-        let on = self.shares() && self.servers_show(cx) == Some(true);
-        if on == self.looking.is_some() {
-            return None;
+        let on = self.is_on(cx);
+        if on {
+            return self.looking.is_none().then_some(true);
         }
-        if !on {
-            self.looking = None;
-            self.found = None;
-        }
-        Some(on)
+        let (looking, found) = (self.looking.take(), self.found.take());
+        (looking.is_some() || found.is_some()).then_some(false)
+    }
+
+    /// Whether the user shares it and a server shows it. An answer that comes
+    /// in checks it: the word that it went off can stand behind it in line.
+    pub(crate) fn is_on(&self, cx: &App) -> bool {
+        self.shares() && self.servers_show(cx) == Some(true)
     }
 
     /// What the settings page says; `None` while the first look is under way.

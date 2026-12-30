@@ -136,7 +136,9 @@ impl GameDesk {
 
     /// The user changed a choice: a look under way does not know it.
     fn chosen(&mut self, cx: &mut Context<Self>) {
-        self.sharing.look_anew();
+        if (self.sharing).look_anew(|game| self.store.is_hidden(&game.game)) {
+            self.playground.share(None);
+        }
         self.follow(cx);
     }
 
@@ -162,6 +164,9 @@ impl GameDesk {
                 let Ok(look) = look else { return };
                 let found = look.await;
                 this.update(cx, |this, cx| {
+                    if !this.sharing.is_on(cx) {
+                        return;
+                    }
                     let game = found.and_then(|found| this.store.to_share(&found));
                     // Every time: a server that refused it for now, or that
                     // just connected, gets it with the next look.

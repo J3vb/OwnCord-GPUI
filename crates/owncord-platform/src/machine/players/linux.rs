@@ -17,6 +17,8 @@ use super::{PlayingSong, within};
 mod tests;
 
 const NAMES: &str = "org.mpris.MediaPlayer2.";
+/// `playerctld` says again what another player plays, under its own name.
+const MIRROR: &str = "org.mpris.MediaPlayer2.playerctld";
 const OBJECT: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const APP: &str = "org.mpris.MediaPlayer2";
@@ -40,7 +42,7 @@ pub(super) async fn playing_songs(skip: fn(&str) -> bool) -> Option<Vec<PlayingS
 async fn read(bus: &Connection, skip: fn(&str) -> bool, me: u32) -> Option<Vec<PlayingSong>> {
     let names = ask(bus, BUS, BUS_OBJECT, BUS, "ListNames", &()).await;
     let mut names: Vec<String> = names.ok()?.body().deserialize().ok()?;
-    names.retain(|name| name.starts_with(NAMES));
+    names.retain(|name| name.starts_with(NAMES) && name != MIRROR);
     names.sort();
     let mut songs = Vec::new();
     for name in &names {

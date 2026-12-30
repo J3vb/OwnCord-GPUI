@@ -117,6 +117,7 @@ async fn the_playing_ones_are_read_by_name() {
         "org.mpris.MediaPlayer2.paused",
         SPOTIFY,
         "org.mpris.MediaPlayer2.firefox.instance9",
+        MIRROR,
     ];
     let bus = Bus::new(NAMES, plays).await;
     let songs = bus.songs(|id| id == "firefox").await.unwrap();
