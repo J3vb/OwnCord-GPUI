@@ -153,7 +153,9 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **IMG-4** Decode on a bounded pool with a time budget and `catch_unwind`;
   failure is a placeholder.
 - **IMG-5** A helper-process decode sandbox is required before any C decoder.
-- **IMG-6** Video frame size ceilings checked before allocating.
+- **IMG-6** Video frame size ceilings checked before allocating: at most 4096
+  by 2304 pixels. A video's own index is held against the size of its file
+  before anything is made from it (D-700, D-701).
 - **IMG-7** GPUI never fetches: `App::set_http_client` is not called, `img()`
   gets only `ImageStore` render images or bundled assets.
 

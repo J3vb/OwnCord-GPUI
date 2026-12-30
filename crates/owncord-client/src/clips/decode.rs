@@ -291,10 +291,10 @@ impl Reader {
 /// Samples gathered so far, with the stream's shape once the first packet
 /// names it.
 #[derive(Default)]
-pub(super) struct Pcm {
-    pub(super) rate: u32,
-    pub(super) channels: u16,
-    pub(super) samples: Vec<i16>,
+pub(crate) struct Pcm {
+    pub(crate) rate: u32,
+    pub(crate) channels: u16,
+    pub(crate) samples: Vec<i16>,
 }
 
 impl Pcm {
@@ -343,7 +343,7 @@ impl Pcm {
     }
 }
 
-enum Decoder {
+pub(crate) enum Decoder {
     Symphonia {
         decoder: Box<dyn AudioDecoder>,
         scratch: Vec<i16>,
@@ -356,7 +356,7 @@ enum Decoder {
 }
 
 impl Decoder {
-    fn new(params: &AudioCodecParameters) -> Result<Self, ClipError> {
+    pub(crate) fn new(params: &AudioCodecParameters) -> Result<Self, ClipError> {
         if params.codec == CODEC_ID_OPUS {
             return Self::opus(params);
         }
@@ -405,7 +405,7 @@ impl Decoder {
         })
     }
 
-    fn decode(&mut self, packet: &Packet, out: &mut Pcm) -> Result<(), ClipError> {
+    pub(crate) fn decode(&mut self, packet: &Packet, out: &mut Pcm) -> Result<(), ClipError> {
         match self {
             Self::Symphonia { decoder, scratch } => {
                 let buf = match decoder.decode(packet) {
