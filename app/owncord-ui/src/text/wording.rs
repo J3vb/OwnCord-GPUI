@@ -3,8 +3,8 @@
 use super::{
     Key, age, calls, channels, composer, connect, device_sign_in, diagnostics, dms, forums,
     forward, games, invites, keybinds, manage, media, members, messages, moderation, music, people,
-    polls, profile, search, servers, settings, share, shell, standing, streamer, themes, updates,
-    video, voice, voice_keys_trust, voice_messages, watching,
+    polls, profile, search, servers, settings, share, shell, songs, standing, streamer, themes,
+    updates, video, voice, voice_keys_trust, voice_messages, watching,
 };
 
 /// Every text, by area. An area that is missing here is unused code to
@@ -37,6 +37,7 @@ const AREAS: &[&[Key]] = &[
     settings::ALL,
     share::ALL,
     shell::ALL,
+    songs::ALL,
     standing::ALL,
     streamer::ALL,
     themes::ALL,
@@ -140,6 +141,7 @@ const SAYS: &[(Key, &[Key])] = &[
     (Key::TalkNotWorking, &[Key::Settings, Key::TabKeybinds]),
     (Key::ThemePictureDesc, &[Key::ThemeCopy]),
     (Key::YourGamesDesc, &[Key::GameShow]),
+    (Key::YourPlayersDesc, &[Key::GameShow]),
     (Key::VoiceInputFailed, &[Key::Settings, Key::TabVoiceVideo]),
     (Key::VoiceOutputFailed, &[Key::Settings, Key::TabVoiceVideo]),
 ];
@@ -162,6 +164,9 @@ const AS_THERE: &[Key] = &[
     Key::AppearanceAccent,
     Key::AppearanceAccentDesc,
     Key::AppearanceDensityDesc,
+    Key::GameLooking,
+    Key::GameNoPrograms,
+    Key::GamePickDesc,
     Key::AccessTextSizeDesc,
     Key::SettingsSuppressEveryoneDesc,
     Key::ImagesLinkPreviewDesc,
@@ -225,11 +230,15 @@ const AS_THERE: &[Key] = &[
     Key::RoomTempHint,
     Key::ServerModeration,
     Key::ShareCrisp,
+    Key::ShareGameDesc,
+    Key::ShareMusicDesc,
     Key::ShareSetWindowsPicker,
     Key::ShareSetWindowsPickerDesc,
     Key::ShareSmooth,
     Key::VoiceConnected,
     Key::VoicePanelNoise,
+    Key::YourGamesDesc,
+    Key::YourPlayersDesc,
 ];
 
 /// Short marks, date patterns and formats that are capitals only.

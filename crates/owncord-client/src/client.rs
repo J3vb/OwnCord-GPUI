@@ -46,6 +46,7 @@ use owncord_core::ThreadQuery;
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::game::PlayedGame;
 use owncord_core::presence::PresenceChange;
+use owncord_core::song::PlayedSong;
 use owncord_core::threads::ThreadAction;
 use owncord_core::{
     AssetSource, ChannelsSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmPrivacy,
@@ -1237,6 +1238,11 @@ impl ClientHandle {
     /// not know yet, and only where the server shows games.
     pub fn share_game(&self, game: Option<&PlayedGame>) {
         self.tell_every_session(|| SessionCommand::Playing(game.cloned()));
+    }
+
+    /// Tells every server which song plays here, like [`Self::share_game`].
+    pub fn share_song(&self, song: Option<&PlayedSong>) {
+        self.tell_every_session(|| SessionCommand::Listening(song.cloned()));
     }
 
     /// Gives `command` to every session; one with a full queue misses it.

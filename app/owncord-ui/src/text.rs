@@ -71,6 +71,7 @@ mod servers;
 mod settings;
 mod share;
 mod shell;
+mod songs;
 mod standing;
 mod streamer;
 mod themes;

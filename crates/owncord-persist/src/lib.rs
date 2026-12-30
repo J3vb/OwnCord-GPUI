@@ -19,7 +19,7 @@ pub mod web_storage;
 
 pub use documents::{
     games, identity_pins, import_state, layout, leftovers, notify_choices, peer_volumes, pins,
-    profiles, settings, snapshot, themes, trusted_sites, unsent, update_state,
+    players, profiles, settings, snapshot, themes, trusted_sites, unsent, update_state,
 };
 pub use files::{atomic, blobs, document, logs, part_file, paths, theme_pictures, writer};
 
@@ -64,6 +64,10 @@ pub use peer_volumes::{
     SavedVolume, SavedVolumes,
 };
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
+pub use players::{
+    MAX_HIDDEN_PLAYERS, MAX_PLAYER_ID_CHARS, MAX_PLAYER_NAME_CHARS, MAX_SEEN_PLAYERS, PlayersFile,
+    SeenPlayer,
+};
 pub use profiles::{
     MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,
 };

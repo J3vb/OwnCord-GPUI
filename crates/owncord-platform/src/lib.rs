@@ -2,7 +2,7 @@
 //!
 //! Owns: Thin OS adapters: the keychain, owner-only file permissions, the
 //! single instance, deep-link registration, autostart entries, the tray,
-//! global keys, idle time, the display that stays on, cameras, screen and app
+//! global keys, idle time, the songs media players play, the display that stays on, cameras, screen and app
 //! sound capture, the graphics card list, network changes, notifications, the
 //! taskbar, window requests, the region format, the mark on downloaded files,
 //! YouTube's player in a web view, facts about this process, its limits and
@@ -30,8 +30,8 @@ mod windows;
 pub use capture::{app_sound, camera, screen};
 pub use install::{autostart, instance, scheme};
 pub use machine::{
-    crash, graphics, idle, launchers, network, process, programs, realtime, region, stack, system,
-    system_record,
+    crash, graphics, idle, launchers, network, players, process, programs, realtime, region, stack,
+    system, system_record,
 };
 pub use secrets::{keychain, perms, web_mark};
 pub use shell::{display_on, global_keys, notify, player, taskbar, tray, window};

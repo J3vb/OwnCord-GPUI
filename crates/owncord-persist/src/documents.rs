@@ -8,6 +8,7 @@ pub mod leftovers;
 pub mod notify_choices;
 pub mod peer_volumes;
 pub mod pins;
+pub mod players;
 pub mod profiles;
 pub mod settings;
 pub mod snapshot;
