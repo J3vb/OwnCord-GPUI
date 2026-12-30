@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
 use livekit::e2ee::EncryptionType;
+use livekit::options::FecProtection;
 use livekit::prelude::{
     RemoteParticipant, RemoteTrack, RemoteTrackPublication, TrackDimension, TrackKind, TrackSource,
 };
@@ -147,6 +148,9 @@ struct Receiving {
     /// Sources that sent a frame too large to draw: nothing more is received
     /// of them in this room.
     too_large: HashSet<VideoSource>,
+    /// Whether lost packets are repaired; `None` until that is first asked
+    /// for.
+    repair: Option<bool>,
     /// Sends the settings once more.
     settle: Option<AbortHandle>,
 }
@@ -198,6 +202,20 @@ impl VideoReceiver {
         refused
     }
 
+    /// Has the media server repair what gets lost, or no longer, in every
+    /// video now and later.
+    pub(super) fn repair(&self, on: bool) {
+        let mut receiving = self.lock();
+        if receiving.repair.unwrap_or(false) == on {
+            return;
+        }
+        receiving.repair = Some(on);
+        for publication in receiving.published.values().flat_map(Candidates::iter) {
+            publication.set_fec_protection(protection(on));
+        }
+        self.settle(&mut receiving);
+    }
+
     /// How `source` arrives now.
     pub(super) fn counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>> {
         let track = (self.lock().published.get(&source))
@@ -220,6 +238,10 @@ impl VideoReceiver {
         publication: &RemoteTrackPublication,
     ) -> Option<VideoSignal> {
         let mut receiving = self.lock();
+        if let Some(on) = receiving.repair {
+            // Kept by the SDK, and sent when the track arrives.
+            publication.set_fec_protection(protection(on));
+        }
         let turn = receiving
             .published
             .entry(source)
@@ -366,12 +388,26 @@ impl VideoReceiver {
             let Some(state) = state.upgrade() else { return };
             let receiving = state.lock().unwrap_or_else(PoisonError::into_inner);
             for publication in receiving.published.values().flat_map(Candidates::iter) {
-                publication.update_video_dimensions(publication.dimension());
+                match receiving.repair {
+                    // This message has the size in it, too.
+                    Some(on) => publication.set_fec_protection(protection(on)),
+                    None => publication.update_video_dimensions(publication.dimension()),
+                }
             }
         });
         if let Some(old) = receiving.settle.replace(settle.abort_handle()) {
             old.abort();
         }
+    }
+}
+
+/// After J3vb/OwnCord (AGPL-3.0) `Client/src/features/voice/videoFec.ts`: the
+/// adaptive mode adds packets only while the receiver reports loss.
+fn protection(repair: bool) -> FecProtection {
+    if repair {
+        FecProtection::adaptive()
+    } else {
+        FecProtection::DISABLED
     }
 }
 

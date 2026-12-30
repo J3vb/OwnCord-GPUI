@@ -65,7 +65,7 @@ pub mod voice;
 
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
 pub use capped_rows::CappedRows;
-pub use card_arrow::{ARROW, ArrowInk, ArrowSide, card_arrow};
+pub use card_arrow::{ARROW, ArrowInk, ArrowSide, CardButton, card_arrow, card_ring};
 pub use certificate::{CertPrompt, CertificateCard};
 pub use channel_icon::ChannelIcon;
 pub use components::{OnPerson, file_icon, opens_person};

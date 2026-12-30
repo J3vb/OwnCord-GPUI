@@ -5,7 +5,6 @@
 use std::future::poll_fn;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::pin::{Pin, pin};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -21,7 +20,7 @@ use gstreamer_video::{VideoCropMeta, VideoFrame, VideoFrameExt as _, VideoInfo};
 
 use super::run::NAP;
 use super::{Pictures, Shown, noted};
-use crate::screen::{Link, ScreenProblem, Size, SourceId};
+use crate::screen::{Link, ScreenProblem, Size};
 
 /// How long the desktop has for an answer that needs no user.
 const ANSWER: Duration = Duration::from_secs(10);
@@ -38,15 +37,6 @@ static APP: OnceLock<String> = OnceLock::new();
 /// The name of this app's desktop file, for the desktop's question.
 pub(in crate::capture::screen) fn name_app(id: &str) {
     APP.get_or_init(|| id.to_owned());
-}
-
-/// What the user picks in the desktop's own dialog, which each new number
-/// opens again.
-pub(super) fn source() -> SourceId {
-    static ASKED: AtomicU32 = AtomicU32::new(0);
-    SourceId::Portal {
-        ask: ASKED.fetch_add(1, Ordering::Relaxed),
-    }
 }
 
 /// Whether the pictures could be read, before the user is asked.

@@ -5,7 +5,7 @@ use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use std::sync::Arc;
 
 use crate::call::{DisconnectReason, KeyRole, VoiceOwner, VoiceParticipant, VoiceToken};
-use crate::camera::VideoSettings;
+use crate::camera::{VideoRules, VideoSettings};
 use crate::devices::{AudioProcessing, DeviceSelection, MicPreview};
 use crate::screen::ScreenShare;
 use crate::security::{CallSecurity, PeerAnnounce, PeerOffer};
@@ -155,13 +155,12 @@ pub enum VoiceDirective {
         /// On.
         on: bool,
     },
-    /// The most the server lets a person send in video, in bit/s (`0`: no
-    /// limit, as a call starts).
-    SetVideoCap {
+    /// What the server says of the video in its calls.
+    SetVideoRules {
         /// The call.
         owner: VoiceOwner,
-        /// Bit/s.
-        bps: u64,
+        /// All of it.
+        rules: VideoRules,
     },
     /// Mute or unmute the microphone (a call starts muted).
     SetMuted {

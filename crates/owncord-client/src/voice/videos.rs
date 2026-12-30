@@ -11,7 +11,7 @@
 use owncord_core::{OwnVideo, VoiceFrame, new_request_id};
 use owncord_proto::{ChannelId, RequestId, SessionId, WsErrorCode};
 use owncord_voice_api::{
-    CameraState, ScreenShare, ScreenShareState, ScreenSource, SharedSound, SoundTarget,
+    CameraState, ScreenShare, ScreenShareState, ScreenSource, SharedSound, SoundTarget, VideoRules,
     VoiceDirective, VoiceOwner,
 };
 use tokio::time::Instant;
@@ -192,29 +192,46 @@ impl VoiceOrchestrator {
         self.set_shared(st, SharedSound::Stream, sound);
     }
 
-    /// The engine goes on with the source `kept`, as the one `picked` in its
-    /// place does not work. Its sound follows.
+    /// What the server of `session` says of the video in its calls, for the
+    /// call that is held there and the next ones.
+    pub(super) fn set_video_rules(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        held_here: Option<VoiceOwner>,
+        rules: VideoRules,
+    ) {
+        if let Some(s) = st.sessions.get_mut(&session) {
+            s.video_rules = rules;
+        }
+        if let Some(owner) = held_here {
+            self.submit(st, VoiceDirective::SetVideoRules { owner, rules });
+        }
+    }
+
+    /// The engine goes on with the source `kept`, as nothing came of the one
+    /// `picked` in its place. Its sound follows. False when the user picked
+    /// something else meanwhile.
     pub(super) fn share_kept(
         &self,
         st: &mut State,
         owner: VoiceOwner,
         picked: ScreenSource,
         kept: ScreenSource,
-    ) {
+    ) -> bool {
         let videos = &mut st.videos;
         if videos.share.as_ref().map(|s| s.screen.source) != Some(picked) {
-            // The user picked something else meanwhile.
-            return;
+            return false;
         }
         let Some(at) = videos.earlier.iter().position(|s| s.screen.source == kept) else {
-            return;
+            return false;
         };
         let share = videos.earlier.remove(at);
         let sound = share.sound.clone();
         videos.share = Some(share);
         self.set_shared(st, SharedSound::Stream, sound);
         Self::media_of(st, owner).share_kept = Some((picked, kept));
-        self.notify_user(VoiceNotice::ScreenShareKept);
+        true
     }
 
     /// A new call starts: with the videos of the one before when that was

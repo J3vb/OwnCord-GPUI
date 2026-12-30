@@ -74,6 +74,7 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
             shares.update(cx, |s, cx| s.press(PreviewPlace::Panel, window, cx));
         }) as OnPress
     });
+    let share_button = shares.read(cx).button(PreviewPlace::Panel).clone();
     let noise = Arc::clone(&store);
     let mini = (models.clone(), actions);
     let shared = (models.clone(), music.clone());
@@ -89,6 +90,7 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
             preview.update(cx, |p, cx| p.press(PreviewPlace::Panel, cx));
         }),
         screen,
+        share_button,
         music: Rc::new(move |window, cx| {
             press_music.update(cx, |m, cx| m.press(window, cx));
         }),

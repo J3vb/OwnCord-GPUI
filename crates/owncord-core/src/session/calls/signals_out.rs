@@ -195,12 +195,13 @@ impl Task {
         self.signal_watching();
     }
 
-    /// Tells the orchestrator when the server's video limit changed.
-    pub(in crate::session) fn signal_video_cap(&mut self) {
-        let cap = self.domain.server().policies().max_video_bitrate;
-        if cap != self.video_cap {
-            self.video_cap = cap;
-            self.voice(VoiceSignal::VideoCap(cap));
+    /// Tells the orchestrator when what the server says of video changed.
+    pub(in crate::session) fn signal_video_rules(&mut self) {
+        let policies = self.domain.server().policies();
+        let (cap, repair) = (policies.max_video_bitrate, policies.video_fec);
+        if (cap, repair) != self.video_rules {
+            self.video_rules = (cap, repair);
+            self.voice(VoiceSignal::VideoRules { cap, repair });
         }
     }
 

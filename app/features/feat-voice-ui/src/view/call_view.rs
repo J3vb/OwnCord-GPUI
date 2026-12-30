@@ -98,6 +98,7 @@ impl CallView {
         let m = models.read(cx);
         let (grid, voice, navigator) = (m.call_grid.clone(), m.voice.clone(), m.navigator.clone());
         let focus = cx.focus_handle();
+        let share_button = own.shares.read(cx).button(at).clone();
         let subs = vec![
             cx.on_focus_out(&focus, window, |this, _, window, cx| {
                 this.end_full_screen_without_focus(window, cx);
@@ -124,6 +125,7 @@ impl CallView {
             cx.observe_window_bounds(window, |this, window, cx| this.sync(window, cx)),
             // The buttons show the user's own controls and the call's state.
             cx.observe(&voice, |_, _, cx| cx.notify()),
+            cx.observe(&share_button, |_, _, cx| cx.notify()),
             // Its volume changed, here or in another window.
             cx.observe_in(&own.music, window, |this, _, window, cx| {
                 this.sync_volumes(window, cx);
