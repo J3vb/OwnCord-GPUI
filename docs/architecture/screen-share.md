@@ -119,6 +119,9 @@ after three in a minute no new one is started (section 6).
 - Everything runs on the graphics card the screen hangs on, on most laptops the
   integrated one. When that card has
   no encoder the general lane is used; copying to a second card is left out.
+- The picker of Windows (D-681, `windows/picker.rs`), when the user wants that
+  one: the share's own thread asks and waits for the answer, and stops waiting
+  when the share ends.
 - Never: hooks, code in another process, reading its memory, elevation.
 
 **Linux**

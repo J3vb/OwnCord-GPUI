@@ -36,6 +36,10 @@
 - A track that ends takes its pictures with it at once
   (`VideoFeed::end`), also the one being made.
 
+- With the server's `voice_video_fec_enabled` every track that arrives asks for
+  repair data (`room/receive_video.rs`, D-680), so that a lost packet does not
+  need a new picture. The switch counts for tracks that are there already.
+
 ## This user's camera (D-282, D-283)
 
 - **Capture.** `owncord-platform::camera` lists and opens cameras (GStreamer
@@ -44,7 +48,9 @@
   picture to the chosen quality when it is larger, takes the full range of a
   JPEG camera to that of video (G-862), and gives it to the publication, the
   user's own tile and the preview. The first picture may
-  take 10 s; after it, 2 s without one are logged. A new capture first waits
+  take 10 s; after it, 2 s without one are logged. The diagnostics have a line
+  when a camera that is on sends no pictures any more, and one when it does
+  again (`engine/camera_flow.rs`). A new capture first waits
   for the threads of those before it, since most cameras open once, but 3 s at
   most: a driver that hangs holds up no other camera. The capture runs on
   while the window is hidden.
@@ -64,7 +70,7 @@
   its own. What comes of a publish that was given up is withdrawn.
 - **Sending.** `room/video_track.rs` builds the options: up to three sizes (VP9
   as one stream with layers), none for the Source quality, the rate under
-  the server's limit (`VoiceDirective::SetVideoCap`). `dynacast` pauses sizes
+  the server's limit (`VoiceDirective::SetVideoRules`). `dynacast` pauses sizes
   nobody watches. As for the microphone, nothing is published before the
   call is secured, and the send slot is set again on the new track.
 - **Format.** `engine/video_format.rs` sends the chosen format while everyone in
