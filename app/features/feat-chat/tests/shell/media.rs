@@ -126,8 +126,7 @@ fn the_window_lists_the_channels_files(cx: &mut TestAppContext) {
     assert_eq!(sent.media.last().name, "a");
     vcx.simulate_keystrokes("backspace enter");
     let panel = bounds(&mut vcx, "media-panel").size;
-    assert_eq!(panel.width, px(560.), "a pop-out, as the pins are");
-    assert!(panel.height > px(500.));
+    assert!(panel.width > px(1000.) && panel.height > px(600.));
 
     click(&mut vcx, "media-tab-files");
     assert_eq!(sent.media.last().kind, MediaKind::Files);
@@ -443,19 +442,4 @@ fn a_block_that_empties_the_window_reads_on(cx: &mut TestAppContext) {
     assert_eq!(sent.media.pages.borrow().len(), 1, "its end is far");
     block(&models, &mut vcx, &[2]);
     assert_eq!(names(&shell, &mut vcx), ["last.png"]);
-}
-
-/// The panel is one of the channel's pop-outs: the pins take its place, and
-/// a press beside it closes it.
-#[gpui::test]
-fn the_panel_is_one_of_the_pop_outs(cx: &mut TestAppContext) {
-    let (_, _, mut vcx) = open(cx, size(px(1280.), px(800.)));
-    click(&mut vcx, "toggle-media");
-    click(&mut vcx, "toggle-pins");
-    assert!(!drawn(&mut vcx, "media-panel") && drawn(&mut vcx, "pins-panel"));
-    click(&mut vcx, "toggle-media");
-    assert!(drawn(&mut vcx, "media-panel") && !drawn(&mut vcx, "pins-panel"));
-    vcx.simulate_click(gpui::point(px(20.), px(400.)), gpui::Modifiers::none());
-    vcx.run_until_parked();
-    assert!(!drawn(&mut vcx, "media-panel"));
 }

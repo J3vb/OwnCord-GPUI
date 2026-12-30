@@ -1,8 +1,9 @@
-//! The media panel (UI-98): the files posted in the main pane's channel, in
-//! a pop-out. Pictures and videos stand in a grid, the other files in a list,
-//! both under their months; a search, who posted them, the order and a rail of
-//! months narrow them down. A press on one shows its message. The files of
-//! blocked people are left out, and the header says how many (UI-190).
+//! The media window (UI-98): the files posted in the main pane's channel, in
+//! a dialog of most of the window. Pictures and videos stand in a grid, the
+//! other files in a list, both under their months; a search, who posted them,
+//! the order and a list of months narrow them down. A press on one shows its
+//! message. The files of blocked people are left out, and the header says how
+//! many (UI-190).
 //!
 //! What it shows is that of J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/messaging/{ChannelMediaGallery,channelMediaView}.ts`.
@@ -13,48 +14,55 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, AnyWindowHandle, App, Context, Div, ElementId, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task,
+    WeakEntity, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use owncord_client::channel_media::{ChannelMediaItem, MediaKind, MediaOrder};
+use owncord_client::clips::voice_clip;
+use owncord_client::downloads::shown_file_name;
+use owncord_client::images::ImageState;
 use owncord_client::my_uploads::StorageUsage;
-use owncord_client::types::{ChannelId, MessageId, SessionId, UserId, WindowKey};
+use owncord_client::types::{Attachment, ChannelId, MessageId, SessionId, UserId, WindowKey};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_services::Pictures;
-use owncord_ui::scroll_bar::{Bar, barred_list};
+use owncord_ui::components::label_text;
+use owncord_ui::dialog::close_later;
+use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
+use owncord_ui::tabs::TabLook;
 use owncord_ui::{
-    Button, ButtonKind, FieldEvent, Key, RowFocus, Text, TextField, Theme, VirtualRows, pressable,
+    Button, ButtonKind, FieldEvent, Key, LeftOut, MenuItem, OverlayHost, RowFocus, Text, TextField,
+    Theme, UserText, VirtualRows, file_icon, left_out, pressable,
 };
+use owncord_viewmodel::media_layout::{self, Tile};
 use owncord_viewmodel::media_pages::{MediaFoot, MediaPages, MediaRow, month_label};
-use owncord_viewmodel::{SettingsTab, ShownAgain, ViewModels, files};
+use owncord_viewmodel::{SettingsTab, ShownAgain, ViewModels, files, server_date};
 
 use super::media_keys::FileKeys;
-use super::popout::WIDTH;
+use super::pictures::decode_box;
 use super::shell::ServerShell;
 use crate::ChatActions;
 
-mod header;
-mod items;
 mod months;
 mod opening;
 mod posted_by;
 
-pub(crate) use opening::media_popout;
-
-use items::file_name;
-use months::RAIL;
 use posted_by::{Picked, PostedBy};
 
 /// Quiet time after the last typed letter before the names are searched.
 pub const SEARCH_DELAY: Duration = Duration::from_millis(300);
 
-/// Room at the left of the files and at their right, px.
-const PAD: (f32, f32) = (16., 8.);
-/// Between two pictures.
-const GAP: f32 = 4.;
+/// Room between the dialog and the window's edges, px.
+const MARGIN: f32 = 24.;
+/// The filters at the left.
+const SIDE_WIDTH: f32 = 190.;
+/// Room at each side of the files, and between two pictures.
+const PAD: f32 = 16.;
+const GAP: f32 = 6.;
 /// The least width of a picture.
-const TILE_LEAST: f32 = 96.;
+const TILE_LEAST: f32 = 150.;
 /// The next page is read when a row this near the end is drawn.
 const AHEAD: usize = 4;
 
@@ -63,14 +71,16 @@ pub(crate) struct MediaWindow {
     models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     shell: WeakEntity<ServerShell>,
+    host: WeakEntity<OverlayHost>,
+    window: AnyWindowHandle,
     session: SessionId,
     channel: ChannelId,
     pub(super) pages: MediaPages,
     /// The blocked people whose files show all the same.
     shown_again: ShownAgain,
     columns: usize,
-    /// The side of a picture, px.
-    tile: f32,
+    /// The size of a picture, px.
+    tile: (f32, f32),
     pub(super) rows: Rc<[MediaRow]>,
     pub(super) drawn: VirtualRows<MediaRow>,
     pub(super) keys: FileKeys,
@@ -96,6 +106,7 @@ impl MediaWindow {
             Rc<dyn ChatActions>,
             WeakEntity<ServerShell>,
         ),
+        host: &Entity<OverlayHost>,
         (session, channel): (SessionId, ChannelId),
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -138,12 +149,14 @@ impl MediaWindow {
             models,
             chat,
             shell,
+            host: host.downgrade(),
+            window: window.window_handle(),
             session,
             channel,
             pages,
             shown_again: ShownAgain::default(),
-            columns: 4,
-            tile: TILE_LEAST,
+            columns: 5,
+            tile: (TILE_LEAST, TILE_LEAST),
             rows: Rc::default(),
             drawn: VirtualRows::new(),
             keys: FileKeys::new(cx),
@@ -312,17 +325,8 @@ impl MediaWindow {
         });
     }
 
-    /// Closes the panel once this update is done with it.
     fn close(&self, cx: &mut Context<Self>) {
-        let shell = self.shell.clone();
-        cx.defer(move |cx| {
-            shell.update(cx, |s, cx| s.close_popout(cx)).ok();
-        });
-    }
-
-    /// Whether the list of people is open over the panel.
-    pub(crate) fn choosing(&self, cx: &App) -> bool {
-        self.from.read(cx).choosing()
+        close_later(&self.host, cx.entity_id(), self.window, cx);
     }
 
     fn covered(&self, item: &ChannelMediaItem) -> bool {
@@ -338,6 +342,184 @@ impl MediaWindow {
         let here = members.session() == Some(self.session);
         let member = members.member(user).filter(|_| here)?;
         Some(Arc::clone(&member.name).into())
+    }
+
+    /// The title with the channel, and the close button.
+    fn heading(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let tree = self.models.read(cx).shown_tree().read(cx);
+        let channel = tree
+            .channel(self.channel)
+            .filter(|_| tree.session() == Some(self.session))
+            .map(|c| Text::new(Key::ThreadIn).arg("channel", c.name.to_string()));
+        let me = cx.weak_entity();
+        let show = {
+            let me = me.clone();
+            move |window: &mut Window, cx: &mut App| {
+                // Show goes: the keyboard stays in the window, on Close.
+                if window.last_input_was_keyboard() {
+                    window.focus_next(cx);
+                }
+                drop(me.update(cx, Self::show_blocked));
+            }
+        };
+        let left_out = left_out(LeftOut::Files, self.pages.left_out(), show, cx);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(t.space.s2)
+            .h(t.layout.header_height)
+            .px(px(PAD))
+            .border_b_1()
+            .border_color(c.border)
+            .child(icon(IconName::Image).text_color(c.text_muted))
+            .child(
+                div()
+                    .text_size(t.text.lg)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c.header_primary)
+                    .child(Text::new(Key::MediaTitle).resolve()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(t.text.sm)
+                    .text_color(c.text_muted)
+                    .children(channel.map(|n| n.resolve())),
+            )
+            .children(left_out)
+            .child(
+                div().debug_selector(|| "media-panel-close".into()).child(
+                    Button::icon("media-close", IconName::X, Text::new(Key::MediaClose))
+                        .small()
+                        .on_click(move |_, cx| {
+                            me.update(cx, |this, cx| this.close(cx)).ok();
+                        }),
+                ),
+            )
+    }
+
+    fn search_box(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        div()
+            .debug_selector(|| "media-search".into())
+            .flex_1()
+            .min_w_0()
+            .max_w(px(300.))
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .gap(t.space.s1)
+            .px(t.space.s2)
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(c.border_control)
+            .bg(c.bg_input)
+            .child(
+                icon(IconName::Search)
+                    .size(px(14.))
+                    .text_color(c.text_muted),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .child(self.search.render_plain("media-search-field".into())),
+            )
+    }
+
+    /// The two kinds, and the search at the right.
+    fn tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let tab = |kind: MediaKind, id: &'static str, label: Key| {
+            let on = self.pages.query().kind == kind;
+            TabLook::Gallery
+                .tab(id, Text::new(label), on, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
+        };
+        TabLook::Gallery
+            .strip(cx)
+            .flex_none()
+            .items_center()
+            .pr(px(PAD))
+            .child(tab(MediaKind::Media, "media-tab-media", Key::MediaTabMedia))
+            .child(tab(MediaKind::Files, "media-tab-files", Key::MediaTabFiles))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_end()
+                    .py(px(4.))
+                    .child(self.search_box(cx)),
+            )
+    }
+
+    /// Who posted them, the order, and the months.
+    fn side(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let query = self.pages.query();
+        let me = cx.weak_entity();
+        let orders = [
+            (MediaOrder::Newest, Key::MediaNewest),
+            (MediaOrder::Oldest, Key::MediaOldest),
+        ];
+        let label = match query.order {
+            MediaOrder::Newest => Key::MediaNewest,
+            MediaOrder::Oldest => Key::MediaOldest,
+        };
+        let order = Button::new("media-order", ButtonKind::Secondary, Text::new(label))
+            .full_width()
+            .caret()
+            .with_menu(
+                orders
+                    .map(|(order, label)| {
+                        let me = me.clone();
+                        MenuItem::new(Text::new(label), move |_, cx| {
+                            me.update(cx, |this, cx| this.set_order(order, cx)).ok();
+                        })
+                    })
+                    .into(),
+            );
+        let label = |key: Key| {
+            div()
+                .pt(t.space.s2)
+                .pb(t.space.s1)
+                .text_size(t.text.xs)
+                .font_weight(FontWeight::BOLD)
+                .text_color(c.text_muted)
+                .child(Text::new(key).resolve().to_uppercase())
+        };
+        div()
+            .id("media-side")
+            .on_key_down(cx.listener(|this, ev, window, cx| {
+                if this.month_keys.on_key(ev, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .flex_none()
+            .w(px(SIDE_WIDTH))
+            .h_full()
+            .overflow_y_scroll()
+            .px(t.space.s3)
+            .pb(t.space.s3)
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(c.border)
+            .child(label(Key::MediaPostedBy))
+            .child(self.from.clone())
+            .child(label(Key::MediaSort))
+            .child(div().debug_selector(|| "media-order".into()).child(order))
+            .when(!self.pages.months().is_empty(), |d| {
+                d.child(label(Key::MediaMonth))
+                    .children(self.month_list(cx))
+            })
+            .with_bar_of(self.month_keys.scroll(), Bar::List)
     }
 
     /// "312 MB of 1 GB used" with the way to one's own files.
@@ -373,7 +555,8 @@ impl MediaWindow {
                 .flex()
                 .flex_none()
                 .gap(t.space.s2)
-                .px(px(PAD.0))
+                .px(px(PAD))
+                .pt(t.space.s3)
                 .text_size(t.text.sm)
                 .text_color(t.colors.text_muted)
                 .child(text.resolve())
@@ -402,11 +585,11 @@ impl MediaWindow {
             });
         }
         let t = *Theme::of(cx);
-        let row = div().w_full().pl(px(PAD.0)).pr(px(PAD.1));
+        let row = div().w_full().px(px(PAD));
         match self.rows.get(ix) {
             Some(MediaRow::Month(month, _)) => row
-                .pt(px(8.))
-                .pb(px(6.))
+                .pt(t.space.s2)
+                .pb(t.space.s1)
                 .text_size(t.text.sm)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.colors.header_secondary)
@@ -435,6 +618,131 @@ impl MediaWindow {
             }
             None => row.into_any_element(),
         }
+    }
+
+    /// A picture, or a box with the name of a video.
+    fn tile(&self, item: &ChannelMediaItem, scale: f32, cx: &Context<Self>) -> Stateful<Div> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let a = &item.attachment;
+        let (file, message) = (a.id.clone(), item.message_id);
+        let selector = format!("media-item-{file}");
+        let tile = div()
+            .id(ElementId::Name(selector.clone().into()))
+            .debug_selector(move || selector.clone())
+            .flex_1()
+            .min_w_0()
+            .h(px(self.tile.1))
+            .rounded(t.radius.md)
+            .overflow_hidden()
+            .bg(c.bg_secondary)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(t.space.s1)
+            .text_size(t.text.xs)
+            .text_color(c.text_muted)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.press(&file, message, cx)));
+        if self.covered(item) {
+            let word = Text::new(Key::PictureSpoiler).resolve();
+            return tile
+                .bg(c.bg_active)
+                .font_weight(FontWeight::BOLD)
+                .text_color(c.header_primary)
+                .child(word);
+        }
+        let name = file_name(a);
+        let tile = tile.tooltip(tooltip(name.clone()));
+        let named = |glyph: IconName| {
+            [
+                icon(glyph).size(px(24.)).into_any_element(),
+                div()
+                    .max_w_full()
+                    .px(t.space.s2)
+                    .truncate()
+                    .text_ellipsis_middle()
+                    .child(name.clone())
+                    .into_any_element(),
+            ]
+        };
+        if !media_layout::is_picture(a) {
+            let glyph = if files::is_video(a) {
+                IconName::Play
+            } else {
+                file_icon(files::kind(a))
+            };
+            return tile.children(named(glyph));
+        }
+        let place = Tile {
+            x: 0.,
+            y: 0.,
+            width: self.tile.0,
+            height: self.tile.1,
+        };
+        let size = decode_box(a.width.zip(a.height), &place, true, scale);
+        let previews = self.models.read(cx).picture_previews(self.session);
+        let preview = media_layout::takes_preview(a, previews, size);
+        match Pictures::attachment(self.session, &a.id, preview, size, cx) {
+            ImageState::Ready(picture) => {
+                tile.child(img(picture).size_full().object_fit(ObjectFit::Cover))
+            }
+            ImageState::Loading => tile.child(icon(IconName::Image).size(px(24.))),
+            ImageState::Failed(_) => tile.children(named(IconName::ImageOff)),
+        }
+    }
+
+    /// One file: its kind, name, size, who posted it and when.
+    fn file(&self, item: &ChannelMediaItem, cx: &Context<Self>) -> Stateful<Div> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let a = &item.attachment;
+        let m = self.models.read(cx);
+        let who = self.name_of(item.user.id, cx);
+        let who = who.unwrap_or_else(|| label_text(&item.user.username));
+        let date = server_date(&item.timestamp, m.times.read(cx), m.tz());
+        let meta = facts(a, &who, date.as_deref());
+        let (file, message) = (a.id.clone(), item.message_id);
+        let selector = format!("media-item-{file}");
+        div()
+            .id(ElementId::Name(selector.clone().into()))
+            .debug_selector(move || selector.clone())
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(t.space.s3)
+            .px(t.space.s2)
+            .py(t.space.s2)
+            .rounded(t.radius.md)
+            .cursor_pointer()
+            .hover(move |s| s.bg(c.bg_hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.press(&file, message, cx)))
+            .child(
+                icon(file_icon(files::kind(a)))
+                    .flex_none()
+                    .size(px(20.))
+                    .text_color(c.text_muted),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_ellipsis_middle()
+                            .text_color(c.text_normal)
+                            .child(file_name(a)),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(t.text.xs)
+                            .text_color(c.text_muted)
+                            .child(meta),
+                    ),
+            )
     }
 
     /// The line under the files, with Retry after a page that did not come.
@@ -480,13 +788,45 @@ impl MediaWindow {
     }
 }
 
+/// A file's name as every other place shows it.
+fn file_name(a: &Attachment) -> SharedString {
+    UserText::new(shown_file_name(&a.filename)).0
+}
+
+/// The window's width and height in a window of `w` by `h`: most of it, but
+/// no wider than five large pictures need.
+fn size_in((w, h): (f32, f32)) -> (f32, f32) {
+    let width = (w * 0.8).clamp(1024., 1200.).min(w - 2. * MARGIN);
+    let height = (h * 0.82).clamp(660., 880.).min(h - 2. * MARGIN);
+    (width, height)
+}
+
+/// Pictures in a row of a window of `width`, and the size of one.
+fn grid_in(width: f32) -> (usize, f32, f32) {
+    let room = width - SIDE_WIDTH - 2. * PAD;
+    let columns = (((room + GAP) / (TILE_LEAST + GAP)) as usize).clamp(1, 5);
+    let tile = (room + GAP) / columns as f32 - GAP;
+    (columns, tile, tile * 0.765)
+}
+
+/// The line under a file's name: a voice message's length, the size, who
+/// posted it and when.
+fn facts(a: &Attachment, who: &str, date: Option<&str>) -> String {
+    let length = voice_clip(a).map(|clip| files::clip_time(clip.length));
+    let size = files::size_text(a.size);
+    let parts = [length.as_deref(), Some(&*size), Some(who), date];
+    let parts: Vec<&str> = parts.into_iter().flatten().collect();
+    parts.join(" \u{b7} ")
+}
+
 impl Render for MediaWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
         let view = window.viewport_size();
-        let gap = Theme::of(cx).layout.frame_gap;
-        let width = f32::from(px(WIDTH).min(view.width - gap * 2.));
-        let (columns, tile) = grid_in(width);
-        self.tile = tile;
+        let (width, height) = size_in((view.width.into(), view.height.into()));
+        let (columns, tile_width, tile_height) = grid_in(width);
+        self.tile = (tile_width, tile_height);
         if self.columns != columns {
             self.columns = columns;
             self.redraw(cx);
@@ -502,45 +842,40 @@ impl Render for MediaWindow {
                 .min_h_0()
                 .child(barred_list(rows, &self.drawn.list(), Bar::Page))
         });
-        let files = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .children(rows)
-            .children(self.foot(cx));
         div()
-            .size_full()
+            .debug_selector(|| "media-panel".into())
+            .w(px(width))
+            .h(px(height))
             .flex()
             .flex_col()
+            .overflow_hidden()
+            .rounded(t.radius.lg)
+            .bg(c.bg_primary)
+            .border_1()
+            .border_color(c.border_strong)
+            .shadow_lg()
+            .text_color(c.text_normal)
             .child(self.heading(cx))
             .child(self.tabs(cx))
-            .child(self.toolbar(cx))
-            .children(self.storage_line(cx))
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(files)
-                    .children(self.month_rail(cx)),
+                div().flex_1().min_h_0().flex().child(self.side(cx)).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .children(self.storage_line(cx))
+                        .children(rows)
+                        .children(self.foot(cx)),
+                ),
             )
     }
 }
 
-/// Pictures in a row of a panel of `width`, and the side of one.
-fn grid_in(width: f32) -> (usize, f32) {
-    let room = width - RAIL - PAD.0 - PAD.1;
-    let columns = (((room + GAP) / (TILE_LEAST + GAP)) as usize).max(1);
-    (columns, (room + GAP) / columns as f32 - GAP)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::items::facts;
     use super::*;
-    use owncord_client::types::Attachment;
 
     #[test]
     fn a_voice_message_says_how_long_it_is() {
@@ -563,14 +898,17 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_has_four_columns_and_fewer_in_a_narrow_panel() {
-        assert_eq!(grid_in(560.).0, 4);
-        assert_eq!(grid_in(400.).0, 3);
-        assert_eq!(grid_in(150.).0, 1);
-        for width in [560., 400., 320.] {
-            let (columns, tile) = grid_in(width);
-            assert!(tile >= TILE_LEAST);
-            let used = columns as f32 * (tile + GAP) - GAP + RAIL + PAD.0 + PAD.1;
+    fn the_grid_has_five_columns_and_fewer_in_a_small_window() {
+        let columns = |w, h| grid_in(size_in((w, h)).0).0;
+        assert_eq!(columns(2560., 1400.), 5);
+        assert_eq!(columns(1280., 720.), 5);
+        assert_eq!(columns(900., 640.), 4);
+        assert_eq!(columns(640., 480.), 2);
+        for (w, h) in [(2560., 1400.), (1280., 720.), (640., 480.)] {
+            let (width, height) = size_in((w, h));
+            assert!(width < w && height < h);
+            let (columns, tile, _) = grid_in(width);
+            let used = columns as f32 * (tile + GAP) - GAP + SIDE_WIDTH + 2. * PAD;
             assert!((used - width).abs() < 0.1);
         }
     }
