@@ -40,11 +40,11 @@ const THREE: &[(i64, &str, Option<&str>)] = &[
     (3, "Doge", None),
 ];
 
-/// Opens the stickers from the "+", under "Create a poll": these tests have
-/// no uploads.
+/// Opens the stickers from the "+", beside "Poll": these tests have no
+/// uploads.
 pub(super) fn open_stickers(vcx: &mut VisualTestContext) {
     click(vcx, "plus");
-    vcx.simulate_keystrokes("down down enter");
+    vcx.simulate_keystrokes("down right enter");
     vcx.run_until_parked();
 }
 
@@ -103,7 +103,7 @@ fn a_sticker_sent_from_a_thread_shows_its_newest_replies(cx: &mut TestAppContext
     vcx.run_until_parked();
     assert!(!at_end(&mut vcx));
     click(&mut vcx, "thread-plus");
-    vcx.simulate_keystrokes("down down enter");
+    vcx.simulate_keystrokes("down right enter");
     vcx.run_until_parked();
     click(&mut vcx, "pick-sticker-1");
     assert_eq!(sent.stickers.borrow()[0].0, ch(50));

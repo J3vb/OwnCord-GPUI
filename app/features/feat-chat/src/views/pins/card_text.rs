@@ -63,10 +63,10 @@ pub(super) fn card_text(
         })
 }
 
-/// When the message was written.
-pub(super) fn written_at(row: &MessageRow, m: &ViewModels, cx: &App) -> String {
+/// The day the message was written.
+pub(super) fn written_on(row: &MessageRow, m: &ViewModels, cx: &App) -> String {
     parse_rfc3339(&row.timestamp)
         .and_then(|unix| local_time(unix, m.tz()))
-        .map(|local| m.times.read(cx).full_date_time(local))
+        .map(|local| m.times.read(cx).medium_date(local.date()))
         .unwrap_or_default()
 }

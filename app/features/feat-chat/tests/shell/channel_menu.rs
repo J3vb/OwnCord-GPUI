@@ -85,7 +85,7 @@ fn a_voice_channels_chat_opens_without_joining(cx: &mut TestAppContext) {
     };
     assert!(voice(&mut vcx).is_empty());
     DEVELOPER_MODE.set(true);
-    assert_eq!(voice(&mut vcx), ["Lounge", "Copy channel ID"]);
+    assert_eq!(voice(&mut vcx), ["Lounge", "Copy Channel ID"]);
 }
 
 /// Developer mode adds the channel's id, last in the menu of every kind of
@@ -95,12 +95,12 @@ fn developer_mode_offers_the_channel_id(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
     let menu =
         |vcx: &mut VisualTestContext, id| shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-    assert!(!has(&menu(&mut vcx, 2), "Copy channel ID"));
+    assert!(!has(&menu(&mut vcx, 2), "Copy Channel ID"));
     DEVELOPER_MODE.set(true);
     for id in [2, 10] {
         let items = menu(&mut vcx, id);
-        assert_eq!(items.last().unwrap().label(), "Copy channel ID");
-        choose(&mut vcx, &items, &["Copy channel ID"]);
+        assert_eq!(items.last().unwrap().label(), "Copy Channel ID");
+        choose(&mut vcx, &items, &["Copy Channel ID"]);
         let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
         assert_eq!(copied, Some(id.to_string()));
     }

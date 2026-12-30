@@ -30,6 +30,10 @@ serde_json.workspace = true
 workspace = true
 
 [[test]]
+name = "tabs"
+required-features = ["test-support"]
+
+[[test]]
 name = "overlay"
 required-features = ["test-support"]
 

@@ -63,8 +63,8 @@ keys! {
     PersonChangeRoles = "Change roles";
     /// The button on a profile with what is done less often.
     PersonMore = "More";
-    /// "Copy user ID".
-    PersonCopyId = "Copy user ID";
+    /// "Copy User ID".
+    PersonCopyId = "Copy User ID";
     /// Why Message and Call are grey without a connection.
     PersonOffline = "You are not connected to the server right now.";
     /// Why Message and Call are grey for a blocked person.
