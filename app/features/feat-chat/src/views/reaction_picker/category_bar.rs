@@ -1,10 +1,8 @@
 //! The rail of buttons left of the grid that jump to a category.
 
-use std::sync::Arc;
-
 use gpui::{
     ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ScrollStrategy, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_ui::kit::tooltip;
@@ -56,7 +54,7 @@ impl ReactionPicker {
                 let on = current == Some(s);
                 let id = ElementId::Name(format!("emoji-cat-{}", s.id()).into());
                 let glyph = match (s, &first) {
-                    (Section::Server, Some(first)) => SharedString::from(Arc::clone(first)),
+                    (Section::Server, Some(code)) => format!(":{code}:").into(),
                     _ => s.glyph().into(),
                 };
                 let picture = cell(&glyph, px(20.), names, scale, cx);

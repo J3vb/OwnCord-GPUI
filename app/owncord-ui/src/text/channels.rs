@@ -152,8 +152,22 @@ keys! {
     ThreadReplyOne = "1 reply";
     /// A thread's reply count: "{n} replies".
     ThreadReplies = "{n} replies";
-    /// The starter chip's last reply: "last {when}".
-    ThreadLast = "last {when}";
+    /// A thread without messages.
+    ThreadNoMessages = "No messages yet";
+    /// A thread with one message.
+    ThreadMessageOne = "1 message";
+    /// A thread's message count: "{n} messages".
+    ThreadMessages = "{n} messages";
+    /// Past the count a thread is told exactly: "{n}+ messages".
+    ThreadMessagesCapped = "{n}+ messages";
+    /// A thread's last message, under a minute ago.
+    ThreadAgoNow = "just now";
+    /// A thread's last message: "{n} min ago".
+    ThreadAgoMinutes = "{n} min ago";
+    /// A thread's last message: "{n} h ago".
+    ThreadAgoHours = "{n} h ago";
+    /// A thread's last message: "{n} d ago".
+    ThreadAgoDays = "{n} d ago";
     /// The thread composer's placeholder.
     ThreadPlaceholder = "Message {name}";
     /// The message menu's Create thread (UI-31).

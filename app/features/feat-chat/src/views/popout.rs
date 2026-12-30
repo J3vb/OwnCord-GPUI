@@ -63,10 +63,9 @@ impl Body {
     }
 }
 
-/// Row `ix` of a virtual list, with the `edge` around the rows and the gap
+/// Row `ix` of a virtual list, with the `edge` around the rows and the `gap`
 /// that a box with all of them keeps below each.
-pub(super) fn spaced(ix: usize, last: bool, edge: Pixels, row: AnyElement, cx: &App) -> Div {
-    let gap = Theme::of(cx).space.s2;
+pub(super) fn spaced(ix: usize, last: bool, edge: Pixels, gap: Pixels, row: AnyElement) -> Div {
     div()
         .w_full()
         .px(edge)
