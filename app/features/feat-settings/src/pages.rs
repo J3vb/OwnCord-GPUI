@@ -18,7 +18,7 @@ use crate::narrow::narrow;
 use crate::search::{found_in, marked, normalized};
 
 mod setting_row;
-pub use setting_row::{RowLabel, row};
+pub use setting_row::{RowLabel, field, row};
 
 /// A tab's label.
 pub fn tab_label(tab: SettingsTab) -> Key {
@@ -238,7 +238,8 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::AccessChat,
         ],
         SettingsTab::VoiceVideo => &[
-            Key::SettingsDevices,
+            Key::VoiceMicrophone,
+            Key::VoiceSpeakers,
             Key::MicSensitivityHeading,
             Key::MicProcessingHeading,
             Key::CameraHeading,

@@ -114,7 +114,6 @@ const SAYS: &[(Key, &[Key])] = &[
     (Key::LogOutForgets, &[Key::AutoConnect]),
     (Key::MicModeNoKey, &[Key::Settings, Key::TabKeybinds]),
     (Key::MicModeUnseen, &[Key::Settings, Key::TabKeybinds]),
-    (Key::MicSensitivityDesc, &[Key::MicManual]),
     (Key::ModNicknameBody, &[Key::ModNicknameReset]),
     (Key::PrivacyRequestsDesc, &[Key::DmRequestsTab]),
     (Key::RecoveryCodesLeft, &[Key::Settings, Key::TabAccount]),

@@ -300,8 +300,6 @@ keys! {
     TabLogs = "Diagnostics & logs";
     /// Settings tab.
     TabAbout = "About";
-    /// Voice & video section.
-    SettingsDevices = "Devices";
     /// "Theme".
     SettingsTheme = "Theme";
     /// Notifications section heading.

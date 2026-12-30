@@ -45,11 +45,11 @@
 "app/features/feat-settings/src/profile_page.rs" = 600
 "app/features/feat-settings/src/standing.rs" = 750
 "app/features/feat-settings/src/voice_keys.rs" = 800
-"app/features/feat-settings/src/window.rs" = 1450
+"app/features/feat-settings/src/window.rs" = 1350
 "app/owncord-app/src/actions/chat.rs" = 900
 "app/owncord-services/src/clips.rs" = 550
 "app/owncord-ui/src/components.rs" = 900
-"app/owncord-ui/src/kit.rs" = 1950
+"app/owncord-ui/src/kit.rs" = 1900
 "app/owncord-ui/src/message_list.rs" = 1000
 "app/owncord-ui/src/message_row.rs" = 800
 "app/owncord-ui/src/rich_text.rs" = 1300
@@ -112,10 +112,9 @@
 "app/features/feat-profiles items" = 110
 "app/features/feat-settings BadEnding::render" = 110
 "app/features/feat-settings MicrophoneSettings::level_bar" = 160
-"app/features/feat-settings MicrophoneSettings::render" = 120
 "app/features/feat-settings PicturePart::section" = 120
 "app/features/feat-settings ProfilePage::section" = 120
-"app/features/feat-settings SettingsWindow::new" = 200
+"app/features/feat-settings SettingsWindow::new" = 190
 "app/features/feat-settings UploadsPage::file_row" = 110
 "app/features/feat-settings sample" = 130
 "app/features/feat-voice-ui CallView::dock" = 160
