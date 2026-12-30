@@ -384,7 +384,7 @@ const SHAPE: Shape = Shape {
 
 fn share(cursor: bool) -> (Share, Receiver<Told>) {
     let request = Request {
-        source: desktop_picks().unwrap(),
+        source: desktop_picks(false).unwrap(),
         shape: SHAPE,
         output: Output::Pictures,
         cursor,
@@ -455,9 +455,9 @@ fn the_desktop_asks_and_pipewire_gives_the_pictures() {
 
     // One thing to share, and another question each time.
     assert_eq!(sources(), Ok(Vec::new()));
-    let first = desktop_picks().unwrap();
+    let first = desktop_picks(false).unwrap();
     assert!(matches!(first, SourceId::Portal { .. }));
-    assert_ne!(Some(first), desktop_picks());
+    assert_ne!(Some(first), desktop_picks(false));
 
     // The user says no: no second question.
     let (_share, told) = share(true);

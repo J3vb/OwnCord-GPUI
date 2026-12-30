@@ -105,6 +105,7 @@
   "voice.share_fps": ["15", "30", "60"],
   "voice.share_mode": ["detail", "motion"],
   "voice.share_quality": ["low", "medium", "high", "source"],
+  "voice.share_windows_picker": [true, false],
   "voice.streamer_key": [0, 6143],
   "voice.video_format": ["auto", "vp8", "h264", "vp9"],
   "voice.voice_buffer_ms": [0, 300]

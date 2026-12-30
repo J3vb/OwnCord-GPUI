@@ -25,7 +25,7 @@ use owncord_ui::voice::call_name;
 pub use owncord_ui::voice::{
     PhaseTone, extra_text, phase_line, phase_text, secured_text, tone_color,
 };
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{CardButton, Key, Text, Theme};
 use owncord_viewmodel::{
     CallExtra, CallQuality, OwnMic, PanelPhase, ViewModels, VoicePanel, WhyOff, format_call_timer,
     now_unix_ms,
@@ -64,6 +64,8 @@ pub(crate) struct CallButtons {
     pub(crate) camera: super::call::Press,
     /// The share button; without a handler it is not there.
     pub(crate) screen: Option<super::call::Press>,
+    /// The share button, for the card above it.
+    pub(crate) share_button: Entity<CardButton>,
     /// The music button.
     pub(crate) music: super::call::Press,
     /// Whose music the user listens to.
@@ -99,6 +101,7 @@ pub struct VoicePanelView {
     grant: grant_mic::Grant,
     /// `None` without calls with video.
     calls: Option<CallButtons>,
+    _share: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -150,6 +153,7 @@ impl VoicePanelView {
             panel_left: Rc::default(),
             grant: grant_mic::Grant::default(),
             calls: None,
+            _share: None,
             _subscriptions: subs,
         }
     }
@@ -194,6 +198,7 @@ impl VoicePanelView {
 
     /// Shows the buttons of calls with video.
     pub(crate) fn set_call_buttons(&mut self, calls: CallButtons, cx: &mut Context<Self>) {
+        self._share = Some(cx.observe(&calls.share_button, |_, _, cx| cx.notify()));
         self.calls = Some(calls);
         cx.notify();
     }

@@ -10,6 +10,7 @@ use gpui::{
 };
 use owncord_client::types::{SessionId, UserId};
 use owncord_client::{SettingValue, SettingsStore};
+use owncord_ui::CardButton;
 
 use crate::music::{self, Music};
 use crate::preview::{self, CameraPreview, PreviewPlace};
@@ -43,6 +44,8 @@ pub struct CallUi {
     /// The voice panel's share button is pressed; `None` where no screen can
     /// be shared.
     pub screen: Option<OnPress>,
+    /// That button, for the card above it.
+    pub share_button: Entity<CardButton>,
     /// The voice panel's music button is pressed.
     pub music: OnPress,
     /// Whose music the user listens to, for in the voice panel; it draws

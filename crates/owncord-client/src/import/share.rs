@@ -2,6 +2,13 @@
 //! `Client/src/lib/voice/videoShareModes.ts`: what was never saved there
 //! follows from the rest.
 
+/// The switches: our setting, and the name of theirs.
+pub(super) const SWITCHES: [(&str, &str); 3] = [
+    ("voice.share_cursor", "screenShareCursor"),
+    ("voice.share_copy", "screenShareBackupLayer"),
+    ("voice.share_windows_picker", "screenShareWindowsPicker"),
+];
+
 /// The saved choices, as they were written.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Share {
