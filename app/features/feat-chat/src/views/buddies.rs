@@ -159,7 +159,7 @@ pub(super) fn column(
         Key::MembersNotLoaded
     };
     let list = match rows {
-        Some(rows) => rows.into_any_element(),
+        Some(rows) => div().size_full().pt(px(8.)).child(rows).into_any_element(),
         None if to_come => super::placeholders::member_rows(cx).into_any_element(),
         None => div()
             .debug_selector(|| "member-list-empty".into())
