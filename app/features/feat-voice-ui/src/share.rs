@@ -204,6 +204,26 @@ impl ScreenShares {
         cx.notify();
     }
 
+    /// The screen share key: stops, or opens the picker in `window`.
+    pub(crate) fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on(cx) {
+            self.stop(cx);
+            return;
+        }
+        let voice = self.models.read(cx).voice.read(cx);
+        let can = voice.held() && voice.why_off(CallExtra::Screen).is_none();
+        if can && self.picker.is_none() {
+            self.pick(false, window, cx);
+        }
+    }
+
+    /// Stops what is shared, if anything is.
+    pub(crate) fn stop_if_on(&mut self, cx: &mut Context<Self>) {
+        if self.on(cx) {
+            self.stop(cx);
+        }
+    }
+
     /// Opens the picker in `window`; to `change` only what is shared. Where
     /// the desktop picks, its dialog opens at once. The one of Windows, when
     /// the user wants that, comes after the picker's choices.

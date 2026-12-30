@@ -24,6 +24,7 @@ use std::time::Instant;
 
 use feat_settings::KeysNow;
 use gpui::{App, AppContext as _, Entity, Global, Subscription, Task};
+use owncord_client::keybinds::{KeyAction, KeyCombo, Keys};
 use owncord_client::platform::global_keys::{
     Backend, GlobalKeys, Held, KeyCode, KeysStatus, Watched,
 };
@@ -55,8 +56,8 @@ struct Picked {
     talk_key: Option<KeyCode>,
     mute: Option<KeyCode>,
     deafen: Option<KeyCode>,
-    disconnect: Option<KeyCode>,
-    streamer: Option<KeyCode>,
+    disconnect: Option<KeyCombo>,
+    streamer: Option<KeyCombo>,
 }
 
 /// Where the user's own mute and deafen go; the client outside tests.
@@ -105,25 +106,18 @@ struct VoiceKeys {
 impl Global for VoiceKeys {}
 
 impl VoiceKeys {
-    /// A saved code that names no usable key is no key, and a key that two
-    /// shortcuts have is the first one's: doing both would undo itself.
+    /// The keys as the Keybinds page shows them: a saved code that names no
+    /// usable key is no key, and a key that two shortcuts have is the first
+    /// one's.
     fn picked(&self) -> Picked {
-        let voice = self.settings.group(SettingGroup::Voice);
-        let code = |name| i32::try_from(voice.int(name)).ok();
-        let key = |name| code(name).and_then(KeyCode::shortcut);
-        let mute = key(registry::MUTE_KEY);
-        let deafen = key(registry::DEAFEN_KEY).filter(|k| Some(*k) != mute);
-        let disconnect =
-            key(registry::DISCONNECT_KEY).filter(|k| Some(*k) != mute && Some(*k) != deafen);
-        let talk_key = code(registry::PUSH_TO_TALK_KEY).and_then(KeyCode::push_to_talk);
+        let keys = Keys::load(&self.settings);
         Picked {
-            talk: talk_key.filter(|_| self.talks_by_key()),
-            talk_key,
-            mute,
-            deafen,
-            disconnect,
-            streamer: key(registry::STREAMER_KEY)
-                .filter(|k| ![mute, deafen, disconnect].contains(&Some(*k))),
+            talk: keys.talk.filter(|_| self.talks_by_key()),
+            talk_key: keys.talk,
+            mute: keys.mute,
+            deafen: keys.deafen,
+            disconnect: keys.of(KeyAction::Disconnect),
+            streamer: keys.of(KeyAction::Streamer),
         }
     }
 
