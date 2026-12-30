@@ -228,7 +228,9 @@ impl MemberRows {
                 .children(row)
                 .into_any_element()
         });
-        let rows = rows.py(px(8.));
+        // The space above stands outside: a list leaves it out of where it says
+        // a row is (G-941).
+        let rows = rows.pb(px(8.));
         let rows = barred_list(rows, &self.rows.list(), Bar::List);
         Some(self.keys.area(rows.id("member-rows")))
     }
