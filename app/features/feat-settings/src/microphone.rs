@@ -26,7 +26,7 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use crate::controls::{SetSwitch, on_off};
-use crate::pages::{self, SetSegment, Setting, section, segments};
+use crate::pages::{self, SetSegment, Setting, section, segments, segments_control};
 use crate::{KeysNow, SettingsActions};
 
 pub(crate) const INPUT_MODE: Setting = Setting::new(registry::INPUT_MODE, Key::MicInputMode);
@@ -463,6 +463,22 @@ pub(crate) struct MicParts {
 }
 
 impl MicrophoneSettings {
+    fn mode_control(&self, talk: bool, set: SetSegment, cx: &App) -> AnyElement {
+        let options = [("voice", Key::MicModeVoice), ("key", Key::VoiceKeyTalk)];
+        let chosen = usize::from(talk);
+        segments_control(
+            "input_mode",
+            &options,
+            &self.input_focus,
+            chosen,
+            true,
+            set,
+            cx,
+        )
+        .pill()
+        .into_any_element()
+    }
+
     pub(crate) fn parts(&mut self, window: &Window, cx: &mut Context<Self>) -> MicParts {
         let me = cx.entity().downgrade();
         let pick = |set: fn(&Self, usize)| -> SetSegment {
@@ -475,12 +491,8 @@ impl MicrophoneSettings {
             })
         };
         let (talk, problem) = self.talk(cx);
-        let input = segments(
-            "input_mode",
-            &[("voice", Key::MicModeVoice), ("key", Key::VoiceKeyTalk)],
-            &self.input_focus,
-            usize::from(talk),
-            true,
+        let input = self.mode_control(
+            talk,
             pick(|m, i| {
                 let mode = if i == 0 {
                     registry::VOICE_ACTIVITY
@@ -492,7 +504,6 @@ impl MicrophoneSettings {
                     .set(registry::INPUT_MODE, SettingValue::Text(mode.into()))
                     .ok();
             }),
-            window,
             cx,
         );
         let flag = |name: &str, key: &'static str, cx: &mut Context<Self>| {

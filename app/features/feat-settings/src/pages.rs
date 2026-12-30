@@ -372,16 +372,27 @@ pub fn segments(
     _: &Window,
     cx: &App,
 ) -> AnyElement {
+    segments_control(name, options, focus, chosen, enabled, set, cx).into_any_element()
+}
+
+/// [`segments`] before it is an element, for a caller that styles it.
+pub fn segments_control(
+    name: &str,
+    options: &[(&'static str, Key)],
+    focus: &[FocusHandle],
+    chosen: usize,
+    enabled: bool,
+    set: SetSegment,
+    cx: &App,
+) -> Segments {
     let control = Segments::new(format!("settings-{name}"), chosen)
         .enabled(enabled)
         .fill(narrow(cx))
         .focus(focus)
         .on_pick(move |i, window, cx| set(i, window, cx));
-    (options.iter())
-        .fold(control, |control, &(suffix, label)| {
-            control.segment(suffix, Text::new(label).resolve())
-        })
-        .into_any_element()
+    (options.iter()).fold(control, |control, &(suffix, label)| {
+        control.segment(suffix, Text::new(label).resolve())
+    })
 }
 
 #[cfg(test)]
