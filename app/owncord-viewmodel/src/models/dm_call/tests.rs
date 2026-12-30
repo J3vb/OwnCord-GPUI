@@ -126,6 +126,27 @@ fn one_panel_has_the_tiles_while_it_is_on_the_screen(cx: &mut TestAppContext) {
     assert_eq!(r.pane(), None, "another server is on the screen");
 }
 
+/// The mini player stands in for a folded panel; its way back opens the panel.
+#[gpui::test]
+fn the_way_back_to_a_call_opens_its_folded_panel(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.with(|m, cx| {
+        let dms = vec![fixtures::dm(LOUNGE, "ann", 2, "hello")];
+        fixtures::set_dms(m, session(), dms, cx);
+        fixtures::lounge(m, session(), 2, &[2], &[], cx);
+        fixtures::call(m, session(), Duration::ZERO, cx);
+    });
+    for from in [LOUNGE, 1] {
+        r.navigate(|n| {
+            n.open_channel(session(), ch(from));
+        });
+        r.grid(|g| g.set_folded(true));
+        assert_eq!(r.pane(), None);
+        r.with(|m, cx| m.update(cx, |m, cx| m.open_call(cx)));
+        assert_eq!(r.pane(), Some(DmPane::Main), "from {from}");
+    }
+}
+
 /// Edge case: the user hid the call or moved it to its own window, and takes
 /// another call without leaving that one first.
 #[gpui::test]

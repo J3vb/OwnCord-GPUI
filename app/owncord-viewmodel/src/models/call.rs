@@ -303,8 +303,8 @@ impl ViewModels {
         }
     }
 
-    /// Opens the call in the main pane, or brings its own window to the
-    /// front. Does nothing without one.
+    /// Opens the call in the main pane, with the panel of a DM's call unfolded,
+    /// or brings its own window to the front. Does nothing without one.
     pub fn open_call(&self, cx: &mut App) {
         let Some((session, channel)) = self.voice.read(cx).place() else {
             return;
@@ -320,6 +320,11 @@ impl ViewModels {
             }
         }
         self.set_call_closed(false, cx);
+        self.call_grid.update(cx, |g, cx| {
+            if g.set_folded(false) {
+                cx.notify();
+            }
+        });
         self.navigator.update(cx, |n, cx| {
             if n.open_channel(session, channel) {
                 cx.notify();
