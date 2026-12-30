@@ -163,7 +163,7 @@ pub(in crate::views) fn top_bar(
     // Every other page has it in its own header.
     let page = shell.content(cx) == Some(MainContent::Moderation);
     let menu = (fold == Fold::Narrow && page).then(|| sidebar_menu(cx).into_any_element());
-    let search = super::super::search::search_field(shell, window, cx);
+    let search = super::super::search_window::search_button(shell, window, cx);
     // Both sides are as wide as each other, so search stands in the middle.
     let side = || div().flex_1().w_0().min_w_0().flex().items_center();
     let start = side()

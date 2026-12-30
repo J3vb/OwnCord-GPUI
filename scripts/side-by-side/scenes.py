@@ -82,8 +82,17 @@ SCENES = (
           rust=(("on", "Direct", CORNER), ("on", "Chats"), ("on", "Hi Alice"),
                 ("click", 1070, 302))),
     Scene("moderation", (("click", 249, 89),), "Reports"),
+    Scene("moderation-report", (("click", 249, 89), ("on", "reported for")), "Review"),
+    Scene("create-channel", (("click", 223, 89), ("on", "Create Channel")), "Cancel"),
+    Scene("create-category", (("click", 223, 89), ("on", "Create Category")), "Cancel"),
+    Scene("edit-channel", (("ron", "random", LEFT), ("on", "Edit Channel")), "Cancel"),
+    Scene("delete-channel", (("ron", "random", LEFT), ("on", "Delete Channel")), "Cancel"),
+    Scene("purge", (("ron", "random", LEFT), ("on", "Purge Messages")), "Confirm Purge",
+          rust_see="Cancel"),
     Scene("announcements", go("announcements"), "announcements"),
     Scene("forum", go("ideas"), "Crash on start"),
+    Scene("forum-new-post", go("ideas") + (("click", 1198, 147),), "Cancel",
+          rust=go("ideas") + (("on", "New Post"),)),
     # The current client's controls come from the system's web view: on Windows
     # they are Chromium's, which this client's are drawn after.
     Scene("video", (*go("pictures"), ("wheel", 640, 400, 20)), "Sunset clip"),

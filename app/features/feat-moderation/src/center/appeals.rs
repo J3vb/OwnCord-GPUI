@@ -6,11 +6,12 @@ use owncord_client::moderation::{
     QueueState,
 };
 use owncord_client::types::UserId;
+use owncord_ui::moderation_words::state_key;
 use owncord_ui::{Key, Text};
 
 use super::list::{Drafts, Line};
 use super::queue::Said;
-use super::words::{APPEAL_FILTERS, appeal_done, appeal_refused};
+use super::words::{APPEAL_FILTERS, appeal_count, appeal_done, appeal_refused};
 use super::{ModerationCenter, Tab};
 use crate::center::queue::{Load, Source};
 
@@ -95,9 +96,12 @@ pub fn standing(appeal: &AppealDetail, me: UserId) -> Standing {
 impl Drafts for Appeals {
     const FILTERS: &'static [(Self::Filter, Key)] = &APPEAL_FILTERS;
     const LIST_FAILED: Key = Key::ModAppealsFailed;
-    const LIST_EMPTY: Key = Key::ModAppealsNone;
+    const INTRO: Key = Key::ModAppealIntro;
     const DETAIL_FAILED: Key = Key::ModAppealFailed;
-    const PICK: Key = Key::ModPickAppeal;
+
+    fn count(filter: AppealFilter, count: usize) -> Text {
+        appeal_count(filter, count)
+    }
 
     fn line(center: &ModerationCenter, row: &Self::Row, cx: &App) -> Line {
         let names = center.names();
@@ -107,8 +111,10 @@ impl Drafts for Appeals {
             id: row.id.clone(),
             title: from.resolve(),
             who: None,
-            state: row.state,
-            time: names.time(&row.created_at.0, cx),
+            state: Text::new(state_key(row.state)).resolve(),
+            time: Text::new(Key::ModRowFiled)
+                .arg("date", names.time(&row.created_at.0, cx))
+                .resolve(),
         }
     }
 

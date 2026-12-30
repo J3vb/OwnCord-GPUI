@@ -3,8 +3,8 @@
 use super::{
     Key, age, calls, channels, composer, connect, device_sign_in, diagnostics, dms, forums,
     forward, games, invites, keybinds, manage, media, members, messages, moderation, music, people,
-    polls, profile, search, servers, settings, share, shell, songs, standing, streamer, themes,
-    updates, video, voice, voice_keys_trust, voice_messages, watching,
+    polls, profile, report, search, servers, settings, share, shell, songs, standing, streamer,
+    themes, updates, video, voice, voice_keys_trust, voice_messages, watching,
 };
 
 /// Every text, by area. An area that is missing here is unused code to
@@ -28,6 +28,7 @@ const AREAS: &[&[Key]] = &[
     members::ALL,
     messages::ALL,
     moderation::ALL,
+    report::ALL,
     music::ALL,
     people::ALL,
     polls::ALL,
@@ -148,6 +149,11 @@ const SAYS: &[(Key, &[Key])] = &[
 /// Texts that are, letter by letter, those of the current client, which has
 /// other habits than these rules (D-597).
 const AS_THERE: &[Key] = &[
+    Key::ForumFailed,
+    Key::ForumNewPost,
+    Key::ModRetry,
+    Key::ModEnforceHint,
+    Key::ChannelSlowLater,
     Key::CopyUserId,
     Key::DmShowMembers,
     Key::DmShowProfile,
@@ -193,7 +199,6 @@ const AS_THERE: &[Key] = &[
     Key::AccessRoleColours,
     Key::AccessRoleColoursDesc,
     Key::StartMinimized,
-    Key::CopyUserId,
     Key::EmojiSearch,
     Key::PinsTitle,
     Key::CallCardAcceptWord,
@@ -206,6 +211,9 @@ const AS_THERE: &[Key] = &[
     Key::CallViewPeople,
     Key::CallViewStrip,
     Key::HeaderSearch,
+    Key::SearchLoadingMore,
+    Key::SearchMessagesPlaceholder,
+    Key::SearchSearching,
     Key::MemberForceLogout,
     Key::KeybindsGlobalHint,
     Key::KeybindsGlobalUnsupported,

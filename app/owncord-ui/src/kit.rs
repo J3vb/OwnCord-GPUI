@@ -146,8 +146,6 @@ gpui_kit::assets::icon_assets!(
         ZoomOut,
         LayoutGrid,
         List,
-        Columns2,
-        GalleryVertical,
         Tag,
         Maximize,
         Minimize,
@@ -589,6 +587,11 @@ impl TextField {
         let muted = Theme::of(cx).colors.text_muted;
         self.input(id)
             .prefix(icon(IconName::Search).size(gpui::px(14.)).text_color(muted))
+    }
+
+    /// The field with `lead` before the text.
+    pub fn render_led(&self, id: ElementId, lead: gpui::Div) -> impl IntoElement + use<> {
+        self.input(id).large().prefix(lead)
     }
 
     /// A masked field with an eye button that shows the text.

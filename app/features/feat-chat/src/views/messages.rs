@@ -1264,10 +1264,9 @@ pub fn main_pane(
         channel.map_or_else(Default::default, |ch| {
             (
                 ch.name.to_string().into(),
-                // Content in place of the chat shows the topic its own way.
                 ch.topic
                     .as_ref()
-                    .filter(|t| !t.is_empty() && content.is_none())
+                    .filter(|t| !t.is_empty() && !page)
                     .map(|t| owncord_ui::streamer::written(t, cx)),
             )
         });

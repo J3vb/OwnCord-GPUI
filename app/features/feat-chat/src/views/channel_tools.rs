@@ -22,8 +22,9 @@ use crate::actions::ToggleMembers;
 const TOOL: (f32, f32) = (28., 18.);
 const SEARCH_W: f32 = 160.;
 
-/// The box that opens the message search in the top bar.
-fn search_box(cx: &Context<ServerShell>) -> AnyElement {
+/// The box that opens the message search under itself.
+fn search_box(shell: &ServerShell, cx: &Context<ServerShell>) -> AnyElement {
+    let search_header = shell.search_header.clone();
     let t = *Theme::of(cx);
     let c = t.colors;
     owncord_ui::pressable(div().id("header-search"), cx)
@@ -45,6 +46,8 @@ fn search_box(cx: &Context<ServerShell>) -> AnyElement {
         .text_color(c.text_muted)
         .cursor_pointer()
         .on_click(cx.listener(|this, _, window, cx| this.focus_message_search(window, cx)))
+        .relative()
+        .child(super::dm_bar::probe(search_header))
         .child(icon(IconName::Search).size(px(14.)))
         .child(
             div()
@@ -180,7 +183,7 @@ pub(super) fn channel_tools(
         .flex()
         .items_center()
         .gap(px(4.))
-        .child(search_box(cx))
+        .child(search_box(shell, cx))
         .children(calls.into_iter().flatten())
         .when(open, |d| d.child(buttons))
 }

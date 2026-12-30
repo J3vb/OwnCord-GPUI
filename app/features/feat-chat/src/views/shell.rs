@@ -39,7 +39,7 @@ use super::opened_focus::{focus_opened, focus_shell};
 use super::own_status::OwnStatus;
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
-use super::search_panel::{PANEL_WIDTH, SearchMode, ThreadHit};
+use super::search_open::ThreadHit;
 use super::upload_tray::{Pane, UploadTray};
 use super::voice::CallLook;
 use crate::ChatActions;
@@ -105,19 +105,17 @@ pub struct ServerShell {
     pub(crate) tabs_width: Rc<Cell<f32>>,
     /// The server tab a dragged one is over, and what a drop there does.
     pub(crate) tab_over: Option<(TabItem, Side)>,
-    /// The top bar's search field and its picked result (UI-09).
+    /// The box of Ctrl+K.
+    pub(crate) switcher: super::switcher::Switcher,
+    /// The field of the search window (UI-09).
     pub(crate) search: TextField,
-    pub(crate) search_pick: usize,
-    pub(crate) jump_list: super::search::JumpList,
-    pub(crate) jump_scroll: gpui::UniformListScrollHandle,
-    /// What Enter in the field does (Ctrl+K jumps, Ctrl+F searches).
-    pub(crate) search_mode: super::search_panel::SearchMode,
-    /// The message search results, in the right panel while open (UI-32).
-    pub(crate) search_panel: Option<super::search_panel::SearchPanel>,
-    /// The filter list under the field in message-search mode.
+    /// The message search, while its window is open.
+    pub(crate) search_window: Option<super::search_run::SearchWindow>,
+    /// The filter list in that window.
     pub(crate) search_suggest: Option<super::search_suggest::FilterList>,
-    /// The words of the last Enter in that mode were too few to search.
-    pub(crate) search_short: bool,
+    /// Where the search button and the header's box were at the last frame.
+    pub(crate) search_top: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
+    pub(crate) search_header: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
     /// one of them changed.
     pub(crate) names: Names,
@@ -174,11 +172,9 @@ pub struct ServerShell {
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
     pub(super) member_rows: super::member_rows::MemberRows,
-    /// The channel sidebar, the member list and the results of a search,
-    /// drawn only on change.
+    /// The channel sidebar and the member list, drawn only on change.
     sidebar_pane: Entity<CachedColumn>,
     pub(super) member_pane: Entity<CachedColumn>,
-    pub(super) search_pane: Entity<CachedColumn>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about, and the one shown
@@ -276,6 +272,7 @@ impl ServerShell {
             cx,
         );
         let search = TextField::new(Text::new(Key::SearchMessagesPlaceholder), false, window, cx);
+        let switcher = super::switcher::Switcher::new(window, cx);
         let own_status = OwnStatus::new(window, cx);
         let m = models.read(cx);
         let (servers, tree, members, navigator, activity, direct) = (
@@ -300,16 +297,13 @@ impl ServerShell {
                 ComposerEvent::Changed => this.composer_changed(cx),
             }),
             search.subscribe(window, cx, |this, ev, window, cx| match ev {
-                FieldEvent::Submit => match this.search_mode {
-                    SearchMode::Jump => this.submit_jump(window, cx),
-                    SearchMode::Messages => this.submit_message_search(window, cx),
-                },
+                FieldEvent::Submit => this.search_submit(window, cx),
+                FieldEvent::Changed => this.search_typed(window, cx),
+            }),
+            (switcher.field).subscribe(window, cx, |this, ev, window, cx| match ev {
+                FieldEvent::Submit => this.submit_switcher(window, cx),
                 FieldEvent::Changed => {
-                    this.search_pick = 0;
-                    this.search_short = false;
-                    this.jump_scroll
-                        .scroll_to_item(0, gpui::ScrollStrategy::Top);
-                    this.refresh_search_suggest(window, cx);
+                    this.switcher.typed();
                     cx.notify();
                 }
             }),
@@ -355,7 +349,7 @@ impl ServerShell {
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
             let took = me.update(cx, |s, cx| {
-                s.pick_key(k, window, cx) || s.search_typed_key(k, window, cx)
+                s.pick_key(k, window, cx) || s.switcher_search_key(k, window, cx)
             });
             if took.unwrap_or(false) {
                 cx.stop_propagation();
@@ -574,7 +568,6 @@ impl ServerShell {
         };
         let sidebar_pane = CachedColumn::sidebar(&models, cx);
         let member_pane = CachedColumn::members(&models, cx);
-        let search_pane = CachedColumn::search(&models, cx);
         let (focus, popout_focus) = (cx.focus_handle(), cx.focus_handle());
         subs.push(super::floating::watch(&focus, window, cx));
         let member_rows = super::member_rows::MemberRows::new(window, cx);
@@ -587,7 +580,6 @@ impl ServerShell {
         let mut shell = Self {
             sidebar_pane,
             member_pane,
-            search_pane,
             models,
             tray,
             chat,
@@ -620,15 +612,13 @@ impl ServerShell {
             today_cell,
             tabs_width: Rc::new(Cell::new(f32::INFINITY)),
             tab_over: None,
+            switcher,
             search,
-            search_pick: 0,
-            jump_list: super::search::JumpList::default(),
-            jump_scroll: gpui::UniformListScrollHandle::new(),
             names,
-            search_mode: SearchMode::Messages,
-            search_panel: None,
+            search_window: None,
             search_suggest: None,
-            search_short: false,
+            search_top: Rc::default(),
+            search_header: Rc::default(),
             members_overlay: false,
             sidebar_overlay: false,
             shows: Default::default(),
@@ -819,16 +809,8 @@ impl ServerShell {
         if let Some(session) = session {
             self.member_rows.follow(session, window, cx);
         }
-        if self
-            .search_panel
-            .as_ref()
-            .is_some_and(|p| Some(p.session) != session)
-        {
-            self.search_panel = None;
-        }
-        // A thread opened over the results takes their place.
-        if self.search_panel.is_some() && navigator.read(cx).thread_panel().is_some() {
-            self.replace_search_panel(window, cx);
+        if self.search_session().is_some_and(|s| Some(s) != session) {
+            self.close_search(window, cx);
         }
         let target = (self.sync_age_gate(session.zip(channel), window, cx))
             .filter(|_| self.content(cx).is_none());
@@ -1024,7 +1006,7 @@ impl ServerShell {
             JumpLanding::Found => JUMP_FLASH,
             JumpLanding::Gone | JumpLanding::Failed => Duration::ZERO,
         };
-        super::search_panel::jump_notice(landing, cx);
+        super::search_open::jump_notice(landing, cx);
         self.end_flash(channel, message, delay, cx);
     }
 
@@ -1295,7 +1277,7 @@ impl ServerShell {
     /// Whether the column on the right shows, docked or over the chat.
     pub(super) fn right_column_shown(&self, fold: Fold, cx: &App) -> bool {
         let open = self.models.read(cx).navigator.read(cx).members_open();
-        self.members_overlay || (Self::members_docked(fold, open) && self.search_panel.is_none())
+        self.members_overlay || Self::members_docked(fold, open)
     }
 
     /// The fold for `window`'s width now.
@@ -1325,17 +1307,11 @@ impl Render for ServerShell {
             self.sidebar_overlay = false;
         }
         let members = self.models.read(cx).navigator.read(cx).members_open();
-        let searching = self.search_panel.is_some();
-        // No wider than a small window has room for.
-        let room = window.viewport_size().width - t.space.s2 * 2.;
-        let search_width = px(PANEL_WIDTH).min(room);
-        // The search results take the place of the thread and the members.
         // The open post of a forum's reader gets the room.
         let reading = fold != Fold::Narrow
             && self.thread_panel.read(cx).thread().is_some()
-            && !searching
             && self.models.read(cx).reads_beside(cx);
-        let thread = (!searching && self.thread_panel.read(cx).thread().is_some()).then(|| {
+        let thread = (self.thread_panel.read(cx).thread().is_some()).then(|| {
             div()
                 .relative()
                 .h_full()
@@ -1351,8 +1327,7 @@ impl Render for ServerShell {
         });
         let popout = super::pins::pins_popout(self, window, cx)
             .or_else(|| super::thread_list::threads_popout(self, window, cx));
-        let search_in_layout = fold == Fold::Wide && searching;
-        let members_in_layout = Self::members_docked(fold, members) && !searching;
+        let members_in_layout = Self::members_docked(fold, members);
         let (thread_docked, thread_over) = match thread {
             Some(p) if fold != Fold::Narrow => (Some(p), None),
             p => (None, p),
@@ -1431,17 +1406,6 @@ impl Render for ServerShell {
                                 .child(p),
                         )
                     })
-                    .when(search_in_layout, |d| {
-                        d.child(CachedColumn::column(&self.search_pane, search_width))
-                    })
-                    .when(searching && !search_in_layout, |d| {
-                        d.child(
-                            overlay(div())
-                                .debug_selector(|| "search-overlay".into())
-                                .right(gap)
-                                .child(CachedColumn::column(&self.search_pane, search_width)),
-                        )
-                    })
                     .when(self.members_overlay, |d| {
                         d.child(
                             overlay(div())
@@ -1469,6 +1433,8 @@ impl Render for ServerShell {
             .children(self.picker_view())
             .children(self.volume_menu.clone())
             .children(self.share_picker())
+            .children(super::search_window::search_window(self, window, cx))
+            .children(super::switcher::switcher(self, window, cx))
             .child(self.overlay.clone())
     }
 }

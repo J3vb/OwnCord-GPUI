@@ -2,6 +2,7 @@
 //! and the numbers a channel can have.
 
 use gpui::{FontWeight, ParentElement as _, Styled as _, div, prelude::FluentBuilder as _};
+use owncord_ui::theme::ThemeTokens;
 use owncord_ui::{Key, Text};
 
 /// Most characters in a channel's name.
@@ -18,11 +19,7 @@ pub(super) fn limit(text: &str, most: u32) -> Option<u32> {
 }
 
 /// A field's label, with how much of the most it holds.
-pub(super) fn label(
-    t: &owncord_ui::theme::ThemeTokens,
-    text: Key,
-    count: Option<(usize, usize)>,
-) -> gpui::Div {
+pub(super) fn label(t: &ThemeTokens, text: Key, count: Option<(usize, usize)>) -> gpui::Div {
     let c = t.colors;
     div()
         .mb(t.space.s1)
@@ -38,6 +35,24 @@ pub(super) fn label(
                 .when(now > most, |d| d.text_color(c.text_danger))
                 .child(format!("{now}/{most}"))
         }))
+}
+
+/// The line under the name: its limit, or by how much it is over.
+pub(super) fn name_hint(t: &ThemeTokens, used: usize) -> gpui::Div {
+    let over = used > MAX_NAME_CHARS;
+    let text = if over {
+        format!("{used}/{MAX_NAME_CHARS}").into()
+    } else {
+        Text::new(Key::LimitLineHint)
+            .arg("max", MAX_NAME_CHARS.to_string())
+            .resolve()
+    };
+    div()
+        .mt(t.space.s1)
+        .text_size(t.text.xs)
+        .text_color(t.colors.text_muted)
+        .when(over, |d| d.text_color(t.colors.text_danger))
+        .child(text)
 }
 
 #[cfg(test)]

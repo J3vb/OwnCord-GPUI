@@ -1,4 +1,5 @@
-//! The row under the "Jump to" list that searches the messages (UI-09).
+//! The row of Ctrl+K that searches the messages (UI-09), and the filter
+//! words of the search window.
 
 use super::*;
 
@@ -31,7 +32,7 @@ fn the_words_typed_to_jump_search_the_messages(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("ctrl-enter");
     vcx.run_until_parked();
     assert_eq!(queries(&sent), ["general"]);
-    bounds(&mut vcx, "search-panel");
+    bounds(&mut vcx, "search-window");
     assert_eq!(field(&shell, &mut vcx), "general", "the words stay");
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(1)), "no jump");
 
@@ -65,11 +66,11 @@ fn words_that_match_no_place_search_with_enter(cx: &mut TestAppContext) {
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(1)));
 }
 
-/// A filter under the row joins the words, and the list for it opens.
+/// A filter button joins its word to the words, and the list for it opens.
 #[gpui::test]
 fn a_filter_joins_the_words(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
-    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_keystrokes("ctrl-f");
     vcx.simulate_input("lobby");
     vcx.run_until_parked();
     click(&mut vcx, "search-add-in:");
@@ -81,18 +82,22 @@ fn a_filter_joins_the_words(cx: &mut TestAppContext) {
     assert_eq!(queries(&sent), ["lobby in:general"]);
 }
 
-/// Edge case: a single character is too little to search. The field says so
-/// until something else is typed, and the results of before stay.
+/// Edge case: a single character is too little to search. The window says so
+/// in place of the results of before; an empty field shows nothing.
 #[gpui::test]
 fn too_few_characters_say_so(cx: &mut TestAppContext) {
-    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
     script(&sent, 0, Ok(page(&["The lobby link"])));
     search_for(&mut vcx, "lobby");
-    vcx.simulate_keystrokes("ctrl-k");
+    bounds(&mut vcx, "search-hit-0");
+    vcx.simulate_keystrokes("backspace backspace backspace backspace backspace");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("search-results").is_none());
     vcx.simulate_input("x");
-    vcx.simulate_keystrokes("ctrl-enter");
+    vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     bounds(&mut vcx, "search-too-short");
+    assert!(vcx.debug_bounds("search-hit-0").is_none());
     assert_eq!(queries(&sent), ["lobby"]);
     vcx.simulate_input("y");
     vcx.run_until_parked();
@@ -100,4 +105,5 @@ fn too_few_characters_say_so(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert_eq!(queries(&sent), ["lobby", "xy"]);
+    assert_eq!(field(&shell, &mut vcx), "xy");
 }

@@ -39,21 +39,16 @@ impl HitWords {
     }
 }
 
-/// The header over `group`: a direct message by its title, which the server
+/// The name over `group`: a direct message by its title, which the server
 /// does not send, and anything else as a channel.
 pub(super) fn group_header(shell: &ServerShell, group: &HitGroup, cx: &App) -> Text {
     let session = shell.search_session();
     let dm =
         session.and_then(|s| super::dm_data::dm_title(shell.models.read(cx), s, group.channel, cx));
-    let count = group.hits.len().to_string();
-    let text = match dm {
+    match dm {
         Some(title) => Text::new(Key::SearchGroupDirect).arg("name", title),
         // One that was closed since.
-        None if group.name.is_empty() => {
-            let name = Text::new(Key::SearchClosedDirect).resolve();
-            Text::new(Key::SearchGroupDirect).arg("name", name)
-        }
+        None if group.name.is_empty() => Text::new(Key::SearchClosedDirect),
         None => Text::new(Key::SearchGroupHeader).arg("name", streamer::line(&group.name, cx).0),
-    };
-    text.arg("count", count)
+    }
 }

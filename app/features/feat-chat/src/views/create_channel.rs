@@ -21,12 +21,15 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, UserText, VirtualRows};
 use owncord_viewmodel::{ChannelDraft, ChannelGroup, ChannelTree, GroupKey, Right, ViewModels};
 
-use super::channel_fields::{MAX_NAME_CHARS, label};
+use super::channel_fields::{MAX_NAME_CHARS, label, name_hint};
 use super::channel_menu::MenuSource;
 use super::refused::{channel_change, close_without, keep_changed};
 use crate::ChatActions;
 
+mod head;
 mod preview;
+
+use head::{head, lead, topic_label};
 
 /// Most characters in a channel's topic.
 pub(super) const MAX_TOPIC_CHARS: usize = 1024;
@@ -238,75 +241,6 @@ impl CreateChannel {
         })
         .detach();
     }
-
-    /// The cards that say what each type is for.
-    fn types(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let ring = owncord_ui::focus_ring(cx);
-        let forums = self.models.read(cx).policies(self.session).forums;
-        let shown = (TYPES.iter().zip(&self.cards))
-            .filter(|((kind, ..), _)| forums || *kind != ChannelKind::Forum);
-        let cards = shown.map(|((kind, glyph, label, hint, id), focus)| {
-            let (kind, on) = (*kind, *kind == self.kind);
-            let id = format!("channel-type-{id}");
-            let selector = id.clone();
-            let ring = ring.clone();
-            div()
-                .id(SharedString::from(id))
-                .debug_selector(move || selector)
-                .track_focus(focus)
-                .w(px(226.))
-                .flex_grow_1()
-                .min_h(px(64.))
-                .px(t.space.s3)
-                .py(t.space.s2)
-                .flex()
-                .items_center()
-                .gap(t.space.s3)
-                .rounded(t.radius.md)
-                .border_1()
-                .border_color(if on { c.accent } else { c.border_control })
-                .focus_visible(move |s| s.shadow(ring.clone()))
-                .cursor_pointer()
-                .when(on, |d| d.bg(c.accent.opacity(0.12)))
-                .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
-                .on_click(cx.listener(move |this, _, window, cx| this.pick(kind, window, cx)))
-                .child(
-                    div()
-                        .w(px(20.))
-                        .flex()
-                        .justify_center()
-                        .text_size(t.text.lg)
-                        .text_color(if on { c.accent_text } else { c.text_muted })
-                        .child(glyph.mark(16.)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(t.text.md)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c.header_primary)
-                                .child(Text::new(*label).resolve()),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.text.sm)
-                                .text_color(c.text_muted)
-                                .child(Text::new(*hint).resolve()),
-                        ),
-                )
-        });
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(t.space.s2)
-            .children(cards.collect::<Vec<_>>())
-            .into_any_element()
-    }
 }
 
 /// The "+" on the header of the group `key`, whose id is `id`.
@@ -377,6 +311,12 @@ pub(super) fn no_channels(source: Option<MenuSource>, cx: &App) -> AnyElement {
 }
 
 /// An example for the empty name field.
+/// The name of `kind`, as on its card.
+pub(super) fn type_label(kind: ChannelKind) -> Text {
+    let card = TYPES.iter().find(|row| row.0 == kind);
+    Text::new(card.map_or(Key::ChannelTypeText, |row| row.2))
+}
+
 fn name_example(kind: ChannelKind) -> Text {
     Text::new(match kind {
         ChannelKind::Voice => Key::ChannelNameVoice,
@@ -504,22 +444,22 @@ impl Render for CreateChannel {
             .flex()
             .flex_col()
             .gap(t.space.s4)
-            .child(types)
+            .child(div().child(label(&t, Key::ChannelType, None)).child(types))
             .child(
                 div()
-                    .child(label(&t, Key::ChannelName, Some((name, MAX_NAME_CHARS))))
-                    .child(self.name.render("channel-name-input".into()))
+                    .child(label(&t, Key::ChannelName, None))
+                    .child(
+                        self.name
+                            .render_led("channel-name-input".into(), lead(&t, self.kind)),
+                    )
+                    .child(name_hint(&t, name))
                     .when_some(self.error.clone(), |d, (e, _)| {
                         d.child(error_line(&t, "create-channel-error", e))
                     }),
             )
             .child(
                 div()
-                    .child(label(
-                        &t,
-                        Key::ChannelTopicOptional,
-                        Some((topic, MAX_TOPIC_CHARS)),
-                    ))
+                    .child(topic_label(&t, topic))
                     .child(self.topic.render("channel-topic-input".into())),
             )
             .child(
@@ -540,53 +480,15 @@ impl Render for CreateChannel {
             );
         div()
             .debug_selector(|| "create-channel".into())
-            .w(px(740.))
+            .w(px(720.))
             .max_w_full()
-            .rounded(t.radius.lg)
+            .rounded(t.radius.sm)
             .bg(c.bg_primary)
             .border_1()
             .border_color(c.border)
-            .child(
-                div()
-                    .px(t.space.s5)
-                    .py(t.space.s3)
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s3)
-                    .border_b_1()
-                    .border_color(c.border)
-                    .child(
-                        div()
-                            .text_size(t.text.xl)
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c.header_primary)
-                            .child(Text::new(Key::ChannelCreate).resolve()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .text_color(c.text_muted)
-                            .child(
-                                Text::new(Key::ChannelCreateIn)
-                                    .arg("group", place.to_string())
-                                    .resolve(),
-                            ),
-                    )
-                    .child(
-                        Button::icon(
-                            "create-channel-close",
-                            IconName::X,
-                            Text::new(Key::AccountSecurityClose),
-                        )
-                        .small()
-                        .on_click(move |_, cx| {
-                            shut.update(cx, |d, cx| d.close(cx)).ok();
-                        }),
-                    ),
-            )
+            .child(head(&t, place, move |_, cx| {
+                shut.update(cx, |d, cx| d.close(cx)).ok();
+            }))
             .child(
                 div()
                     .id("create-channel-body")

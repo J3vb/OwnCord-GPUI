@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 use owncord_ui::{ButtonKind, Key, Theme};
 
-use super::{Drafts, ModerationCenter, row_name};
+use super::{Drafts, LIST_SHARE, ModerationCenter, ROW, STALE, row_name};
 use crate::center::queue::{Load, Queue};
 use crate::parts::{button, hint_key};
 
@@ -17,6 +17,7 @@ impl ModerationCenter {
     pub(super) fn list<S: Drafts>(
         &self,
         queue: &Entity<Queue<S>>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.keys.begin_in(self.rows.list());
@@ -37,12 +38,15 @@ impl ModerationCenter {
         }
         self.keys.end(q.open_id().map(key).as_ref());
         let above = usize::from(q.stale());
-        let list = div().id("mod-list").flex_1().min_h_0();
         if rows.is_empty() {
             let failed = q.stale().then(|| list_failed(queue, cx));
-            let list = list.overflow_y_scroll().children(failed);
-            return (list.child(said(S::LIST_EMPTY, None, cx))).into_any_element();
+            return div().flex_none().children(failed).into_any_element();
         }
+        let stale = if q.stale() { STALE } else { 0. };
+        #[expect(clippy::cast_precision_loss, reason = "a short list")]
+        let full = px(rows.len() as f32 * ROW + stale);
+        let height = full.min(window.viewport_size().height * LIST_SHARE);
+        let list = div().id("mod-list").flex_none().h(height);
         self.rows.sync_focusable(ids, cx);
         let (me, queue) = (cx.weak_entity(), queue.clone());
         let lines = self.rows.element(move |ix, _, cx| {

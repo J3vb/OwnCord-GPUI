@@ -35,18 +35,20 @@ pub(super) fn delete_channel(name: &str, voice: bool) -> Question {
     };
     Question::new(
         Text::new(Key::ChannelDelete),
-        Text::new(Key::ChannelDeleteWarning).arg("channel", name),
+        Text::new(Key::ChannelDeleteWarning).arg("channel", name.clone()),
         Key::ChannelDelete,
     )
+    .about(name.into())
 }
 
 /// Whether to delete the category `name`.
 pub(super) fn delete_category(name: String) -> Question {
     Question::new(
         Text::new(Key::CategoryDelete),
-        Text::new(Key::CategoryDeleteWarning).arg("category", name),
+        Text::new(Key::CategoryDeleteWarning).arg("category", name.clone()),
         Key::CategoryDelete,
     )
+    .about(name.into())
 }
 
 /// Whether to delete the thread `name` and its messages.
@@ -200,8 +202,28 @@ mod tests {
                 Key::DmLeaveGroup,
             ),
         ] {
-            assert_eq!(question, Question::new(title, line, confirm));
+            let mut want = Question::new(title, line, confirm);
+            // What goes for everybody is named in bold.
+            want.strong.clone_from(&question.strong);
+            want.closable = question.closable;
+            assert_eq!(question, want);
         }
+        let named = |q: Question| (q.strong.map(|s| s.to_string()), q.closable);
+        assert_eq!(
+            [
+                delete_channel("general", false),
+                delete_channel("Lounge", true),
+                delete_category("Games".into()),
+                delete_thread("Maps".into()),
+            ]
+            .map(named),
+            [
+                (Some("#general".into()), true),
+                (Some("Lounge".into()), true),
+                (Some("Games".into()), true),
+                (None, false),
+            ]
+        );
     }
 
     /// The quote is left out where there is none, and a long one is cut.

@@ -34,7 +34,7 @@ pub(crate) const LENGTHS: [(Key, u32); 6] = [
 const FIRST: usize = 2;
 
 /// The units of another length, with their seconds.
-const UNITS: [(Key, u32); 3] = [
+pub(crate) const UNITS: [(Key, u32); 3] = [
     (Key::ModUnitMinutes, 60),
     (Key::ModUnitHours, 3_600),
     (Key::ModUnitDays, 86_400),

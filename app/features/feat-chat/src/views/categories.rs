@@ -14,7 +14,7 @@ use gpui::{
 };
 use owncord_client::ChannelError;
 use owncord_client::types::{CategoryId, ChannelOp, SessionId};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, tell_if_closed};
+use owncord_ui::dialog::{buttons, card, closable_title, close_later, error_line, tell_if_closed};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ConfirmDialog, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
@@ -268,12 +268,20 @@ impl CategoryDialog {
 impl Render for CategoryDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let (cancel, save) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let (shut, cancel, save) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+        );
         let title = match self.of {
             Some(_) => Key::CategoryRename,
             None => Key::CategoryCreate,
         };
-        frame(&t, Text::new(title))
+        let head = closable_title(&t, Text::new(title), "category-name-close", move |_, cx| {
+            shut.update(cx, |d, cx| d.close(cx)).ok();
+        });
+        card(&t)
+            .child(head)
             .child(
                 div()
                     .mb(t.space.s2)

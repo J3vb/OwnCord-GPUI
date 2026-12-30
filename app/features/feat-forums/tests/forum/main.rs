@@ -16,11 +16,12 @@ mod settings;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Modifiers, TestAppContext, px, size};
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::types::{
-    ConnectionState, DeltaKind, ForumSort, MemberRow, PresenceRow, TagId, UserId, UserStatus,
+    ConnectionState, DeltaKind, ForumSort, ForumTag, MemberRow, PresenceRow, TagId, UserId,
+    UserStatus,
 };
 use owncord_viewmodel::fixtures;
 use sample::{Forum, ideas, posts};
@@ -170,29 +171,29 @@ fn the_list_follows_what_happens(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_guidelines_open_and_are_kept(cx: &mut TestAppContext) {
     let mut f = Forum::open(cx, size(px(1000.), px(700.)));
-    assert!(!f.seen("forum-guidelines-text"));
+    assert!(f.seen("forum-guidelines-text"), "open until it is closed");
     f.click("forum-guidelines");
-    assert!(f.seen("forum-guidelines-text"));
+    assert!(!f.seen("forum-guidelines-text"));
     assert_eq!(
         f.store.get(registry::FORUM_GUIDELINES),
-        Some(SettingValue::Bool(true))
+        Some(SettingValue::Bool(false))
     );
     f.go(sample::HELP);
     assert!(!f.seen("forum-guidelines") && !f.seen("forum-guidelines-text"));
 }
 
-/// A narrow pane keeps the first tags in sight and the rest in a menu, and
-/// the posts without the table's columns.
+/// In a narrow pane the header's buttons and tags go onto more lines, and
+/// the posts have no columns.
 #[gpui::test]
 fn a_narrow_pane_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let mut f = Forum::open(cx, size(px(300.), px(700.)));
-    assert!(f.seen("forum-tag-1") && !f.seen("forum-tag-5"));
-    assert!(f.seen("forum-more-tags") && !f.seen("forum-columns"));
+    assert!(f.seen("forum-tag-1") && f.seen("forum-tag-5"));
+    assert!(!f.seen("forum-columns"));
     let bar = f.bounds("forum-bar");
     for name in [
-        "forum-tag-2",
-        "forum-more-tags",
+        "forum-tag-5",
         "forum-sort",
+        "forum-cards",
         "forum-feed",
         "forum-new-post",
         "forum-post-70",
@@ -202,6 +203,33 @@ fn a_narrow_pane_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let at = f.bounds("forum-post-70").center();
     f.vcx.simulate_click(at, Modifiers::none());
     assert_eq!(f.open_post(), Some(70));
+}
+
+/// Twenty long tags in a narrow pane scroll among themselves and leave the
+/// posts their room.
+#[gpui::test]
+fn many_tags_leave_the_posts_their_room(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(300.), px(700.)));
+    let mut board = ideas(&[1]);
+    board.tags = (1..=20)
+        .map(|n| ForumTag {
+            id: tag(n),
+            name: format!("A long tag name {n:02}").into(),
+            emoji: None,
+        })
+        .collect();
+    f.set_forum(board);
+    let tags = f.bounds("forum-tags");
+    assert!(tags.size.height <= px(120.), "{tags:?}");
+    assert!(f.bounds("forum-post-70").top() < px(600.));
+    assert!(f.bounds("forum-tag-20").top() >= tags.bottom());
+    f.vcx.simulate_event(ScrollEvent {
+        position: tags.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+        ..Default::default()
+    });
+    f.settle();
+    assert!(f.bounds("forum-tag-20").bottom() <= tags.bottom() + px(1.));
 }
 
 /// The members' names are looked up while a forum shows, once for each

@@ -231,7 +231,10 @@ impl Render for AppShell {
                 // click on the shell itself.
                 .child(div().absolute().track_focus(&self.rest))
                 .children(content)
-                .children(settings.map(|v| div().absolute().inset_0().child(v)))
+                .children(settings.map(|v| {
+                    let cover = owncord_ui::toast::under_dialog();
+                    div().absolute().inset_0().child(v).child(cover)
+                }))
                 .children(self.notices.iter().cloned())
                 // Last: the toasts lie over the route, settings and dialogs.
                 .children(toasts),

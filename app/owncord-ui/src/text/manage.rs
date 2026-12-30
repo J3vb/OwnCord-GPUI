@@ -73,8 +73,18 @@ keys! {
     ChannelNameRequired = "Channel name is required.";
     /// The server refused the name.
     ChannelNameTaken = "A channel with that name already exists.";
-    /// A field that may stay empty.
-    ChannelTopicOptional = "Topic (optional)";
+    /// A field.
+    ChannelTopic = "Topic";
+    /// After the label of a field that may stay empty.
+    ChannelOptional = "(optional)";
+    /// Over the types a new channel can have.
+    ChannelType = "Type";
+    /// Before the heading of the dialog that makes a channel.
+    ChannelNewEyebrow = "New channel";
+    /// The heading over the settings of a voice channel.
+    ChannelVoiceLimits = "Voice limits";
+    /// Under the preview of a new channel.
+    ChannelSlowLater = "Slow mode is set in Edit channel once the channel exists.";
     /// The empty topic.
     ChannelTopicPlaceholder = "What is this channel about?";
     /// A field.
@@ -95,14 +105,6 @@ keys! {
     ChangeGone = "It was deleted, or you no longer have access to it.";
     /// The menu entry that opens the settings of a channel (UI-110).
     ChannelEdit = "Edit channel";
-    /// A part of them, on the left.
-    ChannelPartGeneral = "General";
-    /// The part about its messages.
-    ChannelPartChat = "Chat";
-    /// The part of a voice channel.
-    ChannelPartVoice = "Voice";
-    /// The part of a forum.
-    ChannelPartForum = "Forum settings";
     /// The window was to close with changes in that part.
     ChannelForumUnsaved = "The forum settings are not saved. Close again to drop them.";
     /// A setting, and what it does.

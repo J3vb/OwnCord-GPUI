@@ -64,7 +64,7 @@ fn server_tabs_that_do_not_fit_go_into_a_more_menu(cx: &mut TestAppContext) {
     let _ = shell;
 }
 
-/// UI-09: Ctrl+K focuses the search field; typing lists channels before
+/// UI-09: Ctrl+K opens its box; typing lists channels before
 /// servers, Down picks the next, Enter opens it and the composer gets the
 /// focus back.
 #[gpui::test]
@@ -80,7 +80,7 @@ fn ctrl_k_jumps_to_a_channel(cx: &mut TestAppContext) {
             .collect()
     });
     assert_eq!(labels, ["music", "games", "Game room", "chat.example:8443"]);
-    bounds(&mut vcx, "jump-results");
+    bounds(&mut vcx, "switcher");
 
     vcx.simulate_keystrokes("down enter");
     vcx.run_until_parked();
@@ -93,10 +93,7 @@ fn ctrl_k_jumps_to_a_channel(cx: &mut TestAppContext) {
     vcx.simulate_input("zzz");
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert!(
-        vcx.debug_bounds("jump-results").is_none(),
-        "Escape closes it"
-    );
+    assert!(vcx.debug_bounds("switcher").is_none(), "Escape closes it");
 }
 
 /// A group whose title names three of its five people is found by the last.
@@ -118,13 +115,15 @@ fn ctrl_k_finds_a_group_by_everyone_in_it(cx: &mut TestAppContext) {
 /// other servers, each with its unread mark. A muted channel is marked for a mention only.
 #[gpui::test]
 fn ctrl_k_lists_every_place_with_its_marks(cx: &mut TestAppContext) {
-    use feat_chat::views::search::{JumpItem, JumpTarget};
+    use feat_chat::views::switcher::{JumpItem, JumpTarget};
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let other = SessionId::new(77).unwrap();
     vcx.update(|_, cx| {
         let dms = vec![fixtures::dm(100, "ann", 2, "hello")];
         fixtures::set_dms(&models, session(), dms, cx);
-        for (channel, unread, mentions) in [(2, 4, 0), (3, 4, 0), (4, 4, 2), (100, 1, 0)] {
+        // The first is the one that is open.
+        for (channel, unread, mentions) in [(1, 5, 0), (2, 4, 0), (3, 4, 0), (4, 4, 2), (100, 1, 0)]
+        {
             fixtures::set_unread(&models, session(), channel, unread, mentions, cx);
         }
         let m = models.read(cx);
@@ -271,11 +270,10 @@ fn the_jump_list_scrolls_with_the_pick(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("jump-result-35").is_none());
     vcx.simulate_keystrokes("up");
     vcx.run_until_parked();
-    let popup = bounds(&mut vcx, "jump-results");
+    let popup = bounds(&mut vcx, "switcher");
     let last = bounds(&mut vcx, "jump-result-35");
     assert!(last.bottom() <= popup.bottom());
-    let field = bounds(&mut vcx, "search");
-    assert!(popup.top() >= field.bottom(), "the field stays in view");
+    assert!(popup.bottom() <= px(720.), "the box stays in the window");
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(129)));

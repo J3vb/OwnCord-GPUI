@@ -5,7 +5,7 @@ use owncord_client::types::{ChannelId, MessageId, WindowKey};
 use owncord_ui::{Key, Text, Toast, ToastKind};
 
 use super::ServerShell;
-use crate::views::search_panel::ThreadHit;
+use crate::views::search_open::ThreadHit;
 
 impl ServerShell {
     /// Shows `message` (a reply's original, a pin, a message link). A
