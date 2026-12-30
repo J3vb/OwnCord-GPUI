@@ -77,6 +77,13 @@ fn status_text(health: Option<&ServerHealth>) -> SharedString {
     }
 }
 
+/// The `key` sentence that names `server`: dots take the place of an address
+/// while streaming.
+fn naming(key: Key, server: &SavedServer, cx: &App) -> Text {
+    let name = streamer::server_text(&server.key, server.shown_name(), cx);
+    Text::new(key).arg("name", name.to_string())
+}
+
 fn compatibility(health: Option<&ServerHealth>) -> Key {
     match health {
         Some(ServerHealth::Up { .. }) => Key::DeckCompatible,
@@ -200,15 +207,33 @@ impl ConnectView {
             )
     }
 
-    /// The name, marked when it signs in by itself.
-    fn name_cell(server: &SavedServer, cx: &App) -> Div {
+    /// The name, and under it the online count and whether the server signs
+    /// in by itself.
+    fn name_cell(&self, server: &SavedServer, cx: &App) -> Div {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let online = match self.health.get(&server.key) {
+            Some(ServerHealth::Up { online, .. }) => *online,
+            _ => None,
+        };
+        let online = online.map(|n| {
+            let line = Text::new(Key::ServerOnline).arg("count", n.to_string());
+            div().min_w_0().truncate().child(line.resolve())
+        });
         let auto_key = server.key.clone();
+        let auto = server.auto_login.then(|| {
+            div()
+                .debug_selector(move || format!("auto-login-{auto_key}"))
+                .min_w_0()
+                .truncate()
+                .px(px(4.))
+                .rounded(t.radius.sm)
+                .bg(c.bg_active)
+                .text_size(t.text.xxs)
+                .child(Text::new(Key::ServersAutoLogin).resolve())
+        });
         div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
+            .overflow_hidden()
             .child(
                 div()
                     .truncate()
@@ -216,26 +241,26 @@ impl ConnectView {
                     .text_color(c.header_primary)
                     .child(Self::row_name(server, cx)),
             )
-            .when(server.auto_login, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .debug_selector(move || format!("auto-login-{auto_key}"))
-                        .px(px(4.))
-                        .rounded(t.radius.sm)
-                        .bg(c.bg_active)
-                        .text_size(t.text.xxs)
-                        .text_color(c.text_muted)
-                        .child(Text::new(Key::ServersAutoLogin).resolve()),
-                )
-            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .children(online)
+                    .children(auto),
+            )
     }
 
     /// The dot and how long the server took, or what is wrong.
     fn ping_cell(&self, server: &SavedServer, cx: &App) -> Div {
         let c = Theme::of(cx).colors;
         let (mark, line, color) = self.row_health(server, cx);
-        let (ping, color) = match self.health.get(&server.key) {
+        // A sign-in under way says so in place of the time.
+        let launching = (self.models.read(cx).servers.read(cx)).is_launching(&server.key);
+        let health = self.health.get(&server.key).filter(|_| !launching);
+        let (ping, color) = match health {
             Some(ServerHealth::Up { latency, .. }) => (
                 Some(
                     Text::new(Key::ServerLatency)
@@ -276,21 +301,6 @@ impl ConnectView {
         let id = SharedString::from(format!("server-{}", server.key));
         let pick = cx.entity().downgrade();
         let [k1, last_key] = std::array::from_fn(|_| server.key.clone());
-        let online = match self.health.get(&server.key) {
-            Some(ServerHealth::Up { online, .. }) => *online,
-            _ => None,
-        };
-        let online = online.map(|n| {
-            div()
-                .truncate()
-                .text_size(t.text.xs)
-                .text_color(c.text_muted)
-                .child(
-                    Text::new(Key::ServerOnline)
-                        .arg("count", n.to_string())
-                        .resolve(),
-                )
-        });
         let address = div()
             .truncate()
             .font_family(MONO_FONT)
@@ -323,11 +333,7 @@ impl ConnectView {
                 ServerIcon::new(server.key.clone(), server.shown_name().to_owned(), px(ICON))
                     .radius(t.radius.sm),
             )
-            .child(
-                share(1.4)
-                    .child(Self::name_cell(server, cx))
-                    .children(online),
-            )
+            .child(share(1.4).child(self.name_cell(server, cx)))
             .child(share(1.2).child(address))
             .child(self.ping_cell(server, cx))
             .when(all, |d| {
@@ -388,10 +394,7 @@ impl ConnectView {
                 .children(mark.filter(|_| name == Key::DeckStatus).map(dot))
                 .child(div().min_w_0().child(value))
         });
-        let title = Text::new(Key::DeckInfo)
-            .arg("name", server.shown_name().to_owned())
-            .resolve();
-        let title = SharedString::from(title.to_uppercase());
+        let title = naming(Key::DeckInfo, server, cx).resolve().to_uppercase();
         div()
             .debug_selector(|| "server-info".into())
             .m(px(12.))
@@ -410,7 +413,7 @@ impl ConnectView {
                     .text_size(t.text.xxs)
                     .font_weight(FontWeight::BOLD)
                     .text_color(c.text_muted)
-                    .child(streamer::server_name(&server.key, title, cx)),
+                    .child(title),
             )
             .child(
                 div()
@@ -443,11 +446,9 @@ impl ConnectView {
             .max_by_key(|s| s.last_connected)
             .and_then(|s| self.last_time(s, cx).map(|when| (s, when)))
             .map(|(s, when)| {
-                let line = Text::new(Key::DeckLast)
-                    .arg("name", s.shown_name().to_owned())
+                naming(Key::DeckLast, s, cx)
                     .arg("when", when.to_string())
-                    .resolve();
-                streamer::server_name(&s.key, line, cx)
+                    .resolve()
             });
         div()
             .flex_none()
@@ -462,5 +463,38 @@ impl ConnectView {
             .text_color(c.text_muted)
             .child(count)
             .children(last)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    /// A host without a dot is an address too.
+    #[gpui::test]
+    fn a_sentence_covers_an_address_while_streaming(cx: &mut TestAppContext) {
+        let server = SavedServer {
+            key: "nas:8443".into(),
+            address: "nas:8443".into(),
+            name: String::new(),
+            username: String::new(),
+            last_connected: None,
+            accounts: Vec::new(),
+            remembered: None,
+            session_only: false,
+            auto_login: false,
+            external_content: None,
+            own_name: String::new(),
+            icon: None,
+            epoch: None,
+        };
+        owncord_ui::testing::init(cx);
+        let said =
+            |cx: &mut TestAppContext| cx.update(|cx| naming(Key::DeckInfo, &server, cx).resolve());
+        assert!(said(cx).contains("nas"));
+        cx.update(|cx| streamer::set(true, cx));
+        assert!(!said(cx).contains("nas"), "{}", said(cx));
     }
 }

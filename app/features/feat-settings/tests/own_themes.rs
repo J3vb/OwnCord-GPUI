@@ -361,3 +361,17 @@ fn a_theme_fits_a_small_window(cx: &mut TestAppContext) {
         click(&mut vcx, "own-theme-cancel");
     }
 }
+
+/// Edge case: Edit profile in the menu, with changes to a theme. The question
+/// has the keyboard, so Enter keeps editing.
+#[gpui::test]
+fn edit_profile_leaves_the_keyboard_on_the_question(cx: &mut TestAppContext) {
+    let (_, mut vcx) = page(cx);
+    click(&mut vcx, "own-theme-edit-a");
+    typed(&mut vcx, "own-theme-name", "Plum");
+    click(&mut vcx, "settings-edit-profile");
+    bounds(&mut vcx, "settings-unsaved-cancel");
+    press(&mut vcx, "enter");
+    assert!(vcx.debug_bounds("settings-unsaved-cancel").is_none());
+    bounds(&mut vcx, "own-theme-editor");
+}

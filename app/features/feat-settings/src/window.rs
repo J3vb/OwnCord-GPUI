@@ -509,6 +509,7 @@ impl SettingsWindow {
                 return;
             }
             Hold::Free => {
+                self.profile.update(cx, |p, cx| p.unfold(cx));
                 self.ask_unsaved(Key::UnsavedBody, to, window, cx);
                 return;
             }
