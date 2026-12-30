@@ -50,6 +50,10 @@ thiserror.workspace = true
 symphonia.workspace = true
 rtrb.workspace = true
 opus-pure.workspace = true
+rusty_h264-decoder.workspace = true
+rusty_vp9.workspace = true
+vp8-decoder.workspace = true
+rav1d-safe.workspace = true
 wsola.workspace = true
 base64.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
