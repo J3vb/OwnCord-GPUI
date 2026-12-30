@@ -18,11 +18,14 @@ async fn audio_settings_and_the_watch_reach_the_audio_and_close_ends_it() {
             ..Default::default()
         },
     ));
-    h.submit(VoiceDirective::WatchMicrophone(true));
+    h.submit(VoiceDirective::PreviewMicrophone(MicPreview::Level));
     h.settle().await;
-    assert_eq!(h.script.log(), [Log::Processing(40), Log::Watch(true)]);
+    assert_eq!(
+        h.script.log(),
+        [Log::Processing(40), Log::Preview(MicPreview::Level)]
+    );
     h.engine.close().await;
-    assert_eq!(h.script.log().last(), Some(&Log::Watch(false)));
+    assert_eq!(h.script.log().last(), Some(&Log::Preview(MicPreview::Off)));
 }
 
 #[tokio::test(start_paused = true)]

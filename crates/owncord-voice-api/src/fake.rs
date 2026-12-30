@@ -25,6 +25,7 @@ struct Inner {
     directives: Mutex<VecDeque<VoiceDirective>>,
     devices: Mutex<Vec<DeviceInfo>>,
     mic_level: Mutex<Option<MicLevel>>,
+    mic_preview_failed: AtomicBool,
     talk: Mutex<TalkGate>,
     busy: AtomicBool,
     closes: AtomicUsize,
@@ -80,6 +81,13 @@ impl FakeVoiceEngine {
             .devices
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = devices;
+    }
+
+    /// Sets what `mic_preview_failed()` returns.
+    pub fn set_mic_preview_failed(&self, failed: bool) {
+        self.inner
+            .mic_preview_failed
+            .store(failed, Ordering::SeqCst);
     }
 
     /// Sets the level `mic_level()` returns.
@@ -146,6 +154,10 @@ impl VoiceEngine for FakeVoiceEngine {
             .mic_level
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn mic_preview_failed(&self) -> bool {
+        self.inner.mic_preview_failed.load(Ordering::SeqCst)
     }
 
     fn set_talk(&self, gate: TalkGate) {

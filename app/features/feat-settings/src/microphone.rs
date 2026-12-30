@@ -17,15 +17,16 @@ use gpui::{
     Pixels, Render, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
     prelude::FluentBuilder as _, px, relative,
 };
+use owncord_client::SettingValue;
 use owncord_client::platform::global_keys::KeyCode;
 use owncord_client::settings::registry;
-use owncord_client::types::MicLevel;
-use owncord_client::{MicWatch, SettingValue};
 use owncord_ui::voice::mic_closed;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
+use crate::mic_test::{MicMeter, TestState};
 use crate::pages::{ON_OFF, SetSegment, Setting, section, segments};
+use crate::voice_buffer::VoiceBuffer;
 use crate::{KeysNow, SettingsActions};
 
 pub(crate) const INPUT_MODE: Setting = Setting::noted(
@@ -58,19 +59,6 @@ const QUIET_TICKS: u8 = 20;
 /// The bar's ends, in dBFS.
 const BOTTOM_DB: f32 = -70.0;
 const TOP_DB: f32 = -10.0;
-
-/// Reads what the open microphone hears; dropping it stops watching.
-pub trait MicMeter {
-    /// The loudest level since the last reading; `None` while the
-    /// microphone is not open.
-    fn level(&self) -> Option<MicLevel>;
-}
-
-impl MicMeter for MicWatch {
-    fn level(&self) -> Option<MicLevel> {
-        MicWatch::level(self)
-    }
-}
 
 /// Where `db` is on the bar, 0 to 100.
 fn percent_of(db: f32) -> f32 {
@@ -136,12 +124,14 @@ fn whole(percent: f32) -> u8 {
 
 /// The two sections and their bar.
 pub struct MicrophoneSettings {
-    models: gpui::Entity<ViewModels>,
-    actions: Rc<dyn SettingsActions>,
+    pub(crate) models: gpui::Entity<ViewModels>,
+    pub(crate) actions: Rc<dyn SettingsActions>,
     /// Whether the push-to-talk key can be seen; `None` where there are no
     /// voice keys.
     keys: Option<Entity<KeysNow>>,
     meter: Option<Box<dyn MicMeter>>,
+    pub(crate) test: TestState,
+    buffer: VoiceBuffer,
     bar: Bar,
     /// The bar's length now, falling after a peak.
     shown: f32,
@@ -163,6 +153,7 @@ impl MicrophoneSettings {
     pub(crate) fn new(
         models: gpui::Entity<ViewModels>,
         actions: Rc<dyn SettingsActions>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let tick = cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -187,6 +178,8 @@ impl MicrophoneSettings {
             _keys: (keys.as_ref()).map(|k| cx.observe(k, |_, _, cx| cx.notify())),
             keys,
             meter: actions.watch_microphone(),
+            test: TestState::default(),
+            buffer: VoiceBuffer::new(&actions.store(), window, cx),
             models,
             actions,
             bar: Bar::default(),
@@ -263,6 +256,7 @@ impl MicrophoneSettings {
 
     /// Reads the level; draws again only when the bar changes.
     fn tick(&mut self, cx: &mut Context<Self>) {
+        self.follow_test(cx);
         let level = self.meter.as_ref().and_then(|m| m.level());
         self.quiet = match level {
             Some(_) => 0,
@@ -463,6 +457,18 @@ impl MicrophoneSettings {
     }
 }
 
+/// Why the chosen mode does not work here.
+fn mode_problem(why: Key, cx: &App) -> AnyElement {
+    let t = Theme::of(cx);
+    div()
+        .py(px(10.))
+        .debug_selector(|| "mic-mode-problem".into())
+        .text_size(t.text.xs)
+        .text_color(t.colors.text_normal)
+        .child(Text::new(why).resolve())
+        .into_any_element()
+}
+
 impl Render for MicrophoneSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let me = cx.entity().downgrade();
@@ -558,29 +564,27 @@ impl Render for MicrophoneSettings {
             cx,
         );
         let input = INPUT_MODE.row(input, cx);
-        let t = *Theme::of(cx);
-        let problem = problem.map(|why| {
-            div()
-                .py(px(10.))
-                .debug_selector(|| "mic-mode-problem".into())
-                .text_size(t.text.xs)
-                .text_color(t.colors.text_normal)
-                .child(Text::new(why).resolve())
-                .into_any_element()
-        });
+        let test = self.test_row(cx);
+        let buffer = self.buffer.row(self.noise() == Noise::Strong, cx);
+        let problem = problem.map(|why| mode_problem(why, cx));
         let (first, second) = if by_key {
-            (vec![input, bar], None)
+            (vec![input, bar, test], None)
         } else {
             let first = std::iter::once(input).chain(problem).collect();
             let sensitivity = SENSITIVITY.row(mode, cx);
-            (first, Some([sensitivity, bar]))
+            (first, Some([sensitivity, bar, test]))
         };
         div()
             .child(section(Key::MicInputMode, first, cx))
             .children(second.map(|rows| section(Key::MicSensitivityHeading, rows, cx)))
             .child(section(
                 Key::MicProcessingHeading,
-                [NOISE.row(noise, cx), ECHO.row(echo, cx), GAIN.row(gain, cx)],
+                [
+                    NOISE.row(noise, cx),
+                    buffer,
+                    ECHO.row(echo, cx),
+                    GAIN.row(gain, cx),
+                ],
                 cx,
             ))
     }

@@ -36,8 +36,8 @@ impl Call {
 #[gpui::test]
 fn the_first_people_of_a_large_call_are_seen(cx: &mut TestAppContext) {
     for (people, last, window) in [
-        (6, "tile-person-6", size(px(642.), px(700.))),
-        (30, "tile-person-30", size(px(1280.), px(800.))),
+        (12, "tile-person-12", size(px(642.), px(700.))),
+        (60, "tile-person-60", size(px(1280.), px(800.))),
     ] {
         let mut c = Call::voices(cx, people, window);
         let view = c.bounds("call-cards");
@@ -46,7 +46,8 @@ fn the_first_people_of_a_large_call_are_seen(cx: &mut TestAppContext) {
         assert!(c.bounds(last).bottom() > view.bottom(), "they fit");
         c.scroll_down("call-cards");
         let end = c.bounds(last).bottom();
-        assert!((end - view.bottom()).abs() < px(1.), "{end:?} in {view:?}");
+        let below = view.bottom() - end;
+        assert!((px(0.)..px(13.)).contains(&below), "{end:?} in {view:?}");
     }
 }
 

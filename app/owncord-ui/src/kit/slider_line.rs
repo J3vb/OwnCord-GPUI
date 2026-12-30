@@ -7,10 +7,18 @@ use gpui::{
 };
 use gpui_kit::component::slider::Slider;
 
+use super::SliderField;
 use crate::theme::Theme;
 
 /// The height of the kit's bar.
 const BAR: f32 = 0.375;
+
+impl SliderField {
+    /// The element, which takes no input unless it is `enabled`.
+    pub fn render_when(&self, enabled: bool) -> impl IntoElement + use<> {
+        Lined(Slider::new(&self.state).disabled(!enabled))
+    }
+}
 
 /// A slider as wide as its parent, in an outline.
 #[derive(IntoElement)]
@@ -41,7 +49,6 @@ mod tests {
     use gpui::{AppContext as _, Context, Render, TestAppContext, px, size};
 
     use super::*;
-    use crate::kit::SliderField;
 
     struct Page(SliderField);
 

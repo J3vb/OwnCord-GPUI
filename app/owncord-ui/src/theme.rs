@@ -204,6 +204,13 @@ pub struct Layout {
     pub form_width: Pixels,
 }
 
+/// Below this window width there are no DM tabs and no popup.
+pub const DM_POPUP_FROM: Pixels = px(800.);
+/// The least height of the panel of a DM's call that has the tiles.
+pub const DM_TILES_H: Pixels = px(160.);
+/// What that panel leaves to the header, the composer and a few messages.
+const DM_CHAT_H: Pixels = px(250.);
+
 impl Layout {
     /// Whether a window of `size` has no row for the server tabs: a button in
     /// the first row lists them there (`Client/src/styles/app/server-tabs.css`,
@@ -223,6 +230,24 @@ impl Layout {
             self.tab_row_height
         };
         self.top_bar_height + tabs + self.frame_gap
+    }
+
+    /// The height that the panel of a DM's call may have in a window of `size`:
+    /// what the header, the composer and a few messages leave.
+    #[must_use]
+    pub fn dm_call_room(&self, size: Size<Pixels>) -> Pixels {
+        size.height - self.above_panels(size) - self.below_panels() - DM_CHAT_H
+    }
+
+    /// Whether the tiles of a DM's call have room in a window of `size`: in the
+    /// `popup`, or above the main pane's messages.
+    #[must_use]
+    pub fn fits_dm_tiles(&self, popup: bool, size: Size<Pixels>) -> bool {
+        if popup {
+            size.width >= DM_POPUP_FROM
+        } else {
+            self.dm_call_room(size) >= DM_TILES_H
+        }
     }
 
     /// The height under the panels: the gap and the bottom bar.

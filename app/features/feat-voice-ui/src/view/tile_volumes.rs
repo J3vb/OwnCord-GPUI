@@ -9,7 +9,7 @@ use owncord_services::{Person, person_menu};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Key, MenuItem, Text};
 
-use super::tile::shown_name;
+use super::plate::shown_name;
 use crate::CallActions;
 use crate::view::call_view::CallView;
 

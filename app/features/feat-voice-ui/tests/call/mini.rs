@@ -122,3 +122,43 @@ fn the_player_ends_with_watching_and_gives_way_to_a_window(cx: &mut TestAppConte
     // Cameras alone do not follow the user.
     assert!(c.grid(|g| g.plays(camera(2))));
 }
+
+#[gpui::test]
+fn the_chat_of_the_call_has_no_player_over_it(cx: &mut TestAppContext) {
+    let mut c = Call::leave_the_view(cx);
+    assert!(c.shown("mini-player"));
+    c.click("mini-player");
+    let models = c.models.clone();
+    c.vcx
+        .update(|_, cx| models.update(cx, |m, cx| m.close_call(cx)));
+    c.vcx.run_until_parked();
+    assert!(!c.vcx.update(|_, cx| c.models.read(cx).call_open(cx)));
+    assert!(!c.shown("mini-player"));
+}
+
+/// Edge case: the panel of a DM's call has the tiles, and then the window is
+/// too small for them.
+#[gpui::test]
+fn a_dm_panel_without_room_leaves_the_stream_to_the_player(cx: &mut TestAppContext) {
+    let mut c = Call::leave_the_view(cx);
+    assert!(c.shown("mini-player"));
+    let models = c.models.clone();
+    c.vcx.update(|_, cx| {
+        let dms = vec![fixtures::dm(fixtures::LOUNGE, "heron", 3, "hello")];
+        fixtures::set_dms(&models, session(), dms, cx);
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_dm_popup(ChannelId::new(fixtures::LOUNGE).unwrap());
+            cx.notify();
+        });
+    });
+    assert!(!c.shown("mini-player"), "the popup has it");
+    c.vcx.simulate_resize(size(px(700.), px(800.)));
+    assert!(c.shown("mini-player"), "too narrow for a popup");
+    c.vcx.simulate_resize(size(px(1200.), px(800.)));
+    assert!(!c.shown("mini-player"));
+    c.go(fixtures::LOUNGE);
+    assert!(!c.shown("mini-player"), "above the messages");
+    c.vcx.simulate_resize(size(px(1200.), px(420.)));
+    assert!(c.shown("mini-player"), "too low for the tiles");
+}
