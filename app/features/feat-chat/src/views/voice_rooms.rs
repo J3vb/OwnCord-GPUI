@@ -18,7 +18,6 @@ use owncord_client::types::{CallAction, ChannelId, ChannelRow, SessionId, UserId
 use owncord_services::{Spot, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::AvatarPicture;
-use owncord_ui::components::ChannelRowView;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme, streamer};
 use owncord_viewmodel::{
@@ -28,10 +27,12 @@ use owncord_viewmodel::{
 
 use super::shell::ServerShell;
 use super::status_menu::{CUSTOM_STATUS_MAX, custom_status_text, one_line};
-use super::voice_person;
 
 pub(super) mod each_second;
+mod marks;
 pub(super) mod status_key;
+
+pub(super) use marks::{restriction, row_marks};
 
 /// The green time on a voice channel's row, its own view: it draws itself
 /// again each second, all of them on the same one.
@@ -54,17 +55,12 @@ impl Render for RoomTimer {
         let now = now_unix_ms();
         self.tick = Some(each_second::next(now, cx));
         let t = Theme::of(cx);
-        let green = t.colors.green;
         div()
             .id("voice-room-timer")
             .debug_selector(|| "voice-room-timer".into())
             .tooltip(tooltip(Text::new(Key::RoomTimerTip).resolve()))
             .flex_none()
-            .px(px(7.))
-            .py(px(1.))
-            .rounded_full()
-            .bg(gpui::Hsla { a: 0.18, ..green })
-            .text_size(t.text.xs)
+            .text_size(t.text.xxs)
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(t.colors.text_positive)
             .child(session_timer(
@@ -287,93 +283,6 @@ impl ServerShell {
     }
 }
 
-/// Adds the marks of voice channel `row` to its `view`.
-pub(super) fn row_marks(
-    shell: &ServerShell,
-    session: Option<SessionId>,
-    row: &ChannelRow,
-    view: ChannelRowView,
-    cx: &App,
-) -> ChannelRowView {
-    let Some(session) = session else {
-        return view;
-    };
-    let info = shell.room_info(session, row, cx);
-    let t = Theme::of(cx);
-    let muted = t.colors.text_muted;
-    let mut view = view.in_call(shell.rooms.call == Some((session, row.id)));
-    if let Some((people, most)) = info.people {
-        view = view.trailing(
-            div()
-                .id(("voice-room-count", row.id.get().unsigned_abs()))
-                .debug_selector(|| "voice-room-count".into())
-                .flex_none()
-                .text_size(t.text.sm)
-                .font_weight(gpui::FontWeight::NORMAL)
-                .text_color(muted)
-                .tooltip(tooltip(
-                    Text::new(Key::RoomCountTip)
-                        .arg("connected", people.to_string())
-                        .arg("max", most.to_string())
-                        .resolve(),
-                ))
-                .child(format!("{people}/{most}"))
-                .into_any_element(),
-        );
-    }
-    if let Some(timer) = shell.rooms.timers.get(&row.id) {
-        view = view.trailing(timer.clone().into_any_element());
-    }
-    if row.voice.locked {
-        view = view.after_name(voice_person::lock(row.id, cx));
-    }
-    if row.voice.join_to_create || row.voice.temporary {
-        view = room_mark(row.voice.join_to_create, view, cx);
-    }
-    if info.afk {
-        view = view.hint(Text::new(Key::RoomAfkHint).resolve()).trailing(
-            icon(IconName::MicOff)
-                .size(px(14.))
-                .text_color(muted)
-                .into_any_element(),
-        );
-    }
-    // Last: why it cannot be joined is the row's own hover text.
-    match super::voice_gate::join_lock(shell.models.read(cx), session, row.id, cx) {
-        Some(why) => view.muted(true).hint(why.resolve()),
-        None => view,
-    }
-}
-
-/// "Create" on a channel that makes a room for whoever joins, or "Temp" on
-/// such a room (UI-114).
-fn room_mark(makes_rooms: bool, view: ChannelRowView, cx: &App) -> ChannelRowView {
-    let t = Theme::of(cx);
-    let (color, mark, hint) = if makes_rooms {
-        let green = t.colors.text_positive;
-        (green, Key::RoomCreateMark, Key::RoomCreateHint)
-    } else {
-        let muted = t.colors.text_muted;
-        (muted, Key::RoomTempMark, Key::RoomTempHint)
-    };
-    let mark = div()
-        .debug_selector(move || match makes_rooms {
-            true => "room-create-mark".into(),
-            false => "room-temp-mark".into(),
-        })
-        .flex_none()
-        .px(px(7.))
-        .border_1()
-        .border_color(color)
-        .rounded_full()
-        .text_size(t.text.xs)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(color)
-        .child(Text::new(mark).resolve());
-    view.hint(Text::new(hint).resolve())
-        .trailing(mark.into_any_element())
-}
-
 /// The status line in row `ix`, under voice channel `row`, or what offers to
 /// write one.
 pub(super) fn status_line(
@@ -389,44 +298,38 @@ pub(super) fn status_line(
     let info = shell.room_info(session, row, cx);
     let t = *Theme::of(cx);
     let c = t.colors;
-    let quote = |bar| {
+    let place = || {
         div()
-            .ml(px(36.))
-            .mr(t.space.s2)
-            .my(px(2.))
-            .px(t.space.s2)
-            .border_l_2()
-            .border_color(bar)
-            .rounded_r(t.radius.sm)
-            .bg(c.bg_tertiary)
-            .text_size(t.text.sm)
+            .pl(px(36.))
+            .pr(t.space.s2)
+            .pb(px(4.))
+            .text_size(t.text.xs)
+            .line_height(px(18.))
+            .text_color(c.text_muted)
     };
     if let Some(e) = (shell.rooms.editing.as_ref())
         .filter(|e| e.channel == channel && e.session == session && info.can_set_status)
     {
-        return Some(
+        let long = e.too_long(cx).then(|| {
+            let text = Text::new(Key::StatusTooLong).arg("max", CUSTOM_STATUS_MAX.to_string());
             div()
+                .debug_selector(|| "voice-room-status-long".into())
+                .text_color(c.text_danger)
+                .child(text.resolve())
+        });
+        let field = div()
+            .border_1()
+            .border_color(c.border_strong)
+            .rounded(t.radius.sm)
+            .bg(c.bg_input)
+            .child(e.field.render_plain("voice-room-status".into()));
+        return Some(
+            place()
+                .id("voice-room-editor")
                 .debug_selector(|| "voice-room-editor".into())
-                .child(quote(c.accent).child(e.field.render_plain("voice-room-status".into())))
-                .child(
-                    div()
-                        .ml(px(36.))
-                        .mr(t.space.s2)
-                        .pb(px(3.))
-                        .text_size(t.text.xs)
-                        .map(|d| {
-                            if e.too_long(cx) {
-                                let most = CUSTOM_STATUS_MAX.to_string();
-                                let text = Text::new(Key::StatusTooLong).arg("max", most);
-                                d.debug_selector(|| "voice-room-status-long".into())
-                                    .text_color(c.text_danger)
-                                    .child(text.resolve())
-                            } else {
-                                d.text_color(c.text_muted)
-                                    .child(Text::new(Key::RoomStatusHint).resolve())
-                            }
-                        }),
-                )
+                .tooltip(tooltip(Text::new(Key::RoomStatusHint).resolve()))
+                .child(field)
+                .children(long)
                 .into_any_element(),
         );
     }
@@ -451,19 +354,25 @@ pub(super) fn status_line(
         };
         (text, tip)
     };
-    let line = quote(if empty { c.border_strong } else { c.accent })
+    let glyph = if empty {
+        IconName::Pencil
+    } else {
+        IconName::MessageSquare
+    };
+    let line = place()
         .id(status_key::id(channel))
         .debug_selector(move || format!("voice-room-status-{}", channel.get()))
-        .py(px(3.))
-        .text_color(if empty { c.text_muted } else { c.text_normal })
-        .truncate()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .when(empty, |d| d.italic())
         .tooltip(tooltip(tip))
         .when(info.can_set_status, |d| {
             let me = me.clone();
             let keys = &shell.channel_rows.keys;
             (keys.drawn_row(ix, status_key::id(channel), cx).on(d, cx))
                 .cursor_pointer()
-                .hover(move |s| s.bg(c.bg_hover))
+                .hover(move |s| s.text_color(c.text_normal))
                 .on_click(move |_, window, cx| {
                     me.update(cx, |this, cx| {
                         this.edit_room_status(session, channel, window, cx);
@@ -471,7 +380,8 @@ pub(super) fn status_line(
                     .ok();
                 })
         })
-        .child(text);
+        .child(icon(glyph).size(px(12.)).flex_none())
+        .child(div().min_w_0().truncate().child(text));
     Some(line.into_any_element())
 }
 

@@ -8,14 +8,13 @@ use gpui::{
     div, px,
 };
 use owncord_client::types::{ChannelId, ChannelRow};
-use owncord_ui::components::ChannelRowView;
+use owncord_ui::components::{ChannelRowView, in_group};
 use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{ChannelGroup, GroupKey};
 
 use super::{CreateChannel, draft_row, group_header};
 use crate::views::channel_fields::label;
-use crate::views::channel_list::spaced;
 use crate::views::panels::glyph;
 
 /// What makes a row the same one.
@@ -69,6 +68,7 @@ impl CreateChannel {
             })
         });
         self.rows.sync(ids.collect());
+        let line_color = t.colors.border_strong;
         let rows = self.rows.element(move |ix, _, cx| {
             let row = lines.get(ix).and_then(|line| match line {
                 Line::Header(g) => {
@@ -84,13 +84,11 @@ impl CreateChannel {
                     let row = div()
                         .debug_selector(move || format!("preview-channel-{id}"))
                         .child(row);
-                    Some(row.into_any_element())
+                    Some(in_group(row.into_any_element(), line_color).into_any_element())
                 }
                 Line::New => Some(draft_row(&draft, cx)),
             });
-            let channel = |ix| matches!(lines.get(ix), Some(Line::Channel(_)));
-            let after = channel(ix) && ix.checked_sub(1).is_some_and(channel);
-            spaced(row, after, false)
+            div().w_full().children(row).into_any_element()
         });
         div()
             .debug_selector(|| "channel-preview".into())

@@ -16,8 +16,7 @@ struct Host(ComposerEditor);
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let room = (px(0.), px(0.));
-        (self.0).render_with("composer".into(), room, |_, _, cx| {
+        (self.0).render_with("composer".into(), |_, _, cx| {
             // A second read of the clipboard would find this.
             cx.write_to_clipboard(ClipboardItem::new_string("later".into()));
             false

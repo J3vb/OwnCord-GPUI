@@ -6,22 +6,21 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, Styled as _, Window, div,
+    SharedString, Stateful, Styled as _, Window, div, px,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId};
-use owncord_services::{Person, Spot, avatar_picture, opens_profile, people_chat, person_menu};
-use owncord_ui::components::{MemberRowView, OnJoin};
+use owncord_services::{Person, Spot, avatar_picture, opens_profile, person_menu};
+use owncord_ui::components::MemberRowView;
 use owncord_ui::kit::{TextField, context_menu};
 use owncord_ui::scroll_bar::{Bar, barred_list};
-use owncord_ui::streamer;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key as Words, ListFocus, RowFocus, Stops, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::{MemberList, ViewModels};
 
+use super::buddies::line;
 use super::column_edge::ColumnEdge;
 use super::member_column::{folded, group_header};
-use super::panels::member_line;
 use owncord_ui::VirtualRows;
 
 /// A row's identity: a header, or a member under it. Somebody who moves to
@@ -62,10 +61,8 @@ pub(crate) struct MemberRows {
     pub(super) edge: ColumnEdge,
     /// The people of a group conversation, which stand in the same column.
     pub(crate) group: RowFocus,
-    /// The search in the title bar: its field, whether it is open, and the
-    /// server it was typed for.
+    /// The search above the list: its field and the server it was typed for.
     search: TextField,
-    open: bool,
     searched: Option<SessionId>,
     /// What the search found: in which groups, for which words.
     found: RefCell<Option<Found>>,
@@ -86,7 +83,6 @@ impl MemberRows {
             edge: ColumnEdge::new(cx),
             group: RowFocus::default(),
             search: TextField::new(Text::new(Words::MembersSearch), false, window, cx),
-            open: false,
             searched: None,
             found: RefCell::new(None),
         }
@@ -96,19 +92,8 @@ impl MemberRows {
         &self.search
     }
 
-    /// Whether the field stands in the title's place.
-    pub(crate) fn search_open(&self) -> bool {
-        self.open
-    }
-
-    pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut App) {
-        self.open = true;
-        self.search.focus(window, cx);
-    }
-
-    /// The title comes back and the list is whole again.
-    pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut App) {
-        self.open = false;
+    /// The list is whole again.
+    pub(crate) fn clear_search(&mut self, window: &mut Window, cx: &mut App) {
         if !self.search.value(cx).is_empty() {
             self.search.set_value("", window, cx);
         }
@@ -132,7 +117,7 @@ impl MemberRows {
     /// Another server's list starts whole.
     pub(crate) fn follow(&mut self, session: SessionId, window: &mut Window, cx: &mut App) {
         if self.searched.replace(session) != Some(session) {
-            self.close_search(window, cx);
+            self.clear_search(window, cx);
         }
     }
 
@@ -170,11 +155,11 @@ impl MemberRows {
         for (g, group) in groups.iter().enumerate() {
             let key = |member| Key {
                 session,
-                group: group.kind.clone(),
+                group: group.kind,
                 member,
             };
             if folded.is_some() {
-                stops.push((Stop::Group(group.kind.clone()), keys.len()));
+                stops.push((Stop::Group(group.kind), keys.len()));
             }
             keys.push(key(None));
             places.push((g, None));
@@ -243,7 +228,7 @@ impl MemberRows {
                 .children(row)
                 .into_any_element()
         });
-        let rows = rows.pb(Theme::of(cx).space.s2);
+        let rows = rows.py(px(8.));
         let rows = barred_list(rows, &self.rows.list(), Bar::List);
         Some(self.keys.area(rows.id("member-rows")))
     }
@@ -264,22 +249,17 @@ fn member_row(
     });
     let room = room.and_then(|channel| {
         let name = m.shown_tree().read(cx).channel(channel)?.name.to_string();
-        let join = person
-            .filter(|p| m.may_join_member(p.session, p.user, channel, cx))
-            .and(people_chat(cx))
-            .map(|chat| -> OnJoin { Rc::new(move |_, cx| chat.join_room(channel, cx)) });
-        Some((UserText::new(name), join))
+        Some(UserText::new(name))
     });
-    let (room, join) = room.unzip();
     let row = MemberRowView::new(
         ("member", member.user.get().unsigned_abs()),
         UserText::new(member.name.to_string()),
     )
     .status(member.status())
     .color(Theme::name_color(color.and_then(parse_hex), cx))
-    .line(member_line(member).map(|l| streamer::line(&l, cx).0))
+    .line(line(member, cx))
     .phone(member.presence.mobile)
-    .room(room, join.flatten())
+    .room(room)
     .on_press(person.map(opens_profile))
     .keyboard({
         let (keys, stop) = (keys.clone(), Stop::Member(member.user));

@@ -1,4 +1,4 @@
-//! The buttons at a message box's end (UI-125): GIFs, emoji and Send, and the
+//! The buttons at a message box's end (UI-125): emoji, GIFs and Send, and the
 //! switches of Text & images that hide what adds GIFs, emoji and stickers. The
 //! stickers are a row of the "+" ([`super::plus_menu`]).
 
@@ -7,17 +7,21 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Bounds, Context, FontWeight, Global, InteractiveElement as _, IntoElement,
+    AnyElement, App, Bounds, Context, Global, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     canvas, div, point, px,
 };
 use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, Key, Text, Theme, pressable};
 
 use super::expressions::{Field, PickerTab};
 use super::upload_tray::UploadTray;
+
+/// The side of a button in the message box, and of its icon.
+pub(super) const TOOL: (f32, f32) = (36., 20.);
 
 /// The room between a message box and the popup over it.
 const POPUP_GAP: f32 = 8.;
@@ -70,7 +74,7 @@ impl ChatBar {
     /// The tabs with a button of their own, in order.
     fn tabs(self, cx: &App) -> Vec<PickerTab> {
         let gifs = self.gifs && GifDesk::get(cx).is_some();
-        [(gifs, PickerTab::Gifs), (self.emoji, PickerTab::Emoji)]
+        [(self.emoji, PickerTab::Emoji), (gifs, PickerTab::Gifs)]
             .into_iter()
             .filter_map(|(on, tab)| on.then_some(tab))
             .collect()
@@ -96,7 +100,7 @@ impl UploadTray {
         })
     }
 
-    /// The buttons after the ring, in order.
+    /// The buttons that open the popup, in order.
     pub(super) fn bar_buttons(
         &self,
         session: SessionId,
@@ -105,11 +109,9 @@ impl UploadTray {
         if self.composer.is_locked() {
             return Vec::new();
         }
-        let mut buttons: Vec<_> = (ChatBar::get(cx).tabs(cx).into_iter())
+        (ChatBar::get(cx).tabs(cx).into_iter())
             .map(|tab| self.tab_button(session, tab, cx))
-            .collect();
-        buttons.push(self.send_button(cx));
-        buttons
+            .collect()
     }
 
     /// Opens the popup on `tab`.
@@ -154,59 +156,40 @@ impl UploadTray {
         div()
             .debug_selector(move || selector)
             .child(
-                Button::icon(id, glyph, Text::new(label))
-                    .small()
+                Button::tool(id, glyph, Text::new(label), TOOL, cx)
                     .on_click(Self::open_tab(tab, cx)),
             )
             .into_any_element()
     }
 
-    /// Sends as Enter does; grey while there is nothing to send. A press
-    /// leaves the focus in the message box.
-    fn send_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Sends as Enter does; orange under the main chat, unless a call is
+    /// beside it. A press leaves the focus in the message box.
+    pub(super) fn send_button(&self, main: bool, cx: &Context<Self>) -> AnyElement {
         let c = Theme::of(cx).colors;
-        let ready = self.ready(cx);
         let name = self.name("send-button");
-        div()
-            .id(SharedString::from(name.clone()))
+        let button = pressable(div().id(SharedString::from(name.clone())), cx)
             .debug_selector(move || name)
-            .size(px(28.))
+            .flex_none()
+            .size(px(TOOL.0))
             .flex()
             .items_center()
             .justify_center()
             .rounded(Theme::of(cx).radius.sm)
-            .text_color(if ready {
-                c.accent_text
-            } else {
-                c.interactive_muted
-            })
+            .cursor_pointer()
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .tooltip(tooltip(Text::new(Key::ComposerSend).resolve()))
-            .when(ready, |d| {
-                pressable(d, cx)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(c.bg_hover))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.composer.focus(window, cx);
-                        this.composer.submit(cx);
-                    }))
-            })
-            .child(icon(IconName::SendHorizontal).size(px(16.)))
-            .into_any_element()
-    }
-
-    /// Whether there is anything to send.
-    pub(super) fn ready(&self, cx: &App) -> bool {
-        let gif = (self.message_box).read_with(cx, |b, _| b.gif().is_some());
-        gif.unwrap_or(false) || !self.composer.value(cx).trim().is_empty() || self.has_files(cx)
-    }
-
-    /// Draws the box again when what Send says about it changed.
-    pub(super) fn follow_ready(&mut self, cx: &mut Context<Self>) {
-        let ready = self.ready(cx);
-        if ready != std::mem::replace(&mut self.was_ready, ready) {
-            cx.notify();
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.composer.focus(window, cx);
+                this.composer.submit(cx);
+            }))
+            .child(icon(IconName::Send).size(px(TOOL.1)));
+        if main {
+            (button.bg(c.accent).text_color(c.on_accent)).hover(move |s| s.bg(c.accent_hover))
+        } else {
+            (button.text_color(c.text_muted))
+                .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
         }
+        .into_any_element()
     }
 }
 
@@ -226,6 +209,7 @@ pub(super) fn key_hints(window: &Window, cx: &App) -> Option<AnyElement> {
             .child(
                 div()
                     .px(px(5.))
+                    .font_family(MONO_FONT)
                     .rounded(t.radius.sm)
                     .border_1()
                     .border_color(c.border_control)
@@ -261,7 +245,7 @@ pub(super) fn note_place(place: &Place) -> impl IntoElement + use<> {
         .size_full()
 }
 
-/// The GIF button, a word in a frame as in the current client.
+/// The GIF button, a word as in the current client.
 fn gif_button(
     id: SharedString,
     selector: String,
@@ -272,37 +256,29 @@ fn gif_button(
     let t = *Theme::of(cx);
     let c = t.colors;
     let (color, tip) = if offered {
-        (c.interactive_normal, Key::ComposerGif)
+        (c.text_muted, Key::ComposerGif)
     } else {
         (c.interactive_muted, Key::GifDisabled)
     };
     div()
         .id(id)
         .debug_selector(move || selector)
-        .size(px(28.))
+        .size(px(TOOL.0))
         .flex()
         .items_center()
         .justify_center()
         .rounded(t.radius.sm)
+        .text_color(color)
+        // A picture of a word, in a button of a fixed size.
+        .text_size(px(18.))
+        .line_height(px(20.))
         .tooltip(tooltip(Text::new(tip).resolve()))
         .when(offered, |d| {
             pressable(d, cx)
                 .cursor_pointer()
-                .hover(move |s| s.bg(c.bg_hover))
+                .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
                 .on_click(move |_, window, cx| open(window, cx))
         })
-        .child(
-            div()
-                .px(px(3.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(color)
-                // A picture of a word, in a button of a fixed size.
-                .text_size(px(9.))
-                .line_height(px(13.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(color)
-                .child(Text::new(Key::ComposerGif).resolve()),
-        )
+        .child(Text::new(Key::ComposerGif).resolve())
         .into_any_element()
 }

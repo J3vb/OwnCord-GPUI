@@ -18,7 +18,7 @@ use owncord_viewmodel::moved_to;
 
 use super::DirectDock;
 use crate::views::dm_bar::{DmPictures, tab_content, tab_probe};
-use crate::views::dm_data::{ChatLine, GAP, TAB_W};
+use crate::views::dm_data::{ChatLine, GAP, TAB_H, TAB_W};
 use crate::views::dm_resize::follow_pointer;
 
 /// Pixels the pointer travels before a release is a drop: a click that
@@ -59,12 +59,13 @@ impl Render for Floating {
             .relative()
             .left(self.ahead)
             .w(px(TAB_W))
-            .h(t.layout.bottom_bar_height - t.space.s2 * 2.)
-            .px(t.space.s2)
+            .h(px(TAB_H))
+            .pl(px(6.))
+            .pr(px(4.))
             .flex()
             .items_center()
             .gap(t.space.s2)
-            .rounded(t.radius.lg)
+            .rounded(t.radius.md)
             .bg(t.colors.bg_active)
             .border_1()
             .border_color(t.colors.border_strong)
@@ -226,8 +227,8 @@ pub(super) fn landing(cell: Rc<Cell<Option<Bounds<Pixels>>>>, cx: &App) -> AnyEl
         .relative()
         .flex_none()
         .w(px(TAB_W))
-        .h_full()
-        .rounded(t.radius.lg)
+        .h(px(TAB_H))
+        .rounded(t.radius.md)
         .border_1()
         .border_dashed()
         .border_color(t.colors.border_strong)

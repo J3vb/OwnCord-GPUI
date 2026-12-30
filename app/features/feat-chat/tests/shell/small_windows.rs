@@ -63,16 +63,14 @@ fn a_long_channel_name_stays_in_the_header(cx: &mut TestAppContext) {
         2,
         DeltaKind::ChannelTreeChanged { channels },
     );
-    let (title, topic, pane) = (
+    let (title, topic, pins, pane) = (
         bounds(&mut vcx, "main-title"),
         bounds(&mut vcx, "channel-topic"),
+        bounds(&mut vcx, "toggle-pins"),
         bounds(&mut vcx, "main-pane"),
     );
-    assert!(title.right() < topic.left() && topic.right() <= pane.right());
-    assert!(
-        topic.size.width > px(60.),
-        "the topic keeps room: {topic:?}"
-    );
+    assert!(title.right() < topic.left() && topic.right() <= pins.left());
+    assert!(pins.right() <= pane.right(), "the buttons keep their room");
 }
 
 #[gpui::test]

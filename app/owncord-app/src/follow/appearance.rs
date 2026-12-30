@@ -112,8 +112,8 @@ fn adjust(store: &SettingsStore) -> Adjust {
             .and_then(|hex| u32::from_str_radix(hex, 16).ok()),
         density: match word(registry::DENSITY).as_str() {
             "compact" => Density::Compact,
-            "log" => Density::Log,
-            _ => Density::Cosy,
+            "cosy" => Density::Cosy,
+            _ => Density::Log,
         },
         text_px: Adjust::text_size(
             number(registry::FONT_SIZE, BASE_TEXT_PX),
@@ -255,16 +255,33 @@ mod tests {
         let own = cx.update(|cx| Theme::of(cx).colors.accent);
         let set = |key: &str, v: &str| store.set(key, SettingValue::Text(Arc::from(v))).unwrap();
         set(registry::ACCENT, "#57f287");
-        set(registry::DENSITY, "log");
+        set(registry::DENSITY, "compact");
         cx.run_until_parked();
         cx.update(|cx| {
             let t = Theme::of(cx);
             assert_eq!(t.colors.accent, gpui::rgb(0x57f287).into());
-            assert_eq!(t.adjust.density, Density::Log);
+            assert_eq!(t.adjust.density, Density::Compact);
         });
         set(registry::ACCENT, "");
         cx.run_until_parked();
         assert_eq!(cx.update(|cx| Theme::of(cx).colors.accent), own);
+    }
+
+    /// D-598: a new install shows Log, and who chose another density keeps it.
+    #[gpui::test]
+    async fn log_is_the_density_until_another_is_chosen(cx: &mut gpui::TestAppContext) {
+        owncord_ui::testing::init(cx);
+        let store = Arc::new(SettingsStore::new());
+        cx.update(|cx| follow(Arc::clone(&store), cx)).detach();
+        cx.run_until_parked();
+        let density = |cx: &mut gpui::TestAppContext| cx.update(|cx| Theme::of(cx).adjust.density);
+        assert_eq!(density(cx), Density::Log);
+        for (stored, shown) in [("cosy", Density::Cosy), ("compact", Density::Compact)] {
+            let value = SettingValue::Text(Arc::from(stored));
+            store.set(registry::DENSITY, value).unwrap();
+            cx.run_until_parked();
+            assert_eq!(density(cx), shown);
+        }
     }
 
     /// Reduce motion works with "Sync with OS" on or off, and turning it

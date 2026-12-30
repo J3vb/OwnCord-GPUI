@@ -69,8 +69,8 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
             let tree = m.tree_of(person.session, cx)?;
             let channel = *tree.voice_places().get(&person.user)?;
             let room = UserText::new(tree.channel(channel)?.name.to_string()).0;
-            let there = m.voice.read(cx).place() == Some((person.session, channel));
-            (!there).then(|| {
+            let open = m.may_join_member(person.session, person.user, channel, cx);
+            open.then(|| {
                 let label = Text::new(Key::PersonJoin).arg("room", room);
                 MenuItem::new(label, move |_, cx| chat.join_room(channel, cx))
                     .icon(IconName::Volume2)

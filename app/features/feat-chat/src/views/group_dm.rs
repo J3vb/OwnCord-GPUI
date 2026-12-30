@@ -794,7 +794,7 @@ pub(crate) fn group_panel(
         .id("member-list")
         .debug_selector(|| "member-list".into())
         .size_full()
-        .rounded(t.radius.lg)
+        .rounded(t.radius.panel)
         .bg(c.bg_secondary)
         .border_1()
         .border_color(c.border)

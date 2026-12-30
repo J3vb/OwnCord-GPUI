@@ -1,6 +1,6 @@
 //! Why a click on a voice channel joins nothing now: no connection, a
-//! timeout, or the new-member wait. The row is grey and says it on hover, a
-//! click says it in a toast.
+//! timeout, or the new-member wait. The row is dimmed and says it on hover, a
+//! click says it in a toast; the last two stand under the row too.
 //!
 //! After J3vb/OwnCord `Client/src/features/channels/voiceRowModel.ts`
 //! (`voiceChannelChrome`, AGPL-3.0).
@@ -31,6 +31,19 @@ pub(super) fn join_lock(
             return Some(Text::new(Key::Reconnecting));
         }
         _ => return Some(Text::new(Key::VoiceNotConnected)),
+    }
+    restriction(m, session, channel, cx)
+}
+
+/// The timeout or the new-member wait that keeps the user out of `channel`.
+pub(super) fn restriction(
+    m: &ViewModels,
+    session: SessionId,
+    channel: ChannelId,
+    cx: &App,
+) -> Option<Text> {
+    if m.voice.read(cx).place() == Some((session, channel)) {
+        return None;
     }
     let (key, until_ms) = match m.joining_lock(session, now_unix_ms(), cx)? {
         PostingLock::TimedOut { until_ms } => (Key::VoiceTimedOutUntil, until_ms),

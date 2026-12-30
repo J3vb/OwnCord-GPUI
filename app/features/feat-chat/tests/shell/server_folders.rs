@@ -139,20 +139,32 @@ fn a_folder_lists_its_servers_and_has_a_menu(cx: &mut TestAppContext) {
     assert_eq!(row(&models, &mut vcx), "0 1 2");
 }
 
-/// Edge case: a narrow bar shrinks a folder to its icons, then puts it in
-/// the +N menu, and the server that is open stays in the bar.
+/// Edge case: a folder that does not fit goes into the +N menu, and the
+/// server that is open stays in the bar.
 #[gpui::test]
 fn a_folder_fits_a_narrow_bar(cx: &mut TestAppContext) {
-    let (_, mut vcx, _) = open_three(cx, 1280.);
-    drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
-    let wide = bounds(&mut vcx, "server-folder-1").size.width;
-    vcx.simulate_resize(size(px(560.), px(720.)));
+    let (_, mut vcx, models) = open_three(cx, 1280.);
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            for n in 0..3 {
+                let session = SessionId::new(102 + n).unwrap();
+                s.signed_in(&format!("s{n}"), &format!("Server number {n}"), session);
+            }
+            s.activate(session());
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    drag(&mut vcx, "server-tab-5", "server-tab-4", 0.5);
+    bounds(&mut vcx, "server-folder-1");
+    vcx.simulate_resize(size(px(650.), px(720.)));
     vcx.run_until_parked();
     vcx.update(|window, _| window.refresh());
     vcx.run_until_parked();
-    let narrow = vcx.debug_bounds("server-folder-1").map(|b| b.size.width);
-    assert!(narrow.is_none_or(|w| w < wide), "{narrow:?} {wide:?}");
-    bounds(&mut vcx, "server-tab-0");
+    assert!(vcx.debug_bounds("server-folder-1").is_none());
+    let more = bounds(&mut vcx, "server-tabs-more");
+    assert!(bounds(&mut vcx, "server-tab-0").right() < more.left());
 }
 
 fn active(models: &Entity<ViewModels>, vcx: &mut VisualTestContext) -> Option<SessionId> {
@@ -177,7 +189,7 @@ fn mentions_of_several_servers_have_no_end(cx: &mut TestAppContext) {
     });
     drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
     assert_eq!(row(&models, &mut vcx), "0 [1 2]");
-    for width in [1280., 420.] {
+    for width in [1280., 650.] {
         vcx.simulate_resize(size(px(width), px(720.)));
         vcx.run_until_parked();
         vcx.update(|window, _| window.refresh());

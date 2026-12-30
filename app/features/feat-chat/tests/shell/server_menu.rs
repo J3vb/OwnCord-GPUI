@@ -120,10 +120,10 @@ fn pick_in_tab_menu(vcx: &mut VisualTestContext, name: &'static str, row: usize)
     vcx.run_until_parked();
 }
 
-/// The server's name over the channels shows who is online and opens its
-/// menu; Mark as read is offered only while something is unread.
+/// The button over the channels opens the server's menu; Mark as read is
+/// offered only while something is unread.
 #[gpui::test]
-fn the_server_name_opens_the_server_menu(cx: &mut TestAppContext) {
+fn the_menu_button_opens_the_server_menu(cx: &mut TestAppContext) {
     let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     bounds(&mut vcx, "server-online");
     let mut pick_first = |unread: bool| {
@@ -146,12 +146,12 @@ fn the_server_name_opens_the_server_menu(cx: &mut TestAppContext) {
     assert_eq!(pick_first(false), Some(SettingsTab::Notifications));
 }
 
-/// UI-79: the header over the channels has the icon beside the name and the
-/// online count; a long name is cut and moves nothing out of the header.
+/// UI-150: the root of the channel list has the lamp, the name and who is
+/// online; a long name is cut and moves nothing out of the row.
 #[gpui::test]
-fn the_server_header_keeps_its_icon_beside_a_long_name(cx: &mut TestAppContext) {
+fn the_root_keeps_its_parts_beside_a_long_name(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    let icon = bounds(&mut vcx, "server-icon");
+    let lamp = bounds(&mut vcx, "server-lamp");
     let online = bounds(&mut vcx, "server-online");
     vcx.update(|_, cx| {
         let servers = models.read(cx).servers.clone();
@@ -163,16 +163,13 @@ fn the_server_header_keeps_its_icon_beside_a_long_name(cx: &mut TestAppContext) 
         });
     });
     vcx.run_until_parked();
-    let header = bounds(&mut vcx, "server-menu");
-    assert_eq!(bounds(&mut vcx, "server-icon"), icon);
-    assert_eq!(bounds(&mut vcx, "server-online").origin, online.origin);
-    assert!(
-        icon.right() <= online.left(),
-        "the icon stands before the text"
-    );
-    assert!(header.contains(&icon.origin) && header.contains(&icon.bottom_right()));
-    let chevron = bounds(&mut vcx, "server-menu-chevron");
-    assert!(chevron.right() <= header.right() && chevron.left() >= online.right());
+    let root = bounds(&mut vcx, "server-root");
+    let name = bounds(&mut vcx, "server-name");
+    let count = bounds(&mut vcx, "server-online");
+    assert_eq!(bounds(&mut vcx, "server-lamp"), lamp);
+    assert_eq!(count.size, online.size, "the count shows whole");
+    assert!(lamp.right() <= name.left() && name.right() <= count.left());
+    assert!(root.contains(&lamp.origin) && count.right() <= root.right());
 }
 
 /// A server that goes by its address: its tab, the header over its channels

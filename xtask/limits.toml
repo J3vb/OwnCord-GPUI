@@ -7,7 +7,6 @@
 "app/features/feat-chat/src/lib.rs" = 700
 "app/features/feat-chat/src/views/autocomplete.rs" = 600
 "app/features/feat-chat/src/views/call_panel.rs" = 1000
-"app/features/feat-chat/src/views/chrome.rs" = 700
 "app/features/feat-chat/src/views/create_channel.rs" = 650
 "app/features/feat-chat/src/views/create_poll.rs" = 550
 "app/features/feat-chat/src/views/direct.rs" = 700
@@ -28,14 +27,13 @@
 "app/features/feat-chat/src/views/reaction_picker.rs" = 950
 "app/features/feat-chat/src/views/search.rs" = 600
 "app/features/feat-chat/src/views/search_panel.rs" = 1250
-"app/features/feat-chat/src/views/server_folders.rs" = 650
+"app/features/feat-chat/src/views/server_folders.rs" = 550
 "app/features/feat-chat/src/views/shell.rs" = 1500
 "app/features/feat-chat/src/views/thread_panel.rs" = 1000
-"app/features/feat-chat/src/views/upload_tray.rs" = 1100
+"app/features/feat-chat/src/views/upload_tray.rs" = 1050
 "app/features/feat-chat/src/views/viewer.rs" = 1150
 "app/features/feat-chat/src/views/voice.rs" = 550
 "app/features/feat-chat/src/views/voice_bar.rs" = 550
-"app/features/feat-chat/src/views/voice_rooms.rs" = 550
 "app/features/feat-connect/src/flow.rs" = 550
 "app/features/feat-connect/src/register.rs" = 600
 "app/features/feat-connect/src/view.rs" = 2350
@@ -51,7 +49,7 @@
 "app/features/feat-settings/src/window.rs" = 1450
 "app/owncord-app/src/actions/chat.rs" = 900
 "app/owncord-services/src/clips.rs" = 550
-"app/owncord-ui/src/components.rs" = 1550
+"app/owncord-ui/src/components.rs" = 900
 "app/owncord-ui/src/kit.rs" = 1950
 "app/owncord-ui/src/message_list.rs" = 1000
 "app/owncord-ui/src/message_row.rs" = 800
@@ -94,7 +92,7 @@
 "app/features/feat-chat LeavingDialog::render" = 130
 "app/features/feat-chat ReactionPicker::render" = 140
 "app/features/feat-chat RoomInfoView::render" = 120
-"app/features/feat-chat ServerShell::new" = 400
+"app/features/feat-chat ServerShell::new" = 390
 "app/features/feat-chat ServerShell::render" = 160
 "app/features/feat-chat ServerShell::show_window" = 110
 "app/features/feat-chat ThreadPanel::render" = 190
@@ -113,9 +111,7 @@
 "app/features/feat-chat page" = 130
 "app/features/feat-chat search_field" = 120
 "app/features/feat-chat search_panel" = 260
-"app/features/feat-chat server_tabs" = 200
 "app/features/feat-chat shown" = 110
-"app/features/feat-chat top_bar" = 110
 "app/features/feat-profiles items" = 110
 "app/features/feat-settings BadEnding::render" = 110
 "app/features/feat-settings MicrophoneSettings::level_bar" = 160

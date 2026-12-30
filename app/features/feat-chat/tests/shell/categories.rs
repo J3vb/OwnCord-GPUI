@@ -59,8 +59,6 @@ fn managing_shows_by_right(cx: &mut TestAppContext) {
     let tops = ["category-cat:1", "category-cat:9", "category-cat:2"]
         .map(|name| bounds(&mut vcx, name).top());
     assert!(tops.is_sorted(), "in the server's order: {tops:?}");
-    assert!(shown(&mut vcx, "category-empty-cat:9"));
-    assert!(!shown(&mut vcx, "category-empty-cat:1"));
     let items = menu(&shell, &mut vcx, 1);
     assert_eq!(
         labels(&items[plain..]),
@@ -83,8 +81,6 @@ fn managing_shows_by_right(cx: &mut TestAppContext) {
     let pinned = shell.read_with(&vcx, |s, cx| s.category_menu(&GroupKey::Pinned, cx));
     assert_eq!(pinned.len(), plain, "the pinned channels are no category");
 
-    click(&mut vcx, "category-cat:9");
-    assert!(!shown(&mut vcx, "category-empty-cat:9"), "folded");
     hold(&models, &mut vcx, 72, &[]);
     assert!(!shown(&mut vcx, "category-cat:9"));
     assert_eq!(menu(&shell, &mut vcx, 1).len(), plain);

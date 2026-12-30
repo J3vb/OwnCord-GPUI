@@ -216,7 +216,7 @@ Rules:
 
 ## 4.7 View models, navigation and visible panes
 
-The main window layout is option D (D-27, section 10.1). Navigation therefore
+The main window layout is that of the current client (D-598, section 10.1). Navigation therefore
 models several visible conversations. `Navigator`
 (`app/owncord-viewmodel/src/navigator.rs`) holds them: the main pane's `Route`
 (`Connect`, `Server { session }` or `Channel { session, channel }`) and, as

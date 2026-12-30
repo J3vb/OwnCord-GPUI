@@ -240,7 +240,7 @@ fn a_long_preview_builds_the_rows_in_view(cx: &mut TestAppContext) {
     assert!((3..30).contains(&rows), "{rows}");
     let row = |vcx: &mut VisualTestContext, n| bounds(vcx, format!("preview-channel-{n}").leak());
     let gap = row(&mut vcx, 101).top() - row(&mut vcx, 100).bottom();
-    assert_eq!(gap, px(1.), "as in the channel list");
+    assert_eq!(gap, px(0.), "as in the channel list");
     let at = row(&mut vcx, 100).center();
     for _ in 0..90 {
         vcx.simulate_event(ScrollEvent {

@@ -294,8 +294,8 @@ fn the_user_bar_follows_the_own_name_and_says_a_cut_one(cx: &mut TestAppContext)
     assert!(says_the_whole_name(&mut vcx, "user-identity"));
 }
 
-/// A server tab whose name does not fit shows it whole on hover, whether it
-/// is cut or an icon; one that fits says nothing.
+/// A server tab whose name does not fit shows it whole on hover; one that
+/// fits says nothing.
 #[gpui::test]
 fn a_cut_server_tab_says_the_whole_name(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
@@ -303,6 +303,8 @@ fn a_cut_server_tab_says_the_whole_name(cx: &mut TestAppContext) {
     vcx.update(|_, cx| {
         servers.update(cx, |s, cx| {
             let long = "The society of patient bird watchers";
+            let own = s.active().unwrap().key.to_string();
+            s.rename(&own, "Friends");
             s.signed_in("birds:8443", long, SessionId::new(100).unwrap());
             s.activate(session());
             cx.notify();

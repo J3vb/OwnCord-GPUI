@@ -1269,6 +1269,8 @@ pub fn main_pane(
     let welcome = (dm.is_none() && content.is_none())
         .then(|| super::welcome::bar(&shell.models, cx))
         .flatten();
+    let menu = (ServerShell::fold(window) == super::shell::Fold::Narrow)
+        .then(|| super::chrome::sidebar_menu(cx));
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let main = div().flex_1().min_h_0().when(offline, |d| d.opacity(0.6));
@@ -1291,7 +1293,7 @@ pub fn main_pane(
         .min_w_0()
         .flex()
         .flex_col()
-        .rounded(t.radius.lg)
+        .rounded(t.radius.panel)
         .bg(c.bg_primary)
         .border_1()
         .border_color(c.border)
@@ -1305,14 +1307,15 @@ pub fn main_pane(
                 .px(t.space.s4)
                 .flex()
                 .items_center()
-                .gap(t.space.s2)
+                .gap(t.space.s3)
                 .border_b_1()
-                .border_color(c.border)
+                .border_color(gpui::black().opacity(0.2))
+                .children(menu)
                 .map(|d| match dm {
                     Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
                     None => d.children(channel_heading(name, topic, (mark, locked), cx)),
                 })
-                .children(call_button)
+                .child(super::channel_tools::channel_tools(shell, call_button, cx))
         }))
         .children(welcome)
         .child(body)
@@ -1332,6 +1335,7 @@ fn chat_body(
     let t = *Theme::of(cx);
     // The keys of a picked message take the place of the box's own.
     let pick = super::message_pick::hint(&shell.message_box, cx);
+    shell.tray.read(cx).beside_call.set(call.is_some());
     let keys = (pick.is_none() && call.is_none() && !shell.composer.is_locked())
         .then(|| super::chat_bar::key_hints(window, cx))
         .flatten();

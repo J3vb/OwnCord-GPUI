@@ -82,7 +82,7 @@ fn the_keys_reach_everybody_of_a_long_list(cx: &mut TestAppContext) {
 fn down_in_the_search_goes_to_the_people_found(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let opened = watched(&mut vcx);
-    click(&mut vcx, "member-search-open");
+    click(&mut vcx, "member-search");
     vcx.simulate_input("o");
     press(&mut vcx, "down down enter");
     let (person, _) = last(&opened).unwrap();

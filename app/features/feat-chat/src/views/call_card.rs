@@ -294,7 +294,7 @@ impl Render for CallCard {
             .occlude()
             .absolute()
             .right(px(self.right(window, cx)))
-            .bottom(t.layout.bottom_bar_height + t.space.s2)
+            .bottom(t.layout.below_panels())
             .w(px(CARD_W))
             .flex()
             .flex_col()

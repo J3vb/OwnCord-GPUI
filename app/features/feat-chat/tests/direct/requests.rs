@@ -301,23 +301,27 @@ fn a_double_click_sends_one_decision(cx: &mut TestAppContext) {
     assert!(r.rows()[0].busy);
 }
 
-/// The Direct button's number is the DM mentions plus the waiting
-/// requests; unread messages alone stay a dot.
+/// The Direct button's number is the unread direct messages plus the waiting
+/// requests.
 #[gpui::test]
 fn the_direct_button_count_includes_requests(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 2);
-    assert!(!r.drawn("direct-badge") && !r.drawn("direct-dot"));
+    assert!(!r.drawn("direct-badge"));
     r.set_requests(vec![req(1)]);
-    assert!(r.drawn("direct-badge") && !r.drawn("direct-dot"));
-    // Unread without a mention: the number is there, so no dot.
+    assert!(r.drawn("direct-badge"));
     let models = r.models.clone();
     r.vcx
         .update(|_, cx| fixtures::set_unread(&models, session(), DM, 2, 0, cx));
     r.vcx.run_until_parked();
-    assert!(r.drawn("direct-badge") && !r.drawn("direct-dot"));
-    // The request leaves: the dot is back for the unread.
+    assert!(r.drawn("direct-badge"));
+    // The request leaves, and the unread messages stay.
     r.set_requests(vec![]);
-    assert!(r.drawn("direct-dot") && !r.drawn("direct-badge"));
+    assert!(r.drawn("direct-badge"));
+    let models = r.models.clone();
+    r.vcx
+        .update(|_, cx| fixtures::set_unread(&models, session(), DM, 0, 0, cx));
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("direct-badge"));
 }
 
 /// Edge case (a): the answer of an accept that arrives after the viewer

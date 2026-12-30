@@ -21,7 +21,7 @@ use owncord_viewmodel::CallMark;
 
 use super::direct::DirectDock;
 use super::dm_data::{
-    ChatLine, DIRECT_ICON_W, DIRECT_W, MORE_MENU_W, MORE_W, Pill, TAB_W, more_right,
+    ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, MORE_MENU_W, MORE_W, Pill, TAB_H, TAB_W,
 };
 
 /// The colour of a conversation's name: quiet while it is muted.
@@ -137,75 +137,76 @@ impl DirectDock {
         let key = id.get().unsigned_abs();
         let group = SharedString::from(format!("dm-tab-{ix}"));
         let pictures = DmPictures::of(line, ["dm-tab", "dm-tab-2"]);
+        let edge = match (ring, shown) {
+            (true, _) => c.focus_ring,
+            (false, true) => c.border_control,
+            (false, false) => c.border,
+        };
         let tab = play_on_hover(div().id(("dm-tab", key)), pictures.all())
-            .group(group.clone())
+            .group(group)
             .debug_selector(move || format!("dm-tab-{ix}"))
             .relative()
             .flex_none()
             .w(px(TAB_W))
-            .h_full()
-            .px(t.space.s2)
+            .h(px(TAB_H))
+            .pl(px(6.))
+            .pr(px(4.))
             .flex()
             .items_center()
             .gap(t.space.s2)
-            .rounded(t.radius.lg)
-            .bg(c.bg_secondary)
+            .rounded(t.radius.md)
+            .bg(if shown { c.bg_primary } else { c.bg_secondary })
             .cursor_pointer()
-            .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.click_tab(id, cx)))
             .on_aux_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                 if ev.is_middle_click() {
                     this.close_tab(id, cx);
                 }
             }))
-            .child(owncord_ui::edge(
-                if ring { c.focus_ring } else { c.border },
-                t.radius.lg,
-            ))
-            .child(tab_probe(Rc::clone(&self.tab_bounds)));
-        let tab = tab_content(tab, line, pictures, cx)
+            .child(owncord_ui::edge(edge, t.radius.md))
+            .child(tab_probe(Rc::clone(&self.tab_bounds)))
             .when(shown, |d| {
-                d.child(
-                    div()
-                        .debug_selector(move || format!("dm-tab-shown-{ix}"))
-                        .absolute()
-                        .left(t.space.s2)
-                        .right(t.space.s2)
-                        .bottom_0()
-                        .h(px(2.))
-                        .bg(c.accent),
-                )
+                let name = move || format!("dm-tab-shown-{ix}");
+                d.child(div().debug_selector(name).absolute().inset_0())
             })
-            .child(
+            .children(line.call.map(|call| {
                 div()
-                    .id(("dm-tab-close", key))
-                    .debug_selector(move || format!("dm-tab-close-{ix}"))
+                    .debug_selector(move || format!("dm-tab-call-{ix}"))
                     .absolute()
-                    .top(px(-6.))
-                    .right(px(-6.))
-                    .size(px(18.))
-                    .rounded_full()
-                    .bg(c.bg_active)
-                    .border_1()
-                    .border_color(c.border)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(c.text_normal)
-                    .cursor_pointer()
-                    .opacity(0.)
-                    .group_hover(group, |s| s.opacity(1.))
-                    .tooltip(owncord_ui::kit::tooltip(
-                        Text::new(Key::DmCloseTab).resolve(),
-                    ))
-                    // The x is no handle to drag the tab by.
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.close_tab(id, cx);
-                    }))
-                    .child(icon(IconName::X).size(px(10.))),
-            );
+                    .top_0()
+                    .left(px(8.))
+                    .right(px(8.))
+                    .h(px(3.))
+                    .rounded_b(px(3.))
+                    .bg(match call {
+                        CallMark::Incoming => c.yellow,
+                        CallMark::Calling | CallMark::InCall => c.green,
+                    })
+            }));
+        let tab = tab_content(tab, line, pictures, cx).child(
+            div()
+                .id(("dm-tab-close", key))
+                .debug_selector(move || format!("dm-tab-close-{ix}"))
+                .flex_none()
+                .size(px(22.))
+                .rounded(t.radius.sm)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(c.text_muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(c.bg_tertiary).text_color(c.text_normal))
+                .tooltip(owncord_ui::kit::tooltip(
+                    Text::new(Key::DmCloseTab).resolve(),
+                ))
+                // The x is no handle to drag the tab by.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_tab(id, cx);
+                }))
+                .child(icon(IconName::X).size(px(14.))),
+        );
         let tab = Self::draggable_tab(tab, ix, line, cx);
         // A right click on a tab: its DM's menu (D-133).
         let (models, shell) = (self.models.clone(), self.shell.clone());
@@ -227,15 +228,25 @@ impl DirectDock {
             .relative()
             .flex_none()
             .w(px(MORE_W))
-            .h_full()
+            .h(px(TAB_H))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(t.radius.lg)
-            .bg(c.bg_secondary)
+            .gap(px(2.))
+            .rounded(t.radius.md)
+            .bg(if self.more_open {
+                c.bg_primary
+            } else {
+                c.bg_secondary
+            })
             .border_1()
-            .border_color(c.border)
+            .border_color(if self.more_open {
+                c.border_control
+            } else {
+                c.border
+            })
             .text_size(t.text.md)
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(c.text_normal)
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
@@ -266,12 +277,10 @@ impl DirectDock {
                     div()
                         .debug_selector(|| "dm-tabs-more-dot".into())
                         .absolute()
-                        .top(px(-3.))
-                        .right(px(-3.))
-                        .size(px(10.))
+                        .top(px(4.))
+                        .right(px(4.))
+                        .size(px(8.))
                         .rounded_full()
-                        .border_1()
-                        .border_color(c.bg_tertiary)
                         .bg(c.red),
                 )
             })
@@ -281,7 +290,7 @@ impl DirectDock {
     pub(super) fn more_menu(
         &self,
         hidden: &[ChatLine],
-        bottom: Pixels,
+        (bottom, right): (Pixels, f32),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
@@ -334,7 +343,7 @@ impl DirectDock {
             .occlude()
             .absolute()
             .bottom(bottom)
-            .right(px(more_right()))
+            .right(px(right))
             .w(px(MORE_MENU_W))
             .p(t.space.s2)
             .flex()
@@ -375,68 +384,56 @@ impl DirectDock {
             .into_any_element()
     }
 
-    /// `small`: only the icon, with its name on hover.
+    /// The Direct button, `width` wide, with the count `number`: the unread
+    /// direct messages and the message requests that wait. `small`: only the
+    /// icon, with its name on hover.
     pub(super) fn direct_button(
         &self,
-        (open, small): (bool, bool),
-        (any_unread, mentions): (bool, u32),
-        requests: usize,
+        (width, small): (f32, bool),
+        number: u32,
         ringing: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let bounds = Rc::clone(&self.direct_bounds);
-        // The one number is the DM mentions plus the waiting message
-        // requests (the current client's `directButton.ts` adds the requests
-        // to the DM count); red while a mention is in it. Plain unread
-        // messages stay a dot, which a number replaces (D-136).
-        let number = mentions.saturating_add(u32::try_from(requests).unwrap_or(u32::MAX));
-        let tone = if mentions > 0 {
-            Pill::Mention
+        let name = Text::new(Key::Direct).resolve();
+        let glyph = if ringing {
+            IconName::PhoneIncoming
         } else {
-            Pill::Unread
+            IconName::Mail
         };
         owncord_ui::pressable(div().id("direct-button"), cx)
             .debug_selector(|| "direct-button".into())
             .relative()
             .flex_none()
-            .w(px(if small { DIRECT_ICON_W } else { DIRECT_W }))
-            .h_full()
+            .ml(px(DIRECT_GAP - GAP))
+            .w(px(if small { DIRECT_ICON_W } else { width }))
+            .h(px(30.))
             .flex()
             .items_center()
             .justify_center()
-            .gap(t.space.s2)
-            .rounded(t.radius.lg)
-            .bg(if open { c.bg_active } else { c.bg_secondary })
+            .gap(px(6.))
+            .rounded(t.radius.sm)
             .text_size(t.text.md)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(if ringing {
                 c.text_positive
             } else {
-                c.header_primary
+                c.text_normal
             })
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_direct(cx)))
             .child(owncord_ui::edge(
-                if ringing { c.green } else { c.border },
-                t.radius.lg,
+                if ringing { c.green } else { c.border_control },
+                t.radius.sm,
             ))
-            .child(probe(bounds))
+            .child(probe(Rc::clone(&self.direct_bounds)))
             .when(ringing, |d| {
                 d.child(div().debug_selector(|| "direct-button-ringing".into()))
             })
-            .child(
-                icon(if ringing {
-                    IconName::PhoneIncoming
-                } else {
-                    IconName::MessageSquare
-                })
-                .size(px(16.)),
-            )
+            .child(icon(glyph).size(px(16.)))
             .map(|d| {
-                let name = Text::new(Key::Direct).resolve();
                 if small {
                     d.tooltip(owncord_ui::kit::tooltip(name))
                 } else {
@@ -444,31 +441,39 @@ impl DirectDock {
                 }
             })
             .when(number > 0, |d| {
-                d.child(
-                    div()
-                        .debug_selector(|| "direct-badge".into())
-                        .absolute()
-                        .top(px(-6.))
-                        .right(px(-6.))
-                        .child(count_pill(number, tone, cx)),
-                )
-            })
-            .when(number == 0 && any_unread, |d| {
-                d.child(
-                    div()
-                        .debug_selector(|| "direct-dot".into())
-                        .absolute()
-                        .top(px(-3.))
-                        .right(px(-3.))
-                        .size(px(10.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(c.bg_tertiary)
-                        .bg(c.red),
-                )
+                let badge = direct_badge(number, cx);
+                if small {
+                    d.child(badge.absolute().top(px(-4.)).right(px(-4.)))
+                } else {
+                    d.child(badge)
+                }
             })
             .into_any_element()
     }
+}
+
+/// The count in the Direct button.
+fn direct_badge(number: u32, cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    div()
+        .debug_selector(|| "direct-badge".into())
+        .flex_none()
+        .min_w(px(16.))
+        .h(px(16.))
+        .px(px(4.))
+        .rounded(px(8.))
+        .bg(t.colors.danger_fill)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.on_fill)
+        .child(if number > 99 {
+            Text::new(Key::CountOver99).resolve()
+        } else {
+            SharedString::from(number.to_string())
+        })
 }
 
 /// Fills `tab` with a conversation's picture, name, second line and count.
@@ -479,7 +484,7 @@ pub(super) fn tab_content<E: gpui::ParentElement + gpui::prelude::FluentBuilder>
     cx: &App,
 ) -> E {
     let t = Theme::of(cx);
-    tab.child(dm_face(line, pictures, px(28.), t.colors.bg_secondary))
+    tab.child(dm_face(line, pictures, px(26.), t.colors.bg_secondary))
         .child(
             div()
                 .flex_1()
@@ -489,7 +494,8 @@ pub(super) fn tab_content<E: gpui::ParentElement + gpui::prelude::FluentBuilder>
                 .child(
                     div()
                         .truncate()
-                        .text_size(t.text.sm)
+                        .text_size(t.text.md)
+                        .line_height(px(17.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(title_color(line, cx))
                         .child(line.title.clone()),

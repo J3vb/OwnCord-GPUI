@@ -6,19 +6,19 @@
 //! `Client/src/features/members/memberLayout.ts`.
 
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use owncord_client::types::SessionId;
-use owncord_ui::components::{CategoryHeader, section_label};
-use owncord_ui::{Key, ListFocus, Theme, UserText};
+use owncord_ui::kit::{IconName, icon};
+use owncord_ui::{Key, ListFocus, Theme};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 
+use super::buddies::group_label;
 use super::cached::CachedColumn;
 use super::column_edge::Side;
 use super::member_rows::Stop;
-use super::panels::group_label;
 use super::shell::ServerShell;
 
 /// The narrowest and the widest list.
@@ -57,7 +57,7 @@ impl ServerShell {
     pub(super) fn member_column(&self, cx: &mut Context<Self>) -> AnyElement {
         let width = self.member_width(cx);
         // Short of the rounded corners.
-        let corner = Theme::of(cx).radius.lg;
+        let corner = Theme::of(cx).radius.panel;
         let edge = EDGE.handle(&self.member_rows.edge, width.into(), RANGE, cx);
         div()
             .relative()
@@ -80,7 +80,7 @@ pub(super) fn folded(
     let server = session.and_then(|s| m.server_key(s, cx));
     let layout = m.layout.read(cx);
     (groups.iter())
-        .map(|g| server.is_some_and(|server| layout.members_folded(server, &g.kind)))
+        .map(|g| server.is_some_and(|server| layout.members_folded(server, g.kind)))
         .collect()
 }
 
@@ -94,36 +94,57 @@ pub(super) fn group_header(
     keys: &ListFocus<Stop>,
     cx: &App,
 ) -> AnyElement {
-    let label = group_label(group);
-    let (Some(folded), Some(session)) = (fold, session) else {
-        return section_label(label, cx).into_any_element();
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let fold = fold.zip(session);
+    let header = div()
+        .h(px(28.))
+        .flex()
+        .items_end()
+        .px(t.space.s3)
+        .pb(t.space.s1)
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(c.text_muted)
+        .children(fold.map(|(folded, _)| {
+            let arrow = if folded {
+                IconName::ChevronRight
+            } else {
+                IconName::ChevronDown
+            };
+            icon(arrow).size(px(12.)).flex_none().mr(t.space.s1)
+        }))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(group_label(group).to_uppercase()),
+        );
+    let Some((folded, session)) = fold else {
+        return header.into_any_element();
     };
-    let name = match &group.kind {
-        GroupKind::Role(id) => format!("member-group-{id}"),
-        GroupKind::Unlisted(name) => format!("member-group-{name}"),
-        GroupKind::Online => "member-group-online".to_owned(),
-        GroupKind::Offline => "member-group-offline".to_owned(),
+    let name = match group.kind {
+        GroupKind::InGame => "member-group-game",
+        GroupKind::Online => "member-group-online",
+        GroupKind::Away => "member-group-away",
+        GroupKind::Dnd => "member-group-dnd",
+        GroupKind::Offline => "member-group-offline",
     };
-    let hover = Theme::of(cx).colors.text_normal;
-    let (models, kind) = (models.clone(), group.kind.clone());
-    let header = CategoryHeader::named(UserText::new(label.to_string())).folded(folded);
-    let el = div()
-        .id(gpui::SharedString::from(name.clone()))
-        .debug_selector(move || name)
+    let (models, kind) = (models.clone(), group.kind);
+    let el = header
+        .id(name)
+        .debug_selector(move || name.into())
         .cursor_pointer()
-        .hover(move |s| s.text_color(hover))
-        .child(header)
         .on_click(move |_, _, cx| {
             let m = models.read(cx);
             let Some(server) = m.server_key(session, cx).cloned() else {
                 return;
             };
             m.layout.clone().update(cx, |l, cx| {
-                if l.set_members_folded(&server, &kind, !folded) {
+                if l.set_members_folded(&server, kind, !folded) {
                     cx.notify();
                 }
             });
         });
-    keys.row(&Stop::Group(group.kind.clone()), el, cx)
-        .into_any_element()
+    keys.row(&Stop::Group(kind), el, cx).into_any_element()
 }

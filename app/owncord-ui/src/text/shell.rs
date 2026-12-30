@@ -31,9 +31,9 @@ keys! {
     /// "Retry now".
     OfflineRetryNow = "Retry now";
     /// The narrow layout's menu button for the channel list (UI-10).
-    ChannelsMenu = "Channels";
+    ChannelsMenu = "Open navigation";
     /// "Member list".
-    MemberListToggle = "Member list";
+    MemberListToggle = "Member List";
     /// "Connected".
     Connected = "Connected";
     /// "Connecting…".

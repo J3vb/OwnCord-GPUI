@@ -113,7 +113,7 @@ pub fn behind_chat(cx: &App) -> Option<AnyElement> {
     let desk = ThemeDesk::get(cx)?.read(cx);
     let (image, t) = (desk.picture.clone()?, Theme::of(cx));
     let dim = desk.store.active()?.picture?.dim;
-    (!t.adjust.high_contrast).then(|| backdrop(image, dim, t.colors.bg_primary, t.radius.lg))
+    (!t.adjust.high_contrast).then(|| backdrop(image, dim, t.colors.bg_primary, t.radius.panel))
 }
 
 /// Why a picture was not taken, for the user.

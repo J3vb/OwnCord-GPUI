@@ -9,7 +9,7 @@
 //! so files that arrive after a switch (a slow file picker, a picture still
 //! being converted) land where they were meant to.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 mod paste;
 
@@ -28,13 +28,13 @@ use owncord_client::uploads::{
     MAX_ATTACHMENTS, SendRefusal, UploadFailure, UploadFile, UploadId, UploadItem, UploadState,
     is_spoiler_name, plain_name,
 };
-use owncord_ui::kit::{IconName, Pasting, icon};
+use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::files::{FileKind, kind_of_name};
 use owncord_viewmodel::{DraftKey, ViewModels, now_unix_ms};
 
-use super::chat_bar::{ChatBar, Place, note_place};
+use super::chat_bar::{ChatBar, Place};
 use super::composer_ring::ComposerRing;
 use super::message_box::MessageBox;
 use super::shell::ServerShell;
@@ -48,14 +48,6 @@ use owncord_services::uploads::{UploadBoard, UploadDesk, files_at};
 const TILE: f32 = 96.;
 const PICTURE: f32 = 64.;
 
-/// The room a button takes at an end of the message box, and the room
-/// beside it.
-const BUTTON: f32 = 28.;
-const BUTTONS_MARGIN: f32 = 12.;
-/// The room of the ring before the last one, kept free so the text never moves
-/// when the ring comes.
-const RING_ROOM: f32 = 32.;
-
 /// Which message box it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pane {
@@ -66,7 +58,7 @@ pub(crate) enum Pane {
 
 impl Pane {
     /// The id of the message box.
-    fn composer(self) -> &'static str {
+    pub(super) fn composer(self) -> &'static str {
         match self {
             Self::Main => "composer",
             Self::Dm => "dm-composer",
@@ -197,25 +189,25 @@ fn error(
 
 /// A message box and its files.
 pub struct UploadTray {
-    models: Entity<ViewModels>,
+    pub(super) models: Entity<ViewModels>,
     pub(super) composer: ComposerEditor,
     /// Whose text, reply and GIF the files go with. Never read while
     /// sending, which that view does.
     pub(super) message_box: WeakEntity<MessageBox>,
     /// Slow mode and the length limit (UI-52).
-    ring: Entity<ComposerRing>,
+    pub(super) ring: Entity<ComposerRing>,
     /// Where the popup opens.
     pub(super) shell: WeakEntity<ServerShell>,
-    pane: Pane,
+    pub(super) pane: Pane,
     /// The conversation shown.
     pub(super) at: Option<DraftKey>,
     /// Where the buttons at the box's end are.
     pub(super) buttons: Place,
-    /// Whether there was anything to send when it was last drawn.
-    pub(super) was_ready: bool,
+    /// It is beside a call, where it is as plain as a direct message's.
+    pub(super) beside_call: Cell<bool>,
     /// The box's own placeholder, or why it is locked; with files an open box
     /// says what Enter does.
-    placeholder: Text,
+    pub(super) placeholder: Text,
     /// How many files there were.
     had_files: usize,
     /// Where the tiles are: what is added comes into view.
@@ -224,7 +216,7 @@ pub struct UploadTray {
     policy: Option<UploadPolicy>,
     zone: Entity<DropZone>,
     /// Records voice messages (UI-102).
-    voice: Entity<VoiceBar>,
+    pub(super) voice: Entity<VoiceBar>,
     _subs: Vec<Subscription>,
 }
 
@@ -257,13 +249,10 @@ impl UploadTray {
                 if ev != ComposerEvent::Changed {
                     return;
                 }
-                this.follow_ready(cx);
                 if let (Some(at), Some(desk)) = (this.at, UploadDesk::get(cx)) {
                     desk.clear_notice(at, cx);
                 }
             }),
-            // A GIF was picked or taken out, or the message went.
-            cx.observe(message_box, |this, _, cx| this.follow_ready(cx)),
             cx.observe_global::<ChatBar>(|_, cx| cx.notify()),
         ];
         if let Some(gifs) = GifDesk::get(cx) {
@@ -294,7 +283,7 @@ impl UploadTray {
             pane,
             at: None,
             buttons: Place::default(),
-            was_ready: false,
+            beside_call: Cell::new(false),
             placeholder: Text::new(Key::ComposerPlaceholder).arg("channel", ""),
             had_files: 0,
             tiles: ScrollHandle::new(),
@@ -379,7 +368,7 @@ impl UploadTray {
     }
 
     /// The files of the conversation shown.
-    fn files(&self, cx: &App) -> Vec<UploadItem> {
+    pub(super) fn files(&self, cx: &App) -> Vec<UploadItem> {
         self.at
             .zip(UploadDesk::get(cx))
             .map(|(at, desk)| desk.actions.draft(at))
@@ -855,47 +844,13 @@ impl UploadTray {
 }
 
 impl Render for UploadTray {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = ElementId::from(self.pane.composer());
         let Some(at) = self.at else {
             return div().w_full().child(self.composer.render(id));
         };
         let desk = UploadDesk::get(cx);
         let gate = gate(&self.models, at, cx);
-        let plus = self.plus_button(&gate, cx);
-        // Where the viewer may not post, the reason is all the box says.
-        let locked = self.locked();
-        let ring = (!locked).then(|| {
-            div()
-                .h(px(28.))
-                .mr(px(4.))
-                .flex()
-                .items_center()
-                .child(self.ring.clone())
-        });
-        self.was_ready = self.ready(cx);
-        // A recording is a file.
-        let mic = (ChatBar::get(cx).voice && !locked && gate.refused.is_none())
-            .then(|| VoiceBar::button(&self.voice, cx))
-            .flatten();
-        let buttons: Vec<_> = mic
-            .into_iter()
-            .chain(self.bar_buttons(at.session, cx))
-            .collect();
-        let end = match buttons.len() {
-            0 => 0.,
-            n => BUTTON * n as f32 + BUTTONS_MARGIN,
-        } + if ring.is_some() { RING_ROOM } else { 0. };
-        let start = if plus.is_some() { BUTTON } else { 0. };
-        let room = (px(start), px(end));
-        let me: WeakEntity<Self> = cx.entity().downgrade();
-        let field = self.composer.render_with(id, room, move |pasting, _, cx| {
-            me.update(cx, |t, cx| match pasting {
-                Pasting::Here(item) => t.paste(item, cx),
-                Pasting::Coming(picture) => t.paste_coming(picture, cx),
-            })
-            .unwrap_or(false)
-        });
         div()
             .w_full()
             .flex()
@@ -912,30 +867,7 @@ impl Render for UploadTray {
             .child(if self.is_recording(cx) {
                 self.voice.clone().into_any_element()
             } else {
-                div()
-                    .id(SharedString::from(self.name("message-field")))
-                    .relative()
-                    // A narrow box cuts the reason short.
-                    .when(locked, |d| {
-                        d.tooltip(owncord_ui::kit::tooltip(self.placeholder.resolve()))
-                    })
-                    .child(field)
-                    .children(plus.map(|b| {
-                        let at = div().absolute().left(px(4.)).bottom(px(5.));
-                        at.h(px(BUTTON)).flex().items_center().child(b)
-                    }))
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(4.))
-                            .bottom(px(5.))
-                            .flex()
-                            .items_center()
-                            .child(note_place(&self.buttons))
-                            .children(ring)
-                            .children(buttons),
-                    )
-                    .into_any_element()
+                self.message_field(at, &gate, window, cx)
             })
     }
 }

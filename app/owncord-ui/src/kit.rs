@@ -57,6 +57,7 @@ gpui_kit::assets::icon_assets!(
         Hash,
         ExternalLink,
         Volume2,
+        Camera,
         Headphones,
         Users,
         MessageSquare,
@@ -99,6 +100,7 @@ gpui_kit::assets::icon_assets!(
         ScrollText,
         LogOut,
         Reply,
+        MapPin,
         Pin,
         PinOff,
         Trash,
@@ -864,19 +866,15 @@ impl ComposerEditor {
         self.framed(id, self.field())
     }
 
-    /// As [`Self::render`], with room kept free at the box's left and right
-    /// ends for buttons drawn over it. `on_paste` sees what is pasted first (a
+    /// As [`Self::render`] without a box of its own, for one drawn around it
+    /// with buttons beside the text. `on_paste` sees what is pasted first (a
     /// picture, copied files): `true` takes it, `false` pastes its text.
     pub fn render_with(
         &self,
         id: ElementId,
-        (start, end): (Pixels, Pixels),
         on_paste: impl Fn(Pasting<'_>, &mut Window, &mut App) -> bool + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        let mut field = self.field().pr(end);
-        if start > Pixels::ZERO {
-            field = field.pl(start);
-        }
+        let field = self.field().appearance(false);
         self.taking_pastes(self.framed(id, field), on_paste)
     }
 

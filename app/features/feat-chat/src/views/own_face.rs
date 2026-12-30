@@ -81,7 +81,7 @@ impl Render for OwnFace {
             let m = shell.models.read(cx);
             Avatar::new(own_name(m, cx), px(32.))
                 .picture(own_picture(m, cx))
-                .status(shell.own_presence(cx).status, c.bg_secondary)
+                .status(shell.own_presence(cx).status, c.bg_tertiary)
         });
         let ring = self.ring;
         div()

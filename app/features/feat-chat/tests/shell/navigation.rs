@@ -2,33 +2,30 @@
 
 use super::*;
 
-/// UI-79: the tabs open the top bar, with nothing before them; in a narrow
-/// window only the button for the folded channels is, and the tab still names
+/// UI-08: the tabs have a row of their own under the search field. A window
+/// that is too small for the row has the Servers button before the name of
 /// the server.
 #[gpui::test]
-fn the_server_tabs_come_first_in_the_top_bar(cx: &mut TestAppContext) {
+fn the_server_tabs_have_their_own_row(cx: &mut TestAppContext) {
     let (_, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
     let tabs = bounds(&mut vcx, "server-tabs");
-    assert!(tabs.left() < px(20.), "{tabs:?}");
-    let whole = bounds(&mut vcx, "server-tab-0").size.width;
+    assert_eq!((tabs.left(), tabs.right()), (px(0.), px(1280.)));
+    assert!(tabs.top() >= bounds(&mut vcx, "search").bottom());
+    assert!(tabs.contains(&bounds(&mut vcx, "server-tab-0").center()));
+    assert!(vcx.debug_bounds("servers-button").is_none());
 
-    let (_, _, mut vcx) = open(cx, size(px(640.), px(480.)));
-    let menu = bounds(&mut vcx, "sidebar-menu");
-    let tab = bounds(&mut vcx, "server-tab-0");
-    assert!(menu.right() <= tab.left() && tab.left() - menu.right() < px(20.));
-    assert_eq!(tab.size.width, whole, "the narrow tab keeps the whole name");
-    // The window buttons take 138 px of the bar on Windows and may be absent
-    // here, so the room for them is part of the check.
-    if cfg!(not(target_os = "windows")) {
-        let room = bounds(&mut vcx, "server-tabs").size.width;
-        assert!(room - px(138.) >= whole, "{room:?} leaves too little");
+    for (w, h) in [(640., 720.), (1280., 499.)] {
+        let (_, _, mut vcx) = open(cx, size(px(w), px(h)));
+        assert!(vcx.debug_bounds("server-tabs").is_none(), "{w} by {h}");
+        let servers = bounds(&mut vcx, "servers-button");
+        assert!(servers.right() <= bounds(&mut vcx, "top-server-name").left());
     }
 }
 
-/// UI-08: tabs that do not fit shrink to icons, then the rest go behind
-/// `+N`; the active tab stays whole, and a click opens a server.
+/// UI-08: tabs that do not fit go behind `+N`; those that show keep their
+/// width, and a click opens a server.
 #[gpui::test]
-fn server_tabs_fold_into_icons_and_a_more_menu(cx: &mut TestAppContext) {
+fn server_tabs_that_do_not_fit_go_into_a_more_menu(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let servers = vcx.read_entity(&models, |m, _| m.servers.clone());
     vcx.update(|_, cx| {
@@ -55,11 +52,12 @@ fn server_tabs_fold_into_icons_and_a_more_menu(cx: &mut TestAppContext) {
         more.right() <= area.right() + px(0.5),
         "{more:?} in {area:?}"
     );
-    let active = bounds(&mut vcx, "server-tab-0");
-    let icon = bounds(&mut vcx, "server-tab-1");
-    assert!(icon.size.width < active.size.width, "the others are icons");
+    let other = bounds(&mut vcx, "server-tab-1");
+    assert_eq!(other.size.width, px(168.), "as wide as a tab gets");
+    assert!(other.right() < more.left());
+    assert!(vcx.debug_bounds("server-tab-12").is_none());
 
-    vcx.simulate_click(icon.center(), gpui::Modifiers::none());
+    vcx.simulate_click(other.center(), gpui::Modifiers::none());
     vcx.run_until_parked();
     let active = vcx.read_entity(&servers, |s, _| s.active().and_then(|e| e.session));
     assert_eq!(active, SessionId::new(100));

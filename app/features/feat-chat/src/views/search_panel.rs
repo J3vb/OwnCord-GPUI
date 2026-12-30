@@ -1,5 +1,5 @@
-//! Message search (`docs/design/` UI-09, UI-32): Ctrl+F puts the top
-//! field in message-search mode, Enter runs the search and the results open
+//! Message search (`docs/design/` UI-09, UI-32): the top field takes the
+//! words, Enter runs the search and the results open
 //! in the right panel, grouped by channel. The state is
 //! `owncord_viewmodel::SearchResults`; the request runs through
 //! `ChatActions::search` and its reply comes back through the shell.
@@ -54,10 +54,10 @@ pub(crate) struct ThreadHit {
 /// What the top field does with what is typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SearchMode {
-    /// Ctrl+K: JUMP TO results in a popup.
-    #[default]
+    /// Ctrl+K: JUMP TO results in a popup, until the field loses the focus.
     Jump,
-    /// Ctrl+F: Enter searches messages.
+    /// Enter searches messages.
+    #[default]
     Messages,
 }
 
@@ -182,18 +182,20 @@ impl ServerShell {
         self.search.set_placeholder(Text::new(key), window, cx);
     }
 
-    /// Ctrl+F: the field takes the focus in message-search mode, showing
+    /// The field is for messages again, with the words of the open results.
+    pub(crate) fn rest_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_search_mode(SearchMode::Messages, window, cx);
+        let words = self.shown_query().unwrap_or_default().to_owned();
+        self.search.set_value(words, window, cx);
+    }
+
+    /// A click or Ctrl+F: the field takes the focus in message-search mode, showing
     /// the open search's words so they can be changed.
     pub(crate) fn focus_message_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_search_mode(SearchMode::Messages, window, cx);
-        if !self.search.is_focused(window, cx) {
-            let current = self
-                .search_panel
-                .as_ref()
-                .and_then(|p| p.results.query())
-                .unwrap_or_default()
-                .to_owned();
-            self.search.set_value(current, window, cx);
+        if self.search.is_focused(window, cx) {
+            self.set_search_mode(SearchMode::Messages, window, cx);
+        } else {
+            self.rest_search(window, cx);
         }
         self.search.focus(window, cx);
         self.refresh_search_suggest(window, cx);
@@ -369,7 +371,7 @@ impl ServerShell {
     /// Closes the panel (its X); the member list comes back.
     pub(crate) fn close_search_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_panel.take().is_some() {
-            self.set_search_mode(SearchMode::Jump, window, cx);
+            self.rest_search(window, cx);
             self.focus_composer(window, cx);
             cx.notify();
         }
@@ -382,8 +384,7 @@ impl ServerShell {
             return;
         };
         let focused = p.focus.contains_focused(window, cx) || self.search.is_focused(window, cx);
-        self.search.set_value(String::new(), window, cx);
-        self.set_search_mode(SearchMode::Jump, window, cx);
+        self.rest_search(window, cx);
         if focused {
             self.focus_composer(window, cx);
         }
@@ -877,7 +878,7 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
         .flex_none()
         .flex()
         .flex_col()
-        .rounded(t.radius.lg)
+        .rounded(t.radius.panel)
         .bg(c.bg_secondary)
         .border_1()
         .border_color(c.border)

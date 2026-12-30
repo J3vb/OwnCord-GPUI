@@ -31,7 +31,8 @@ const RING_MIN: f64 = 3.;
 /// How message rows are laid out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Density {
-    /// Avatar, name and time over the text.
+    /// Avatar, name and time over the text. A theme has it until the
+    /// settings say which, whose own default is Log.
     #[default]
     Cosy,
     /// Small avatars, smaller text and tighter rows.
