@@ -10,8 +10,8 @@ use owncord_client::KeyChange;
 use owncord_client::test_support::{VoiceDirective, VoiceOutput, VoiceOutputKind};
 use owncord_client::types::{
     CallAction, CallStatus, EngineState, PictureSize, ScreenShare, ScreenShareProblem,
-    ScreenSource, ShareMode, ShareQuality, SharedSound, SoundAppId, SoundShareProblem, SoundSource,
-    SoundTarget,
+    ScreenSource, SessionId, ShareMode, ShareQuality, SharedSound, SoundAppId, SoundShareProblem,
+    SoundSource, SoundTarget,
 };
 use owncord_testserver::FakeServer;
 use owncord_viewmodel::VoiceControl;
@@ -119,6 +119,25 @@ fn a_ringing_call_is_answered_or_declined(cx: &mut TestAppContext) {
     rig.sends("voice_join", &dm, |cx| chat.answer_call(here, ch(DM), cx));
     rig.held();
     rig.sends("call_ring", &dm, |cx| chat.ring_call(here, ch(DM), cx));
+}
+
+/// A call with video is joined first; the camera goes on in it.
+#[gpui::test]
+fn a_call_with_video_turns_the_camera_on(cx: &mut TestAppContext) {
+    type Call = fn(&dyn feat_chat::ChatActions, SessionId, &mut App);
+    let calls: [Call; 2] = [
+        |chat, here, cx| chat.start_video_call(here, ch(DM), cx),
+        |chat, here, cx| chat.answer_call_with_video(here, ch(DM), cx),
+    ];
+    for call in calls {
+        let rig = Rig::new(cx, with_dm);
+        let (chat, here) = (&rig.chat, rig.here);
+        let dm = json!({"channel_id": DM});
+        rig.sends("voice_join", &dm, |cx| call(&**chat, here, cx));
+        rig.held();
+        let on = |d: &VoiceDirective| matches!(d, VoiceDirective::SetCamera { on: true, .. });
+        rig.wait("the camera", || rig.engine.directives().iter().any(on));
+    }
 }
 
 /// The user's microphone, ears and camera, by button and by key.
