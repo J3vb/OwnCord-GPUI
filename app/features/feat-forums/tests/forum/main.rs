@@ -16,7 +16,7 @@ mod settings;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, point, px, size};
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::types::{
@@ -223,7 +223,7 @@ fn many_tags_leave_the_posts_their_room(cx: &mut TestAppContext) {
     assert!(tags.size.height <= px(120.), "{tags:?}");
     assert!(f.bounds("forum-post-70").top() < px(600.));
     assert!(f.bounds("forum-tag-20").top() >= tags.bottom());
-    f.vcx.simulate_event(ScrollWheelEvent {
+    f.vcx.simulate_event(ScrollEvent {
         position: tags.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
         ..Default::default()
