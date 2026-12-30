@@ -201,10 +201,10 @@ impl DirectDock {
                 h: f32::from(view.height),
             },
             // The dock ends one gap before the window's edge.
-            right + f32::from(t.space.s2),
+            right + f32::from(t.layout.frame_gap),
             (
-                f32::from(t.layout.top_bar_height),
-                f32::from(t.layout.bottom_bar_height),
+                f32::from(t.layout.above_panels(view)),
+                f32::from(t.layout.below_panels()),
             ),
         )
     }

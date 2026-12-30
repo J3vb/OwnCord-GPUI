@@ -54,9 +54,9 @@ impl Layout {
 
     /// Whether the group `kind` of `server`'s member list is folded.
     #[must_use]
-    pub fn members_folded(&self, server: &str, kind: &GroupKind) -> bool {
+    pub fn members_folded(&self, server: &str, kind: GroupKind) -> bool {
         self.folds(server)
-            .is_some_and(|folds| folds.contains(&kind.id()))
+            .is_some_and(|folds| folds.contains(kind.id()))
     }
 
     /// The ids of the folded groups of `server`, `None` without any.
@@ -79,8 +79,8 @@ impl Layout {
 
     /// Folds or unfolds a group of `server`'s member list. Returns whether
     /// anything changed.
-    pub fn set_members_folded(&mut self, server: &str, kind: &GroupKind, folded: bool) -> bool {
-        self.fold(server, [kind.id()], folded)
+    pub fn set_members_folded(&mut self, server: &str, kind: GroupKind, folded: bool) -> bool {
+        self.fold(server, [kind.id().to_owned()], folded)
     }
 
     fn fold(&mut self, server: &str, ids: impl IntoIterator<Item = String>, folded: bool) -> bool {
@@ -436,34 +436,27 @@ mod tests {
         assert_eq!(saved.0.lock().unwrap().len(), 1);
     }
 
-    /// A role keeps its fold through a rename, and a group of the sidebar
-    /// with the same number is another one. The width is every server's.
+    /// The folds of the member list are its own, by server. The width is
+    /// every server's.
     #[test]
     fn the_member_list_is_kept_as_it_was_left() {
-        use owncord_client::types::RoleId;
-        let role = GroupKind::Role(RoleId::new(1).unwrap());
-        let named = GroupKind::Unlisted("online".into());
         let mut l = Layout::default();
-        assert!(l.set_members_folded(HOME, &role, true));
-        assert!(!l.set_members_folded(HOME, &role, true));
-        assert!(l.set_members_folded(HOME, &GroupKind::Offline, true));
+        assert!(l.set_members_folded(HOME, GroupKind::InGame, true));
+        assert!(!l.set_members_folded(HOME, GroupKind::InGame, true));
+        assert!(l.set_members_folded(HOME, GroupKind::Offline, true));
         assert!(l.set_member_width(Some(300)));
         let mut again = Layout::new(l.file.clone(), None);
-        assert!(again.members_folded(HOME, &role));
-        assert!(again.members_folded(HOME, &GroupKind::Offline));
-        assert!(!again.members_folded(HOME, &GroupKind::Online));
-        assert!(!again.folded(HOME, &cat(1)) && !again.members_folded("other.example", &role));
+        assert!(again.members_folded(HOME, GroupKind::InGame));
+        assert!(again.members_folded(HOME, GroupKind::Offline));
+        assert!(!again.members_folded(HOME, GroupKind::Online));
+        assert!(!again.folded(HOME, &cat(1)));
+        assert!(!again.members_folded("other.example", GroupKind::InGame));
         assert_eq!(again.member_width(), Some(300));
 
-        for kind in [&role, &GroupKind::Offline] {
+        for kind in [GroupKind::InGame, GroupKind::Offline] {
             assert!(again.set_members_folded(HOME, kind, false));
         }
         assert!(again.file.servers.is_empty(), "nothing is left behind");
-        assert!(again.set_members_folded(HOME, &named, true));
-        assert!(
-            !again.members_folded(HOME, &GroupKind::Online),
-            "a role of that name"
-        );
     }
 
     #[test]

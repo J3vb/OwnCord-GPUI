@@ -71,7 +71,7 @@ fn a_voice_channel_click_during_a_timeout_says_until_when(cx: &mut TestAppContex
 }
 
 /// UI-74: a camera icon on a person whose camera is on, and a red LIVE on
-/// one who shares their screen; both go when they stop.
+/// the channel in which someone shares their screen; both go when they stop.
 #[gpui::test]
 fn people_in_voice_show_their_camera_and_live(cx: &mut TestAppContext) {
     use owncord_client::types::{DeltaGroup, DeltaKind, Rev, RosterCounts, VoiceStateRow};
@@ -99,7 +99,7 @@ fn people_in_voice_show_their_camera_and_live(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("live-badge").is_none());
     roster(&mut vcx, 50, true, true);
     let camera = bounds(&mut vcx, "participant-camera");
-    assert!(camera.right() <= bounds(&mut vcx, "live-badge").left());
+    assert!(bounds(&mut vcx, "live-badge").bottom() <= camera.top());
     roster(&mut vcx, 51, false, false);
     assert!(vcx.debug_bounds("participant-camera").is_none());
     assert!(vcx.debug_bounds("live-badge").is_none());
@@ -126,10 +126,8 @@ fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
     );
     bounds(&mut vcx, "voice-secured");
     bounds(&mut vcx, "voice-timer");
-    assert!(
-        vcx.debug_bounds("voice-ping").is_none(),
-        "no stats, no ping"
-    );
+    // Also before the first measurement, with a dash for the ping.
+    bounds(&mut vcx, "voice-ping");
     for name in ["voice-camera", "voice-screen", "voice-music"] {
         let button = vcx.debug_bounds(name);
         assert!(button.is_none(), "no {name} without calls with video");

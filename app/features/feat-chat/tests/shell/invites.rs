@@ -44,7 +44,7 @@ fn clipboard(vcx: &mut VisualTestContext) -> Option<String> {
 }
 
 fn open(vcx: &mut VisualTestContext) {
-    click(vcx, "server-buttons");
+    click(vcx, "server-invite");
     vcx.run_until_parked();
     assert!(shown(vcx, "invites"));
 }
@@ -63,10 +63,10 @@ fn inviting_is_offered_by_right(cx: &mut TestAppContext) {
         let items = shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
         labels(&items).contains(&"Invite people".into())
     };
-    assert!(!shown(&mut vcx, "server-buttons"));
+    assert!(!shown(&mut vcx, "server-invite"));
     assert!(!offered(&mut vcx, 1) && !offered(&mut vcx, 10));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_INVITES]);
-    assert!(shown(&mut vcx, "server-buttons"));
+    assert!(shown(&mut vcx, "server-invite"));
     assert!(offered(&mut vcx, 1) && offered(&mut vcx, 10));
     // Notification settings, Hide Muted Channels, then this one.
     click(&mut vcx, "server-menu");

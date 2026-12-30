@@ -254,7 +254,8 @@ fn the_thread_panel_is_resized_by_its_edge(cx: &mut TestAppContext) {
 /// comes back asks again.
 #[gpui::test]
 fn the_thread_panel_reads_its_starter(cx: &mut TestAppContext) {
-    let (_, sent, mut vcx, models) = open_with_models(cx, wide());
+    // High enough for the chip to show under the offline bar.
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1400.), px(800.)));
     let far = MessageId::new(7_777).unwrap();
     let mut old = map_vote(true);
     old.starter = Some(far);

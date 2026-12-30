@@ -153,9 +153,25 @@ const SAYS: &[(Key, &[Key])] = &[
     (Key::VoiceOutputFailed, &[Key::Settings, Key::TabVoiceVideo]),
 ];
 
+/// Texts that are, letter by letter, those of the current client, which has
+/// other habits than these rules (D-597).
+const AS_THERE: &[Key] = &[
+    Key::HeaderSearch,
+    Key::MemberListToggle,
+    Key::RoomAfkHint,
+    Key::RoomCreateHint,
+    Key::RoomTempHint,
+    Key::ServerModeration,
+    Key::ShareCrisp,
+    Key::ShareSmooth,
+    Key::VoiceConnected,
+    Key::VoicePanelNoise,
+];
+
 /// Short marks, date patterns and formats that are capitals only.
 const CAPITALS: &[Key] = &[
     Key::ComposerGif,
+    Key::RoomAfk,
     Key::GifMark,
     Key::ReplyPingOn,
     Key::ReplyPingOff,
@@ -179,9 +195,11 @@ const DASHES: &[Key] = &[
     Key::CallWindowTitle,
     Key::TrayTooltipUnreadOne,
     Key::TrayTooltipUnread,
-    Key::MembersRoleGroup,
-    Key::MembersOnlineGroup,
-    Key::MembersOfflineGroup,
+    Key::MembersInGame,
+    Key::MembersOnline,
+    Key::MembersAway,
+    Key::MembersDnd,
+    Key::MembersOffline,
 ];
 
 /// American spellings of words we use.
@@ -193,7 +211,7 @@ const AMERICAN: &[&str] = &[
 /// The texts that break a rule, each with its key.
 fn breaking(rule: impl Fn(Key, &str) -> bool) -> Vec<String> {
     (AREAS.iter().flat_map(|area| area.iter()))
-        .filter(|key| rule(**key, key.english))
+        .filter(|key| !AS_THERE.contains(key) && rule(**key, key.english))
         .map(|key| format!("{key:?}: {}", key.english))
         .collect()
 }

@@ -431,14 +431,15 @@ the engine's, as it needs state.
   user included, while it is connected.
 - Panel (UI-11, `feat-chat` `views/voice.rs`, view model `VoiceCall`):
   shown above the user bar while a call is joining or held. Row 1 is the
-  phase (Connecting…, Securing…, Voice connected with the wifi icon,
+  phase (Connecting…, Securing…, "Voice Connected",
   Reconnecting…, or the current client's failure line; Securing and
   Reconnecting in amber, as the current client) and the call timer (mm:ss,
   then hh:mm:ss, the current client's padded `formatDuration`), counted
   from the join click and kept across a rejoin of the same channel. Row 2
   is the call's channel name, from that session's channels whichever
   server is open, the Secured chip once the engine reports the call
-  secured, and the ping when the engine reports a round-trip time. Row 3
+  secured, the signal bars with the ping (a dash until the engine reports a
+  round-trip time) and the switch of strong noise suppression. Row 3
   is camera, screen share (where a screen can be shared), music and leave;
   above it a bar while the user listens to somebody's music. The panel redraws only when what it shows changes;
   the timer ticks it once a second.

@@ -16,43 +16,53 @@ use super::rich::{ChatResolve, NameIndex};
 /// client).
 pub(super) const NARROW_BELOW: f32 = 800.;
 /// One tab's width.
-pub(super) const TAB_W: f32 = 170.;
-/// The gap between the dock's items.
-pub(super) const GAP: f32 = 8.;
+pub(super) const TAB_W: f32 = 200.;
+/// The gap between two tabs, and before the Direct button.
+pub(super) const GAP: f32 = 4.;
+pub(super) const DIRECT_GAP: f32 = 6.;
+/// How high the tabs and the "+N" button are.
+pub(super) const TAB_H: f32 = 40.;
 /// The "+N" button's width.
-pub(super) const MORE_W: f32 = 48.;
-/// The Direct button's width.
-pub(super) const DIRECT_W: f32 = 116.;
-/// Its width as an icon, where the user card leaves less than that.
-pub(super) const DIRECT_ICON_W: f32 = 48.;
+pub(super) const MORE_W: f32 = 56.;
+/// The Direct button's width as an icon, where the user card leaves less
+/// than it needs.
+pub(super) const DIRECT_ICON_W: f32 = 38.;
 pub(super) const PANEL_W: f32 = 380.;
 pub(super) const PANEL_H: f32 = 420.;
 pub(super) const MORE_MENU_W: f32 = 300.;
 
 /// How many of `tabs` tabs fit in a dock `avail` px wide: all of them when
 /// they and the Direct button fit, else as many as fit beside the "+N"
-/// button.
-pub(super) fn tabs_fit(avail: f32, tabs: usize) -> usize {
-    let room = avail - DIRECT_W;
+/// button. `direct` is the Direct button's width.
+pub(super) fn tabs_fit(avail: f32, tabs: usize, direct: f32) -> usize {
+    let room = avail - direct - DIRECT_GAP;
     let step = TAB_W + GAP;
-    if tabs as f32 * step <= room {
+    // The last one has no gap behind it.
+    if tabs == 0 || tabs as f32 * step - GAP <= room {
         return tabs;
     }
-    let rest = room - MORE_W - GAP;
-    let fit = (rest / step).floor().max(0.);
+    let fit = ((room - MORE_W) / step).floor().max(0.);
     (fit as usize).min(tabs)
 }
 
 /// The distance from the dock's right edge to the right edge of the
 /// visible tab `k` of `fit`.
-pub(super) fn tab_right(fit: usize, more: bool, k: usize) -> f32 {
+pub(super) fn tab_right(direct: f32, fit: usize, more: bool, k: usize) -> f32 {
     let behind = fit.saturating_sub(k + 1);
-    DIRECT_W + GAP + if more { MORE_W + GAP } else { 0. } + behind as f32 * (TAB_W + GAP)
+    direct + DIRECT_GAP + if more { MORE_W + GAP } else { 0. } + behind as f32 * (TAB_W + GAP)
 }
 
-/// The distance from the dock's right edge to the "+N" button's.
-pub(super) fn more_right() -> f32 {
-    DIRECT_W + GAP
+/// How wide the Direct button is with a `name` that wide and the count
+/// `number`: 10 px at its sides, a line around it, an icon of 16 px and 6 px
+/// between its parts.
+pub(super) fn direct_width(name: f32, number: u32) -> f32 {
+    let badge = match number {
+        0 => 0.,
+        1..=9 => 22.,
+        10..=99 => 29.,
+        _ => 36.,
+    };
+    44. + name.ceil() + badge
 }
 
 /// The title of the DM `channel` of `session`, `None` when it is no open DM.
@@ -342,26 +352,28 @@ mod tests {
     fn tabs_that_fit_all_show_and_the_rest_go_behind_the_button() {
         let step = TAB_W + GAP;
         // Room for the Direct button and four tabs.
-        let wide = DIRECT_W + 4. * step;
-        assert_eq!(tabs_fit(wide, 4), 4);
-        assert_eq!(tabs_fit(wide, 0), 0);
+        let wide = 90. + DIRECT_GAP + 4. * step - GAP;
+        assert_eq!(tabs_fit(wide, 4, 90.), 4);
+        assert_eq!(tabs_fit(wide - 1., 4, 90.), 3);
+        assert_eq!(tabs_fit(wide, 0, 90.), 0);
         // Five tabs: the "+N" button takes room, so three tabs fit.
-        assert_eq!(tabs_fit(wide, 5), 3);
+        assert_eq!(tabs_fit(wide, 5, 90.), 3);
         // Unmeasured (first frame): everything shows.
-        assert_eq!(tabs_fit(f32::INFINITY, 20), 20);
+        assert_eq!(tabs_fit(f32::INFINITY, 20, 90.), 20);
         // No room at all: every tab is behind the button.
-        assert_eq!(tabs_fit(10., 3), 0);
+        assert_eq!(tabs_fit(10., 3, 90.), 0);
     }
 
     #[test]
     fn a_popup_lines_up_with_the_right_edge_of_its_tab() {
         let step = TAB_W + GAP;
         // The last visible tab sits next to the Direct button...
-        assert!((tab_right(3, false, 2) - (DIRECT_W + GAP)).abs() < 0.01);
+        let last = 90. + DIRECT_GAP;
+        assert!((tab_right(90., 3, false, 2) - last).abs() < 0.01);
         // ...the one before it a tab further, and the "+N" button pushes
         // them all left.
-        assert!((tab_right(3, false, 1) - (DIRECT_W + GAP + step)).abs() < 0.01);
-        assert!((tab_right(3, true, 2) - (DIRECT_W + GAP + MORE_W + GAP)).abs() < 0.01);
+        assert!((tab_right(90., 3, false, 1) - (last + step)).abs() < 0.01);
+        assert!((tab_right(90., 3, true, 2) - (last + MORE_W + GAP)).abs() < 0.01);
     }
 
     #[test]

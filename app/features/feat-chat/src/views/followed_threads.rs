@@ -14,7 +14,7 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use owncord_client::types::{ChannelId, ChannelRow, SessionId, ThreadAction, ThreadRow};
-use owncord_ui::components::{ChannelGlyph, ChannelRowView};
+use owncord_ui::components::{ChannelGlyph, ChannelRowView, tree_line, under_channel};
 use owncord_ui::kit::{IconName, MenuItem, context_menu};
 use owncord_ui::streamer;
 use owncord_ui::{Key, Text, Theme};
@@ -117,26 +117,29 @@ pub(super) fn rows(
             Text::new(Key::ThreadMoreFollowed).arg("n", rest.to_string())
         };
         let more = more_key(parent);
-        out.push(
-            (keys.drawn_row(ix, more, cx).on(div().id(more), cx))
-                .debug_selector(move || format!("more-threads-{parent}"))
-                .ml(px(66.))
-                .py(px(3.))
-                .text_size(t.text.xs)
-                .text_color(c.text_muted)
-                .cursor_pointer()
-                .hover(move |s| s.text_color(c.text_normal))
-                .child(label.resolve())
-                .on_click(move |_, _, cx| {
-                    drop(me.update(cx, |s, cx| {
-                        if !s.all_threads.remove(&list) {
-                            s.all_threads.insert(list);
-                        }
-                        cx.notify();
-                    }));
-                })
-                .into_any_element(),
-        );
+        let row = (keys.drawn_row(ix, more, cx).on(div().id(more), cx))
+            .debug_selector(move || format!("more-threads-{parent}"))
+            .relative()
+            .min_h(px(24.))
+            .pl(px(36.))
+            .pr(px(6.))
+            .py(px(2.))
+            .line_height(px(20.))
+            .text_size(t.text.xs)
+            .text_color(c.text_muted)
+            .cursor_pointer()
+            .hover(move |s| s.bg(c.bg_hover))
+            .child(tree_line(c.border_strong))
+            .child(label.resolve())
+            .on_click(move |_, _, cx| {
+                drop(me.update(cx, |s, cx| {
+                    if !s.all_threads.remove(&list) {
+                        s.all_threads.insert(list);
+                    }
+                    cx.notify();
+                }));
+            });
+        out.push(under_channel(c.border_strong).child(row).into_any_element());
     }
     out
 }

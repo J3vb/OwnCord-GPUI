@@ -106,29 +106,21 @@ fn the_tab_of_a_server_that_is_away_has_a_sign(cx: &mut TestAppContext) {
     assert!(!shown(&mut vcx, "server-offline-club:8443"), "on screen");
 }
 
-/// The icons of a folder and the rows of its list have the signs too. In the
-/// narrow tab the two small icons have one together, and the key wins.
+/// The icon of a folder has one sign for all its servers, and the key wins;
+/// the rows of its list have each their own.
 #[gpui::test]
 fn a_folder_shows_who_is_away(cx: &mut TestAppContext) {
     let (_, mut vcx, models) = open_three(cx, 1280.);
     drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
-    let before = bounds(&mut vcx, "server-folder-1").size.width;
+    assert!(!shown(&mut vcx, "server-folder-1-away"));
     lose(&models, &mut vcx, CLUB);
     let folder = bounds(&mut vcx, "server-folder-1");
-    assert!(folder.contains(&bounds(&mut vcx, "server-offline-club:8443").center()));
-    assert_eq!(folder.size.width, before + px(4.), "room for the sign");
+    assert!(folder.contains(&bounds(&mut vcx, "server-folder-1-away").center()));
+    assert!(!shown(&mut vcx, "server-offline-club:8443"));
 
     click(&mut vcx, "server-folder-1");
     let row = bounds(&mut vcx, "server-offline-club:8443");
     assert!(row.top() > folder.bottom(), "in the list");
-    vcx.simulate_keystrokes("escape");
-    vcx.run_until_parked();
-
-    add_servers(&models, &mut vcx, 12);
-    let narrow = bounds(&mut vcx, "server-folder-1");
-    assert!(narrow.size.width < folder.size.width, "icons only");
-    assert!(shown(&mut vcx, "server-folder-1-away"));
-    assert!(!shown(&mut vcx, "server-offline-club:8443"));
 }
 
 /// The tabs are fitted to the width the window has now, with nothing else
@@ -137,13 +129,14 @@ fn a_folder_shows_who_is_away(cx: &mut TestAppContext) {
 fn the_tabs_fit_a_window_of_another_size(cx: &mut TestAppContext) {
     let (_, mut vcx, models) = open_three(cx, 1600.);
     add_servers(&models, &mut vcx, 2);
-    let wide = bounds(&mut vcx, "server-tab-1").size.width;
-    vcx.simulate_resize(size(px(800.), px(720.)));
+    assert!(!shown(&mut vcx, "server-tabs-more"));
+    vcx.simulate_resize(size(px(700.), px(720.)));
     vcx.run_until_parked();
-    assert!(bounds(&mut vcx, "server-tab-1").size.width < wide);
+    let area = bounds(&mut vcx, "server-tabs");
+    assert!(bounds(&mut vcx, "server-tabs-more").right() < area.right());
     vcx.simulate_resize(size(px(1600.), px(720.)));
     vcx.run_until_parked();
-    assert_eq!(bounds(&mut vcx, "server-tab-1").size.width, wide);
+    assert!(!shown(&mut vcx, "server-tabs-more"));
 }
 
 /// The button for the tabs that do not fit has a dot while a server behind it

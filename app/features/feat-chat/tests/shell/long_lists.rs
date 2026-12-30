@@ -78,18 +78,29 @@ fn a_long_channel_list_builds_the_rows_in_view(cx: &mut TestAppContext) {
     assert!((5..40).contains(&rows), "{rows}");
 }
 
-/// Rows keep the distance they have in a list that is built as a whole, where
-/// the space below one and above the next overlap.
+/// Rows stand against each other, so that the lines of the tree go on from one
+/// to the next.
 #[gpui::test]
-fn the_rows_of_the_channel_list_stand_one_pixel_apart(cx: &mut TestAppContext) {
+fn the_rows_of_the_channel_list_leave_no_gap(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let gap = |vcx: &mut VisualTestContext, above, below| {
         bounds(vcx, below).top() - bounds(vcx, above).bottom()
     };
-    assert_eq!(gap(&mut vcx, "category-cat:1", "channel-1"), px(1.));
-    assert_eq!(gap(&mut vcx, "participant-3", "channel-11"), px(1.));
+    assert_eq!(gap(&mut vcx, "category-cat:1", "channel-1"), px(0.));
+    assert_eq!(gap(&mut vcx, "participant-3", "channel-11"), px(0.));
     many_channels(&models, &mut vcx, 50);
-    assert_eq!(gap(&mut vcx, "channel-100", "channel-101"), px(1.));
+    assert_eq!(gap(&mut vcx, "channel-100", "channel-101"), px(0.));
+}
+
+/// The rows make room for the bar only when the list has one.
+#[gpui::test]
+fn a_channel_list_makes_room_for_its_bar(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let row = |vcx: &mut VisualTestContext| bounds(vcx, "channel-1").right();
+    let short = row(&mut vcx);
+    many_channels(&models, &mut vcx, 50);
+    vcx.run_until_parked();
+    assert_eq!(row(&mut vcx), short - px(9.));
 }
 
 /// A channel that gets a line more while it is out of view is that much

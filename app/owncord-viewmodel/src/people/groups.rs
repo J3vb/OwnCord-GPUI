@@ -1,41 +1,62 @@
-//! The member list's groups (design UI-13): one group per hoisted role for
-//! present members, then ONLINE, then OFFLINE. Rules as the current client
-//! (`Client/src/features/members/memberModel.ts` in J3vb/OwnCord): a member
-//! goes to their highest-position hoisted role; online members with no
-//! hoisted role go to ONLINE; offline and invisible members go to OFFLINE
-//! whatever their roles. A name takes the colour of the highest-position
-//! role the member holds that has one, in every group.
+//! The groups of the Buddies column (design UI-13): who plays a game, who is
+//! online, away or not to be disturbed, and who is offline. The rules are
+//! those of J3vb/OwnCord (AGPL-3.0)
+//! `Client/src/features/members/buddies/activityGroups.ts`: only a game puts
+//! somebody in the first group, whatever their status, and an invisible
+//! member is offline. A name takes the colour of the highest-position role
+//! the member holds that has one, in every group.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use owncord_client::types::{RoleId, RoleRow};
+use owncord_client::types::{RoleId, RoleRow, UserStatus};
 
 use crate::people::members::Member;
 
-/// Which group.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// Which group, in the order they are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GroupKind {
-    /// A hoisted role from the role list.
-    Role(RoleId),
-    /// A role the member's row names but the role list lacks (deleted
-    /// mid-session, or an older server without role ids); lower-case name.
-    Unlisted(Arc<str>),
-    /// Present members with no hoisted role.
+    /// Present and in a game.
+    InGame,
+    /// Online.
     Online,
+    /// Idle.
+    Away,
+    /// Do not disturb.
+    Dnd,
     /// Offline and invisible members.
     Offline,
 }
 
 impl GroupKind {
+    const ALL: [Self; 5] = [
+        Self::InGame,
+        Self::Online,
+        Self::Away,
+        Self::Dnd,
+        Self::Offline,
+    ];
+
+    /// The group `member` belongs in.
+    fn of(member: &Member) -> Self {
+        match member.status() {
+            UserStatus::Offline | UserStatus::Invisible => Self::Offline,
+            _ if member.presence.activity.is_some() => Self::InGame,
+            UserStatus::Idle => Self::Away,
+            UserStatus::Dnd => Self::Dnd,
+            _ => Self::Online,
+        }
+    }
+
     /// The id a folded group is saved under, beside those of the sidebar's
     /// ([`crate::GroupKey::id`]).
-    pub(crate) fn id(&self) -> String {
+    pub(crate) fn id(self) -> &'static str {
         match self {
-            Self::Role(id) => format!("members:role:{id}"),
-            Self::Unlisted(name) => format!("members:name:{name}"),
-            Self::Online => "members:online".to_owned(),
-            Self::Offline => "members:offline".to_owned(),
+            Self::InGame => "members:game",
+            Self::Online => "members:online",
+            Self::Away => "members:away",
+            Self::Dnd => "members:dnd",
+            Self::Offline => "members:offline",
         }
     }
 }
@@ -54,108 +75,63 @@ pub struct GroupEntry {
 pub struct MemberGroup {
     /// Which group.
     pub kind: GroupKind,
-    /// The role's name for a role group; `None` for ONLINE and OFFLINE.
-    pub name: Option<Arc<str>>,
     /// Members, in name order.
     pub entries: Vec<GroupEntry>,
 }
 
-struct Facts<'a> {
-    role: &'a RoleRow,
-    /// Higher ranks first.
-    rank: (i64, std::cmp::Reverse<usize>),
+/// The colour of a name by the roles its member holds.
+struct Colors<'a> {
+    /// Every role with its rank, higher ranks first.
+    by_id: HashMap<RoleId, (Rank, &'a RoleRow)>,
+    by_name: HashMap<String, RoleId>,
 }
 
-/// Groups `members` (already in name order) by `roles`.
-pub fn group(members: &[Member], roles: &[Arc<RoleRow>]) -> Vec<MemberGroup> {
-    let facts: HashMap<RoleId, Facts<'_>> = roles
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            (
-                r.id,
-                Facts {
-                    role: r,
-                    rank: (r.position, std::cmp::Reverse(i)),
-                },
-            )
-        })
-        .collect();
-    let by_name: HashMap<String, RoleId> = roles
-        .iter()
-        .map(|r| (r.name.to_lowercase(), r.id))
-        .collect();
+type Rank = (i64, std::cmp::Reverse<usize>);
 
-    let mut by_role: HashMap<RoleId, Vec<GroupEntry>> = HashMap::new();
-    let mut unlisted: Vec<(Arc<str>, Vec<GroupEntry>)> = Vec::new();
-    let mut online = Vec::new();
-    let mut offline = Vec::new();
+impl<'a> Colors<'a> {
+    fn new(roles: &'a [Arc<RoleRow>]) -> Self {
+        let ranked = roles.iter().enumerate();
+        Self {
+            by_id: ranked
+                .map(|(i, r)| (r.id, ((r.position, std::cmp::Reverse(i)), &**r)))
+                .collect(),
+            by_name: (roles.iter())
+                .map(|r| (r.name.to_lowercase(), r.id))
+                .collect(),
+        }
+    }
 
-    for (index, m) in members.iter().enumerate() {
-        let mut held: Vec<&Facts<'_>> = m
-            .row
-            .role_ids
-            .iter()
-            .filter_map(|id| facts.get(id))
-            .collect();
-        let mut unlisted_name = None;
+    fn of(&self, m: &Member) -> Option<Arc<str>> {
+        let ids = m.row.role_ids.iter();
+        let mut held: Vec<_> = ids.filter_map(|id| self.by_id.get(id)).collect();
         if held.is_empty() {
-            // No role id resolves: the row's top role name decides.
-            let top = m.row.top_role.to_lowercase();
-            match by_name.get(&top).and_then(|id| facts.get(id)) {
-                Some(f) => held.push(f),
-                None if !top.is_empty() => unlisted_name = Some(top),
-                None => {}
-            }
+            // No role id resolves (an older server, or a role deleted
+            // meanwhile): the row's top role name decides.
+            let top = self.by_name.get(&m.row.top_role.to_lowercase());
+            held.extend(top.and_then(|id| self.by_id.get(id)));
         }
-        let color = held
-            .iter()
-            .filter(|f| f.role.color.is_some())
-            .max_by_key(|f| f.rank)
-            .and_then(|f| f.role.color.clone());
-        let entry = GroupEntry { index, color };
-        if !m.status().is_present() {
-            offline.push(entry);
-        } else if let Some(name) = unlisted_name {
-            match unlisted.iter_mut().find(|(n, _)| **n == *name) {
-                Some((_, v)) => v.push(entry),
-                None => unlisted.push((Arc::from(name), vec![entry])),
-            }
-        } else if let Some(top) = held.iter().filter(|f| f.role.hoist).max_by_key(|f| f.rank) {
-            by_role.entry(top.role.id).or_default().push(entry);
-        } else {
-            online.push(entry);
-        }
+        let colored = held.into_iter().filter(|(_, role)| role.color.is_some());
+        let (_, role) = colored.max_by_key(|(rank, _)| *rank)?;
+        role.color.clone()
     }
+}
 
-    let mut order: Vec<&Facts<'_>> = facts.values().collect();
-    order.sort_by_key(|f| std::cmp::Reverse(f.rank));
-    let mut out: Vec<MemberGroup> = order
-        .into_iter()
-        .filter_map(|f| {
-            by_role.remove(&f.role.id).map(|entries| MemberGroup {
-                kind: GroupKind::Role(f.role.id),
-                name: Some(Arc::clone(&f.role.name)),
-                entries,
-            })
-        })
-        .collect();
-    unlisted.sort_by(|a, b| a.0.cmp(&b.0));
-    out.extend(unlisted.into_iter().map(|(name, entries)| MemberGroup {
-        kind: GroupKind::Unlisted(Arc::clone(&name)),
-        name: Some(name),
-        entries,
-    }));
-    for (kind, entries) in [(GroupKind::Online, online), (GroupKind::Offline, offline)] {
-        if !entries.is_empty() {
-            out.push(MemberGroup {
-                kind,
-                name: None,
-                entries,
-            });
+/// Groups `members` (already in name order), with the colours of `roles`.
+pub fn group(members: &[Member], roles: &[Arc<RoleRow>]) -> Vec<MemberGroup> {
+    let colors = Colors::new(roles);
+    let mut groups = GroupKind::ALL.map(|kind| MemberGroup {
+        kind,
+        entries: Vec::new(),
+    });
+    for (index, m) in members.iter().enumerate() {
+        let kind = GroupKind::of(m);
+        if let Some(group) = groups.iter_mut().find(|g| g.kind == kind) {
+            let color = colors.of(m);
+            group.entries.push(GroupEntry { index, color });
         }
     }
-    out
+    let shown = groups.into_iter().filter(|g| !g.entries.is_empty());
+    shown.collect()
 }
 
 #[cfg(test)]

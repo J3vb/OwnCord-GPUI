@@ -105,8 +105,9 @@ impl Render for Sending {
             .flex_none()
             .flex()
             .items_center()
+            .mt(px(6.))
             .gap(t.space.s2)
-            .text_size(t.text.sm);
+            .text_size(t.text.xs);
         match said(&self.watch.now()) {
             // The card keeps its height when the first numbers come.
             Said::Nothing => line.child("\u{a0}"),

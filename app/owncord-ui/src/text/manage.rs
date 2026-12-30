@@ -35,8 +35,6 @@ keys! {
     /// What deleting `{category}` does.
     CategoryDeleteWarning =
         "Delete the category {category}? Its channels move to no category. No channels or messages are deleted.";
-    /// Under a category without a channel.
-    CategoryEmpty = "No channels here yet";
     /// A channel's menu: one place up in its group.
     ChannelMoveUp = "Move up";
     /// One place down.
@@ -178,11 +176,11 @@ keys! {
     /// The mark of a voice channel with "Join to create" (UI-114).
     RoomCreateMark = "Create";
     /// That mark on hover.
-    RoomCreateHint = "Join to create. Joining opens your own voice room.";
+    RoomCreateHint = "Join to create — joining opens your own voice room";
     /// The mark of a voice room somebody made that way.
     RoomTempMark = "Temp";
     /// That mark on hover.
-    RoomTempHint = "Temporary room. It is deleted once it has been empty for 30 seconds.";
+    RoomTempHint = "Temporary room — deleted once it has been empty for 30 seconds";
     /// The menu entry that changes the user's own room.
     RoomEdit = "Edit room";
     /// Its dialog.

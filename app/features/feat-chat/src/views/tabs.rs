@@ -1,155 +1,115 @@
-//! How the server tabs fit the top bar (`docs/design/UI-08.md`): every tab
-//! shows its icon and name while they fit; then the inactive tabs shrink to
-//! their icon (the active tab keeps its name); what still does not fit
-//! moves into a `+N` menu, kept in list order.
+//! Which server tabs fit in their row (`docs/design/UI-08.md`): all of them,
+//! or the shown server's with as many others as there is room for. The rest
+//! move into a `+N` menu.
+//!
+//! Copied from J3vb/OwnCord (AGPL-3.0)
+//! `Client/src/features/server-rail/tabFit.ts`.
 
-/// How a visible tab is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TabMode {
-    /// Icon and name.
-    Full,
-    /// Icon only; the name is a tooltip.
-    Icon,
+/// What the row has besides the tabs, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TabRow {
+    /// The place of the shown server's tab, which always stays.
+    pub pinned: Option<usize>,
+    /// The width the tabs may take.
+    pub room: f32,
+    /// The `+N` button.
+    pub more: f32,
+    /// The gap between two tabs.
+    pub gap: f32,
 }
 
 /// The result of fitting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fitted {
-    /// Per tab: how it is drawn, or `None` when it is in the `+N` menu.
-    pub modes: Vec<Option<TabMode>>,
+    /// Per tab: whether it shows, or is in the `+N` menu.
+    pub shown: Vec<bool>,
 }
 
 impl Fitted {
-    /// The tabs in the `+N` menu, in list order.
+    /// The tabs in the `+N` menu, in the order of the row.
     pub fn overflow(&self) -> Vec<usize> {
-        self.modes
-            .iter()
-            .enumerate()
-            .filter_map(|(i, m)| m.is_none().then_some(i))
+        let tabs = self.shown.iter().enumerate();
+        tabs.filter_map(|(i, shown)| (!shown).then_some(i))
             .collect()
     }
 }
 
-/// Sizes the fitting works with, in pixels.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TabSizes {
-    /// An icon-only tab.
-    pub icon: f32,
-    /// The `+N` button.
-    pub more: f32,
-    /// The gap between tabs.
-    pub gap: f32,
+/// How wide `count` tabs are that are `sum` wide together.
+fn row_width(sum: f32, count: usize, gap: f32) -> f32 {
+    sum + gap * count.saturating_sub(1) as f32
 }
 
-fn width(widths: impl Iterator<Item = f32>, gap: f32) -> f32 {
-    let mut total = 0.0;
-    let mut n = 0u16;
-    for w in widths {
-        total += w;
-        n += 1;
-    }
-    total + gap * f32::from(n.saturating_sub(1))
-}
-
-/// Fits tabs whose full widths are `full` into `available`.
-pub fn fit_tabs(available: f32, full: &[f32], active: Option<usize>, s: TabSizes) -> Fitted {
-    let all_full = || Fitted {
-        modes: vec![Some(TabMode::Full); full.len()],
-    };
-    if width(full.iter().copied(), s.gap) <= available {
-        return all_full();
-    }
-    let active_w = active.and_then(|a| full.get(a)).copied();
-    let mode_of = |i: usize| {
-        if Some(i) == active {
-            TabMode::Full
-        } else {
-            TabMode::Icon
-        }
-    };
-    let shrunk = (0..full.len()).map(|i| match mode_of(i) {
-        TabMode::Full => full[i],
-        TabMode::Icon => s.icon,
-    });
-    if width(shrunk, s.gap) <= available {
+/// Fits tabs that are `widths` wide. The `+N` button and the pinned tab take
+/// their room first, then the others in order up to the first that does not
+/// fit, so the row never skips one.
+pub fn fit_tabs(widths: &[f32], row: &TabRow) -> Fitted {
+    let total: f32 = widths.iter().sum();
+    if row_width(total, widths.len(), row.gap) <= row.room {
         return Fitted {
-            modes: (0..full.len()).map(|i| Some(mode_of(i))).collect(),
+            shown: vec![true; widths.len()],
         };
     }
-    // The active tab and the +N button first, then icons in list order
-    // while the row (items plus the gaps between them) still fits.
-    let a = usize::from(active_w.is_some());
-    let mut modes = vec![None; full.len()];
-    if let Some(i) = active.filter(|i| *i < full.len()) {
-        modes[i] = Some(TabMode::Full);
-    }
-    let mut icons = 0usize;
-    for (i, slot) in modes.iter_mut().enumerate() {
-        if Some(i) == active {
+    let room = row.room - row.more - row.gap;
+    let pinned = row.pinned.filter(|at| *at < widths.len());
+    let mut shown: Vec<bool> = (0..widths.len()).map(|i| Some(i) == pinned).collect();
+    let mut used = pinned.map_or(0., |at| widths[at]);
+    let mut count = usize::from(pinned.is_some());
+    for (i, width) in widths.iter().enumerate() {
+        if Some(i) == pinned {
             continue;
         }
-        let n = icons + 1;
-        let row = active_w.unwrap_or(0.0) + n as f32 * s.icon + s.more + s.gap * (a + n) as f32;
-        if row > available {
+        if row_width(used + width, count + 1, row.gap) > room {
             break;
         }
-        icons = n;
-        *slot = Some(TabMode::Icon);
+        shown[i] = true;
+        used += width;
+        count += 1;
     }
-    Fitted { modes }
+    Fitted { shown }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const S: TabSizes = TabSizes {
-        icon: 40.0,
-        more: 48.0,
-        gap: 4.0,
-    };
+    fn row(room: f32, pinned: Option<usize>) -> TabRow {
+        TabRow {
+            pinned,
+            room,
+            more: 48.,
+            gap: 4.,
+        }
+    }
 
     #[test]
-    fn tabs_that_fit_keep_their_names() {
-        let f = fit_tabs(500.0, &[120.0, 120.0, 120.0], Some(1), S);
-        assert_eq!(f.modes, vec![Some(TabMode::Full); 3]);
+    fn tabs_that_fit_all_show() {
+        // 3 x 120 and 2 gaps are 368.
+        let f = fit_tabs(&[120.; 3], &row(368., Some(1)));
+        assert_eq!(f.shown, vec![true; 3]);
         assert!(f.overflow().is_empty());
     }
 
     #[test]
-    fn inactive_tabs_shrink_to_icons_before_any_overflow() {
-        // 3 x 120 + 2 gaps = 368 > 300; 120 + 2 x 40 + 2 gaps = 208 fits.
-        let f = fit_tabs(300.0, &[120.0, 120.0, 120.0], Some(1), S);
-        assert_eq!(
-            f.modes,
-            vec![
-                Some(TabMode::Icon),
-                Some(TabMode::Full),
-                Some(TabMode::Icon)
-            ]
-        );
+    fn what_does_not_fit_goes_into_the_menu_in_order() {
+        // The menu's 48, the pinned 120, one more 120 and 2 gaps are 296.
+        let f = fit_tabs(&[120.; 6], &row(296., Some(4)));
+        assert_eq!(f.shown, vec![true, false, false, false, true, false]);
+        assert_eq!(f.overflow(), vec![1, 2, 3, 5]);
+        let f = fit_tabs(&[120.; 6], &row(295., Some(4)));
+        assert_eq!(f.overflow(), vec![0, 1, 2, 3, 5]);
     }
 
     #[test]
-    fn what_still_does_not_fit_goes_into_the_menu_in_order() {
-        // Active 120 + more 48 = 168; each icon adds 44 (gap + icon).
-        // 168 + 2 x 44 + 4 = 260 <= 260: two icons fit, the rest overflow.
-        let full = [120.0; 6];
-        let f = fit_tabs(260.0, &full, Some(4), S);
-        assert_eq!(f.modes[4], Some(TabMode::Full), "the active tab stays");
-        assert_eq!(f.modes[0], Some(TabMode::Icon));
-        assert_eq!(f.modes[1], Some(TabMode::Icon));
-        assert_eq!(f.overflow(), vec![2, 3, 5]);
-        let shown = f.modes.iter().filter(|m| m.is_some()).count();
-        let used = 120.0 + 2.0 * 40.0 + 48.0 + S.gap * shown as f32;
-        assert!(used <= 260.0, "used {used}");
+    fn a_tab_that_does_not_fit_is_not_skipped_for_a_later_one() {
+        let f = fit_tabs(&[40., 160., 40.], &row(200., Some(0)));
+        assert_eq!(f.shown, vec![true, false, false]);
     }
 
     #[test]
-    fn with_no_room_only_the_active_tab_and_the_menu_remain() {
-        let f = fit_tabs(100.0, &[120.0, 120.0], Some(0), S);
-        assert_eq!(f.modes, vec![Some(TabMode::Full), None]);
-        let f = fit_tabs(0.0, &[120.0, 120.0], None, S);
+    fn with_no_room_only_the_pinned_tab_and_the_menu_remain() {
+        let f = fit_tabs(&[120., 120.], &row(100., Some(0)));
+        assert_eq!(f.shown, vec![true, false]);
+        let f = fit_tabs(&[120., 120.], &row(0., None));
         assert_eq!(f.overflow(), vec![0, 1]);
     }
 }

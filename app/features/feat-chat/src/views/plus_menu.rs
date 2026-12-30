@@ -61,6 +61,9 @@ impl UploadTray {
     }
 }
 
+/// The side of the button, and of its icon.
+const PLUS: (f32, f32) = (36., 15.);
+
 /// The button over `rows`. Without any it is off, and its tooltip says why
 /// files are refused. A single row that is not the upload stays behind a
 /// menu, so nobody who wants a file gets something else.
@@ -73,20 +76,20 @@ fn button(name: String, rows: Vec<MenuItem>, refused: Option<Key>, cx: &App) -> 
     let id = SharedString::from(name);
     let on = || {
         let label = Text::new(Key::PlusLabel);
-        Button::icon(id.clone(), IconName::Plus, label).small()
+        Button::tool(id.clone(), IconName::Plus, label, PLUS, cx)
     };
     let el = match (rows.as_slice(), refused) {
         ([], None) => return None,
         ([], Some(why)) => el.child(
             div()
                 .id(id)
-                .size(px(28.))
+                .size(px(PLUS.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_color(Theme::of(cx).colors.interactive_muted)
                 .tooltip(tooltip(Text::new(why).resolve()))
-                .child(icon(IconName::Plus).size(px(16.))),
+                .child(icon(IconName::Plus).size(px(PLUS.1))),
         ),
         ([only], None) => {
             let only = only.clone();

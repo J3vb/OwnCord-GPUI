@@ -72,14 +72,16 @@ impl Rig {
 #[gpui::test]
 fn a_click_on_the_ping_opens_and_closes_the_card(cx: &mut TestAppContext) {
     let mut rig = open(cx);
-    assert!(rig.at("voice-ping").is_none(), "nothing measured yet");
+    assert!(rig.at("voice-ping").is_some(), "also before a measurement");
     rig.measure(&[24]);
     assert!(rig.at(CARD).is_none());
 
     rig.click("voice-ping");
     let (card, panel) = (rig.at(CARD).unwrap(), rig.at("voice-panel").unwrap());
     assert!(card.bottom() < panel.top(), "{card:?} over {panel:?}");
-    assert!(card.left() >= px(0.));
+    assert!(card.left() >= px(8.) && card.top() >= px(8.), "{card:?}");
+    let over = rig.at("voice-ping").unwrap().center().x;
+    assert!((card.center().x - over).abs() < px(1.) || card.left() == px(8.));
     assert!(rig.at("connection-quality").is_some());
     rig.measure(&[24, 90, 30]);
     assert!(rig.at(CARD).is_some());

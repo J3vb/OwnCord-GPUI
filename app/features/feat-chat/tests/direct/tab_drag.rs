@@ -140,7 +140,7 @@ fn one_quick_move_is_a_drag(cx: &mut TestAppContext) {
 /// Edge case: the tabs behind "+N" stay there, in their order.
 #[gpui::test]
 fn a_drag_stays_among_the_tabs_that_show(cx: &mut TestAppContext) {
-    let mut r = with_tabs(cx, 1000., 6);
+    let mut r = with_tabs(cx, 1100., 6);
     assert!(r.drawn("dm-tab-2") && !r.drawn("dm-tab-3"));
     let at = pick_up(&mut r, "dm-tab-0", 5. * STEP);
     let_go(&mut r, at);

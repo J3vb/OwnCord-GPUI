@@ -8,20 +8,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DragMoveEvent, ElementId,
-    Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, DragMoveEvent, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::layout::MAX_FOLDER_NAME_CHARS;
 use owncord_client::types::SessionId;
-use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::{buttons, close_later, frame, present};
-use owncord_ui::kit::{IconName, context_menu, icon, mention_pill};
-use owncord_ui::theme::folder_color;
+use owncord_ui::kit::IconName;
 use owncord_ui::{
-    Button, FieldEvent, Ground, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme,
-    UserText, name_tooltip, streamer,
+    FieldEvent, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme, UserText, streamer,
 };
 use owncord_viewmodel::{
     FOLDER_COLORS, FolderSlot, ServerEntry, Side, TabEdit, TabItem, TabSlot, ViewModels, arranged,
@@ -33,11 +30,10 @@ use super::refused::keep_changed;
 use super::server_away;
 use super::server_menu::tab_items;
 use super::shell::ServerShell;
-use super::tabs::TabMode;
 use crate::ChatActions;
-pub(super) use faces::folder_extra;
+pub(super) use tab::{FolderLook, folder_extra, folder_row, folder_tab};
 
-mod faces;
+mod tab;
 
 /// The tabs of the open servers in the order the user gave them.
 pub(super) fn tab_slots(models: &ViewModels, cx: &App) -> Vec<TabSlot> {
@@ -185,114 +181,17 @@ pub(super) fn movable(
         .ok();
     })
     .when_some(side, |d, side| {
-        let mark = div().absolute().top_0().bottom_0();
+        // A line fills the gap between two tabs, a ring goes around one.
+        let mark = div().absolute();
+        let line = |d: gpui::Div| d.top(px(6.)).bottom(px(6.)).w(px(2.)).bg(c.accent_text);
         d.child(match side {
-            Side::Before => mark.left_0().w(px(2.)).bg(c.accent),
-            Side::After => mark.right_0().w(px(2.)).bg(c.accent),
-            Side::Into => (mark.left_0().right_0().border_2())
-                .border_color(c.accent)
-                .rounded(px(4.)),
+            Side::Before => line(mark).left(px(-2.)),
+            Side::After => line(mark).right(px(-2.)),
+            Side::Into => (mark.inset_0().border_2())
+                .border_color(c.accent_text)
+                .rounded_t(px(4.)),
         })
     })
-}
-
-/// How a folder's tab is drawn now.
-pub(super) struct FolderLook {
-    pub mode: TabMode,
-    pub width: f32,
-    pub active: Option<usize>,
-    /// Its name does not show whole.
-    pub cut: bool,
-}
-
-/// What the tab of the folder `id` is called among those of the keyboard.
-pub(super) fn folder_row(id: u32) -> ElementId {
-    ("server-folder-button", u64::from(id)).into()
-}
-
-/// The tab of a folder: a click lists its servers, a right click its menu.
-pub(super) fn folder_tab(
-    shell: &ServerShell,
-    folder: &FolderSlot,
-    look: &FolderLook,
-    cx: &mut Context<ServerShell>,
-) -> AnyElement {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let entries = shell.models.read(cx).servers.read(cx).entries().to_vec();
-    let inside: Vec<&ServerEntry> = (folder.servers.iter())
-        .filter_map(|i| entries.get(*i))
-        .collect();
-    let active = look.active.is_some_and(|a| folder.servers.contains(&a));
-    let mentions = all_mentions(inside.iter().map(|e| e.mentions));
-    let name = folder_name(folder);
-    let full = look.mode == TabMode::Full;
-    let id = folder.id;
-    let group = SharedString::from(format!("server-folder-{id}"));
-    let ground = Ground::new(if active { c.bg_primary } else { c.bg_tertiary });
-    let ground = ground.hover(group.clone(), c.bg_hover);
-    let faces = faces::faces(folder, &entries, look, &ground, cx);
-    let content = div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .text_size(t.text.md)
-        .text_color(if active {
-            c.header_primary
-        } else {
-            c.text_muted
-        })
-        .child(faces)
-        .when(full, |d| {
-            d.child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                .when(mentions > 0, |d| d.child(mention_pill(mentions, cx)))
-                .child(
-                    icon(IconName::ChevronDown)
-                        .size(px(14.))
-                        .text_color(c.text_muted),
-                )
-        });
-    let (models, chat, me) = (
-        shell.models.clone(),
-        Rc::clone(&shell.chat),
-        cx.entity().downgrade(),
-    );
-    let (list_models, list_me) = (models.clone(), me.clone());
-    let button = Button::filled_by(folder_row(id), t.layout.top_bar_height, px(0.), content);
-    let button = (shell.server_tabs.row(folder_row(id), cx).on_button(button))
-        .with_menu_from(move |cx| folder_list(&list_models, &list_me, id, cx));
-    let tab = div()
-        .id(("server-folder", u64::from(id)))
-        .debug_selector(move || format!("server-folder-{id}"))
-        .top_bar_control()
-        .group(group)
-        .relative()
-        .flex_none()
-        .h_full()
-        .w(px(look.width))
-        .overflow_hidden()
-        .when(active, |d| d.bg(c.bg_primary))
-        .child(button)
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(2.))
-                .bg(c.sign(folder_color(folder.color))),
-        )
-        .when(look.cut, |d| d.tooltip(name_tooltip(name.clone(), None)))
-        .when(!full && mentions > 0, |d| {
-            let pill = mention_pill(mentions, cx);
-            d.child(div().absolute().top(px(4.)).right(px(2.)).child(pill))
-        });
-    let first = inside.first().map_or_else(SharedString::default, |e| {
-        SharedString::from(e.key.to_string())
-    });
-    let tab = movable(tab, TabItem::Folder(id), first, name, shell, cx);
-    context_menu(tab, move |cx| folder_menu(&models, &chat, &me, id, cx)).into_any_element()
 }
 
 /// The folder `id` as it is now, with the open servers.

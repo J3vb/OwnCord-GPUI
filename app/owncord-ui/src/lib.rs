@@ -77,7 +77,7 @@ pub use kit::{
 pub use left_out::{LeftOut, left_out, word_button};
 pub use link_stops::{PressLink, link_stops, pressed_at};
 pub use list_focus::{ListFocus, Stops};
-pub use logo::{KlipyMark, OcLogo};
+pub use logo::{AppIcon, KlipyMark, OcLogo};
 pub use message_list::{
     EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
 };

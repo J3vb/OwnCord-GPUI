@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Window, div,
+    AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Window, div,
 };
 use owncord_client::types::{SessionId, UserId};
 use owncord_client::{SettingValue, SettingsStore};
@@ -25,9 +25,6 @@ pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Keeps a width in pixels.
 pub type KeepLength = Rc<dyn Fn(u32, &mut App)>;
 
-/// Builds a small piece of a view, each time it is drawn.
-pub type Piece = Rc<dyn Fn() -> AnyElement>;
-
 /// The parts of the call the server shell shows.
 #[derive(Clone)]
 pub struct CallUi {
@@ -39,8 +36,6 @@ pub struct CallUi {
     pub preview: Build,
     /// The voice panel's camera button is pressed.
     pub camera: OnPress,
-    /// The arrow on that button, which lists the cameras.
-    pub camera_arrow: Piece,
     /// The voice panel's share button is pressed; `None` where no screen can
     /// be shared.
     pub screen: Option<OnPress>,
@@ -49,6 +44,8 @@ pub struct CallUi {
     /// Whose music the user listens to, for in the voice panel; it draws
     /// nothing while they listen to nobody.
     pub listening: Build,
+    /// The switch of strong noise suppression, for in the voice panel.
+    pub noise: Build,
     /// The pickers of what to share, for over the whole window; it draws
     /// nothing while both are closed.
     pub picker: Build,

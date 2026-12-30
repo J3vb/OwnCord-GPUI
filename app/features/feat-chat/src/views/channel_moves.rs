@@ -29,7 +29,7 @@ use super::shell::ServerShell;
 /// How long a place the server took is still shown without its message.
 const CONFIRM_WAIT: Duration = Duration::from_secs(2);
 /// The height of a channel's own row, above its people.
-const ROW: Pixels = px(36.);
+const ROW: Pixels = px(24.);
 
 /// What is being dragged, and what follows the pointer.
 #[derive(Clone)]
@@ -437,12 +437,11 @@ pub(super) fn header(
     session: Option<SessionId>,
     group: &ChannelGroup,
     content: AnyElement,
-    below: Option<AnyElement>,
     me: &WeakEntity<ServerShell>,
     cx: &App,
 ) -> AnyElement {
     let Some(session) = session else {
-        return div().child(content).children(below).into_any_element();
+        return content;
     };
     let content = match (&group.key, &group.name) {
         (GroupKey::Category(id), Some(name)) => {
@@ -452,6 +451,5 @@ pub(super) fn header(
         }
         _ => content,
     };
-    let all = div().child(content).children(below).into_any_element();
-    target(shell, &group.key, None, all, me, cx)
+    target(shell, &group.key, None, content, me, cx)
 }

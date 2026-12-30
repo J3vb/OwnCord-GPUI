@@ -149,7 +149,7 @@ fn a_dragged_category_asks_for_the_order(cx: &mut TestAppContext) {
     assert!(sent.managed.borrow().is_empty());
 }
 
-/// The body of an empty category belongs to it, and another server shown in
+/// The header of an empty category takes what is dropped on it, and another server shown in
 /// the meantime takes nothing.
 #[gpui::test]
 fn a_drop_belongs_to_its_group_and_server(cx: &mut TestAppContext) {
@@ -157,7 +157,7 @@ fn a_drop_belongs_to_its_group_and_server(cx: &mut TestAppContext) {
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     categories(&models, &mut vcx, 71, LIST);
     let from = at(&mut vcx, "channel-4", 0.5);
-    let to = at(&mut vcx, "category-empty-cat:9", 0.5);
+    let to = at(&mut vcx, "category-cat:9", 0.5);
     carry(&mut vcx, from, to);
     release(&mut vcx, to);
     assert_eq!(moved(&sent), [(4, ChannelCategory::Is(cat(9)))]);

@@ -63,12 +63,11 @@ pub(crate) struct OpenWindow {
 /// How much of the layout a window width keeps (`docs/design/UI-10.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fold {
-    /// 1280 px and wider: every panel in the layout.
+    /// Over 1200 px: every panel in the layout.
     Wide,
-    /// Below 1280 px: the member list opens as an overlay.
+    /// Up to 1200 px: the member list opens as an overlay.
     Medium,
-    /// Below 900 px: the sidebar too, behind a menu button; search is an
-    /// icon until it has the focus.
+    /// Up to 800 px: the sidebar too, behind a menu button.
     Narrow,
 }
 
@@ -76,9 +75,9 @@ impl Fold {
     /// The fold for a window `width` px wide.
     #[must_use]
     pub fn for_width(width: f32) -> Self {
-        if width >= 1280. {
+        if width > 1200. {
             Self::Wide
-        } else if width >= 900. {
+        } else if width > 800. {
             Self::Medium
         } else {
             Self::Narrow
@@ -276,7 +275,7 @@ impl ServerShell {
             window,
             cx,
         );
-        let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
+        let search = TextField::new(Text::new(Key::SearchMessagesPlaceholder), false, window, cx);
         let own_status = OwnStatus::new(window, cx);
         let m = models.read(cx);
         let (servers, tree, members, navigator, activity, direct) = (
@@ -586,16 +585,6 @@ impl ServerShell {
                 .search()
                 .subscribe(window, cx, |_, _, _, cx| cx.notify()),
         );
-        subs.push(
-            member_rows
-                .search()
-                .on_blur(window, cx, |shell, window, cx| {
-                    if !shell.member_rows.searching(cx) {
-                        shell.member_rows.close_search(window, cx);
-                        cx.notify();
-                    }
-                }),
-        );
         let halted = super::ended::Halted::new(&models, cx);
         let mut shell = Self {
             sidebar_pane,
@@ -638,7 +627,7 @@ impl ServerShell {
             jump_list: super::search::JumpList::default(),
             jump_scroll: gpui::UniformListScrollHandle::new(),
             names,
-            search_mode: SearchMode::Jump,
+            search_mode: SearchMode::Messages,
             search_panel: None,
             search_suggest: None,
             search_short: false,
@@ -1364,14 +1353,15 @@ impl Render for ServerShell {
             Some(p) if fold != Fold::Narrow => (Some(p), None),
             p => (None, p),
         };
+        let gap = t.layout.frame_gap;
         let overlay = |d: gpui::Div| {
             d.absolute()
                 .occlude()
-                .top_0()
-                .bottom_0()
+                .top(gap)
+                .bottom(gap)
                 .flex()
                 .shadow_lg()
-                .rounded(t.radius.lg)
+                .rounded(t.radius.panel)
         };
         if let Some(ended) = self.ended_screen(window, cx) {
             return ended;
@@ -1396,8 +1386,8 @@ impl Render for ServerShell {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .gap(t.space.s2)
-                    .px(t.space.s2)
+                    .gap(gap)
+                    .p(gap)
                     // A press beside an open list closes it, and does what it
                     // does there too. The lists and their menus are over this.
                     .when(self.members_overlay || self.sidebar_overlay, |d| {
@@ -1433,7 +1423,7 @@ impl Render for ServerShell {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "thread-overlay".into())
-                                .right(t.space.s2)
+                                .right(gap)
                                 .child(p),
                         )
                     })
@@ -1444,7 +1434,7 @@ impl Render for ServerShell {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "search-overlay".into())
-                                .right(t.space.s2)
+                                .right(gap)
                                 .child(CachedColumn::column(&self.search_pane, search_width)),
                         )
                     })
@@ -1452,7 +1442,7 @@ impl Render for ServerShell {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "member-overlay".into())
-                                .right(t.space.s2)
+                                .right(gap)
                                 .child(self.right_column(window, cx)),
                         )
                     })
@@ -1460,7 +1450,7 @@ impl Render for ServerShell {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "sidebar-overlay".into())
-                                .left(t.space.s2)
+                                .left(gap)
                                 .child(CachedColumn::column(
                                     &self.sidebar_pane,
                                     t.layout.sidebar_width,

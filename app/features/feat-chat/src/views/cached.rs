@@ -11,6 +11,7 @@ use gpui::{
 };
 use owncord_viewmodel::{Audience, ViewModels};
 
+use super::buddies;
 use super::message_box::MessageBox;
 use super::panels;
 use super::search_panel::search_panel;
@@ -108,7 +109,7 @@ impl CachedColumn {
         cx: &mut Context<ServerShell>,
     ) -> Entity<Self> {
         let shows = ServerShell::members_show;
-        Self::new((models, Audience::Members), shows, panels::member_list, cx)
+        Self::new((models, Audience::Members), shows, buddies::column, cx)
     }
 
     /// The results of a message search.

@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): the window buttons are 46 px wide.
 use std::rc::Rc;
 
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
@@ -19,6 +20,7 @@ use rust_i18n::t;
 use smallvec::SmallVec;
 
 pub const TITLE_BAR_HEIGHT: Pixels = px(34.);
+const WINDOW_CONTROL_WIDTH: Pixels = px(46.);
 #[cfg(target_os = "macos")]
 const TITLE_BAR_LEFT_PADDING: Pixels = px(80.);
 #[cfg(not(target_os = "macos"))]
@@ -289,7 +291,7 @@ impl RenderOnce for WindowControl {
             .role(Role::Button)
             .aria_label(icon.label())
             .flex()
-            .w(TITLE_BAR_HEIGHT)
+            .w(WINDOW_CONTROL_WIDTH)
             .h_full()
             .flex_shrink_0()
             .justify_center()

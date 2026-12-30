@@ -396,7 +396,7 @@ pub(crate) fn page(
             .debug_selector(|| "ended-page".into())
             .flex_1()
             .min_h_0()
-            .m(t.space.s2)
+            .m(t.layout.frame_gap)
             .when(over_bar, |d| d.mb_0())
             .p(t.space.s6)
             .rounded(t.radius.lg)

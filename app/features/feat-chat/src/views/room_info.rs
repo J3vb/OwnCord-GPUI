@@ -3,7 +3,8 @@
 //! and the member column that holds it (G-781). A short window has room for one line of it.
 //!
 //! What it says follows J3vb/OwnCord (AGPL-3.0)
-//! `Client/src/features/deck/roomInfoPanel.ts`.
+//! `Client/src/features/deck/roomInfoPanel.ts`, its look
+//! `Client/src/styles/app/room-info.css`.
 
 use gpui::{
     App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -13,10 +14,10 @@ use gpui::{
 use owncord_client::types::VoiceQuality;
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{CallFailure, PanelPhase, RoomInfo, StreamKind, ViewModels};
+use owncord_viewmodel::{CallFailure, CallQuality, PanelPhase, RoomInfo, StreamKind, ViewModels};
 
 use super::ping::quality_look;
-use super::voice::{PhaseTone, phase_text, secured_text, tone_color};
+use super::voice::{PhaseTone, phase_text, secured_text};
 
 /// A window this tall or less shows one line.
 const SHORT: Pixels = px(600.);
@@ -72,9 +73,9 @@ impl Shield {
     fn color(self, cx: &App) -> Hsla {
         let c = Theme::of(cx).colors;
         match self {
-            Self::Blocked => c.text_danger,
-            Self::Look => c.text_warning,
-            Self::Call(tone) => tone_color(tone, cx),
+            Self::Blocked | Self::Call(PhaseTone::Bad) => c.red,
+            Self::Call(PhaseTone::Good) => c.green,
+            Self::Look | Self::Call(_) => c.yellow,
         }
     }
 }
@@ -102,6 +103,16 @@ fn security(info: &RoomInfo) -> (Text, Shield) {
         _ => key,
     };
     (Text::new(key), Shield::Call(tone))
+}
+
+/// The dot of the connection's quality.
+fn quality_dot(quality: CallQuality, cx: &App) -> Hsla {
+    let c = Theme::of(cx).colors;
+    match quality {
+        CallQuality::Good => c.green,
+        CallQuality::Fair => c.yellow,
+        CallQuality::Poor | CallQuality::Bad => c.red,
+    }
 }
 
 fn ping_text(ms: u32) -> SharedString {
@@ -176,7 +187,7 @@ fn row(
         .gap(t.space.s2)
         .child(
             div()
-                .w(px(70.))
+                .w(px(66.))
                 .flex_none()
                 .font_family(MONO_FONT)
                 .text_size(t.text.xs)
@@ -190,7 +201,7 @@ fn row(
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(4.))
                 .text_size(t.text.sm)
                 .text_color(if known { c.text_normal } else { c.text_muted })
                 .when_some(color.filter(|_| known), |d, color| {
@@ -247,7 +258,7 @@ impl Render for RoomInfoView {
             .debug_selector(|| "room-info".into())
             .flex_none()
             .px(px(12.))
-            .pb(t.space.s2)
+            .pb(if short { t.space.s2 } else { t.space.s1 })
             .border_t_1()
             .border_color(c.border)
             .child(head);
@@ -258,16 +269,17 @@ impl Render for RoomInfoView {
                 .child(
                     div()
                         .debug_selector(|| "room-info-line".into())
+                        .h(px(22.))
                         .truncate()
                         .text_size(t.text.sm)
+                        .line_height(px(22.))
                         .text_color(c.text_normal)
                         .child(joined(&line)),
                 )
                 .into_any_element();
         }
-        let look = info.quality.map(|q| quality_look(q, cx));
-        let quality = look.map(|(_, word)| {
-            let mut parts = vec![Text::new(word).resolve()];
+        let quality = info.quality.map(|q| {
+            let mut parts = vec![Text::new(quality_look(q, cx).1).resolve()];
             parts.extend(info.ping_ms.map(ping_text));
             if info.loss_percent > 0 {
                 let percent = info.loss_percent.to_string();
@@ -281,6 +293,7 @@ impl Render for RoomInfoView {
         });
         let none = Key::RoomInfoNotKnown;
         block
+            .child(div().h(t.space.s1))
             .child(row(
                 "room-info-users",
                 Key::RoomInfoUsers,
@@ -308,7 +321,7 @@ impl Render for RoomInfoView {
             .child(row(
                 "room-info-quality",
                 Key::RoomInfoQuality,
-                look.map(|(color, _)| color),
+                info.quality.map(|q| quality_dot(q, cx)),
                 quality,
                 Key::RoomInfoNotMeasured,
                 cx,

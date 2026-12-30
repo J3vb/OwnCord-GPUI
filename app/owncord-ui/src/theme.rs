@@ -19,7 +19,7 @@ pub use adjust::{Adjust, BASE_TEXT_PX, Density, LARGE_TEXT_PX};
 pub use over_picture::{over_picture, over_picture_button};
 pub use own::{OWN_THEME, PICKED, follows, to_hex};
 
-use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
+use gpui::{App, Global, Hsla, Pixels, Rgba, Size, px, rgb, rgba};
 
 /// Semantic colours. Names follow the current client's CSS custom
 /// properties (`--bg-primary` is `bg_primary`).
@@ -141,6 +141,8 @@ pub struct Spacing {
 /// Corner radii (`--radius-sm` .. `--radius-pill`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Radii {
+    /// 3 px: the panels of the main window (`--deck-radius`).
+    pub panel: Pixels,
     /// 4 px.
     pub sm: Pixels,
     /// 8 px.
@@ -175,15 +177,20 @@ pub struct FontSizes {
 /// Fixed layout sizes of the shell.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
-    /// The merged top bar (option D, about 40 px).
+    /// The top bar's first row: name, search, window buttons
+    /// (`--deck-top-min`).
     pub top_bar_height: Pixels,
-    /// Left sidebar (`--sidebar-width`).
+    /// Its second row, with the server tabs (`.deck-server-tabs`).
+    pub tab_row_height: Pixels,
+    /// The space around the panels and between them (`--deck-gap`).
+    pub frame_gap: Pixels,
+    /// Left sidebar (`.unified-sidebar` in `sidebar.css`).
     pub sidebar_width: Pixels,
-    /// Right member list (same width as the sidebar in the current client).
+    /// Right member list (`--sidebar-width`).
     pub member_list_width: Pixels,
     /// Channel and server headers (`--header-height`).
     pub header_height: Pixels,
-    /// The bottom bar with the user bar and DM tabs.
+    /// The bottom bar with the user bar and DM tabs (`--deck-status-min`).
     pub bottom_bar_height: Pixels,
     /// Message avatar (`--avatar-size`).
     pub avatar_size: Pixels,
@@ -195,6 +202,34 @@ pub struct Layout {
     pub message_group_spacing: Pixels,
     /// Sign-in form width (`.form-container` max-width).
     pub form_width: Pixels,
+}
+
+impl Layout {
+    /// Whether a window of `size` has no row for the server tabs: a button in
+    /// the first row lists them there (`Client/src/styles/app/server-tabs.css`,
+    /// the fold).
+    #[must_use]
+    pub fn folds_tabs(size: Size<Pixels>) -> bool {
+        size.width <= px(640.) || size.height <= px(499.)
+    }
+
+    /// The height above the panels in a window of `size`: the top bar and
+    /// the gap.
+    #[must_use]
+    pub fn above_panels(&self, size: Size<Pixels>) -> Pixels {
+        let tabs = if Self::folds_tabs(size) {
+            Pixels::ZERO
+        } else {
+            self.tab_row_height
+        };
+        self.top_bar_height + tabs + self.frame_gap
+    }
+
+    /// The height under the panels: the gap and the bottom bar.
+    #[must_use]
+    pub fn below_panels(&self) -> Pixels {
+        self.frame_gap + self.bottom_bar_height
+    }
 }
 
 /// Every token of one theme.
@@ -313,6 +348,7 @@ impl ThemeTokens {
                 s8: px(32.),
             },
             radius: Radii {
+                panel: px(3.),
                 sm: px(4.),
                 md: px(8.),
                 lg: px(12.),
@@ -329,11 +365,13 @@ impl ThemeTokens {
                 display: px(28.),
             },
             layout: Layout {
-                top_bar_height: px(40.),
-                sidebar_width: px(240.),
+                top_bar_height: px(36.),
+                tab_row_height: px(32.),
+                frame_gap: px(6.),
+                sidebar_width: px(260.),
                 member_list_width: px(240.),
                 header_height: px(48.),
-                bottom_bar_height: px(52.),
+                bottom_bar_height: px(46.),
                 avatar_size: px(40.),
                 message_content_left: px(72.),
                 message_content_right: px(48.),

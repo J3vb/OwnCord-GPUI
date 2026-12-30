@@ -44,9 +44,8 @@ impl MemberList {
                 .filter(|e| hit(e.index))
                 .cloned()
                 .collect();
-            (!entries.is_empty()).then(|| MemberGroup {
-                kind: g.kind.clone(),
-                name: g.name.clone(),
+            (!entries.is_empty()).then_some(MemberGroup {
+                kind: g.kind,
                 entries,
             })
         });
@@ -55,8 +54,8 @@ impl MemberList {
 }
 
 impl ViewModels {
-    /// Whether a Join on `user`'s row can enter `channel`, the voice channel
-    /// they are in: not on the user's own row, nor for the room they are in,
+    /// Whether the Join in `user`'s menu can enter `channel`, the voice channel
+    /// they are in: not for the user, nor for the room they are in,
     /// the AFK room, a full one, during a timeout or the new-member wait, or without a connection. A
     /// password is asked after the press.
     pub fn may_join_member(

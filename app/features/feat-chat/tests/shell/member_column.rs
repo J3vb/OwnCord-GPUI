@@ -25,14 +25,14 @@ fn a_group_folds_and_stays_folded(cx: &mut TestAppContext) {
         vcx.update(|_, cx| {
             let m = models.read(cx);
             let server = m.server_key(session(), cx).unwrap();
-            m.layout.read(cx).members_folded(server, &GroupKind::Online)
+            m.layout.read(cx).members_folded(server, GroupKind::Online)
         })
     };
     assert!(shown(&mut vcx) && !kept(&mut vcx));
     click(&mut vcx, "member-group-online");
     assert!(!shown(&mut vcx) && kept(&mut vcx));
 
-    click(&mut vcx, "member-search-open");
+    click(&mut vcx, "member-search");
     vcx.simulate_input("heron");
     vcx.run_until_parked();
     assert!(shown(&mut vcx));

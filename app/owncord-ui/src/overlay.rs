@@ -211,13 +211,14 @@ impl OverlayHost {
 }
 
 impl Render for OverlayHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(top) = self.stack.last() else {
             return div().id("overlay-host").into_any_element();
         };
         let t = Theme::of(cx);
         let scrim = t.colors.bg_overlay;
-        let bar = t.layout.top_bar_height;
+        // With the server tabs under it.
+        let bar = t.layout.above_panels(window.viewport_size()) - t.layout.frame_gap;
         div()
             .key_context(OVERLAY_CONTEXT)
             .absolute()
