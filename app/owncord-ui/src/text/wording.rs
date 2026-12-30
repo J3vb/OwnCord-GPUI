@@ -158,6 +158,7 @@ const SAYS: &[(Key, &[Key])] = &[
 const AS_THERE: &[Key] = &[
     Key::ForumFailed,
     Key::ForumNewPost,
+    Key::ModRetry,
     Key::CopyUserId,
     Key::HeaderSearch,
     Key::SearchLoadingMore,

@@ -5,7 +5,55 @@
 
 keys! {
     /// The screen's title.
-    ModTitle = "Moderation centre";
+    ModTitle = "Moderation";
+    /// Over the list of reports.
+    ModIntro = "Reports sent to this server's moderators. Reports about you are never shown here, and reports you sent show no internal notes.";
+    /// Over the list of appeals.
+    ModAppealIntro = "Appeals members filed against moderator actions. Your own appeals are never shown here.";
+    /// Under a report or an appeal in the list.
+    ModRowSent = "Sent {date}";
+    /// The same, for an appeal.
+    ModRowFiled = "Filed {date}";
+    /// A closed report in the list: acted on.
+    ModRowActioned = "Closed: action taken";
+    /// Closed without action.
+    ModRowNoAction = "Closed: no action taken";
+    /// Closed as reported before.
+    ModRowDuplicate = "Closed: already reported";
+    /// Closed because the account is gone.
+    ModRowErased = "Closed: the reported account was deleted";
+    /// How many reports the filter has.
+    ModCountActive = "{count} reports open or in review";
+    /// The same, for one.
+    ModCountActiveOne = "{count} report open or in review";
+    /// Reports nobody took.
+    ModCountOpen = "{count} reports waiting for review";
+    /// The same, for one.
+    ModCountOpenOne = "{count} report waiting for review";
+    /// Reports a moderator took.
+    ModCountAssigned = "{count} reports in review";
+    /// The same, for one.
+    ModCountAssignedOne = "{count} report in review";
+    /// Closed reports.
+    ModCountClosed = "{count} closed reports";
+    /// The same, for one.
+    ModCountClosedOne = "{count} closed report";
+    /// How many appeals the filter has.
+    ModAppealCountActive = "{count} appeals open or in review";
+    /// The same, for one.
+    ModAppealCountActiveOne = "{count} appeal open or in review";
+    /// Appeals nobody took.
+    ModAppealCountOpen = "{count} appeals waiting for review";
+    /// The same, for one.
+    ModAppealCountOpenOne = "{count} appeal waiting for review";
+    /// Appeals a moderator took.
+    ModAppealCountAssigned = "{count} appeals in review";
+    /// The same, for one.
+    ModAppealCountAssignedOne = "{count} appeal in review";
+    /// Decided appeals.
+    ModAppealCountDecided = "{count} decided appeals";
+    /// The same, for one.
+    ModAppealCountDecidedOne = "{count} decided appeal";
     /// The reports tab.
     ModReports = "Reports";
     /// The appeals tab.
@@ -23,7 +71,7 @@ keys! {
     /// A filter: decided appeals.
     ModFilterDecided = "Decided";
     /// Asks again.
-    ModRetry = "Retry";
+    ModRetry = "Try again";
     /// A list or an item on its way.
     ModLoading = "Loading…";
     /// The user may not moderate any more.
@@ -32,14 +80,6 @@ keys! {
     ModReportsFailed = "Couldn't load reports.";
     /// The list of appeals did not come.
     ModAppealsFailed = "Couldn't load appeals.";
-    /// Nothing in the list of reports.
-    ModReportsNone = "No reports here. Reports about you are never shown.";
-    /// Nothing in the list of appeals.
-    ModAppealsNone = "No appeals here. Your own appeals are never shown.";
-    /// Nothing is open.
-    ModPickReport = "Choose a report on the left.";
-    /// Nothing is open.
-    ModPickAppeal = "Choose an appeal on the left.";
     /// The open report did not come.
     ModReportFailed = "Couldn't load this report.";
     /// The open appeal did not come.
@@ -49,16 +89,16 @@ keys! {
     /// The open appeal does not exist any more.
     ModAppealGone = "This appeal is no longer available.";
     /// An item stays open outside the list.
-    ModOutsideList = "This one is not in the list on the left. It stays open here.";
+    ModOutsideList = "Your change moved this out of the current filter. It stays open here.";
     /// The user's own appeal.
     ModAppealOwn = "You filed this appeal, so another moderator has to decide it.";
 
     /// What a report is about: a message.
     ModTargetMessage = "Message";
     /// A person.
-    ModTargetUser = "Person";
+    ModTargetUser = "User";
     /// A file.
-    ModTargetFile = "File";
+    ModTargetFile = "Attachment";
     /// Something newer.
     ModTargetUnknown = "Something else";
     /// Why: spam.
@@ -66,11 +106,11 @@ keys! {
     /// Why: harassment.
     ModReasonHarassment = "Harassment";
     /// Why: adult content without the label.
-    ModReasonAdult = "Adult content without a label";
+    ModReasonAdult = "Adult content that isn't marked as age-restricted";
     /// Why: illegal content.
     ModReasonIllegal = "Illegal content";
     /// Why: something else.
-    ModReasonOther = "Other";
+    ModReasonOther = "Something else";
 
     /// Signs them out.
     ModKick = "Sign out everywhere";
@@ -131,7 +171,7 @@ keys! {
     /// Refused: rank or right.
     ModRoleRefused = "The server refused this: the role or the member isn't below your own role, or it has rights you don't have.";
     /// A report's title: what and why.
-    ModReportTitle = "{target} · {reason}";
+    ModReportTitle = "{target} reported for {reason}";
     /// Under a report's title in the list.
     ModReportWho = "About {subject}, reported by {reporter}";
     /// An account that is not in the member list.
@@ -144,7 +184,7 @@ keys! {
     ModBothNames = "{name} (@{username})";
 
     /// A short state in the list: nobody took it.
-    ModStateOpen = "Waiting";
+    ModStateOpen = "Waiting for review";
     /// A moderator took it.
     ModStateAssigned = "In review";
     /// A state this build does not know.

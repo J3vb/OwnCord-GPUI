@@ -4,16 +4,56 @@
 use gpui::{App, Entity, SharedString};
 use owncord_client::downloads::shown_file_name;
 use owncord_client::moderation::{
-    Act, ActionKind, AppealFilter, Decision, EvidenceFile, ModerationError, ReportFilter, VoiceHalf,
+    Act, ActionKind, AppealFilter, Decision, EvidenceFile, ModerationError, QueueState,
+    ReportFilter, ReportOutcome, VoiceHalf,
 };
 use owncord_client::types::{SessionId, UserId};
 use owncord_ui::components::label_text;
+use owncord_ui::moderation_words::state_key;
 use owncord_ui::{Key, Text, UserText, time_text};
 use owncord_viewmodel::{ViewModels, files, server_time_label};
 
 use crate::center::appeals::AppealWrite;
 use crate::center::reports::ReportWrite;
 use crate::parts::both_names;
+
+/// "3 reports open or in review", for the filter in use.
+pub fn report_count(filter: ReportFilter, count: usize) -> Text {
+    let (many, one) = match filter {
+        ReportFilter::Active => (Key::ModCountActive, Key::ModCountActiveOne),
+        ReportFilter::Open => (Key::ModCountOpen, Key::ModCountOpenOne),
+        ReportFilter::Assigned => (Key::ModCountAssigned, Key::ModCountAssignedOne),
+        ReportFilter::Closed => (Key::ModCountClosed, Key::ModCountClosedOne),
+    };
+    counted(many, one, count)
+}
+
+/// The same for appeals.
+pub fn appeal_count(filter: AppealFilter, count: usize) -> Text {
+    let (many, one) = match filter {
+        AppealFilter::Active => (Key::ModAppealCountActive, Key::ModAppealCountActiveOne),
+        AppealFilter::Open => (Key::ModAppealCountOpen, Key::ModAppealCountOpenOne),
+        AppealFilter::Assigned => (Key::ModAppealCountAssigned, Key::ModAppealCountAssignedOne),
+        AppealFilter::Decided => (Key::ModAppealCountDecided, Key::ModAppealCountDecidedOne),
+    };
+    counted(many, one, count)
+}
+
+fn counted(many: Key, one: Key, count: usize) -> Text {
+    Text::new(if count == 1 { one } else { many }).arg("count", count.to_string())
+}
+
+/// Where a report stands, with how it ended.
+pub fn row_state_key(state: QueueState, outcome: ReportOutcome) -> Key {
+    match (state, outcome) {
+        (QueueState::Open | QueueState::Assigned, _) => state_key(state),
+        (_, ReportOutcome::Actioned) => Key::ModRowActioned,
+        (_, ReportOutcome::NoAction) => Key::ModRowNoAction,
+        (_, ReportOutcome::Duplicate) => Key::ModRowDuplicate,
+        (_, ReportOutcome::SubjectErased) => Key::ModRowErased,
+        (_, ReportOutcome::Unknown) => state_key(state),
+    }
+}
 
 /// What an overturn does to an action.
 pub fn overturn_key(kind: ActionKind) -> Option<Key> {

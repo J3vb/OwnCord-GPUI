@@ -13,7 +13,9 @@ use owncord_viewmodel::parse_server_time;
 
 use super::list::{Drafts, Line};
 use super::queue::Said;
-use super::words::{REPORT_FILTERS, listed_name, report_done, report_refused};
+use super::words::{
+    REPORT_FILTERS, listed_name, report_count, report_done, report_refused, row_state_key,
+};
 use super::{ModerationCenter, Tab};
 use crate::actions::ActRights;
 use crate::center::queue::{Load, Source};
@@ -182,20 +184,24 @@ fn running_timeout(report: &ReportDetail, now: i64) -> Option<&str> {
 impl Drafts for Reports {
     const FILTERS: &'static [(Self::Filter, Key)] = &REPORT_FILTERS;
     const LIST_FAILED: Key = Key::ModReportsFailed;
-    const LIST_EMPTY: Key = Key::ModReportsNone;
+    const INTRO: Key = Key::ModIntro;
     const DETAIL_FAILED: Key = Key::ModReportFailed;
-    const PICK: Key = Key::ModPickReport;
+
+    fn count(filter: ReportFilter, count: usize) -> Text {
+        report_count(filter, count)
+    }
 
     fn line(center: &ModerationCenter, row: &Self::Row, cx: &App) -> Line {
         let who = Text::new(Key::ModReportWho)
             .arg("subject", listed_name(&row.subject_name))
             .arg("reporter", listed_name(&row.reporter_name));
+        let sent = center.names().time(&row.created_at.0, cx);
         Line {
             id: row.id.clone(),
             title: report_title(row.target_type, row.reason),
             who: Some(who.resolve()),
-            state: row.state,
-            time: center.names().time(&row.created_at.0, cx),
+            state: Text::new(row_state_key(row.state, row.outcome)).resolve(),
+            time: Text::new(Key::ModRowSent).arg("date", sent).resolve(),
         }
     }
 

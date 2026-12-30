@@ -7,12 +7,9 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::moderation::QueueState;
 use owncord_ui::components::label_text;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, ComposerEditor, Key, Text, Theme, pressable, streamer};
-
-use owncord_ui::moderation_words::state_key;
 
 /// Runs when a control is used.
 pub(crate) type OnUse = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -124,26 +121,6 @@ pub(crate) fn facts(rows: Vec<(Key, SharedString)>, cx: &App) -> AnyElement {
                         .child(value),
                 )
         }))
-        .into_any_element()
-}
-
-/// Where an item stands, as a pill.
-pub(crate) fn pill(state: QueueState, cx: &App) -> AnyElement {
-    let t = Theme::of(cx);
-    let color = match state {
-        QueueState::Open => t.colors.text_warning,
-        QueueState::Assigned => t.colors.text_link,
-        _ => t.colors.text_muted,
-    };
-    div()
-        .flex_none()
-        .px(t.space.s2)
-        .rounded(t.radius.pill)
-        .border_1()
-        .border_color(color)
-        .text_size(t.text.xs)
-        .text_color(color)
-        .child(Text::new(state_key(state)).resolve())
         .into_any_element()
 }
 
