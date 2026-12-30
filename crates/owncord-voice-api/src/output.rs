@@ -5,7 +5,7 @@ use owncord_proto::UserId;
 use std::sync::Arc;
 
 use crate::call::{EngineState, VoiceOwner, VoiceStats};
-use crate::camera::{CameraProblem, CameraState};
+use crate::camera::{CameraFlow, CameraProblem, CameraState};
 use crate::devices::{DeviceId, DeviceReport};
 use crate::rights::ShareRights;
 use crate::screen::{ScreenShareProblem, ScreenShareState, ScreenSource};
@@ -92,12 +92,14 @@ pub enum VoiceError {
     ScreenShare(ScreenShareProblem),
     /// The screen or window the user picked in place of another does not
     /// work, and the one before it is still shared.
-    #[error("the chosen screen cannot be shared, the one before it still is")]
+    #[error("the chosen screen is not shared, the one before it still is")]
     ScreenShareKept {
         /// The one picked.
         picked: ScreenSource,
         /// The one that is shared.
         kept: ScreenSource,
+        /// The user closed the system's dialog: nothing went wrong.
+        declined: bool,
     },
     /// A newer join replaced this one.
     #[error("superseded by a newer join")]
@@ -150,6 +152,8 @@ pub enum VoiceOutputKind {
     /// What this client's camera does now, sent when it changes. A call
     /// starts with [`CameraState::Off`].
     Camera(CameraState),
+    /// The camera's pictures stopped going out or go out again.
+    CameraFlow(CameraFlow),
     /// Whether the media server takes no microphone from this user now
     /// (no permission to speak, the AFK channel, a moderator's mute). A
     /// call starts with `false`; sent when it changes.

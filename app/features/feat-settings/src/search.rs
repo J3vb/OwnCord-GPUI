@@ -81,6 +81,7 @@ impl SettingsWindow {
             | Key::ShareSetCursor
             | Key::ShareSetCopy => !self.actions.can_share_screens(),
             Key::GraphicsCard => self.cards.0.is_empty(),
+            Key::ShareSetWindowsPicker => !cfg!(windows),
             Key::LaunchAtLogin => self.advanced.launch_at_login().is_none(),
             _ => false,
         }

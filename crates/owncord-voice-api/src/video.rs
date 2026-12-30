@@ -20,7 +20,7 @@ use tokio::sync::Notify;
 
 use self::info::Infos;
 use crate::camera::CameraProblem;
-pub use info::{InfoWatch, StreamInfo, StreamLimit};
+pub use info::{InfoWatch, StreamCopy, StreamInfo, StreamLimit};
 pub use stage::{Draw, VideoFeed, VideoStage};
 pub use views::{VideoView, VideoViews};
 

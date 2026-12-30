@@ -208,7 +208,7 @@ impl Task {
         });
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);
-        self.signal_video_cap();
+        self.signal_video_rules();
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
         self.marks_held = ctx.expect_ready;
         ctx.source_unknown = ok.replay_source == ReplaySource::Unknown;

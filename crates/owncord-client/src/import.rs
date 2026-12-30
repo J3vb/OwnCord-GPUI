@@ -751,8 +751,6 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "voice.share_fps",
             share.fps.map(|fps| text(&fps.to_string())),
         ),
-        ("voice.share_cursor", flag("screenShareCursor")),
-        ("voice.share_copy", flag("screenShareBackupLayer")),
         ("voice.video_format", word("videoCodec")),
         ("notifications.desktop", flag("desktopNotifications")),
         (
@@ -788,13 +786,18 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         let (group, own) = s.in_current_client();
         (s.key(), sound(group, own))
     });
+    let shares = share::SWITCHES.map(|(ours, theirs)| (ours, flag(theirs)));
     let picked = picked.into_iter().map(|(key, value)| (key, Some(value)));
-    (candidates.into_iter().chain(picked).chain(sounds))
-        .filter_map(|(key, value)| {
-            let def = registry::find(key)?;
-            Some((def.key, def.check(value?)?))
-        })
-        .collect()
+    (candidates
+        .into_iter()
+        .chain(shares)
+        .chain(picked)
+        .chain(sounds))
+    .filter_map(|(key, value)| {
+        let def = registry::find(key)?;
+        Some((def.key, def.check(value?)?))
+    })
+    .collect()
 }
 
 /// A sensitivity from before the current client's slider was linear in
@@ -1730,6 +1733,7 @@ mod tests {
             ("autoPlayCameras", "voice.auto_play_cameras"),
             ("mirrorSelfCamera", "voice.mirror_camera"),
             ("rememberMutedStreams", "voice.remember_muted_streams"),
+            ("screenShareWindowsPicker", "voice.share_windows_picker"),
             ("callShowNonVideo", "voice.call_people"),
             ("callShowSelfCamera", "voice.call_self_camera"),
             ("callShowStrip", "voice.call_strip"),

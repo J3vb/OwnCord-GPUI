@@ -408,7 +408,7 @@ impl EngineTask {
         if !on {
             call.camera.pick = FormatPick::default();
         }
-        let budget = budget(call.video.cap, Own::Camera, call.screen.on());
+        let budget = budget(call.video.rules.cap, Own::Camera, call.screen.on());
         // Nothing while the camera opens: what is published stays, for the
         // next pictures.
         let spec = match capture {

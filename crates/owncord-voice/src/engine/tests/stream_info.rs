@@ -128,6 +128,9 @@ async fn what_holds_the_users_own_screen_back_is_told() {
             targets: target,
             encoding: Duration::ZERO,
             held_back: QualityLimitationReason::None,
+            encoder: None,
+            hardware: false,
+            copies: Vec::new(),
         };
         *h.script.own_stream.lock().unwrap() = Some(StreamCounters {
             sending: Some(sending),
@@ -141,9 +144,9 @@ async fn what_holds_the_users_own_screen_back_is_told() {
     for _ in 0..5 {
         assert_eq!(second(most, &h).await, None);
     }
-    h.submit(VoiceDirective::SetVideoCap {
+    h.submit(VoiceDirective::SetVideoRules {
         owner: a,
-        bps: most / 2,
+        rules: capped_at(most / 2),
     });
     h.settle().await;
     let mut limit = None;

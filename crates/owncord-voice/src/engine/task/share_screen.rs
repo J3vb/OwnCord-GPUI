@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_voice_api::{
-    PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ShareQuality, SharedSound,
-    VideoFormat, VoiceError, VoiceOutputKind,
+    PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, ShareQuality,
+    SharedSound, VideoFormat, VoiceError, VoiceOutputKind,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -53,8 +53,9 @@ pub(super) struct LocalScreen {
     /// What the capture is of, as the user asked for it.
     shares: Option<ScreenShare>,
     next: Option<Next>,
-    /// The next one did not work, and this one goes on.
-    kept: Option<ScreenShare>,
+    /// The next one did not work, and this one goes on; or, when it says so,
+    /// the user picked no next one.
+    kept: Option<(ScreenShare, bool)>,
     changed: Arc<Notify>,
     /// The user's own tile, while a screen is shared.
     own: Option<TrackFrames>,
@@ -64,6 +65,11 @@ pub(super) struct LocalScreen {
 }
 
 impl LocalScreen {
+    /// How many pictures the capture gave so far.
+    pub(super) fn given(&self) -> Option<u64> {
+        self.capture.as_ref().map(ScreenCapture::given)
+    }
+
     pub(super) fn new(screens: Arc<dyn Screens>) -> Self {
         Self {
             screens,
@@ -141,10 +147,13 @@ impl LocalScreen {
                 }
                 Some(before) if let CaptureState::Ended(why) = next.capture.state() => {
                     tracing::info!(target: "owncord_voice", ?why, "the share before goes on");
-                    match self.shares.filter(|_| why != ScreenProblem::Declined) {
+                    // One the system's dialog gave goes on under the new name.
+                    let declined = why == ScreenProblem::Declined;
+                    let asked = |s: &ScreenShare| matches!(s.source, ScreenSource::Desktop { .. });
+                    match self.shares.filter(|s| !(declined && asked(s))) {
                         Some(kept) => {
                             before.follow(&kept, rests);
-                            self.kept = Some(kept);
+                            self.kept = Some((kept, declined));
                             return Some(before.state());
                         }
                         // The user wants no other one after all.
@@ -336,11 +345,15 @@ impl EngineTask {
             capture.rest(rests);
         }
         if let Some(call) = self.call.as_mut() {
-            if let Some(kept) = self.screen.kept.take()
+            if let Some((kept, declined)) = self.screen.kept.take()
                 && let Some(picked) = call.screen.share.replace(kept)
             {
                 let (picked, kept) = (picked.source, kept.source);
-                let error = VoiceError::ScreenShareKept { picked, kept };
+                let error = VoiceError::ScreenShareKept {
+                    picked,
+                    kept,
+                    declined,
+                };
                 out.push(VoiceOutputKind::Error(error));
             }
             let failed = match capture {
@@ -395,7 +408,7 @@ impl EngineTask {
         if share.is_none() {
             call.screen.pick = FormatPick::default();
         }
-        let budget = budget(call.video.cap, Own::Screen, call.camera.on);
+        let budget = budget(call.video.rules.cap, Own::Screen, call.camera.on);
         // Nothing while a capture starts: what is published stays, for the
         // pictures of another window.
         let spec = match (capture, &share) {

@@ -76,6 +76,8 @@ pub struct SharePicker {
     choice: ShareChoice,
     /// What is shared already: only another source is picked.
     instead: Option<ScreenSource>,
+    /// This opens the picker of Windows next, so nothing is listed here.
+    asks: Option<ScreenSource>,
     /// `None` until the system answered.
     sources: Option<Result<Vec<ShareableScreen>, ScreenShareProblem>>,
     tab: Tab,
@@ -103,16 +105,18 @@ impl SharePicker {
         models: Entity<ViewModels>,
         actions: Rc<dyn CallActions>,
         shares: WeakEntity<ScreenShares>,
-        (choice, instead): (ShareChoice, Option<ScreenSource>),
+        (choice, instead, asks): (ShareChoice, Option<ScreenSource>, Option<ScreenSource>),
         cx: &mut Context<Self>,
     ) -> Self {
         let voice = models.read(cx).voice.clone();
-        let read = actions.shareable_screens(cx);
-        cx.spawn(async move |this, cx| {
-            let sources = read.await;
-            this.update(cx, |p, cx| p.listed(sources, cx)).ok();
-        })
-        .detach();
+        if asks.is_none() {
+            let read = actions.shareable_screens(cx);
+            cx.spawn(async move |this, cx| {
+                let sources = read.await;
+                this.update(cx, |p, cx| p.listed(sources, cx)).ok();
+            })
+            .detach();
+        }
         Self {
             _subscriptions: vec![
                 cx.observe(&voice, |_, _, cx| cx.notify()),
@@ -130,6 +134,7 @@ impl SharePicker {
             shares,
             choice,
             instead,
+            asks,
             sources: None,
             tab: Tab::Screens,
             picks: HashMap::new(),
@@ -231,9 +236,15 @@ impl SharePicker {
         cx.notify();
     }
 
+    /// What "Go live" shares, and its name where that is known.
+    fn chosen(&self) -> Option<(ScreenSource, SharedString)> {
+        let asked = self.asks.map(|source| (source, SharedString::default()));
+        asked.or_else(|| self.picked().map(|s| (s.source, name(s))))
+    }
+
     /// Whether what is picked can be shared.
     fn ready(&self, cx: &App) -> bool {
-        self.picked().is_some() && self.models.read(cx).voice.read(cx).held()
+        self.chosen().is_some() && self.models.read(cx).voice.read(cx).held()
     }
 
     /// A button's handler.
@@ -257,7 +268,7 @@ impl SharePicker {
         if !self.ready(cx) {
             return;
         }
-        let Some((source, name)) = self.picked().map(|s| (s.source, name(s))) else {
+        let Some((source, name)) = self.chosen() else {
             return;
         };
         let choice = self.choice;

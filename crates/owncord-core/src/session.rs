@@ -304,8 +304,8 @@ struct Task {
     /// The last `voice_camera` and `voice_screenshare` written, newest last,
     /// and whether they turn it on.
     video_frames: Vec<(OwnVideo, RequestId, bool)>,
-    /// The video limit last signalled.
-    video_cap: u64,
+    /// The video limit and the video repair last signalled.
+    video_rules: (u64, bool),
     /// The watch sets last signalled.
     watching: Arc<[VoiceWatching]>,
     /// The next `voice_roster` says all watch sets anew, after a resume. The
