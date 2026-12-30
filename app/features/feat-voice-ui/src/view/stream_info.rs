@@ -22,12 +22,35 @@ const LOSS_SHOWS: u16 = 10;
 pub(crate) struct StreamChip {
     view: Rc<VideoView>,
     quality: Quality,
-    list: Option<List>,
+    list: Option<Reading>,
 }
 
-struct List {
+/// Reads how a stream goes, for as long as this is kept.
+pub(crate) struct Reading {
     watch: Rc<InfoWatch>,
-    _reading: Task<()>,
+    _task: Task<()>,
+}
+
+impl Reading {
+    /// Draws the view `T` again with each reading.
+    pub(crate) fn new<T: 'static>(watch: InfoWatch, cx: &Context<T>) -> Self {
+        let watch = Rc::new(watch);
+        let reads = Rc::clone(&watch);
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                reads.changed().await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { watch, _task: task }
+    }
+
+    /// What is known now.
+    pub(crate) fn now(&self) -> StreamInfo {
+        self.watch.now()
+    }
 }
 
 impl StreamChip {
@@ -52,22 +75,7 @@ impl StreamChip {
         if open == self.is_open() {
             return;
         }
-        self.list = open.then(|| {
-            let watch = Rc::new(self.view.watch_info());
-            let reads = Rc::clone(&watch);
-            let reading = cx.spawn(async move |this, cx| {
-                loop {
-                    reads.changed().await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        return;
-                    }
-                }
-            });
-            List {
-                watch,
-                _reading: reading,
-            }
-        });
+        self.list = open.then(|| Reading::new(self.view.watch_info(), cx));
         cx.notify();
     }
 }
@@ -75,7 +83,7 @@ impl StreamChip {
 impl Render for StreamChip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quality = self.quality;
-        let info = self.list.as_ref().map(|l| l.watch.now());
+        let info = self.list.as_ref().map(Reading::now);
         let me = cx.entity().downgrade();
         let face = chip(IconName::Activity, quality_text(quality), cx)
             .id("stream-chip")
@@ -199,7 +207,7 @@ mod tests {
             bps: Some(2_130_000),
             codec: Some("H.264".into()),
             loss_permille: Some(21),
-            limit: None,
+            ..StreamInfo::default()
         };
         let want = ["1280 \u{d7} 720", "41 fps", "2.1 Mbps", "H.264", "2.1%"];
         assert_eq!(said(&own), known(want));

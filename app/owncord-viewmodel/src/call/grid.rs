@@ -118,6 +118,8 @@ pub struct CallGrid {
     listening: Option<UserId>,
     /// Whose screens and music the others watch and hear.
     others: Arc<[VoiceWatching]>,
+    /// The user does not want to see their own shared screen.
+    own_hidden: bool,
     /// Cameras the user stopped.
     stopped: HashSet<UserId>,
     /// Cameras the user started, while they do not play by themselves.
@@ -234,6 +236,8 @@ impl CallGrid {
         }
         self.forget_gone();
         let in_call = |u: &UserId| self.people.iter().any(|p| p.user == *u);
+        // The next one shows again.
+        self.own_hidden &= self.people.iter().any(|p| p.me && p.live);
         self.stopped.retain(in_call);
         self.started.retain(in_call);
         self.listening.take_if(|u| !in_call(u));
@@ -266,6 +270,7 @@ impl CallGrid {
         let (user, person) = (source.user, self.person(source.user));
         let is = |what: fn(&CallPerson) -> bool| person.is_some_and(what);
         match source.kind {
+            VideoKind::Screen if is(|p| p.me) => !self.own_hidden,
             _ if is(|p| p.me) => true,
             VideoKind::Screen => self.watched.contains(&user),
             _ if self.choices.auto_play && !is(|p| p.blocked) => !self.stopped.contains(&user),
@@ -273,13 +278,19 @@ impl CallGrid {
         }
     }
 
-    /// Plays `source`, or stops it. Whether that changed anything.
+    /// Plays `source`, or stops it; of the user's own that is only for the
+    /// shared screen, which goes on. Whether that changed anything.
     pub fn play(&mut self, source: VideoSource, on: bool) -> bool {
-        if self.own(source) || !self.videos.contains(&source) || self.plays(source) == on {
+        let own = self.own(source);
+        if own && source.kind != VideoKind::Screen
+            || !self.videos.contains(&source)
+            || self.plays(source) == on
+        {
             return false;
         }
         let user = source.user;
         match (source.kind, on) {
+            _ if own => self.own_hidden = !on,
             (VideoKind::Screen, true) => {
                 self.watched.insert(user);
             }

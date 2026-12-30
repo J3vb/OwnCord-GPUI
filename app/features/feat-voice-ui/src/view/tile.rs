@@ -132,7 +132,7 @@ impl CallView {
         let id = tile_id(key);
         let selector = id.clone();
         let content: AnyElement = match self.surface(source) {
-            Some(surface) => self.picture(surface, source, person.as_ref(), cx),
+            Some(surface) => self.picture(surface, source, person.as_ref(), !low, cx),
             None if grid.popped(source) => self.popped(source, low, cx),
             None => self.poster(source, person.as_ref(), low, cx),
         };
@@ -210,13 +210,15 @@ impl CallView {
         surface: &Entity<Surface>,
         source: VideoSource,
         person: Option<&CallPerson>,
-        cx: &App,
+        roomy: bool,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let grid = self.grid(cx);
         let s = surface.read(cx);
+        let own_screen = source.kind == VideoKind::Screen && grid.own(source);
         let line = match s.state() {
             VideoState::Refused => Some(Text::new(Key::CallRefused).resolve()),
-            _ if source.kind == VideoKind::Screen && grid.own(source) => {
+            _ if own_screen => {
                 let state = self.models.read(cx).voice.read(cx).screen();
                 let waits = waits_for(state, s.has_picture());
                 waits.map(|key| Text::new(key).resolve())
@@ -225,9 +227,14 @@ impl CallView {
             _ if grid.own(source) => Some(Text::new(Key::CallCameraStarting).resolve()),
             _ => Some(SharedString::default()),
         };
+        let keyed = self.keyed(TileKey::Video(source));
+        let own = (own_screen && roomy && line.is_none())
+            .then(|| self.own_share(source, keyed, cx))
+            .flatten();
         div()
             .size_full()
             .child(surface.clone())
+            .children(own)
             .children(line.map(|l| {
                 if l.is_empty() {
                     self.face(person, 48., cx).into_any_element()
@@ -275,6 +282,9 @@ impl CallView {
         let t = *Theme::of(cx);
         let avatar = (!low).then(|| self.avatar(person, 40., cx));
         let (label, glyph) = match source.kind {
+            VideoKind::Screen if self.grid(cx).own(source) => {
+                (Key::ShareShowPreview, IconName::Monitor)
+            }
             VideoKind::Screen => (Key::CallWatch, IconName::Monitor),
             _ => (Key::CallShowCamera, IconName::Video),
         };

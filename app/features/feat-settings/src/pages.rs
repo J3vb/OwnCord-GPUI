@@ -140,6 +140,7 @@ const VOICE_VIDEO: &[Setting] = {
         share::CURSOR,
         share::COPY,
         share::REMEMBER,
+        share::WINDOWS_PICKER,
     ]
 };
 
@@ -255,7 +256,11 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         SettingsTab::About => crate::about::TEXTS,
         _ => &[],
     };
-    let notes = page_settings(tab).iter().filter_map(|s| s.note);
+    let here = |s: &&Setting| cfg!(windows) || s.key != registry::SHARE_WINDOWS_PICKER;
+    let notes = page_settings(tab)
+        .iter()
+        .filter(here)
+        .filter_map(|s| s.note);
     texts.iter().copied().chain(notes).collect()
 }
 

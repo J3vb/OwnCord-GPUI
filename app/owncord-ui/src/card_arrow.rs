@@ -4,8 +4,13 @@
 //! `Client/src/styles/app/{voice-widget,deck}.css`: a square of 12 px on a
 //! corner, half of it behind the card.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    App, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, Styled as _, canvas, point, px,
+    App, AppContext as _, Bounds, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, Point, Styled as _, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::Theme;
@@ -90,23 +95,99 @@ pub fn card_arrow(
 ) -> impl IntoElement + use<> {
     canvas(
         |_, _, _| {},
-        move |card, (), window, _| {
-            let [from, tip, to] = corners(card, button.center(), side);
-            let (mut shape, mut edge) = (PathBuilder::fill(), PathBuilder::stroke(px(1.)));
-            for path in [&mut shape, &mut edge] {
-                path.move_to(from);
-                path.line_to(tip);
-                path.line_to(to);
-            }
-            if let (Ok(shape), Ok(edge)) = (shape.build(), edge.build()) {
-                window.paint_path(shape, ink.fill);
-                window.paint_path(edge, ink.line);
-            }
-        },
+        move |card, (), window, _| paint(corners(card, button.center(), side), ink, window),
     )
     .absolute()
     .size_full()
     .inset_0()
+}
+
+fn paint([from, tip, to]: [Point<Pixels>; 3], ink: ArrowInk, window: &mut Window) {
+    let (mut shape, mut edge) = (PathBuilder::fill(), PathBuilder::stroke(px(1.)));
+    for path in [&mut shape, &mut edge] {
+        path.move_to(from);
+        path.line_to(tip);
+        path.line_to(to);
+    }
+    if let (Ok(shape), Ok(edge)) = (shape.build(), edge.build()) {
+        window.paint_path(shape, ink.fill);
+        window.paint_path(edge, ink.line);
+    }
+}
+
+/// The line around a button whose card is open, in the button's own box,
+/// which has to be `relative`.
+pub fn card_ring(cx: &App) -> impl IntoElement + use<> {
+    let t = Theme::of(cx);
+    div()
+        .debug_selector(|| "card-ring".into())
+        .absolute()
+        .inset_0()
+        .rounded(t.radius.sm)
+        .border_1()
+        .border_color(t.colors.accent)
+}
+
+/// A button whose card another view draws: the button says where it is, the
+/// card whether it is open.
+#[derive(Default)]
+pub struct CardButton {
+    /// Where it was drawn in this frame, until the arrow took it.
+    at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    open: bool,
+}
+
+impl CardButton {
+    /// One whose card is closed.
+    pub fn new(cx: &mut App) -> Entity<Self> {
+        cx.new(|_| Self::default())
+    }
+
+    /// Its card opens or closes.
+    pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.open != open {
+            self.open = open;
+            cx.notify();
+        }
+    }
+
+    /// Whether its card is open.
+    pub const fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Goes last in the button's own box, which has to be `relative`: notes
+    /// where that is, and rings it while the card is open.
+    pub fn mark(&self, cx: &App) -> impl IntoElement + use<> {
+        let at = Rc::clone(&self.at);
+        div()
+            .absolute()
+            .inset_0()
+            .child(canvas(move |b, _, _| at.set(Some(b)), |_, (), _, _| {}).size_full())
+            .when(self.open, |d| d.child(card_ring(cx)))
+    }
+
+    /// As [`card_arrow`], out of the card's lower edge to the button; nothing
+    /// while the button is not on the screen.
+    pub fn arrow(&self, ink: ArrowInk) -> impl IntoElement + use<> {
+        let at = Rc::clone(&self.at);
+        canvas(
+            |_, _, _| {},
+            // All buttons have been placed before anything is painted.
+            move |card, (), window, _| {
+                if let Some(button) = at.take() {
+                    paint(
+                        corners(card, button.center(), ArrowSide::Bottom),
+                        ink,
+                        window,
+                    );
+                }
+            },
+        )
+        .absolute()
+        .size_full()
+        .inset_0()
+    }
 }
 
 #[cfg(test)]

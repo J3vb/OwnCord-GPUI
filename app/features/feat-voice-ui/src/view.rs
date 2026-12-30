@@ -7,6 +7,7 @@ pub(crate) mod focus;
 mod full_layer;
 mod full_screen;
 pub(crate) mod mini;
+mod own_share;
 mod people;
 pub(crate) mod stream_info;
 pub mod surface;

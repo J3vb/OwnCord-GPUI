@@ -6,7 +6,9 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
-use owncord_client::types::{SharedSound, SoundSource, UserId, VideoKind, VideoSource};
+use owncord_client::types::{
+    PictureSize, SharedSound, SoundSource, UserId, VideoKind, VideoSource,
+};
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
 use owncord_viewmodel::{CallGrid, CallPerson, StreamEnded};
@@ -44,8 +46,13 @@ pub(crate) fn stream(user: UserId) -> SoundSource {
 
 /// "1080p · 60 fps".
 pub(crate) fn quality_text(q: Quality) -> SharedString {
-    let height = q.size.height.to_string();
-    match q.rate {
+    height_text(q.size, q.rate)
+}
+
+/// The same, or "1080p" without a rate.
+pub(crate) fn height_text(size: PictureSize, rate: Option<u32>) -> SharedString {
+    let height = size.height.to_string();
+    match rate {
         None => Text::new(Key::WatchHeight).arg("height", height),
         Some(rate) => Text::new(Key::WatchQuality)
             .arg("height", height)

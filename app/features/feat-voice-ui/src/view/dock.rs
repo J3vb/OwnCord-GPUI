@@ -292,6 +292,8 @@ impl CallView {
             self.compact(cx),
             cx,
         )
+        .relative()
+        .child(self.shares.read(cx).button(self.at).read(cx).mark(cx))
         .when(off.is_some(), |d| d.opacity(0.5).cursor_default())
         .on_click(cx.listener(|this, _, window, cx| this.press_share(window, cx)))
         .into_any_element()

@@ -27,9 +27,10 @@ pub trait CallActions: 'static {
     /// Whether this system can share its screens.
     fn can_share_screens(&self) -> bool;
 
-    /// Where the desktop's own dialog picks what is shared, the source that
-    /// opens it, another one each time; `None` where this app's picker does.
-    fn desktop_picks(&self) -> Option<ScreenSource>;
+    /// The source that opens the system's own dialog, another one each time,
+    /// where only that picks what is shared or where it can and is `wanted`;
+    /// `None` where this app's picker does.
+    fn desktop_picks(&self, wanted: bool) -> Option<ScreenSource>;
 
     /// The screens and windows that can be shared now (asked off the UI
     /// thread).

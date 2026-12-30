@@ -20,6 +20,8 @@ keys! {
     ShareScreen = "Screen {number}";
     /// Until the list is there.
     ShareLooking = "Looking for screens and windows\u{2026}";
+    /// In place of the list, when the picker of Windows comes next.
+    ShareWindowsAsks = "Windows will now ask which screen or window to share. People in the call can then watch it. OwnCord only sets the quality below.";
     /// An empty tab.
     ShareNone = "Nothing to share here";
     /// In place of the large picture.
@@ -92,6 +94,21 @@ keys! {
     ShareLimitServer = "The server allows no more than {rate}.";
     /// In place of what goes out: it rests.
     ShareUnwatched = "Nobody is watching";
+    /// Over the user's own shared screen in the call: its last line, in parts
+    /// with a dot between them.
+    OwnShareCapture = "Capture {fps} fps";
+    /// Another part: what holds the share back.
+    OwnShareNotLimited = "Not limited";
+    /// The same.
+    OwnShareCpu = "Limited by CPU";
+    /// The same.
+    OwnShareBandwidth = "Limited by bandwidth";
+    /// The same.
+    OwnShareOther = "Limited by something else";
+    /// The same.
+    OwnShareServer = "Limited by server to {value} Mbps";
+    /// A size that goes out only when somebody watches it.
+    OwnSharePaused = "{height}p paused";
     /// Switch on the card, where only the sound of everything can go along.
     ShareAllSound = "Share this PC's sound";
     /// Above the ways to share.
@@ -152,6 +169,10 @@ keys! {
     ShareSetCopy = "Also send a small copy";
     /// Its note.
     ShareSetCopyDesc = "People on a slow connection get that one. Costs your PC some extra work.";
+    /// Its row, on Windows.
+    ShareSetWindowsPicker = "Use the Windows share picker";
+    /// Its note.
+    ShareSetWindowsPickerDesc = "Let Windows ask what to share, in a second window after OwnCord's quality step, instead of picking from OwnCord's own list. Turn it on if sharing from OwnCord's list doesn't work on this computer.";
     /// Its row.
     ShareSetRemember = "Remember muted streams";
     /// Its note.

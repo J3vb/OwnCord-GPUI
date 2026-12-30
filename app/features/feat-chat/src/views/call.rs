@@ -6,11 +6,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, Context, EntityId, InteractiveElement as _, IntoElement,
+    AnyElement, AnyView, App, Context, Entity, EntityId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Size, Styled as _, Subscription, Window, canvas, div, px, relative,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId};
-use owncord_ui::{Key, Theme, ThemeTokens};
+use owncord_ui::{CardButton, Key, Theme, ThemeTokens};
 use owncord_viewmodel::{CallViewChoices, VoiceParticipant};
 
 use super::call_card::may_join;
@@ -54,6 +54,8 @@ pub struct CallParts {
     pub camera: Press,
     /// The voice panel's share button; `None` where no screen can be shared.
     pub screen: Option<Press>,
+    /// That button, for the card above it.
+    pub share_button: Entity<CardButton>,
     /// The voice panel's music button.
     pub music: Press,
     /// Whose music the user listens to, in the voice panel; it draws nothing
@@ -116,6 +118,7 @@ impl ServerShell {
         let calls = CallButtons {
             camera: Rc::clone(&parts.camera),
             screen: parts.screen.clone(),
+            share_button: parts.share_button.clone(),
             music: Rc::clone(&parts.music),
             listening: (parts.listening)(window, cx),
             noise: (parts.noise)(window, cx),

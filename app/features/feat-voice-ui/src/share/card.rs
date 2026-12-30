@@ -17,7 +17,7 @@ use owncord_client::types::{
     ScreenShareState, ScreenSource, SoundShareState, VideoKind, VideoSource,
 };
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Theme, Toggle};
+use owncord_ui::{ArrowInk, CardButton, Key, Theme, Toggle};
 use owncord_viewmodel::ViewModels;
 
 use super::{
@@ -41,6 +41,10 @@ pub struct ShareCard {
     picture: Option<(Entity<Surface>, Subscription)>,
     /// Where it ends in the window: it has the room above that.
     bottom: Rc<Cell<Option<Pixels>>>,
+    /// It fills that room: without the arrow, as what scrolls has none.
+    tight: Rc<Cell<bool>>,
+    /// The button it is above.
+    button: Entity<CardButton>,
     focus: FocusHandle,
     /// What had the focus before.
     back: Option<Back>,
@@ -51,7 +55,7 @@ impl ShareCard {
     pub(super) fn new(
         models: Entity<ViewModels>,
         actions: Rc<dyn CallActions>,
-        shares: WeakEntity<ScreenShares>,
+        (shares, button): (WeakEntity<ScreenShares>, Entity<CardButton>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -72,6 +76,8 @@ impl ShareCard {
             shares,
             picture: None,
             bottom: Rc::default(),
+            tight: Rc::default(),
+            button,
             back: Some(Back::take(&focus, window, cx)),
             focus,
             _subscriptions: subs,
@@ -234,7 +240,7 @@ fn button(
         .child(icon(glyph).size(size))
 }
 
-fn pill(text: SharedString, good: bool, cx: &App) -> gpui::Div {
+pub(crate) fn pill(text: SharedString, good: bool, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     let c = t.colors;
     div()
@@ -287,15 +293,37 @@ fn live_pill(cx: &App) -> gpui::Div {
         .child(words(Key::Live))
 }
 
+/// "You're sharing a window".
+fn sharing(source: ScreenSource) -> SharedString {
+    words(match source {
+        ScreenSource::Screen { .. } => Key::ShareCardScreen,
+        ScreenSource::Desktop { .. } => Key::ShareCardAny,
+        _ => Key::ShareCardWindow,
+    })
+}
+
+/// What the user shares, in words, and its name where that is known.
+pub(crate) fn what_text(shares: &ScreenShares) -> (SharedString, SharedString) {
+    match &shares.shared {
+        Some(shared) => (sharing(shared.share.source), shared.name.clone()),
+        None => (words(Key::ShareCardAny), SharedString::default()),
+    }
+}
+
+/// Whether the sound goes along, in words, and whether it does.
+pub(crate) fn sound_words(sound: SoundShareState) -> (SharedString, bool) {
+    let key = match sound {
+        SoundShareState::On => Key::ShareSoundOn,
+        SoundShareState::Starting => Key::ShareSoundStarting,
+        _ => Key::ShareSoundOff,
+    };
+    (words(key), sound == SoundShareState::On)
+}
+
 /// Whether the share is on its way or the desktop still asks what to share,
 /// and under that what is shared.
 fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
-    let what = match source {
-        ScreenSource::Screen { .. } => Key::ShareCardScreen,
-        ScreenSource::Desktop { .. } => Key::ShareCardAny,
-        _ => Key::ShareCardWindow,
-    };
     let head = div()
         .flex()
         .items_center()
@@ -317,7 +345,7 @@ fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
                 .text_size(t.text.md)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(t.colors.header_primary)
-                .child(words(what)),
+                .child(sharing(source)),
         )
 }
 
@@ -326,16 +354,18 @@ impl Render for ShareCard {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (me, bottom) = (cx.entity().downgrade(), Rc::clone(&self.bottom));
+        let (tight, edge) = (Rc::clone(&self.tight), t.space.s2);
         let measured = move |bounds: Vec<Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
             let now = bounds.first().map(Bounds::bottom);
-            if bottom.replace(now) != now {
+            let fills = (bounds.first()).is_some_and(|b| b.top() <= edge + px(0.5));
+            if bottom.replace(now) != now || tight.replace(fills) != fills {
                 let me = me.clone();
                 cx.defer(move |cx| {
                     me.update(cx, |_, cx| cx.notify()).ok();
                 });
             }
         };
-        let slot = div().on_children_prepainted(measured);
+        let slot = div().relative().on_children_prepainted(measured);
         let body = div().id("share-card").track_focus(&self.focus).occlude();
         let shared = self
             .shares
@@ -350,10 +380,11 @@ impl Render for ShareCard {
             let voice = self.models.read(cx).voice.read(cx);
             (voice.screen() == ScreenShareState::On, voice.share_sound())
         };
-        let (sound_key, sound_name) = match sound {
-            SoundShareState::On => (Key::ShareSoundOn, "share-card-sound-on"),
-            SoundShareState::Starting => (Key::ShareSoundStarting, "share-card-sound-starting"),
-            _ => (Key::ShareSoundOff, "share-card-sound-off"),
+        let (sound_text, with_sound) = sound_words(sound);
+        let sound_name = match sound {
+            SoundShareState::On => "share-card-sound-on",
+            SoundShareState::Starting => "share-card-sound-starting",
+            _ => "share-card-sound-off",
         };
         let shares = self.shares.clone();
         let set = move |choice: ShareChoice, cx: &mut App| {
@@ -407,8 +438,7 @@ impl Render for ShareCard {
                     .child(pill(size_text(choice.quality), false, cx))
                     .child(pill(rate_text(choice.rate(choice.fps)), false, cx))
                     .child(
-                        pill(words(sound_key), sound == SoundShareState::On, cx)
-                            .debug_selector(move || sound_name.into()),
+                        pill(sound_text, with_sound, cx).debug_selector(move || sound_name.into()),
                     ),
             )
             .children(sending::line(live, &self.models, &self.actions, window, cx))
@@ -463,6 +493,7 @@ impl Render for ShareCard {
             .child(title(shared.share.source, live, cx))
             .child(rest)
             .child(self.buttons(cx));
-        slot.child(body)
+        let arrow = (!self.tight.get()).then(|| self.button.read(cx).arrow(ArrowInk::strong(cx)));
+        slot.child(body).children(arrow)
     }
 }
