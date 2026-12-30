@@ -1,23 +1,28 @@
 //! What the dialogs say before something is deleted, left or given away.
 
 use gpui::SharedString;
-use owncord_ui::{Key, Question, Text};
+use owncord_ui::{Key, Question, Quote, Text};
+
+/// How many characters of the message its delete question quotes.
+const QUOTED: usize = 200;
 
 /// Whether to delete a message, with its author and text where it has any.
 pub(super) fn delete_message(shown: Option<(String, String)>) -> Question {
-    let shown = shown.map(|(author, text)| {
-        Text::new(Key::DeletePreview)
-            .arg("author", author)
-            .arg("text", text)
+    let title = Text::new(Key::DeleteTitle);
+    let body = Text::new(Key::DeleteBody);
+    let mut question = Question::new(title, body, Key::ActionDelete);
+    question.quote = shown.map(|(author, mut text)| {
+        if let Some((end, _)) = text.char_indices().nth(QUOTED) {
+            text.truncate(end);
+            text.push('\u{2026}');
+        }
+        Quote {
+            author: author.into(),
+            text: text.into(),
+        }
     });
-    let mut lines = vec![Text::new(Key::DeleteBody)];
-    lines.extend(shown);
-    lines.push(Text::new(Key::DeleteShiftTip));
-    Question {
-        title: Text::new(Key::DeleteTitle),
-        lines,
-        confirm: Text::new(Key::ActionDelete),
-    }
+    question.tip = Some(Text::new(Key::DeleteShiftTip));
+    question
 }
 
 /// Whether to delete the channel `name`, which is a `voice` channel or has
@@ -199,23 +204,27 @@ mod tests {
         }
     }
 
-    /// The preview is left out where there is none.
+    /// The quote is left out where there is none, and a long one is cut.
     #[test]
     fn a_message_is_shown_before_it_is_deleted() {
-        let shown = Text::new(Key::DeletePreview)
-            .arg("author", "Kai")
-            .arg("text", "hello");
-        let (body, tip) = (Text::new(Key::DeleteBody), Text::new(Key::DeleteShiftTip));
-        for (of, lines) in [
-            (None, vec![body.clone(), tip.clone()]),
-            (Some(("Kai".into(), "hello".into())), vec![body, shown, tip]),
+        let long: String = "\u{e9}".repeat(QUOTED + 1);
+        let cut = format!("{}\u{2026}", "\u{e9}".repeat(QUOTED));
+        for (said, quoted) in [
+            (None, None),
+            (Some("hello".to_owned()), Some("hello".to_owned())),
+            (Some(long), Some(cut)),
         ] {
-            let question = Question {
-                title: Text::new(Key::DeleteTitle),
-                lines,
-                confirm: Text::new(Key::ActionDelete),
-            };
-            assert_eq!(delete_message(of), question);
+            let mut question = Question::new(
+                Text::new(Key::DeleteTitle),
+                Text::new(Key::DeleteBody),
+                Key::ActionDelete,
+            );
+            question.tip = Some(Text::new(Key::DeleteShiftTip));
+            question.quote = quoted.map(|text| Quote {
+                author: "Kai".into(),
+                text: text.into(),
+            });
+            assert_eq!(delete_message(said.map(|s| ("Kai".into(), s))), question);
         }
     }
 }

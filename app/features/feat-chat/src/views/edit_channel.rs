@@ -856,12 +856,14 @@ impl Render for EditChannel {
             )
             .child(
                 div()
-                    .px(t.space.s5)
-                    .pb(t.space.s4)
                     .border_t_1()
                     .border_color(c.border)
                     .when_some(self.error.clone(), |d, e| {
-                        d.child(error_line(&t, "edit-channel-error", e))
+                        d.child(
+                            error_line(&t, "edit-channel-error", e)
+                                .px(t.space.s6)
+                                .pb(t.space.s2),
+                        )
                     })
                     .child(
                         buttons(
@@ -877,7 +879,8 @@ impl Render for EditChannel {
                                 save.update(cx, |d, cx| d.submit(window, cx)).ok();
                             },
                         )
-                        .mt(t.space.s4),
+                        .m_0()
+                        .rounded_b(t.radius.lg),
                     ),
             )
     }

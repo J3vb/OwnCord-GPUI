@@ -1,7 +1,7 @@
 //! The list of keyboard shortcuts that Ctrl+/ opens over the server's screen
 //! (UI-142), and Ctrl+, that opens the settings. The rows are the ones of
-//! the Keybinds page ([`crate::keybinds::GROUPS`]), with the voice
-//! keys as they are set now. After J3vb/OwnCord (AGPL-3.0)
+//! the Keybinds page ([`crate::keybinds::GROUPS`]), with the keys as they
+//! are set now. After J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/navigation/ShortcutsOverlay.ts`.
 
 use std::rc::Rc;
@@ -17,10 +17,11 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, Key, OverlayHost, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
+use crate::SettingsActions;
 use crate::actions::{OpenSettings, SHORTCUTS_CONTEXT, ShowShortcuts};
-use crate::keybinds::{GROUPS, chips};
+use crate::keybinds::{GROUPS, Keys as Source, chips, joined};
 use crate::pages::key_chip;
-use crate::{SettingsActions, voice_keys};
+use crate::voice_keys::{self, Slot, named};
 
 /// How far an arrow key scrolls.
 const LINE: f32 = 40.;
@@ -116,25 +117,28 @@ struct Row {
 
 /// The rows that have a key now, group by group.
 fn groups(actions: &dyn SettingsActions, cx: &mut App) -> Vec<(SharedString, Vec<Row>)> {
+    let (keys, status) = voice_keys::current(actions, cx);
+    let shown = |source: Source, cx: &App| -> Vec<SharedString> {
+        let slot = match source {
+            Source::Chosen(action) => Slot::Action(action),
+            Source::Mute => Slot::Mute,
+            Source::Deafen => Slot::Deafen,
+            _ => {
+                let chips = joined(chips(source, cx));
+                return chips.into_iter().map(Into::into).collect();
+            }
+        };
+        named(slot, &keys, &status).into_iter().collect()
+    };
     GROUPS
         .iter()
         .filter_map(|group| {
-            let voice = if group.title == Key::KeybindsCommunication {
-                voice_keys::listed(actions, cx)
-            } else {
-                Vec::new()
-            };
-            let voice = voice.into_iter().map(|(label, key)| Row {
-                label: Text::new(label).resolve(),
-                note: None,
-                keys: vec![key],
-            });
-            let fixed = group.rows.iter().map(|r| Row {
+            let rows = group.rows.iter().map(|r| Row {
                 label: Text::new(r.label).resolve(),
                 note: r.note.map(|n| Text::new(n).resolve()),
-                keys: chips(r.keys, cx).into_iter().map(Into::into).collect(),
+                keys: shown(r.keys, cx),
             });
-            let rows: Vec<Row> = voice.chain(fixed).filter(|r| !r.keys.is_empty()).collect();
+            let rows: Vec<Row> = rows.filter(|r| !r.keys.is_empty()).collect();
             (!rows.is_empty()).then(|| (Text::new(group.title).resolve(), rows))
         })
         .collect()

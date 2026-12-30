@@ -603,27 +603,23 @@ impl Render for CreateChannel {
                     .with_bar(Bar::Page),
             )
             .child(
-                div()
-                    .px(t.space.s5)
-                    .pb(t.space.s4)
-                    .border_t_1()
-                    .border_color(c.border)
-                    .child(
-                        buttons(
-                            &t,
-                            "create-channel",
-                            Text::new(Key::ChannelCreate),
-                            fits,
-                            self.busy,
-                            move |_, cx| {
-                                cancel.update(cx, |d, cx| d.close(cx)).ok();
-                            },
-                            move |_, cx| {
-                                save.update(cx, |d, cx| d.submit(cx)).ok();
-                            },
-                        )
-                        .mt(t.space.s4),
-                    ),
+                div().border_t_1().border_color(c.border).child(
+                    buttons(
+                        &t,
+                        "create-channel",
+                        Text::new(Key::ChannelCreate),
+                        fits,
+                        self.busy,
+                        move |_, cx| {
+                            cancel.update(cx, |d, cx| d.close(cx)).ok();
+                        },
+                        move |_, cx| {
+                            save.update(cx, |d, cx| d.submit(cx)).ok();
+                        },
+                    )
+                    .m_0()
+                    .rounded_b(t.radius.lg),
+                ),
             )
     }
 }

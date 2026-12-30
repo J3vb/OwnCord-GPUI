@@ -90,9 +90,7 @@ keys! {
     /// A video format.
     VideoFormatVp9 = "VP9";
     /// Keybinds row.
-    KeybindsToggleCamera = "Turn camera on / off";
-    /// When it works.
-    KeybindsInCallNote = "In a call.";
+    KeybindsToggleCamera = "Toggle camera";
     /// Keybinds row.
     KeybindsFullScreen = "Full screen";
     /// When it works.

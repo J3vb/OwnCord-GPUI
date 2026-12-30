@@ -4,7 +4,7 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, relative,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{Attachment, SessionId};
@@ -14,6 +14,7 @@ use owncord_ui::{Key, Text, Theme, UserText, over_picture, over_picture_button};
 use owncord_viewmodel::files::size_text;
 use owncord_viewmodel::media_layout;
 
+use super::download_button;
 use crate::views::pictures::{Reveal, spoiler_cover};
 
 /// The 16:9 box of a video.
@@ -112,7 +113,14 @@ pub(super) fn poster(
                         .child(center),
                 ),
         )
-        .child(save_button(session, a, (row, ix), group, cx))
+        .child(save_button(
+            session,
+            a,
+            (row, ix),
+            state.as_ref(),
+            group,
+            cx,
+        ))
         .child(
             div()
                 .absolute()
@@ -147,23 +155,30 @@ pub(super) fn poster(
         .into_any_element()
 }
 
-/// The poster's save button, seen under the pointer on the poster `group` or
-/// with the focus on it.
+/// The poster's download button: seen under the pointer on the poster
+/// `group` or with the focus on it, and always while the file downloads, when
+/// it stops that.
 fn save_button(
     session: SessionId,
     a: &Attachment,
     (row, ix): (usize, usize),
+    state: Option<&Download>,
     group: SharedString,
     cx: &App,
-) -> Stateful<Div> {
+) -> AnyElement {
     let id = ElementId::NamedInteger(format!("video-save-{ix}").into(), row as u64);
-    let ring = owncord_ui::focus_ring(cx);
+    let corner = div().absolute().top(px(8.)).right(px(8.));
     let on_save = a.clone();
-    over_picture_button(div().id(id), cx)
-        .debug_selector(move || format!("video-save-{row}-{ix}"))
-        .absolute()
-        .top(px(8.))
-        .right(px(8.))
+    if matches!(state, Some(Download::Running { .. })) {
+        let button = download_button((id, Key::Download), (session, &a.id), state, move |cx| {
+            Downloads::save(session, &on_save, cx);
+        });
+        return corner.child(button).into_any_element();
+    }
+    let ring = owncord_ui::focus_ring(cx);
+    let file = a.id.clone();
+    let button = over_picture_button(div().id(id), cx)
+        .debug_selector(move || format!("download-save-{file}"))
         .size(px(28.))
         .rounded(Theme::of(cx).radius.sm)
         .flex()
@@ -175,5 +190,6 @@ fn save_button(
         .focus_visible(move |s| s.opacity(1.).shadow(ring))
         .tooltip(owncord_ui::kit::tooltip(Text::new(Key::Download).resolve()))
         .on_click(move |_, _, cx| Downloads::save(session, &on_save, cx))
-        .child(icon(IconName::Download).size(px(16.)))
+        .child(icon(IconName::Download).size(px(16.)));
+    corner.child(button).into_any_element()
 }

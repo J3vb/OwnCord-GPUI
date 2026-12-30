@@ -240,8 +240,6 @@ keys! {
     DeleteBody = "This message will be permanently deleted for everyone.";
     /// The delete dialog's tip.
     DeleteShiftTip = "Tip: hold Shift when you click Delete to skip this.";
-    /// The message the delete dialog asks about: "{author}: {text}".
-    DeletePreview = "{author}: {text}";
     /// A welcome row's greetings, one per row by its id.
     Welcome0 = "{name} just joined. Say hi!";
     /// The second greeting.

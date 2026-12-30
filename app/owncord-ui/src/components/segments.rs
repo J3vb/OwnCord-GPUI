@@ -4,14 +4,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::kit::mention_pill;
 use crate::row_focus::focus_ring;
-use crate::theme::Theme;
+use crate::theme::{Theme, ThemeTokens};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -32,6 +32,7 @@ pub struct Segments {
     segments: Vec<Segment>,
     enabled: bool,
     fill: bool,
+    pill: bool,
     focus: Vec<FocusHandle>,
     on_pick: Option<OnPick>,
 }
@@ -45,6 +46,7 @@ impl Segments {
             segments: Vec::new(),
             enabled: true,
             fill: false,
+            pill: false,
             focus: Vec::new(),
             on_pick: None,
         }
@@ -82,6 +84,14 @@ impl Segments {
         self
     }
 
+    /// Rounded ends, the chosen block filled with the accent: the current
+    /// client's input mode (`.level-options`, `Client/src/styles/app/settings.css`).
+    #[must_use]
+    pub fn pill(mut self) -> Self {
+        self.pill = true;
+        self
+    }
+
     /// A control that is not enabled shows its value and takes no input.
     #[must_use]
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -110,6 +120,7 @@ impl RenderOnce for Segments {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (name, chosen, fill, enabled) = (self.name, self.chosen, self.fill, self.enabled);
+        let pill = self.pill;
         let count = self.segments.len();
         let mut focus = self.focus;
         for segment in self.segments.iter().skip(focus.len()) {
@@ -128,14 +139,17 @@ impl RenderOnce for Segments {
                     .id(id)
                     .debug_selector(move || selector.clone())
                     .relative()
-                    .h(px(28.))
-                    .px(px(10.))
+                    .h(px(if pill { 30. } else { 28. }))
+                    .px(if pill { t.space.s3 } else { px(10.) })
+                    .when(pill, |d| d.rounded(t.radius.pill))
                     .flex()
                     .items_center()
                     .justify_center()
                     .gap(px(6.))
                     .text_size(t.text.sm);
-                let block = if on {
+                let block = if on && pill {
+                    block.bg(c.accent).text_color(c.on_accent)
+                } else if on {
                     block
                         .bg(c.bg_active)
                         .text_color(c.header_primary)
@@ -149,7 +163,9 @@ impl RenderOnce for Segments {
                     block.flex_1()
                 } else {
                     let block = block.min_w(px(52.));
-                    block.when(i > 0, |d| d.border_l_1().border_color(c.border_control))
+                    block.when(i > 0 && !pill, |d| {
+                        d.border_l_1().border_color(c.border_control)
+                    })
                 };
                 let under = div().absolute().left_0().right_0().bottom_0().h(px(2.));
                 let block = block
@@ -157,7 +173,7 @@ impl RenderOnce for Segments {
                     .when(segment.count > 0, |d| {
                         d.child(mention_pill(segment.count, cx))
                     })
-                    .when(on, |d| d.child(under.bg(c.text_normal)));
+                    .when(on && !pill, |d| d.child(under.bg(c.text_normal)));
                 if !enabled {
                     return block.opacity(0.5);
                 }
@@ -195,15 +211,21 @@ impl RenderOnce for Segments {
                     })
             })
             .collect();
-        div()
-            .flex()
-            .overflow_hidden()
-            .rounded(t.radius.sm)
-            .border_1()
-            .border_color(c.border_control)
-            .when(fill, |d| d.w_full().flex_wrap().gap(px(1.)).bg(c.border))
-            .children(blocks)
+        frame(fill, pill, &t).children(blocks)
     }
+}
+
+/// The box around the blocks.
+fn frame(fill: bool, pill: bool, t: &ThemeTokens) -> Div {
+    let c = t.colors;
+    div()
+        .flex()
+        .overflow_hidden()
+        .rounded(if pill { t.radius.pill } else { t.radius.sm })
+        .border_1()
+        .border_color(c.border_control)
+        .when(fill, |d| d.w_full().flex_wrap().gap(px(1.)).bg(c.border))
+        .when(pill, |d| d.p(px(2.)).bg(c.bg_secondary))
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Bounds, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
+    App, AppContext as _, Bounds, Context, Div, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render,
     RenderImage, ScrollDelta, ScrollEvent, ScrollHandle, SharedString,
@@ -32,7 +32,7 @@ use owncord_client::uploads::is_spoiler_name;
 use owncord_services::{Spot, avatar_picture, file_picture, member_picture};
 use owncord_ui::AvatarPicture;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon, menu_focused};
-use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme, ToastKind};
+use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme};
 use owncord_viewmodel::embeds::{Embed, embeds as plan};
 use owncord_viewmodel::image_view::{ZoomPan, step};
 use owncord_viewmodel::{MessageWindow, ViewModels, media_layout};
@@ -49,9 +49,6 @@ use owncord_ui::dialog::present;
 
 mod top_bar;
 
-/// Whether the platform's clipboard takes images from GPUI: on Linux its
-/// X11 and Wayland clipboards write text only (G-455).
-pub(super) const IMAGE_CLIPBOARD: bool = !cfg!(any(target_os = "linux", target_os = "freebsd"));
 /// The top bar's height.
 const TOP: f32 = 64.;
 /// Room at each side for the arrows, with more than one picture.
@@ -408,26 +405,6 @@ fn large_box((w, h): (f32, f32), scale: f32) -> (u32, u32) {
     (q(w), q(h))
 }
 
-/// What Copy does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum CopyAction {
-    /// The picture on show, as a PNG.
-    Image,
-    /// The image link's URL.
-    Link(Arc<str>),
-}
-
-/// Copy for `target`: the image where the clipboard takes images, else the
-/// link of an image from another site, as the current client's image menu
-/// offers; nothing for an attachment then.
-pub(super) fn copy_action(images: bool, target: &Target) -> Option<CopyAction> {
-    match (images, target) {
-        (true, _) => Some(CopyAction::Image),
-        (false, Target::External(url)) => Some(CopyAction::Link(Arc::clone(url))),
-        (false, Target::Attachment(_)) => None,
-    }
-}
-
 fn as_f32(v: i32) -> f32 {
     v.max(0) as f32
 }
@@ -649,14 +626,7 @@ impl ImageViewer {
         let Some(item) = self.items.get(self.at) else {
             return;
         };
-        match copy_action(IMAGE_CLIPBOARD, &item.target) {
-            Some(CopyAction::Link(url)) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
-                picture_menu::say(ToastKind::Success, Key::PictureLinkCopied, cx);
-            }
-            Some(CopyAction::Image) => picture_menu::copy(self.session, item, cx),
-            None => {}
-        }
+        picture_menu::copy(self.session, item, cx);
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1158,15 +1128,5 @@ mod tests {
         );
         assert_eq!(large_box((0., 0.), 1.0), (512, 512));
         assert_eq!(large_box((20_000., 9_000.), 1.0), (16_384, 9_216));
-    }
-
-    #[test]
-    fn copy_falls_back_to_the_link_without_image_clipboard() {
-        let url: Arc<str> = Arc::from("https://i.example.net/cat.png");
-        let ext = Target::External(Arc::clone(&url));
-        assert_eq!(copy_action(true, &a("1")), Some(CopyAction::Image));
-        assert_eq!(copy_action(true, &ext), Some(CopyAction::Image));
-        assert_eq!(copy_action(false, &ext), Some(CopyAction::Link(url)));
-        assert_eq!(copy_action(false, &a("1")), None, "hidden, not dead");
     }
 }

@@ -20,6 +20,7 @@ fn a_long_line_stays_beside_its_button(cx: &mut TestAppContext) {
     let (view, fake, mut vcx, models) = open(cx);
     vcx.simulate_resize(size(px(830.), px(900.)));
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     vcx.update(|window, cx| {
         view.update(cx, |v, cx| v.pick_banner(Some("#2f6f8f"), window, cx));
     });

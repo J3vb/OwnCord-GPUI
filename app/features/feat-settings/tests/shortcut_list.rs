@@ -158,19 +158,19 @@ fn the_list_follows_the_voice_keys_and_scrolls(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("ctrl-/");
     assert!(shown(&mut vcx));
     let top = |vcx: &mut VisualTestContext, name| vcx.debug_bounds(name).map(|b| b.top());
-    assert!(top(&mut vcx, "shortcut-Mute").is_some());
+    assert!(top(&mut vcx, "shortcut-Toggle mute").is_some());
     assert!(top(&mut vcx, "shortcut-Quick switcher").is_none(), "no key");
-    let first = top(&mut vcx, "shortcut-Keyboard shortcuts").unwrap();
+    let first = top(&mut vcx, "shortcut-Show keyboard shortcuts").unwrap();
     vcx.simulate_keystrokes("down");
     vcx.run_until_parked();
-    let after = top(&mut vcx, "shortcut-Keyboard shortcuts").unwrap();
+    let after = top(&mut vcx, "shortcut-Show keyboard shortcuts").unwrap();
     assert!(after < first, "{after} {first}");
-    assert!(top(&mut vcx, "shortcut-Leave call").is_none());
+    assert!(top(&mut vcx, "shortcut-Disconnect from voice").is_none());
     vcx.simulate_keystrokes("home escape");
 
     let key = SettingValue::Int(0x48);
     fake.store.set(registry::DISCONNECT_KEY, key).unwrap();
     vcx.simulate_keystrokes("ctrl-/");
     assert!(shown(&mut vcx));
-    assert!(top(&mut vcx, "shortcut-Leave call").is_some());
+    assert!(top(&mut vcx, "shortcut-Disconnect from voice").is_some());
 }

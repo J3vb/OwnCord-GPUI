@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
 };
 use owncord_client::moderation::ModerationError;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present_form};
+use owncord_ui::dialog::{buttons, close_later, error_line, footer, frame, help, present_form};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
@@ -165,28 +165,30 @@ impl Render for NicknameDialog {
                     .map(|e| error_line(&t, "mod-nickname-error", e)),
             )
             .child(
-                div()
-                    .flex()
-                    .items_end()
+                footer(&t)
                     .justify_between()
                     .child(div().children(resets))
-                    .child(buttons(
-                        &t,
-                        "mod-nickname",
-                        Text::new(Key::ModNicknameSave),
-                        true,
-                        self.busy,
-                        move |_, cx| {
-                            cancel
-                                .update(cx, |d, cx| {
-                                    close_later(&d.host.clone(), cx.entity_id(), d.window, cx);
-                                })
-                                .ok();
-                        },
-                        move |_, cx| {
-                            save.update(cx, |d, cx| d.submit(cx)).ok();
-                        },
-                    )),
+                    .child(
+                        buttons(
+                            &t,
+                            "mod-nickname",
+                            Text::new(Key::ModNicknameSave),
+                            true,
+                            self.busy,
+                            move |_, cx| {
+                                cancel
+                                    .update(cx, |d, cx| {
+                                        close_later(&d.host.clone(), cx.entity_id(), d.window, cx);
+                                    })
+                                    .ok();
+                            },
+                            move |_, cx| {
+                                save.update(cx, |d, cx| d.submit(cx)).ok();
+                            },
+                        )
+                        .m_0()
+                        .p_0(),
+                    ),
             )
     }
 }
