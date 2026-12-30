@@ -123,8 +123,6 @@ pub struct SettingsWindow {
     pub(crate) list_focus: FocusHandle,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
-    /// The On and Off segments of each on/off setting.
-    pub(crate) switch_focus: HashMap<&'static str, [FocusHandle; 2]>,
     /// The segments of each setting with a list of choices.
     pub(crate) choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
     /// The accent swatches, in the page's order.
@@ -329,14 +327,6 @@ impl SettingsWindow {
             overlay,
             devices: Devices::default(),
             privacy,
-            switch_focus: registry::all()
-                .iter()
-                .filter(|d| d.kind == SettingKind::Bool)
-                .map(|d| {
-                    let focus = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
-                    (d.key, focus)
-                })
-                .collect(),
             choice_focus: registry::all()
                 .iter()
                 .filter_map(|d| match d.kind {

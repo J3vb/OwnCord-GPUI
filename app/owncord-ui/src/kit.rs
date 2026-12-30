@@ -172,6 +172,8 @@ gpui_kit::assets::icon_assets!(
         FolderMinus,
         Palette,
         Settings2,
+        Settings,
+        User,
         SquareCheck,
         ChartBar,
         Forward,

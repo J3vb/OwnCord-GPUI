@@ -5,47 +5,40 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::DeviceKind;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toggle, UserText};
 
 use crate::SettingsActions;
 use crate::pages;
 use crate::window::SettingsWindow;
 
-/// What an On | Off control does with the value picked.
+/// What a switch does with the value picked.
 pub(crate) type SetSwitch<T> = Rc<dyn Fn(&mut T, bool, &mut Context<T>)>;
 
-/// The On | Off control drawn for `name` (`settings-<name>-on|off`): `set`
-/// runs with the value picked; a disabled one shows its value and takes no
-/// input.
+/// The switch drawn for `name`: `set` runs with the new value. Its selector
+/// names what a click does, `settings-<name>-off` while on and `-on` while
+/// off.
 pub(crate) fn on_off<T: 'static>(
     name: &str,
-    focus: &[FocusHandle; 2],
     on: bool,
     enabled: bool,
     set: SetSwitch<T>,
-    window: &Window,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let me = cx.entity().downgrade();
-    let set: pages::SetSegment = Rc::new(move |i, _, cx| {
-        me.update(cx, |this, cx| set(this, i == 0, cx)).ok();
-    });
-    pages::segments(
-        name,
-        pages::ON_OFF,
-        focus,
-        usize::from(!on),
-        enabled,
-        set,
-        window,
-        cx,
-    )
+    let to = if on { "off" } else { "on" };
+    Toggle::new(SharedString::from(format!("settings-{name}")), on)
+        .enabled(enabled)
+        .selector(format!("settings-{name}-{to}"))
+        .on_change(move |on, _, cx| {
+            me.update(cx, |this, cx| set(this, on, cx)).ok();
+        })
+        .into_any_element()
 }
 
 /// The place of `value` among `levels`, for a slider over them.
@@ -90,21 +83,18 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// A squared On | Off segmented control for the setting `key` (UI-15).
+    /// The switch for the on/off setting `key`.
     pub(crate) fn switch(
         &self,
         key: &'static str,
-        window: &Window,
+        _: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = self.switch_on(key);
         let name = short_name(key);
         let set: SetSwitch<SettingsWindow> =
             Rc::new(move |this, value, cx| this.set_switch(key, value, cx));
-        match self.switch_focus.get(key) {
-            Some(focus) => on_off(name, focus, on, true, set, window, cx),
-            None => div().into_any_element(),
-        }
+        on_off(name, on, true, set, cx)
     }
 
     /// Whether the on/off setting `key` is on.

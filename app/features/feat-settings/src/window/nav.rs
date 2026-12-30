@@ -14,7 +14,7 @@ use owncord_viewmodel::{SettingsGroup, SettingsTab};
 
 use super::{SettingsWindow, tab_row};
 use crate::narrow::narrow;
-use crate::pages::tab_label;
+use crate::pages::{tab_icon, tab_label};
 
 impl SettingsWindow {
     /// The user signed in, with the way to their profile.
@@ -114,18 +114,26 @@ impl SettingsWindow {
                     .px(px(8.))
                     .flex()
                     .items_center()
+                    .gap(px(8.))
                     .rounded(t.radius.sm)
                     .cursor_pointer()
                     .text_size(t.text.sm)
-                    .text_color(if on { c.header_primary } else { c.text_normal })
+                    .text_color(if on { c.header_primary } else { c.text_muted })
                     .when(on, |d| {
                         d.bg(c.bg_active)
                             .font_weight(FontWeight::SEMIBOLD)
                             .border_l(px(3.))
                             .border_color(c.accent_text)
                     })
-                    .hover(move |s| s.bg(c.bg_hover))
+                    .when(!on, |d| {
+                        d.hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.pick(tab, window, cx)))
+                    .child(icon(tab_icon(tab)).size(px(18.)).text_color(if on {
+                        c.accent_text
+                    } else {
+                        c.text_muted
+                    }))
                     .child(Text::new(tab_label(tab)).resolve())
                     .into_any_element(),
             );
@@ -157,7 +165,6 @@ impl SettingsWindow {
                 .px(px(8.))
                 .flex()
                 .items_center()
-                .gap(px(8.))
                 .rounded(t.radius.sm)
                 .cursor_pointer()
                 .text_size(t.text.sm)
@@ -167,7 +174,6 @@ impl SettingsWindow {
                     this.fold_menu(window, cx);
                     this.confirm_log_out(window, cx);
                 }))
-                .child(icon(owncord_ui::kit::IconName::LogOut).size(px(16.)))
                 .child(Text::new(Key::LogOut).resolve())
                 .into_any_element()
         });
