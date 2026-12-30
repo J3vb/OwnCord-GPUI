@@ -38,22 +38,26 @@ keys! {
     CertFirstUseHeading = "Confirm the certificate fingerprint";
     /// First-use explanation.
     CertFirstUseDescription =
-        "This is your first connection to this server, so its certificate is not trusted yet. Check the fingerprint below with the server owner first, by phone or in person. On a network you don't trust, someone could show you a fake certificate.";
+        "This is the first connection to this server, so its certificate is not yet trusted. Verify the fingerprint below out-of-band (e.g. with the server operator) before trusting it \u{2014} on an untrusted network an attacker could present a fake certificate.";
     /// "Fingerprint".
     CertFingerprint = "Fingerprint";
-    /// "Trust this certificate".
-    CertFirstUseAccept = "Trust this certificate";
-    /// "Certificate changed".
-    CertMismatchHeading = "Certificate changed";
+    /// "Trust This Certificate".
+    CertFirstUseAccept = "Trust This Certificate";
+    /// "Certificate Changed".
+    CertMismatchHeading = "Certificate Changed";
+    /// The title over a first-use prompt.
+    CertFirstUseTitle = "New Server Certificate";
+    /// The title over a changed certificate.
+    CertMismatchTitle = "Certificate Warning";
     /// Changed-certificate explanation.
     CertMismatchDescription =
-        "This server shows a different certificate from the one you trusted before. Check the new fingerprint with the server owner first, by phone or in person. Accept it only if it matches Current below, character for character. If it does not match, or you can't check it, choose Disconnect.";
+        "This server is presenting a different certificate from the one you trusted before. Routine renewals from public certificate authorities no longer prompt, so seeing this on a server you use regularly deserves extra care: verify the fingerprint with the owner before accepting. Ask the server owner for the current fingerprint through another channel, such as a call or a chat outside OwnCord (the owner finds it on the admin Dashboard), and accept only if it matches Current below, character for character. If it does not match, or you cannot check, choose Disconnect.";
     /// "Previous".
     CertPrevious = "Previous";
     /// "Current".
     CertCurrent = "Current";
-    /// "Accept new certificate".
-    CertMismatchAccept = "Accept new certificate";
+    /// "Accept New Certificate".
+    CertMismatchAccept = "Accept New Certificate";
     /// "Disconnect".
     CertReject = "Disconnect";
     /// "Host".

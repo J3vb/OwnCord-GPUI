@@ -114,8 +114,6 @@ keys! {
     /// A removed server left something behind on this PC.
     ServerNotCleared =
         "{server} was removed, but not everything saved for it could be removed or signed out.";
-    /// A saved server's row: "{user} \u{b7} {when}".
-    ServerLastUser = "{user} \u{b7} {when}";
     /// A saved server never connected to.
     ServerNever = "Never";
     /// Server menu (UI-48): opens Settings on Notifications.

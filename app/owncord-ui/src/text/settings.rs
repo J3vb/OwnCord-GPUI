@@ -410,8 +410,6 @@ keys! {
     SettingsSoundPlay = "Play";
     /// "Stop" (the same, while it plays).
     SettingsSoundStop = "Stop";
-    /// A switch's on segment.
-    SettingOn = "On";
     /// A switch's off segment.
     SettingOff = "Off";
     /// "Dark".
