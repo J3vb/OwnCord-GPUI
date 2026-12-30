@@ -29,8 +29,6 @@ keys! {
     DmMarkIncoming = "Incoming call…";
     /// A DM row's mark: somebody is in its call.
     DmMarkInCall = "In call";
-    /// The call button on a person's row.
-    DmPeopleCall = "Call {name}";
     /// The person of [`Self::CallNeedsAcceptance`] when their name is
     /// unknown.
     CallOtherPerson = "the other person";
@@ -42,12 +40,6 @@ keys! {
     DmFind = "Find a conversation";
     /// The Chats tab when no conversation answers to the search.
     DmFindNone = "No conversation found";
-    /// The heading over the pinned conversations.
-    DmPinned = "Pinned";
-    /// The heading over the others.
-    DmRecent = "Recent";
-    /// The tooltip of the mark on a conversation that has a tab.
-    DmHasTab = "Has a tab";
     /// The DM menu's entry that pins a conversation.
     DmPin = "Pin conversation";
     /// The DM menu's entry that unpins it.
@@ -59,7 +51,7 @@ keys! {
     /// The pin list is full.
     DmPinFull = "You can't pin more conversations. Unpin one first.";
     /// The Direct panel's list heading.
-    DmChats = "DMs";
+    DmChats = "Chats";
     /// The preview of a DM nobody wrote in.
     DmNoMessages = "No messages yet";
     /// The tooltip of a DM tab's x.
@@ -74,42 +66,22 @@ keys! {
     DmHiddenTabs = "More tabs";
     /// What an empty DM shows.
     DmStart = "This is the start of your conversation with {name}.";
-    /// A DM's last line is under a minute old.
-    DmAgoNow = "now";
-    /// A DM's last line is minutes old.
-    DmAgoMinutes = "{n}m";
-    /// A DM's last line is hours old.
-    DmAgoHours = "{n}h";
-    /// A DM's last line is days old.
-    DmAgoDays = "{n}d";
-    /// A DM's last line is months old.
-    DmAgoMonths = "{n}mo";
-    /// A DM's last line is years old.
-    DmAgoYears = "{n}y";
     /// The Direct panel's "People" tab.
     DmPeople = "People";
     /// The "Online" chip of the People tab, "Online {count}".
     DmPeopleOnline = "Online {count}";
     /// The "All" chip of the People tab, "All {count}".
     DmPeopleAll = "All {count}";
-    /// The People tab's chip of those in a voice channel, "In voice {count}".
-    DmPeopleVoice = "In voice {count}";
-    /// The People tab's chip of those in a game, "Playing {count}".
-    DmPeoplePlaying = "Playing {count}";
-    /// Joins the voice channel the person of a People row is in.
-    DmPeopleJoin = "Join";
+    /// The button of a person's row in the People tab, named for the hover.
+    DmPeopleMessage = "Message {name}";
+    /// The People tab's search found nobody.
+    DmPeopleNoMatch = "No one matches \u{201c}{query}\u{201d}.";
     /// The People tab's search box.
     DmPeopleSearch = "Search people";
     /// The People tab when the viewer is the only member.
-    DmPeopleNone = "No one else is on this server yet";
+    DmPeopleNone = "No one else is on this server yet.";
     /// Its "Online" chip when no one else is there.
-    DmPeopleNoneOnline = "No one else is online";
-    /// Its "In voice" chip, likewise.
-    DmPeopleNoneInVoice = "No one else is in a voice channel";
-    /// Its "Playing" chip, likewise.
-    DmPeopleNonePlaying = "No one else is playing";
-    /// A person's "Message" button.
-    DmMessage = "Message";
+    DmPeopleNoneOnline = "No one else is online right now.";
     /// The tooltip of the popup's resize handles.
     DmResize = "Resize chat";
     /// The viewer's own name in a group row and the member panel: "You".
@@ -136,6 +108,10 @@ keys! {
     DmHeadingMembers = "{n} members: {names}";
     /// The same for a group with only the user in it.
     DmHeadingMember = "1 member: {names}";
+    /// The header's button that shows the other person's profile.
+    DmShowProfile = "Show User Profile";
+    /// The header's button that shows a group's members.
+    DmShowMembers = "Show Member List";
     /// The member panel's heading, "Members: {count}".
     GroupMembersHeading = "Members: {count}";
     /// The member panel's "Add people" button.
@@ -194,6 +170,8 @@ keys! {
     DmRenameSave = "Save";
     /// The hint under a one-line field, "Up to {max} characters, on one line.".
     LimitLineHint = "Up to {max} characters, on one line.";
+    /// That hint once a field is full.
+    LimitReached = "Limit of {max} characters reached.";
     /// A group name over the limit.
     LimitGroupNameTooLong = "Group name must be at most {max} characters.";
     /// The DM menu's entry that leaves a group.
@@ -243,12 +221,6 @@ keys! {
         "The server did not confirm. Check your direct messages before you try again.";
     /// The Direct panel's "Requests" tab (UI-12, D-136).
     DmRequestsTab = "Requests";
-    /// The Requests tab's first line.
-    RequestsIntro =
-        "First messages from people you haven't accepted yet. They are shown as plain text: links, images and attachments are not loaded.";
-    /// The Requests tab's second line: what the choices do.
-    RequestsHelp =
-        "Accept trusts the sender on this server and opens your conversation with them. Ignore and Delete remove the request without telling the sender.";
     /// The Requests tab before the list was read.
     RequestsLoading = "Loading message requests…";
     /// The Requests tab when the list could not be read.
@@ -262,8 +234,8 @@ keys! {
     /// An accept that went through while the conversation could not be read.
     RequestAcceptedNotOpen =
         "Accepted {name}'s request, but the conversation couldn't be loaded. It will be in your chats when the connection is back.";
-    /// "Ignored {name}'s request.".
-    RequestIgnored = "Ignored {name}'s request.";
+    /// "Declined {name}'s request.".
+    RequestIgnored = "Declined {name}'s request.";
     /// "Deleted {name}'s request.".
     RequestDeleted = "Deleted {name}'s request.";
     /// "Blocked {name} and removed their request.".
@@ -276,16 +248,16 @@ keys! {
     RequestUnknownSender = "Unknown user";
     /// A request's Accept button.
     RequestAccept = "Accept";
-    /// A request's Ignore button.
-    RequestIgnore = "Ignore";
+    /// A request's Decline button.
+    RequestIgnore = "Decline";
     /// A request's Delete button (it asks first).
     RequestDelete = "Delete…";
     /// A request's Block button (it asks first).
     RequestBlock = "Block…";
     /// Accept while its answer is awaited.
     RequestAccepting = "Accepting…";
-    /// Ignore while its answer is awaited.
-    RequestIgnoring = "Ignoring…";
+    /// Decline while its answer is awaited.
+    RequestIgnoring = "Declining…";
     /// Delete while its answer is awaited.
     RequestDeleting = "Deleting…";
     /// Block while its answer is awaited.

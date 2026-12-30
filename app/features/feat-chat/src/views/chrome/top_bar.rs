@@ -126,9 +126,7 @@ fn members_button(shell: &ServerShell, fold: Fold, cx: &Context<ServerShell>) ->
     } else {
         Key::MemberListToggle
     };
-    let docked = shell.models.read(cx).navigator.read(cx).members_open();
-    let on = shell.members_overlay
-        || (ServerShell::members_docked(fold, docked) && shell.search_panel.is_none());
+    let on = shell.right_column_shown(fold, cx);
     let me = cx.entity().downgrade();
     let glyph = IconName::Users;
     div()

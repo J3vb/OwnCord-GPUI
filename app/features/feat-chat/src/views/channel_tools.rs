@@ -7,14 +7,16 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::Popout;
 
+use super::call_panel::{HeaderCall, call_header_button};
 use super::dm_bar::probe;
 use super::shell::ServerShell;
+use crate::actions::ToggleMembers;
 
 /// A button of the header and its icon.
 const TOOL: (f32, f32) = (28., 18.);
@@ -51,6 +53,32 @@ fn search_box(cx: &Context<ServerShell>) -> AnyElement {
                 .child(Text::new(Key::HeaderSearch).resolve()),
         )
         .into_any_element()
+}
+
+/// A direct message's button for the column beside it: the other person's
+/// profile, or a group's members.
+fn dm_button(
+    shell: &ServerShell,
+    group: Option<bool>,
+    window: &Window,
+    cx: &Context<ServerShell>,
+) -> Option<Div> {
+    let (id, label) = match group? {
+        true => ("dm-members", Key::DmShowMembers),
+        false => {
+            shell.dm_partner(cx)?;
+            ("dm-profile", Key::DmShowProfile)
+        }
+    };
+    let me = cx.entity().downgrade();
+    let on = shell.right_column_shown(ServerShell::fold(window), cx);
+    let button = Button::tool(id, IconName::User, Text::new(label), TOOL, cx)
+        .lit(on, cx)
+        .on_click(move |window, cx| {
+            me.update(cx, |s, cx| s.toggle_members(&ToggleMembers, window, cx))
+                .ok();
+        });
+    Some(div().debug_selector(move || id.into()).child(button))
 }
 
 /// Shows or hides the chat beside the call, while the pane shows a call whose
@@ -90,11 +118,23 @@ fn call_chat_button(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<Di
 /// of a direct message. Threads is there only where the channel has them.
 pub(super) fn channel_tools(
     shell: &ServerShell,
-    call: Option<AnyElement>,
+    window: &Window,
     cx: &Context<ServerShell>,
 ) -> Div {
-    let nav = shell.models.read(cx).navigator.read(cx);
+    let m = shell.models.read(cx);
+    let nav = m.navigator.read(cx);
     let open = shell.open.is_some();
+    // `Some` in a direct message: whether it is a group's.
+    let group = shell.open.as_ref().and_then(|o| {
+        let entry = m.direct.read(cx).entry(o.session, o.channel)?;
+        Some(entry.row.is_group)
+    });
+    let calls = group.and(shell.open.as_ref()).map(|o| {
+        [HeaderCall::Main, HeaderCall::Video].map(|which| {
+            let dm = (o.session, o.channel);
+            call_header_button(which, &shell.models, &shell.chat, dm, cx)
+        })
+    });
     let tool = |id: &'static str, glyph: IconName, label: Key, on: bool| {
         Button::tool(id, glyph, Text::new(label), TOOL, cx).lit(on, cx)
     };
@@ -116,6 +156,7 @@ pub(super) fn channel_tools(
         .gap(px(4.))
         .child(probe(Rc::clone(&shell.popout_buttons)))
         .children(call_chat_button(shell, cx))
+        .children(dm_button(shell, group, window, cx))
         .when(!shell.asks_age(), |d| {
             let (id, label) = ("toggle-pins", Key::PinsToggle);
             d.child(popout(Popout::Pins, id, IconName::MapPin, label))
@@ -124,7 +165,7 @@ pub(super) fn channel_tools(
             let (id, label) = ("toggle-threads", Key::ThreadsTitle);
             d.child(popout(Popout::Threads, id, IconName::MessageSquare, label))
         })
-        .when(!shell.asks_age(), |d| {
+        .when(!shell.asks_age() && group.is_none(), |d| {
             let (id, on) = ("toggle-media", shell.open_media().is_some());
             let button = tool(id, IconName::Image, Key::MediaLabel, on);
             let button = button.on_click(move |window, cx| {
@@ -140,6 +181,6 @@ pub(super) fn channel_tools(
         .items_center()
         .gap(px(4.))
         .child(search_box(cx))
-        .children(call.map(|call| div().flex_none().child(call)))
+        .children(calls.into_iter().flatten())
         .when(open, |d| d.child(buttons))
 }

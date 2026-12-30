@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::kit::mention_pill;
@@ -21,6 +21,14 @@ struct Segment {
     count: u32,
 }
 
+/// How the blocks are drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Blocks,
+    Pill,
+    Raised,
+}
+
 /// A segmented control `<name>` with a block `<name>-<suffix>` per
 /// [`segment`](Self::segment), the chosen one filled and underlined. A block
 /// is picked by click, Enter or Space; the left and right arrows step to the
@@ -32,7 +40,7 @@ pub struct Segments {
     segments: Vec<Segment>,
     enabled: bool,
     fill: bool,
-    pill: bool,
+    look: Look,
     focus: Vec<FocusHandle>,
     on_pick: Option<OnPick>,
 }
@@ -46,7 +54,7 @@ impl Segments {
             segments: Vec::new(),
             enabled: true,
             fill: false,
-            pill: false,
+            look: Look::Blocks,
             focus: Vec::new(),
             on_pick: None,
         }
@@ -88,7 +96,16 @@ impl Segments {
     /// client's input mode (`.level-options`, `Client/src/styles/app/settings.css`).
     #[must_use]
     pub fn pill(mut self) -> Self {
-        self.pill = true;
+        self.look = Look::Pill;
+        self
+    }
+
+    /// The tabs of a panel: equal blocks in a sunken strip with the chosen
+    /// one raised, as the Direct panel's `.deck-direct-tabs`.
+    #[must_use]
+    pub fn raised(mut self) -> Self {
+        self.fill = true;
+        self.look = Look::Raised;
         self
     }
 
@@ -115,12 +132,74 @@ impl Segments {
     }
 }
 
+/// Equally wide in a control that fills, or no narrower than a short word.
+fn widen(block: Stateful<Div>, fill: bool) -> Stateful<Div> {
+    if fill {
+        block.flex_1()
+    } else {
+        block.min_w(px(52.))
+    }
+}
+
+/// The look of the block at `i`, chosen or not.
+fn dress(
+    block: Stateful<Div>,
+    (i, on): (usize, bool),
+    (fill, look): (bool, Look),
+    t: &ThemeTokens,
+) -> Stateful<Div> {
+    let c = t.colors;
+    // What a block that is not chosen looks like, over the lines between.
+    let idle = |block: Stateful<Div>| {
+        block
+            .when(fill, |d| d.bg(c.bg_secondary))
+            .text_color(c.text_muted)
+    };
+    match look {
+        Look::Raised => {
+            let block = widen(block.h(px(28.)).px(px(8.)).rounded(px(6.)), fill)
+                .text_size(t.text.md)
+                .font_weight(FontWeight::SEMIBOLD);
+            if on {
+                block.bg(c.bg_primary).text_color(c.header_primary)
+            } else {
+                block.text_color(c.text_muted)
+            }
+        }
+        Look::Pill => {
+            let block = block.h(px(30.)).px(t.space.s3).rounded(t.radius.pill);
+            let block = widen(block, fill).text_size(t.text.sm);
+            if on {
+                block.bg(c.accent).text_color(c.on_accent)
+            } else {
+                idle(block)
+            }
+        }
+        Look::Blocks => {
+            let block = widen(block.h(px(28.)).px(px(10.)), fill)
+                .text_size(t.text.sm)
+                .when(!fill && i > 0, |d| {
+                    d.border_l_1().border_color(c.border_control)
+                });
+            if !on {
+                return idle(block);
+            }
+            let under = div().absolute().left_0().right_0().bottom_0().h(px(2.));
+            block
+                .bg(c.bg_active)
+                .text_color(c.header_primary)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(under.bg(c.text_normal))
+        }
+    }
+}
+
 impl RenderOnce for Segments {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (name, chosen, fill, enabled) = (self.name, self.chosen, self.fill, self.enabled);
-        let pill = self.pill;
+        let look = self.look;
         let count = self.segments.len();
         let mut focus = self.focus;
         for segment in self.segments.iter().skip(focus.len()) {
@@ -139,41 +218,15 @@ impl RenderOnce for Segments {
                     .id(id)
                     .debug_selector(move || selector.clone())
                     .relative()
-                    .h(px(if pill { 30. } else { 28. }))
-                    .px(if pill { t.space.s3 } else { px(10.) })
-                    .when(pill, |d| d.rounded(t.radius.pill))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.))
-                    .text_size(t.text.sm);
-                let block = if on && pill {
-                    block.bg(c.accent).text_color(c.on_accent)
-                } else if on {
-                    block
-                        .bg(c.bg_active)
-                        .text_color(c.header_primary)
-                        .font_weight(FontWeight::SEMIBOLD)
-                } else {
-                    // Over the lines between the blocks.
-                    let block = block.when(fill, |d| d.bg(c.bg_secondary));
-                    block.text_color(c.text_muted)
-                };
-                let block = if fill {
-                    block.flex_1()
-                } else {
-                    let block = block.min_w(px(52.));
-                    block.when(i > 0 && !pill, |d| {
-                        d.border_l_1().border_color(c.border_control)
-                    })
-                };
-                let under = div().absolute().left_0().right_0().bottom_0().h(px(2.));
-                let block = block
+                    .gap(px(6.));
+                let block = dress(block, (i, on), (fill, look), &t)
                     .child(segment.label)
                     .when(segment.count > 0, |d| {
                         d.child(mention_pill(segment.count, cx))
-                    })
-                    .when(on && !pill, |d| d.child(under.bg(c.text_normal)));
+                    });
                 if !enabled {
                     return block.opacity(0.5);
                 }
@@ -211,18 +264,23 @@ impl RenderOnce for Segments {
                     })
             })
             .collect();
-        frame(fill, pill, &t).children(blocks)
+        frame(fill, look, &t).children(blocks)
     }
 }
 
 /// The box around the blocks.
-fn frame(fill: bool, pill: bool, t: &ThemeTokens) -> Div {
+fn frame(fill: bool, look: Look, t: &ThemeTokens) -> Div {
     let c = t.colors;
-    div()
-        .flex()
-        .overflow_hidden()
+    let frame = div().flex().overflow_hidden().border_1();
+    if look == Look::Raised {
+        return (frame.w_full().gap(px(2.)).p(px(2.)))
+            .rounded(t.radius.md)
+            .bg(c.bg_tertiary)
+            .border_color(c.border);
+    }
+    let pill = look == Look::Pill;
+    frame
         .rounded(if pill { t.radius.pill } else { t.radius.sm })
-        .border_1()
         .border_color(c.border_control)
         .when(fill, |d| d.w_full().flex_wrap().gap(px(1.)).bg(c.border))
         .when(pill, |d| d.p(px(2.)).bg(c.bg_secondary))

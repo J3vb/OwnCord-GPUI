@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Styled as _, Subscription, Window, div, px,
 };
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
@@ -15,6 +15,7 @@ use owncord_ui::message_row::RowLook;
 use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
 use owncord_viewmodel::DraftKey;
 
+use super::call_panel::{HeaderCall, call_header_button};
 use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
 use super::direct::DirectDock;
 use super::dm_heading::DmHeading;
@@ -31,6 +32,18 @@ pub(crate) struct PopupWindow {
     _reading: Subscription,
     _events: Subscription,
     _media: Vec<Subscription>,
+}
+
+/// A button of the popup's header.
+fn header_tool(
+    id: &'static str,
+    glyph: IconName,
+    label: Key,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let button = Button::tool(id, glyph, Text::new(label), (28., 16.), cx).on_click(on_click);
+    div().debug_selector(move || id.into()).child(button)
 }
 
 impl DirectDock {
@@ -309,6 +322,73 @@ impl DirectDock {
         }
     }
 
+    /// The popup's top row: who it is with and its buttons.
+    fn popup_header(&self, open: &PopupWindow, cx: &mut Context<Self>) -> Div {
+        let c = Theme::of(cx).colors;
+        let heading = DmHeading::of(
+            self.models.read(cx),
+            open.session,
+            open.channel,
+            &self.names.borrow(),
+            cx,
+        )
+        .map(|h| {
+            let group = h.is_group();
+            (group, h.compact("dm-popup-title", self.shell.clone(), cx))
+        });
+        let group = heading.as_ref().is_some_and(|(group, _)| *group);
+        let call = (!group).then(|| {
+            let dm = (open.session, open.channel);
+            call_header_button(HeaderCall::Popup, &self.models, &self.chat, dm, cx)
+        });
+        let (main, min, close) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+        );
+        div()
+            .debug_selector(|| "dm-popup-header".into())
+            .flex_none()
+            .py(px(6.))
+            .pl(px(10.))
+            .pr(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .border_b_1()
+            .border_color(c.border)
+            .bg(c.bg_secondary)
+            .children(heading.map(|(_, heading)| heading))
+            .children(call)
+            .child(header_tool(
+                "dm-popup-main",
+                IconName::Maximize,
+                Key::DmOpenMain,
+                move |window, cx| {
+                    main.update(cx, |d, cx| d.move_to_main(window, cx)).ok();
+                },
+                cx,
+            ))
+            .child(header_tool(
+                "dm-popup-minimise",
+                IconName::ChevronDown,
+                Key::DmMinimise,
+                move |_, cx| {
+                    min.update(cx, |d, cx| d.minimise(cx)).ok();
+                },
+                cx,
+            ))
+            .child(header_tool(
+                "dm-popup-close",
+                IconName::X,
+                Key::Close,
+                move |_, cx| {
+                    close.update(cx, |d, cx| d.close_popup(cx)).ok();
+                },
+                cx,
+            ))
+    }
+
     /// The popup, `right` px from the dock's right edge and `bottom` px
     /// above its bottom edge; `None` when none is open.
     pub(super) fn popup(
@@ -323,19 +403,6 @@ impl DirectDock {
         self.call.read(cx).set_popup_height(size.h);
         let t = *Theme::of(cx);
         let c = t.colors;
-        let heading = DmHeading::of(
-            self.models.read(cx),
-            open.session,
-            open.channel,
-            &self.names.borrow(),
-            cx,
-        )
-        .map(|h| h.render("dm-popup-title", self.shell.clone(), cx));
-        let (main, min, close) = (
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-        );
         Some(
             div()
                 .id("dm-popup")
@@ -359,58 +426,7 @@ impl DirectDock {
                 .on_mouse_down_out(cx.listener(|this, ev, window, cx| {
                     this.press_outside_popup(ev, window, cx);
                 }))
-                .child(
-                    div()
-                        .debug_selector(|| "dm-popup-header".into())
-                        .flex_none()
-                        .h(t.layout.header_height)
-                        .px(t.space.s3)
-                        .flex()
-                        .items_center()
-                        .gap(t.space.s2)
-                        .border_b_1()
-                        .border_color(c.border)
-                        .child(div().flex_1().min_w_0().flex().children(heading))
-                        .child(super::call_panel::call_header_button(
-                            "dm-popup-call",
-                            &self.models,
-                            &self.chat,
-                            (open.session, open.channel),
-                            cx,
-                        ))
-                        .child(
-                            div().debug_selector(|| "dm-popup-main".into()).child(
-                                Button::icon(
-                                    "dm-popup-main",
-                                    IconName::Maximize,
-                                    Text::new(Key::DmOpenMain),
-                                )
-                                .on_click(move |window, cx| {
-                                    main.update(cx, |d, cx| d.move_to_main(window, cx)).ok();
-                                }),
-                            ),
-                        )
-                        .child(
-                            div().debug_selector(|| "dm-popup-minimise".into()).child(
-                                Button::icon(
-                                    "dm-popup-minimise",
-                                    IconName::Minus,
-                                    Text::new(Key::DmMinimise),
-                                )
-                                .on_click(move |_, cx| {
-                                    min.update(cx, |d, cx| d.minimise(cx)).ok();
-                                }),
-                            ),
-                        )
-                        .child(
-                            div().debug_selector(|| "dm-popup-close".into()).child(
-                                Button::icon("dm-popup-close", IconName::X, Text::new(Key::Close))
-                                    .on_click(move |_, cx| {
-                                        close.update(cx, |d, cx| d.close_popup(cx)).ok();
-                                    }),
-                            ),
-                        ),
-                )
+                .child(self.popup_header(open, cx))
                 .child(self.call.clone())
                 .child(
                     div()
