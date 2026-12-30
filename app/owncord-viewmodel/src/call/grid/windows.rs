@@ -35,6 +35,32 @@ impl CallGrid {
         self.out
     }
 
+    /// Whether the main pane shows the channel's chat instead of the call.
+    pub fn closed(&self) -> bool {
+        self.closed
+    }
+
+    /// Shows the chat instead of the call, or the call again. Whether that
+    /// changed anything. The stage ends with the call view.
+    pub(crate) fn set_closed(&mut self, closed: bool) -> bool {
+        let closed = closed && self.place.is_some();
+        if closed {
+            self.focus = None;
+        }
+        std::mem::replace(&mut self.closed, closed) != closed
+    }
+
+    /// Whether the panel of a DM's call is one row.
+    pub fn folded(&self) -> bool {
+        self.folded
+    }
+
+    /// Folds the panel of a DM's call to one row, or opens it, for every DM
+    /// until the app ends. Whether that changed anything.
+    pub fn set_folded(&mut self, folded: bool) -> bool {
+        std::mem::replace(&mut self.folded, folded) != folded
+    }
+
     /// How often a window was asked to the front, and which the last time:
     /// the one of this video, or that of the whole call.
     pub fn raised(&self) -> (u64, Option<VideoSource>) {

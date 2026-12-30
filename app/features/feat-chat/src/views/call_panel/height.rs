@@ -2,6 +2,7 @@
 //! the focus. Home and a double click put the panel's own height back. What
 //! the user chose stays for the next call and the next start.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement as _, Pixels, StatefulInteractiveElement as _,
@@ -13,8 +14,11 @@ use owncord_ui::{Key, Text, Theme};
 use super::super::dm_resize::follow_pointer;
 use super::CallPanel;
 
-/// The panel's own height.
-const DEFAULT_H: f32 = 224.;
+/// The panel's own share of the pane's height.
+const DEFAULT_SHARE: f32 = 0.58;
+/// The height of the edge to drag, and of the line in it.
+const EDGE_H: f32 = 8.;
+const LINE_H: f32 = 2.;
 /// An arrow key on the edge.
 const STEP: f32 = 24.;
 
@@ -52,13 +56,13 @@ impl Edge {
 
 impl CallPanel {
     /// The height drawn: the one dragged to, else the one kept, else the
-    /// panel's own.
-    pub(super) fn height(&self, (least, most): Limits, cx: &App) -> f32 {
+    /// panel's own in a pane this high.
+    pub(super) fn height(&self, pane: f32, (least, most): Limits, cx: &App) -> f32 {
         let dragged = self.edge.drag.as_ref().and_then(|d| d.now);
         #[expect(clippy::cast_precision_loss, reason = "a height on the screen")]
         let height = dragged.unwrap_or_else(|| {
             match self.models.read(cx).call_grid.read(cx).choices().dm_height {
-                0 => DEFAULT_H,
+                0 => (pane * DEFAULT_SHARE).round(),
                 kept => kept as f32,
             }
         });
@@ -150,12 +154,14 @@ impl CallPanel {
             .id("call-resize")
             .debug_selector(|| "call-resize".into())
             .track_focus(&self.edge.focus)
-            .flex_none()
-            .w_full()
-            .h(px(12.))
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(EDGE_H))
             .flex()
-            .items_center()
-            .justify_center()
+            .items_end()
+            .group("call-resize")
             .cursor_ns_resize()
             .tooltip(tooltip(Text::new(Key::CallResize).resolve()))
             .on_mouse_down(
@@ -163,11 +169,14 @@ impl CallPanel {
                 cx.listener(move |this, ev, _, cx| this.press_edge(ev, drawn, cx)),
             )
             .on_key_down(cx.listener(move |this, ev, _, cx| this.edge_key(ev, drawn, limits, cx)))
-            .child(div().w(px(44.)).h(px(4.)).rounded_full().bg(if focused {
-                c.accent
-            } else {
-                c.border_strong
-            }));
+            .child(
+                div()
+                    .w_full()
+                    .h(px(LINE_H))
+                    .group_hover("call-resize", move |s| s.bg(c.accent))
+                    .when(self.edge.drag.is_some(), |d| d.bg(c.accent))
+                    .when(focused, |d| d.bg(c.focus_ring)),
+            );
         let mut out = vec![grip.into_any_element()];
         if self.edge.drag.is_some() {
             let (moving, ending) = (cx.entity().downgrade(), cx.entity().downgrade());

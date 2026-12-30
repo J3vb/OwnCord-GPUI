@@ -48,7 +48,7 @@ pub use call::{
 pub use camera::{CameraProblem, CameraQuality, CameraState, VideoFormat, VideoSettings};
 pub use devices::{
     AudioProcessing, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    MicLevel, Sensitivity, TalkGate,
+    MicLevel, MicPreview, Sensitivity, TalkGate,
 };
 pub use directive::{VoiceDirective, VoiceInbound, VoiceInboundEvent};
 pub use engine::{

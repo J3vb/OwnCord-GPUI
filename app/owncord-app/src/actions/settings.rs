@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use feat_connect::ConnectBackend as _;
-use feat_settings::{MicMeter, SettingsActions, StepHeard, VoiceKeysApi};
+use feat_settings::{MicMeter, RunningMicTest, SettingsActions, StepHeard, VoiceKeysApi};
 use feat_voice_ui::CameraCheck;
 use gpui::{
     AnyView, App, AppContext as _, Empty, RenderImage, SharedString, Subscription, Task,
@@ -67,6 +67,10 @@ impl SettingsActions for ClientSettings {
 
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         Some(Box::new(self.client.watch_microphone()))
+    }
+
+    fn test_microphone(&self) -> Option<Box<dyn RunningMicTest>> {
+        Some(Box::new(self.client.test_microphone()))
     }
 
     fn camera_preview(&self, window: &mut Window, cx: &mut App) -> AnyView {

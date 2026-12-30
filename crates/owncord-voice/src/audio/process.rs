@@ -17,7 +17,9 @@ use livekit::webrtc::native::apm::AudioProcessingModule;
 use owncord_voice_api::AudioProcessing;
 
 use super::capture::CaptureStage;
-use super::denoise::{Denoiser, Gated, apply_gain, module, module_parts, rms, volume};
+use super::denoise::{
+    Denoiser, Gated, apply_gain, buffer, enhances, module, module_parts, rms, volume,
+};
 use super::frames::{FRAME, Framer, SAMPLE_RATE};
 use super::processing::{Processing, TALK_UP};
 use super::talk::Talk;
@@ -55,7 +57,7 @@ impl Processor {
         let talk = Talk::new(shared.talk());
         let gated = talk
             .off()
-            .then(|| Gated::new(settings.sensitivity, shared.learned()))
+            .then(|| Gated::new(&settings, shared.learned()))
             .flatten();
         Self {
             seen,
@@ -84,11 +86,14 @@ impl Processor {
         }
         if old.sensitivity != next.sensitivity && self.talk.off() {
             let late = self.gated.take().map(|g| g.late);
-            self.gated = Gated::new(next.sensitivity, self.shared.learned());
+            self.gated = Gated::new(&next, self.shared.learned());
             // The voice on its way goes on.
             if let (Some(gated), Some(late)) = (&mut self.gated, late) {
                 gated.late = late;
             }
+        }
+        if let Some(gated) = &mut self.gated {
+            gated.late.set_depth(buffer(&next));
         }
         if old.input_volume != next.input_volume
             && let Some(auto) = self.gated.as_mut().and_then(|g| g.auto.as_mut())
@@ -105,7 +110,7 @@ impl Processor {
         let off = self.talk.off();
         if off != was_off {
             self.gated = off
-                .then(|| Gated::new(self.settings.sensitivity, self.shared.learned()))
+                .then(|| Gated::new(&self.settings, self.shared.learned()))
                 .flatten()
                 .map(Gated::closed);
         }
@@ -116,7 +121,8 @@ impl Processor {
         let (apm, played, echo) = (
             &mut self.apm,
             &mut self.played,
-            self.settings.echo_cancellation,
+            // Their own voice is no echo to take out.
+            self.settings.echo_cancellation && !self.shared.hears_self(),
         );
         self.shared.drain_played(|pcm| {
             if echo {
@@ -149,7 +155,7 @@ impl CaptureStage for Processor {
         self.now += FRAME_MS;
         // A frame the module refuses goes on as it was captured.
         drop(self.apm.process_stream(frame, RATE, 1));
-        let enhance = self.settings.noise_suppression && self.settings.enhanced_suppression;
+        let enhance = enhances(&self.settings);
         let probability = if enhance || self.gated.is_some() {
             self.denoise
                 .get_or_insert_with(Denoiser::new)

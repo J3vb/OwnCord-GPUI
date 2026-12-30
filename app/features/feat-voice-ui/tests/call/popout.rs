@@ -290,27 +290,24 @@ fn the_calls_own_window_says_what_happens_to_the_call(cx: &mut TestAppContext) {
     assert_eq!(say(&mut c), 1);
 }
 
-/// The window of a direct call has the name of the conversation, and a
-/// general one once that was closed during the call.
+/// The window has the name of the voice channel. A direct call has its panel
+/// instead: the window does not go along to one (D-640).
 #[gpui::test]
-fn the_calls_own_window_is_named_after_the_call(cx: &mut TestAppContext) {
+fn the_calls_own_window_is_named_after_the_call_and_ends_with_a_direct_one(
+    cx: &mut TestAppContext,
+) {
     let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
     c.click("call-pop-out");
     let mut out = c.out().expect("the call's window");
     assert_eq!(out.window_title().as_deref(), Some("Lounge — OwnCord"));
-    let dms = |c: &mut Call, dms| {
-        c.vcx
-            .update(|_, cx| fixtures::set_dms(&c.models, session(), dms, cx));
-        c.vcx.run_until_parked();
-    };
-    dms(&mut c, vec![fixtures::dm(70, "ann", 2, "hello")]);
-    c.vcx
-        .update(|_, cx| fixtures::call_in(&c.models, session(), 70, Duration::ZERO, cx));
+    let models = c.models.clone();
+    c.vcx.update(|_, cx| {
+        let dms = vec![fixtures::dm(70, "ann", 2, "hello")];
+        fixtures::set_dms(&models, session(), dms, cx);
+        fixtures::call_in(&models, session(), 70, Duration::ZERO, cx);
+    });
     c.vcx.run_until_parked();
-    assert_eq!(out.window_title().as_deref(), Some("ann — OwnCord"));
-    dms(&mut c, Vec::new());
-    let title = out.window_title();
-    assert_eq!(title.as_deref(), Some("Voice channel — OwnCord"));
+    assert!(c.out().is_none());
 }
 
 /// The window goes by its own close button or the system's: the camera must

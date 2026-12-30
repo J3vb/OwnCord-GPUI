@@ -175,7 +175,11 @@ fn a_ringing_call_shows_until_it_ends(cx: &mut TestAppContext) {
         r.vcx.debug_bounds("call-card").unwrap(),
         r.vcx.debug_bounds("direct-button").unwrap(),
     );
-    assert!(card.bottom() < button.top(), "above the Direct button");
+    assert!(card.bottom() < button.top(), "in the corner above");
+    assert!(
+        card.right() > button.left(),
+        "at the side of the Direct button"
+    );
     r.click("call-card-accept");
     r.click("call-card-decline");
     assert_eq!(r.answers(), [(1, DM, true), (1, DM, false)]);
@@ -298,7 +302,7 @@ fn escape_closes_what_is_open_before_it_declines(cx: &mut TestAppContext) {
         r.vcx.debug_bounds("call-card").unwrap(),
         r.vcx.debug_bounds("dm-popup").unwrap(),
     );
-    assert!(card.right() < popup.left(), "beside the popup");
+    assert!(card.top() < popup.top() && card.right() > popup.left());
     r.key("escape", true);
     assert_eq!(r.open_dm(), None, "the popup closed");
     r.key("escape", false);
@@ -307,7 +311,7 @@ fn escape_closes_what_is_open_before_it_declines(cx: &mut TestAppContext) {
     assert_eq!(r.answers(), [(1, DM + 1, false)]);
 }
 
-/// A click on the card is not a click away from the popup beside it.
+/// A click on the card is not a click away from the popup under it.
 #[gpui::test]
 fn answering_leaves_the_popup_open(cx: &mut TestAppContext) {
     let mut r = open(cx);
@@ -517,19 +521,19 @@ fn the_panel_counts_folds_and_resizes(cx: &mut TestAppContext) {
     let grip = r.vcx.debug_bounds("call-resize").unwrap().center();
     let none = Modifiers::none();
     r.vcx.simulate_mouse_down(grip, MouseButton::Left, none);
-    let down = gpui::point(grip.x, grip.y + px(60.));
-    r.vcx.simulate_mouse_move(down, MouseButton::Left, none);
-    r.vcx.simulate_mouse_up(down, MouseButton::Left, none);
-    assert!((height(&mut r) - before - 60.).abs() < 1.);
+    let up = gpui::point(grip.x, grip.y - px(60.));
+    r.vcx.simulate_mouse_move(up, MouseButton::Left, none);
+    r.vcx.simulate_mouse_up(up, MouseButton::Left, none);
+    assert!((height(&mut r) - before + 60.).abs() < 1.);
     r.vcx.simulate_mouse_move(grip, None, none);
-    assert!((height(&mut r) - before - 60.).abs() < 1., "the drag ended");
+    assert!((height(&mut r) - before + 60.).abs() < 1., "the drag ended");
     r.click("call-fold");
     assert!(r.shown("call-row") && !r.shown("call-stage"));
     r.click("call-mute");
     assert!(r.shown("call-row"), "the buttons work folded too");
     r.click("call-fold");
     assert!(
-        (height(&mut r) - before - 60.).abs() < 1.,
+        (height(&mut r) - before + 60.).abs() < 1.,
         "the height stays"
     );
 }
@@ -545,6 +549,35 @@ fn a_short_window_shows_the_row(cx: &mut TestAppContext) {
     r.vcx.simulate_resize(size(px(1280.), px(420.)));
     r.vcx.run_until_parked();
     assert!(r.shown("call-row") && !r.shown("call-fold"));
+}
+
+/// The user is the first of a call, also when they were called.
+#[gpui::test]
+fn the_user_is_the_first_in_the_panel(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.show(DM);
+    r.in_call(DM, &[2]);
+    let mut at = |name| r.vcx.debug_bounds(name).unwrap();
+    assert!(at("call-face-1").right() < at("call-face-2").left());
+}
+
+/// The card shows the last message from before the call: the call writes one
+/// of its own.
+#[gpui::test]
+fn the_card_keeps_the_message_from_before_the_call(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    let write = |r: &mut Rig, text: &str| {
+        let dms = vec![fixtures::dm(DM, "ann", 2, text)];
+        r.with(|m, cx| fixtures::set_dms(m, sid(1), dms, cx));
+    };
+    let width = |r: &mut Rig| r.vcx.debug_bounds("call-card-last").unwrap().size.width;
+    r.ring(1, DM, 20);
+    let before = width(&mut r);
+    write(&mut r, "started a call");
+    assert_eq!(width(&mut r), before);
+    r.quiet(1);
+    r.ring(1, DM, 30);
+    assert!(width(&mut r) > before, "another ring reads it again");
 }
 
 /// More people than the panel has room for: the first ones are on top and
@@ -583,6 +616,17 @@ fn the_popup_fits_ring_again(cx: &mut TestAppContext) {
         n.open_dm_popup(ChannelId::new(DM + 1).unwrap());
     });
     r.in_call(DM + 1, &[2]);
+    assert!(!r.shown("call-ring-again"), "somebody came");
+    r.in_call(DM + 1, &[]);
+    let unanswered = CallsView {
+        outgoing: Some(OutgoingCall {
+            channel: ChannelId::new(DM + 1).unwrap(),
+            phase: RingPhase::NoAnswer,
+            pending: [UserId::new(2).unwrap()].into(),
+        }),
+        ..CallsView::default()
+    };
+    r.with(|m, cx| fixtures::set_calls(m, sid(1), unanswered, cx));
     let mut at = |name| r.vcx.debug_bounds(name).unwrap();
     let (row, title) = (at("call-row"), at("call-row-title"));
     assert!(title.size.width >= px(60.), "{title:?} in {row:?}");
@@ -636,7 +680,9 @@ fn the_popup_has_room_for_why_nobody_came(cx: &mut TestAppContext) {
         };
         r.with(|m, cx| fixtures::set_calls(m, sid(1), calls, cx));
         let title = r.vcx.debug_bounds("call-row-title").unwrap();
-        assert!(title.size.width >= px(70.), "{title:?}");
+        let words = r.vcx.debug_bounds("call-row-words").unwrap();
+        assert!(words.size.width >= px(120.), "{words:?}");
+        assert!(title.right() < words.right(), "{title:?} in {words:?}");
         assert!(!r.shown("call-face-3"));
     }
 }
@@ -652,4 +698,35 @@ fn a_group_shows_who_is_missing(cx: &mut TestAppContext) {
     assert_eq!(*r.chat.rings.borrow(), [(DM + 1, false)]);
     r.in_call(DM + 1, &[2, 3]);
     assert!(!r.shown("call-ring-again"));
+}
+
+/// UI-62, UI-63: the card and the panel pick up with the camera on too; the
+/// one row has no room for that.
+#[gpui::test]
+fn a_call_is_answered_with_video(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.ring(1, DM, 30);
+    r.click("call-card-video");
+    r.show(DM);
+    r.click("call-accept-video");
+    assert_eq!(*r.chat.videos.borrow(), [(DM, false), (DM, false)]);
+    r.show(1);
+    r.nav(|n| {
+        n.open_dm_popup(ChannelId::new(DM).unwrap());
+    });
+    assert!(r.shown("call-accept") && !r.shown("call-accept-video"));
+}
+
+#[gpui::test]
+fn an_answer_while_the_server_is_away_says_why_nothing_happens(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.ring(1, DM, 30);
+    r.state(&ConnectionState::ServerBusy);
+    r.click("call-card-accept");
+    r.click("call-card-video");
+    let said = r.vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    let said: Vec<_> = said.into_iter().map(|t| (t.message, t.count)).collect();
+    assert_eq!(said, [("Can't answer while reconnecting".to_owned(), 2)]);
+    assert_eq!(r.answers(), []);
+    assert!(r.chat.videos.borrow().is_empty());
 }

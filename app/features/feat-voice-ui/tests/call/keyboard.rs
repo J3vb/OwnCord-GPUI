@@ -89,12 +89,6 @@ fn the_arrows_go_from_tile_to_tile(cx: &mut TestAppContext) {
         assert_eq!(c.with_buttons(), Some(tile), "{key}");
     }
 
-    assert_eq!(c.grid(CallGrid::stage), None);
-    c.type_keys("enter");
-    let staged = c.grid(CallGrid::stage).unwrap();
-    assert_eq!((staged.user, staged.kind), (user(4), VideoKind::Camera));
-    assert_eq!(c.with_buttons(), Some("tile-camera-4"), "it keeps it");
-
     // The pointer takes over once it moves, but not from under the keyboard.
     let away = c.center("call-line");
     c.hover(away);
@@ -105,8 +99,15 @@ fn the_arrows_go_from_tile_to_tile(cx: &mut TestAppContext) {
     assert_eq!(c.with_buttons(), Some("tile-camera-4"));
 
     // From its last button Tab leaves the tiles, also with one that waits.
-    c.type_keys("tab tab tab tab tab");
+    c.type_keys("tab tab tab tab tab tab tab tab");
     assert_eq!(c.with_buttons(), None);
+
+    assert_eq!(c.tab_to_tiles(), "tile-camera-4");
+    assert_eq!(c.grid(CallGrid::stage), None);
+    c.type_keys("enter");
+    let staged = c.grid(CallGrid::stage).unwrap();
+    assert_eq!((staged.user, staged.kind), (user(4), VideoKind::Camera));
+    assert_eq!(c.with_buttons(), Some("tile-camera-4"), "it keeps it");
 }
 
 /// A button that goes with its press leaves the keyboard on the tile.
@@ -120,8 +121,8 @@ fn a_screen_is_watched_and_left_with_the_keyboard(cx: &mut TestAppContext) {
     c.type_keys("enter");
     assert_eq!(c.asked(), [Asked::Watching(vec![user(3)])]);
     assert_eq!(c.with_buttons(), Some("tile-screen-3"));
-    // The first of its buttons is "Stop watching".
-    c.type_keys("tab enter");
+    // "Stop watching" comes after its sizes and its pin.
+    c.type_keys("tab tab tab tab tab enter");
     assert_eq!(c.asked(), [Asked::Watching(vec![])]);
     assert_eq!(c.with_buttons(), Some("tile-screen-3"));
     c.type_keys("enter");

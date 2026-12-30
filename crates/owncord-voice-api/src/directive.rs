@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::call::{DisconnectReason, KeyRole, VoiceOwner, VoiceParticipant, VoiceToken};
 use crate::camera::VideoSettings;
-use crate::devices::{AudioProcessing, DeviceSelection};
+use crate::devices::{AudioProcessing, DeviceSelection, MicPreview};
 use crate::screen::ScreenShare;
 use crate::security::{CallSecurity, PeerAnnounce, PeerOffer};
 use crate::sound::{PeerVolume, SharedSound, SoundSource, SoundTarget};
@@ -252,11 +252,13 @@ pub enum VoiceDirective {
     /// Send video like this from now on (also outside a call, for the next
     /// one). An engine starts with [`VideoSettings::default`].
     SetVideo(VideoSettings),
-    /// Keeps the microphone open outside a call, so that
-    /// [`crate::VoiceEngine::mic_level`] has something to show; nothing is
-    /// sent. A call opens and closes the microphone by its own rules: muted,
-    /// it stays closed.
-    WatchMicrophone(bool),
+    /// Opens the microphone outside a call, so that
+    /// [`crate::VoiceEngine::mic_level`] has something to show or the user
+    /// hears themselves; nothing is sent. A call opens and closes the
+    /// microphone by its own rules: muted, it stays closed.
+    PreviewMicrophone(MicPreview),
+    /// Try the microphones that did not open once more, without the wait.
+    RetryMicrophone,
     /// Leave the room, unpublish, zeroize keys (E2E-4).
     Disconnect {
         /// The call.

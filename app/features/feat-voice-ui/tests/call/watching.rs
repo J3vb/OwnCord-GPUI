@@ -57,6 +57,7 @@ impl Call {
 #[gpui::test]
 fn what_arrives_and_who_watches_shows_with_the_buttons(cx: &mut TestAppContext) {
     let mut c = Call::watch(cx);
+    c.click(TILE);
     for _ in 0..30 {
         c.frames(1);
         c.pass(Duration::from_millis(100));

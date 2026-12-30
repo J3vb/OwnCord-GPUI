@@ -19,6 +19,16 @@ keys! {
     MicNotAllowed = "You don't have permission to speak here.";
     /// The mic button while no microphone works.
     MicListenOnly = "Listening only: no microphone access";
+    /// In the voice panel while no microphone works: tries it once more.
+    MicGrant = "Grant Microphone";
+    /// The same button meanwhile.
+    MicRequesting = "Requesting...";
+    /// Below that button.
+    MicListenOnlyHint =
+        "You joined without a microphone. Grant microphone access, or check that a microphone is connected and not in use by another app.";
+    /// The same after a try that did not help.
+    MicStillBlocked =
+        "The microphone is still unavailable. This app cannot change it — allow microphone access for OwnCord in your system settings, and check that the device is connected and free.";
     /// The mic button while push-to-talk keeps the microphone closed.
     MicWaitsForKey = "Push to talk: hold your key to talk";
     /// The toast in a call whose push-to-talk has no key that can be seen.
@@ -141,6 +151,26 @@ keys! {
     MicNoiseNormal = "Normal";
     /// Everything that is not speech.
     MicNoiseStrong = "Strong";
+    /// The microphone test.
+    MicTest = "Mic test";
+    /// Its explanation.
+    MicTestDesc =
+        "Hear yourself the way others will, through your output device. Use headphones to avoid echo.";
+    /// Starts it.
+    MicTestStart = "Let's check";
+    /// Ends it.
+    MicTestStop = "Stop testing";
+    /// It does not run in a call.
+    MicTestInCall = "Leave the voice channel to test your mic.";
+    /// No device for it.
+    MicTestFailed = "The mic test could not start.";
+    /// How far the sent voice runs behind the voice gate.
+    MicBuffer = "Voice buffer";
+    /// Its explanation.
+    MicBufferDesc =
+        "Used with Enhanced noise suppression in Voice activity. A longer buffer can preserve the start of short words and adds microphone delay.";
+    /// Its value: `{ms}`.
+    MicBufferValue = "{ms} ms";
     /// Echo cancellation.
     MicEcho = "Echo cancellation";
     /// Its explanation.
@@ -297,13 +327,13 @@ keys! {
     /// A voice room is close to the server's limit: `{name}`, `{users}`,
     /// `{limit}`.
     VoiceRoomNearLimit =
-        "{name} has {users} people in voice. Its limit is {limit}. You can change it in the admin panel.";
+        "{name} has {users} people in voice. Its limit is {limit}; you can change it in the admin panel.";
     /// A voice room is large and the server has no limit: `{name}`,
     /// `{users}`, `{measured}`.
     VoiceRoomNoLimit =
-        "{name} has {users} people in voice. Voice channels with more than {measured} were not tested on a small server.";
+        "{name} has {users} people in voice. Rooms above {measured} were not tested on a small server.";
     /// A voice channel whose name is unknown.
-    VoiceRoomUnnamed = "A voice channel";
+    VoiceRoomUnnamed = "A voice room";
     /// A moderator's action or a status line the server refused.
     VoiceActionForbidden = "You don't have permission to do that.";
     /// A moderator's action or a status line that did not go through.
