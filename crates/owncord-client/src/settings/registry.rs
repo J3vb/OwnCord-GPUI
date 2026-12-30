@@ -8,6 +8,7 @@
 //! one-time import from the current client maps onto. Never reuse a key for
 //! a different meaning; add a new key (and a migration if old values move).
 
+mod shared;
 mod unlisted;
 
 use std::sync::Arc;
@@ -441,6 +442,8 @@ pub const STATUS_UNTIL: &str = "app.status_until";
 pub const STATUS_CHOSEN: &str = "app.status_chosen";
 /// `app.share_game`: others see which game the user plays.
 pub const SHARE_GAME: &str = "app.share_game";
+/// `app.share_music`: others see which song the user listens to.
+pub const SHARE_MUSIC: &str = "app.share_music";
 
 /// `logs.min_level`: the least serious lines the log takes.
 pub const LOG_MIN_LEVEL: &str = "logs.min_level";
@@ -1051,14 +1054,8 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 &["stream", "streamlabs", "xsplit", "record", "automatic"],
             ),
-            def(
-                SHARE_GAME,
-                App,
-                Bool,
-                SettingValue::Bool(true),
-                &["game", "playing", "activity", "status"],
-            ),
         ];
+        all.extend(shared::shared());
         all.extend(unlisted::unlisted());
         all
     })

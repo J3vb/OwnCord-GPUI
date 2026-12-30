@@ -122,6 +122,39 @@ fn auth_ok_replaces_every_policy_and_settings_win() {
     assert!(s.policies().video_fec);
 }
 
+/// One switch covers games and songs, but only on a server that knows songs,
+/// also when that switch was off at `ready`.
+#[test]
+fn songs_show_where_the_server_knows_them_and_its_switch_is_on() {
+    let mut s = ServerState::new();
+    let ready = |s: &mut ServerState, caps: serde_json::Value| {
+        s.apply_shares_supported(&serde_json::from_value(caps).unwrap());
+    };
+    s.apply_auth_ok(&auth_ok(json!({"game_activity_policy": {"enabled": true}})));
+    ready(&mut s, json!({"game_activity": true}));
+    assert!(s.policies().shows_games() && !s.policies().shows_songs());
+    ready(
+        &mut s,
+        json!({"game_activity": true, "listening_activity": true}),
+    );
+    assert!(s.policies().shows_songs());
+    s.apply_game_activity(false);
+    assert!(!s.policies().shows_songs());
+    ready(
+        &mut s,
+        json!({"game_activity": false, "listening_activity": false}),
+    );
+    s.apply_game_activity(true);
+    assert!(s.policies().shows_songs());
+    // `ready` alone, from a server that states no policy; a resume keeps it.
+    ready(
+        &mut s,
+        json!({"game_activity": true, "listening_activity": true}),
+    );
+    s.apply_auth_ok(&auth_ok(json!({})));
+    assert!(s.policies().shows_songs());
+}
+
 #[test]
 fn link_cards_come_from_ready_and_survive_the_next_auth_ok() {
     let mut s = ServerState::new();

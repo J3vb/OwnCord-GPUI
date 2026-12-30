@@ -17,19 +17,13 @@ use owncord_platform::programs::{Program, running_programs};
 use serde_json::Value;
 use tokio::sync::watch;
 
+use crate::saved_choices::{ChoicesSink, SavedChoices, to_front};
+
 pub use owncord_core::game::PlayedGame;
 pub use owncord_desktop::games::{GameSource, ListedProgram, RunningGame};
 
 /// Whether games can be found on this system.
 pub const SEES_GAMES: bool = crate::streamer::SEES_PROGRAMS;
-
-/// Receives every change as the whole document, to queue a disk write.
-/// Called with the store's lock held; it must not block or call back into
-/// the store.
-pub trait GamesSink: Send + Sync + 'static {
-    /// The choices changed.
-    fn games_changed(&self, file: &GamesFile);
-}
 
 /// One row of "Your games".
 #[derive(Clone, PartialEq, Eq)]
@@ -53,22 +47,11 @@ impl fmt::Debug for GameRow {
 }
 
 /// The user's choices about their games.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct GameStore {
-    file: Mutex<GamesFile>,
-    choices: watch::Sender<()>,
-    sink: Option<Arc<dyn GamesSink>>,
+    choices: SavedChoices<GamesFile>,
     /// Which games are hidden is not known.
     unread: bool,
-}
-
-impl fmt::Debug for GameStore {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GameStore")
-            .field("file", &*self.read())
-            .field("saved", &self.sink.is_some())
-            .finish()
-    }
 }
 
 /// A name as kept: trimmed, 1 to 128 characters.
@@ -91,11 +74,9 @@ fn without(names: &mut Vec<String>, name: &str) {
 impl GameStore {
     /// The choices in `file`, saved through `sink`.
     #[must_use]
-    pub fn new(file: GamesFile, sink: Option<Arc<dyn GamesSink>>) -> Self {
+    pub fn new(file: GamesFile, sink: Option<Arc<dyn ChoicesSink<GamesFile>>>) -> Self {
         Self {
-            file: Mutex::new(file),
-            choices: watch::Sender::new(()),
-            sink,
+            choices: SavedChoices::new(file, sink),
             unread: false,
         }
     }
@@ -111,23 +92,7 @@ impl GameStore {
     }
 
     fn read(&self) -> MutexGuard<'_, GamesFile> {
-        self.file.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Changes the file and saves it when that made a difference.
-    fn change<R>(&self, tell: bool, f: impl FnOnce(&mut GamesFile) -> R) -> R {
-        let mut file = self.read();
-        let before = file.clone();
-        let out = f(&mut file);
-        if *file != before {
-            if let Some(sink) = &self.sink {
-                sink.games_changed(&file);
-            }
-            if tell {
-                self.choices.send_replace(());
-            }
-        }
-        out
+        self.choices.read()
     }
 
     /// Hears of every choice the user makes, not of the games found.
@@ -167,14 +132,13 @@ impl GameStore {
         if found.source != GameSource::Manual
             && let Some(name) = clean_name(&found.name)
         {
-            self.change(false, |f| {
+            self.choices.change(false, |f| {
                 if f.seen
                     .first()
                     .is_none_or(|n| game_key(n) != game_key(&name))
                 {
-                    without(&mut f.seen, &name);
-                    f.seen.insert(0, name);
-                    f.seen.truncate(MAX_SEEN_GAMES);
+                    let key = game_key(&name);
+                    to_front(&mut f.seen, name, MAX_SEEN_GAMES, |n| game_key(n) == key);
                 }
             });
         }
@@ -213,7 +177,7 @@ impl GameStore {
 
     /// Shows `game` to others, or never.
     pub fn set_hidden(&self, game: &str, hidden: bool) {
-        self.change(true, |f| {
+        self.choices.change(true, |f| {
             without(&mut f.hidden, game);
             if hidden && f.hidden.len() < MAX_GAME_CHOICES {
                 f.hidden.push(game.trim().to_owned());
@@ -229,7 +193,7 @@ impl GameStore {
         if new.is_none() && !shown.trim().is_empty() {
             return false;
         }
-        self.change(true, |f| {
+        self.choices.change(true, |f| {
             f.renamed.remove(&game_key(game));
             if let Some(new) = new.filter(|s| s != game.trim())
                 && f.renamed.len() < MAX_GAME_CHOICES
@@ -263,7 +227,7 @@ impl GameStore {
         if key.is_empty() || path.chars().count() > MAX_GAME_PATH_CHARS {
             return false;
         }
-        self.change(true, |f| {
+        self.choices.change(true, |f| {
             let others = f.added.iter().filter(|g| path_key(&g.path) != key).count();
             if others >= MAX_ADDED_GAMES {
                 return false;
@@ -281,7 +245,7 @@ impl GameStore {
     /// its name unless another game has that name too.
     pub fn remove(&self, path: &str) {
         let key = path_key(path);
-        self.change(true, |f| {
+        self.choices.change(true, |f| {
             let Some(at) = f.added.iter().position(|g| path_key(&g.path) == key) else {
                 return;
             };
@@ -297,7 +261,7 @@ impl GameStore {
     /// Takes over the choices of the current client where the user made none
     /// here. Returns how many.
     pub fn import(&self, from: &GamesFile) -> usize {
-        self.change(true, |f| {
+        self.choices.change(true, |f| {
             let mut taken = 0;
             for game in &from.added {
                 let key = path_key(&game.path);

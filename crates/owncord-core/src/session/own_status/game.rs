@@ -1,27 +1,19 @@
-//! The game this device shares: what the server was last told on this
-//! connection, and the `activity_update` frames that bring it up to date
-//! (UI-166). The app says every now and then which game runs.
+//! The game this device shares, and the `activity_update` frames that keep the
+//! server up to date with it (UI-166). The app says every now and then which
+//! game runs. Two games the user gave the same name are still two games: the
+//! first is cleared before the second, so the second gets its own time.
 //!
-//! After J3vb/OwnCord (AGPL-3.0) `Client/src/lib/presence/gameActivity.ts`:
-//!
-//! - The game belongs to the connection, so each sign-in starts at nothing.
-//! - Two games the user gave the same name are still two games: the first is
-//!   cleared before the second, so the second gets its own time.
-//! - A refusal is never shown. One that says "not now" is forgotten, and the
-//!   next word of the app sends whatever runs then; after any other the frame
-//!   goes out again only when the game changes.
+//! After J3vb/OwnCord (AGPL-3.0) `Client/src/lib/presence/gameActivity.ts`.
 
-use std::collections::VecDeque;
 use std::fmt;
 
+use owncord_proto::RequestId;
 use owncord_proto::payloads::{ActivityUpdate, SharedGame};
-use owncord_proto::{RequestId, WsErrorCode};
+
+use super::out::{Out, Told, cut};
 
 /// Longest name the server takes, in characters.
 pub const MAX_GAME_NAME_CHARS: usize = 128;
-
-/// Frames kept to know a refusal by.
-const MAX_TRACKED: usize = 8;
 
 /// The running game.
 #[derive(Clone, PartialEq, Eq)]
@@ -45,30 +37,16 @@ impl fmt::Debug for PlayedGame {
 impl PlayedGame {
     /// The name as the server will show it: trimmed and cut at its limit.
     fn shown(&self) -> String {
-        let cut: String = self.name.trim().chars().take(MAX_GAME_NAME_CHARS).collect();
-        cut.trim_end().to_owned()
+        cut(&self.name, MAX_GAME_NAME_CHARS)
     }
-}
-
-/// What the server shows for this connection.
-#[derive(Default, PartialEq, Eq)]
-enum Told {
-    #[default]
-    Nothing,
-    /// The shown name and [`PlayedGame::game`].
-    Game(String, String),
-    /// The last frame was refused for now.
-    Unknown,
 }
 
 /// The game to share and what the server knows of it.
 #[derive(Default)]
 pub struct GameOut {
     wanted: Option<PlayedGame>,
-    told: Told,
-    /// The server shows games now.
-    on: bool,
-    sent: VecDeque<RequestId>,
+    /// The shown name and [`PlayedGame::game`].
+    pub(super) out: Out<(String, String)>,
 }
 
 impl GameOut {
@@ -77,37 +55,18 @@ impl GameOut {
         self.wanted = game.filter(|g| !g.shown().is_empty());
     }
 
-    /// A new connection: the server knows of no game.
-    pub fn signed_in(&mut self) {
-        self.told = Told::Nothing;
-        self.sent.clear();
-    }
-
-    /// Whether the server shows games. Turning it off clears them there, so
-    /// nothing is sent for it. Returns whether that changed.
-    pub fn server_shows(&mut self, on: bool) -> bool {
-        if self.on == on {
-            return false;
-        }
-        self.on = on;
-        self.told = Told::Nothing;
-        true
-    }
-
     /// The next frame that brings the server up to date. Ask again after
     /// [`Self::sent`]: a change between two games with one name takes two.
     #[must_use]
     pub fn due(&self) -> Option<ActivityUpdate> {
-        if !self.on {
-            return None;
-        }
+        let told = self.out.told()?;
         let clear = ActivityUpdate { activity: None };
         let Some(game) = &self.wanted else {
-            return (self.told != Told::Nothing).then_some(clear);
+            return (*told != Told::Nothing).then_some(clear);
         };
         let name = game.shown();
-        match &self.told {
-            Told::Game(told, of) if *told == name => (*of != game.game).then_some(clear),
+        match told {
+            Told::Shown((shown, of)) if *shown == name => (*of != game.game).then_some(clear),
             _ => Some(ActivityUpdate {
                 activity: Some(SharedGame {
                     name,
@@ -119,42 +78,16 @@ impl GameOut {
 
     /// `frame` was written as `id`.
     pub fn sent(&mut self, id: RequestId, frame: &ActivityUpdate) {
-        self.told = match (&frame.activity, &self.wanted) {
-            (Some(shown), Some(game)) => Told::Game(shown.name.clone(), game.game.clone()),
-            _ => Told::Nothing,
-        };
-        if self.sent.len() == MAX_TRACKED {
-            self.sent.pop_front();
-        }
-        self.sent.push_back(id);
-    }
-
-    /// The server refused `id`. Returns whether it was one of ours.
-    pub fn refused(&mut self, id: RequestId, code: Option<WsErrorCode>) -> bool {
-        let Some(at) = self.sent.iter().position(|s| *s == id) else {
-            return false;
-        };
-        self.sent.remove(at);
-        if matches!(
-            code,
-            Some(
-                WsErrorCode::RateLimited
-                    | WsErrorCode::TimedOut
-                    | WsErrorCode::NewMemberWait
-                    | WsErrorCode::RequestTimeout
-                    // The word that it is off was missed: a refusal can also
-                    // come after a newer "on", so it does not count as one.
-                    | WsErrorCode::GameActivityDisabled
-            )
-        ) {
-            self.told = Told::Unknown;
-        }
-        true
+        let shown = frame.activity.as_ref().zip(self.wanted.as_ref());
+        let shown = shown.map(|(shown, game)| (shown.name.clone(), game.game.clone()));
+        self.out.sent(id, shown);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use owncord_proto::WsErrorCode;
+
     use super::*;
     use crate::session::new_request_id;
 
@@ -179,7 +112,7 @@ mod tests {
 
     fn on() -> GameOut {
         let mut out = GameOut::default();
-        assert!(out.server_shows(true));
+        assert!(out.out.server_shows(true));
         out
     }
 
@@ -215,14 +148,14 @@ mod tests {
         let mut out = on();
         out.want(game("Hades", "Hades"));
         flush(&mut out);
-        out.signed_in();
+        out.out.signed_in();
         assert_eq!(flush(&mut out), ["Hades"]);
-        assert!(out.server_shows(false));
+        assert!(out.out.server_shows(false));
         assert!(flush(&mut out).is_empty(), "the server cleared it itself");
         out.want(None);
         out.want(game("Hades", "Hades"));
-        assert!(out.server_shows(true));
-        assert!(!out.server_shows(true));
+        assert!(out.out.server_shows(true));
+        assert!(!out.out.server_shows(true));
         assert_eq!(flush(&mut out), ["Hades"]);
     }
 
@@ -238,9 +171,9 @@ mod tests {
             let frame = out.due().unwrap();
             let id = new_request_id();
             out.sent(id, &frame);
-            assert!(!out.refused(new_request_id(), Some(code)), "not ours");
-            assert!(out.refused(id, Some(code)));
-            assert!(!out.refused(id, Some(code)), "once");
+            assert!(!out.out.refused(new_request_id(), Some(code)), "not ours");
+            assert!(out.out.refused(id, Some(code)));
+            assert!(!out.out.refused(id, Some(code)), "once");
             assert_eq!(out.due().is_some(), again, "{code:?}");
             out.want(None);
             assert_eq!(flush(&mut out), ["-"], "even when nothing runs now");

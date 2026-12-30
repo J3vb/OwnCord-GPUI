@@ -109,6 +109,11 @@ pub mod game {
     pub use crate::session::PlayedGame;
 }
 
+/// The song the viewer is listening to.
+pub mod song {
+    pub use crate::session::PlayedSong;
+}
+
 /// Polls and the draft of a new one.
 pub mod polls {
     pub use crate::rows::{PollAnswerRow, PollRow, TimeLeft};

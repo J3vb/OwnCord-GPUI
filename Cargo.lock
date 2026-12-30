@@ -7168,6 +7168,7 @@ dependencies = [
  "owncord-client",
  "owncord-ui",
  "owncord-viewmodel",
+ "tokio",
 ]
 
 [[package]]

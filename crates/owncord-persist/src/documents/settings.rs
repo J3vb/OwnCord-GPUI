@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::document::{DocFile, Document, Migration};
-use crate::error::{PersistError, file_name};
+use crate::error::PersistError;
 
 /// Most entries in one scope.
 pub const MAX_SETTINGS_ENTRIES: usize = 1024;
@@ -55,14 +55,7 @@ impl SettingsFile {
     /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
     /// exceeded.
     pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        let doc = DocFile::<Self>::load(path)?;
-        if doc.value.within_bounds() {
-            Ok(doc)
-        } else {
-            Err(PersistError::Corrupt {
-                file: file_name(path),
-            })
-        }
+        DocFile::load_within(path, Self::within_bounds)
     }
 }
 

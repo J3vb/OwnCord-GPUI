@@ -352,6 +352,7 @@ const ADDED_KEYS: &[(&str, &[&str])] = &[(
 const NO_FIXTURE: &[&str] = &[
     "activity_update",
     "channel_focus",
+    "listening_update",
     "sidebar_pin",
     "thread_create",
     "thread_delete",
@@ -362,7 +363,7 @@ const NO_FIXTURE: &[&str] = &[
 ];
 
 /// Types this client does not send yet.
-const NOT_SENT: &[&str] = &["chat_command", "listening_update"];
+const NOT_SENT: &[&str] = &["chat_command"];
 
 /// Every `ClientMsgType` this crate has a payload for, read from the source.
 fn types_with_a_payload() -> BTreeSet<&'static str> {

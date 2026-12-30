@@ -10,8 +10,8 @@ use owncord_proto::ChannelId;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    AuthOk, NotificationLevel, ServerSettings, SidebarPins, UploadPolicy, UploadPolicyUpdate,
-    WireCategory, WireEmoji, WireSticker,
+    AuthOk, Capabilities, NotificationLevel, ServerSettings, SidebarPins, UploadPolicy,
+    UploadPolicyUpdate, WireCategory, WireEmoji, WireSticker,
 };
 
 use super::distinct;
@@ -137,6 +137,7 @@ impl ServerState {
             threads: self.policies.threads,
             forums: self.policies.forums,
             games_supported: self.policies.games_supported,
+            songs_supported: self.policies.songs_supported,
             sidebar_pins: self.policies.sidebar_pins,
             new_member_wait_until_ms: self.policies.new_member_wait_until_ms,
             welcome: crate::rows::welcome(ok.motd.as_deref()),
@@ -169,11 +170,12 @@ impl ServerState {
         self.set_policies(p)
     }
 
-    /// `ready.capabilities.game_activity`: whether the server shows games,
-    /// for one that states no policy.
-    pub fn apply_games_supported(&mut self, on: bool) -> Vec<DeltaKind> {
+    /// `ready.capabilities.game_activity` and `listening_activity`: whether the
+    /// server knows and shows games and songs.
+    pub fn apply_shares_supported(&mut self, caps: &Capabilities) -> Vec<DeltaKind> {
         let mut p = (*self.policies).clone();
-        p.games_supported = on;
+        p.games_supported = caps.game_activity;
+        p.songs_supported = caps.listening_activity;
         self.set_policies(p)
     }
 

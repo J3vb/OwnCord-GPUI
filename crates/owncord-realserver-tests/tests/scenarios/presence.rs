@@ -1,17 +1,18 @@
-//! What the app reports by itself: the user went away, a game runs. And the
-//! connection test, which asks the server's own routes.
+//! What the app reports by itself: the user went away, a game runs, a song
+//! plays. And the connection test, which asks the server's own routes.
 
 use std::sync::{Arc, Mutex};
 
 use owncord_client::connection_test::{StageStatus, TestStage};
 use owncord_core::game::PlayedGame;
+use owncord_core::song::PlayedSong;
 use owncord_proto::payloads::UserStatus;
 
 use super::actions::{World, seen};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
-async fn away_a_game_and_the_connection_test() {
+async fn away_a_game_a_song_and_the_connection_test() {
     let world = World::start().await;
     let (mut alice, alice_id) = world.device("alice").await;
     let (mut bob, _) = world.device("bob").await;
@@ -34,6 +35,25 @@ async fn away_a_game_and_the_connection_test() {
     seen(&mut bob, "alice's game", playing(Some("Factorio"))).await;
     h.share_game(None);
     seen(&mut bob, "the game over", playing(None)).await;
+
+    let song = PlayedSong {
+        title: "One".into(),
+        artist: "Band".into(),
+        player: "VLC".into(),
+        started_at_ms,
+        duration_ms: 200_000,
+    };
+    let hears = |title: Option<&'static str>| {
+        move |d: &crate::harness::Device| {
+            let shown = d.view.presence.get(&alice_id);
+            let shown = shown.and_then(|p| p.listening.as_ref());
+            shown.map(|s| &*s.title) == title
+        }
+    };
+    h.share_song(Some(&song));
+    seen(&mut bob, "alice's song", hears(Some("One"))).await;
+    h.share_song(None);
+    seen(&mut bob, "the song over", hears(None)).await;
 
     h.set_away(true);
     seen(&mut bob, "alice away", |d| {

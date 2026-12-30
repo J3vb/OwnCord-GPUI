@@ -54,6 +54,7 @@ const CLEARS: [(Clear, Setting); 3] = [
 
 const ALL: &[Setting] = &[
     crate::your_games::SHARE,
+    crate::your_players::SHARE,
     DEVELOPER_MODE,
     LAUNCH_AT_LOGIN,
     CLOSE_TO_TRAY,
@@ -64,9 +65,9 @@ const ALL: &[Setting] = &[
     CLEARS[2].1,
 ];
 
-/// The page's rows, for the search. Where games cannot be found there is no
-/// row to share one.
-pub const SETTINGS: &[Setting] = if SEES_GAMES { ALL } else { ALL.split_at(1).1 };
+/// The page's rows, for the search. Where games and songs cannot be found there
+/// is no row to share them.
+pub const SETTINGS: &[Setting] = if SEES_GAMES { ALL } else { ALL.split_at(2).1 };
 
 /// How long the clear button shows its result.
 pub const RESULT_SHOWN: Duration = Duration::from_secs(2);
@@ -354,9 +355,9 @@ impl SettingsWindow {
             .chain(self.login_row(window, cx))
             .chain([switch(CLOSE_TO_TRAY, cx), switch(START_MINIMIZED, cx)])
             .collect();
-        let games = self.games_sections(window, cx);
+        let activity = self.activity_sections(window, cx);
         std::iter::once(section(Key::AdvancedGeneral, rows, cx))
-            .chain(games)
+            .chain(activity)
             .chain(self.import_section(cx))
             .chain([self.storage_section(cx)])
             .collect()

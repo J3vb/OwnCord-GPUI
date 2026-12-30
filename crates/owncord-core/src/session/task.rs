@@ -128,6 +128,7 @@ impl Task {
             watching: Arc::default(),
             watching_anew: false,
             game: crate::session::GameOut::default(),
+            song: crate::session::SongOut::default(),
             typing_out: crate::session::TypingOut::default(),
             pings: Vec::new(),
             terminal: None,

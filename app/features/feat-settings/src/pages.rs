@@ -237,10 +237,10 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         }
         SettingsTab::StreamerMode => &[Key::StreamerAuto],
         SettingsTab::Advanced => {
-            let games = crate::your_games::TEXTS.iter().copied();
+            let activity = crate::activity::TEXTS.iter().copied();
             let notes = page_settings(tab).iter().filter_map(|s| s.note);
             return std::iter::once(Key::AdvancedGeneral)
-                .chain(games)
+                .chain(activity)
                 .chain(notes)
                 .collect();
         }

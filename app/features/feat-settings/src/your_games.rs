@@ -3,24 +3,22 @@
 //! and wording as the current client's (J3vb/OwnCord
 //! `Client/src/features/settings/GameActivityGames.ts`).
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription,
-    Task, Window, div, px,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription, Task, Window, div,
+    px,
 };
-use owncord_client::games::{GameRow, ListedProgram, SEES_GAMES};
+use owncord_client::games::{GameRow, ListedProgram};
 use owncord_client::settings::registry;
-use owncord_services::{GameDesk, GameNow};
+use owncord_services::GameDesk;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, CappedRows, FieldEvent, Key, Text, TextField, Theme};
 
-use crate::controls::{SetSwitch, on_off};
-use crate::pages::{Setting, section, section_with};
-use crate::search::marked;
-use crate::window::SettingsWindow;
+use crate::activity::{ShowSwitches, ShownRow, note, now_note, take_up};
+use crate::controls::SetSwitch;
+use crate::pages::{Setting, section_with};
 use rename_form::rename_form;
 
 mod programs;
@@ -35,13 +33,6 @@ pub(crate) fn named(id: impl Into<String>, control: impl gpui::IntoElement) -> g
 /// Sharing the game.
 pub(crate) const SHARE: Setting =
     Setting::noted(registry::SHARE_GAME, Key::ShareGame, Key::ShareGameDesc);
-
-/// What the page says besides its settings, for the search.
-pub(crate) const TEXTS: &[Key] = if SEES_GAMES {
-    &[Key::Activity, Key::YourGames, Key::YourGamesDesc]
-} else {
-    &[]
-};
 
 /// The one thing open in the list.
 enum Open {
@@ -75,19 +66,8 @@ enum Open {
 pub struct YourGames {
     desk: Option<Entity<GameDesk>>,
     open: Option<Open>,
-    /// The On and Off of each game's switch.
-    switches: HashMap<String, [FocusHandle; 2]>,
+    switches: ShowSwitches,
     changes: Option<Subscription>,
-}
-
-fn note(text: Text, cx: &App) -> AnyElement {
-    let t = Theme::of(cx);
-    div()
-        .py(px(10.))
-        .text_size(t.text.xs)
-        .text_color(t.colors.text_muted)
-        .child(marked(text.resolve(), cx))
-        .into_any_element()
 }
 
 impl YourGames {
@@ -95,7 +75,7 @@ impl YourGames {
         Self {
             desk: None,
             open: None,
-            switches: HashMap::new(),
+            switches: ShowSwitches::default(),
             changes: None,
         }
     }
@@ -214,38 +194,20 @@ impl YourGames {
         self.name_problem(Some(why), cx);
     }
 
-    /// What was found, under the share switch.
-    fn now(&self, cx: &App) -> Option<AnyElement> {
-        let (name, text) = match self.desk.as_ref()?.read(cx).now(cx)? {
-            GameNow::Off => return None,
-            GameNow::ServerOff => ("game-server-off", Text::new(Key::GameServerOff)),
-            GameNow::Nothing => ("game-none", Text::new(Key::GameNone)),
-            GameNow::Playing(game) => (
-                "game-playing",
-                Text::new(Key::GameDetected).arg("game", game),
-            ),
-        };
-        Some(named(name, note(text, cx)).into_any_element())
-    }
-
-    /// The Activity section with `share` as its switch, and Your games.
-    pub(crate) fn sections(
+    /// What was found, for under the share switch, and the list.
+    pub(crate) fn parts(
         &mut self,
-        share: AnyElement,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        // The app may start the desk after it built this window.
-        if self.desk.is_none()
-            && let Some(desk) = GameDesk::get(cx)
-        {
-            self.changes = Some(cx.observe(&desk, |_, _, cx| cx.notify()));
-            self.desk = Some(desk);
-        }
-        let rows: Vec<AnyElement> = std::iter::once(share).chain(self.now(cx)).collect();
-        std::iter::once(section(Key::Activity, rows, cx))
-            .chain(self.list(window, cx))
-            .collect()
+    ) -> (Option<AnyElement>, Option<AnyElement>) {
+        take_up(&mut self.desk, &mut self.changes, GameDesk::get, cx);
+        (self.now(cx), self.list(window, cx))
+    }
+
+    fn now(&self, cx: &App) -> Option<AnyElement> {
+        let now = self.desk.as_ref()?.read(cx).now(cx)?;
+        let now = now.map(|game| Text::new(Key::GameDetected).arg("game", game));
+        now_note("game", now, Key::GameNone, Key::GameServerOff, cx)
     }
 
     fn list(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -349,8 +311,6 @@ impl YourGames {
     }
 
     fn row(&mut self, row: GameRow, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
         if let Some(Open::Rename {
             game,
             field,
@@ -367,11 +327,6 @@ impl YourGames {
         } else {
             row.path.as_ref().map(|_| Text::new(Key::GameAddedByYou))
         };
-        let focus = self
-            .switches
-            .entry(row.game.clone())
-            .or_insert_with(|| std::array::from_fn(|_| cx.focus_handle().tab_stop(true)))
-            .clone();
         let of = row.game.clone();
         let show: SetSwitch<Self> = Rc::new(move |this, on, cx| {
             if let Some(desk) = &this.desk {
@@ -379,8 +334,6 @@ impl YourGames {
                 cx.notify();
             }
         });
-        let name = format!("game-{}", row.game);
-        let show = on_off(&name, &focus, !row.hidden, true, show, window, cx);
         let (of, me) = (row.clone(), cx.entity().downgrade());
         let rename = Button::icon(
             id("rename"),
@@ -403,40 +356,15 @@ impl YourGames {
                 });
             named(id("remove"), remove)
         });
-        div()
-            .py(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .text_color(c.text_normal)
-                            .child(row.shown.clone()),
-                    )
-                    .children(about.map(|about| {
-                        div()
-                            .truncate()
-                            .text_size(t.text.xs)
-                            .text_color(c.text_muted)
-                            .child(about.resolve())
-                    })),
-            )
-            .child(named(id("rename"), rename))
-            .children(remove)
-            .child(
-                div()
-                    .text_size(t.text.xs)
-                    .text_color(c.text_muted)
-                    .child(Text::new(Key::GameShow).resolve()),
-            )
-            .child(show)
-            .into_any_element()
+        let buttons = std::iter::once(named(id("rename"), rename)).chain(remove);
+        let row = ShownRow {
+            name: format!("game-{}", row.game),
+            about,
+            shown: !row.hidden,
+            buttons: buttons.collect(),
+            title: row.shown,
+        };
+        row.draw(&mut self.switches, show, window, cx)
     }
 }
 
@@ -449,20 +377,4 @@ fn small_path(path: &str, cx: &App) -> gpui::Div {
         .text_size(t.text.xs)
         .text_color(t.colors.text_muted)
         .child(SharedString::from(path.to_owned()))
-}
-
-impl SettingsWindow {
-    /// The page's part about games; nothing where none can be found.
-    pub(crate) fn games_sections(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        if !SEES_GAMES {
-            return Vec::new();
-        }
-        let share = SHARE.row(self.switch(SHARE.key, window, cx), cx);
-        self.your_games
-            .update(cx, |games, cx| games.sections(share, window, cx))
-    }
 }

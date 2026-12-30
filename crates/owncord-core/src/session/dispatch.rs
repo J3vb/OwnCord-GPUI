@@ -268,7 +268,7 @@ impl Task {
     /// the voice step (handed to the orchestrator through
     /// [`VoiceSignal::Resumed`], which drives `voice_watch` and the E2EE
     /// re-announce through the engine), then the outbox re-sends.
-    /// Last the game this device shares.
+    /// Last the game and the song this device shares.
     /// With a full resync the voice step waits for `ready` (the roster comes
     /// with it), so it follows the outbox re-sends in that case.
     pub(super) fn post_auth_resends(&mut self, live: &Live, voice_now: bool) {
@@ -287,10 +287,7 @@ impl Task {
             self.emit_echo(id);
         }
         self.flush_outbox(live);
-        self.game.signed_in();
-        self.game
-            .server_shows(self.domain.server().policies().shows_games());
-        self.flush_game(live);
+        self.share_again(live);
     }
 
     /// A whole `ready` is taken in: no full state is owed any more.
@@ -401,7 +398,7 @@ impl Task {
                 d.extend(server.apply_link_cards(r.capabilities.link_previews));
                 d.extend(server.apply_threads(r.capabilities.threads));
                 d.extend(server.apply_forums(r.capabilities.forums));
-                d.extend(server.apply_games_supported(r.capabilities.game_activity));
+                d.extend(server.apply_shares_supported(&r.capabilities));
                 d.extend(server.apply_pins_supported(r.capabilities.sidebar_pins));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 d.extend(self.catch_screen_up(next));
@@ -419,7 +416,7 @@ impl Task {
                     self.presence.heard(status, Instant::now());
                 }
                 self.show_own_status();
-                self.follow_game_policy(live);
+                self.follow_share_policy(live);
                 self.ready_rooms(&r.voice_channel_sessions);
                 self.warm_next
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
@@ -761,7 +758,7 @@ impl Task {
             k if role_frames::handles(k) => self.dispatch_role_frame(k, env),
             k if server_frames::handles(k) => {
                 let done = self.dispatch_server_frame(k, env);
-                self.follow_game_policy(live);
+                self.follow_share_policy(live);
                 done
             }
             ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
@@ -814,7 +811,7 @@ impl Task {
                 }
                 return None;
             }
-            if self.game.refused(req, code) {
+            if self.share_refused(req, code) {
                 return None;
             }
             if self.thread_focus_refused(req, e) {
@@ -918,25 +915,6 @@ impl Task {
             self.presence.sent(id, waiting, frame.status, now);
         } else {
             self.presence.unsent(waiting, now);
-        }
-    }
-
-    /// Tells the server which game runs, when it does not know yet.
-    pub(super) fn flush_game(&mut self, live: &Live) {
-        while let Some(frame) = self.game.due() {
-            let id = new_request_id();
-            if !write(live, Some(id), &frame) {
-                return;
-            }
-            self.game.sent(id, &frame);
-        }
-    }
-
-    /// The server may have said whether it shows games.
-    pub(super) fn follow_game_policy(&mut self, live: &Live) {
-        let on = self.domain.server().policies().shows_games();
-        if self.game.server_shows(on) {
-            self.flush_game(live);
         }
     }
 
