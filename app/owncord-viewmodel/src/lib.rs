@@ -40,6 +40,7 @@ pub use media::files;
 pub use media::image_view;
 pub use media::layout as media_layout;
 pub use media::pages as media_pages;
+pub use media::video_box;
 pub use owncord_text::slash;
 pub use people::groups as member_groups;
 pub use people::members as member_list;

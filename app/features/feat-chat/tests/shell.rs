@@ -1349,6 +1349,8 @@ mod threads;
 mod under_settings;
 #[path = "shell/user_bar.rs"]
 mod user_bar;
+#[path = "shell/videos.rs"]
+mod videos;
 #[path = "shell/viewer.rs"]
 mod viewer;
 #[path = "shell/voice.rs"]

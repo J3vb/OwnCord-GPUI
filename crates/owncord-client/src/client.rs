@@ -27,6 +27,7 @@ mod sign_ins;
 mod site_files;
 mod status;
 mod unsent;
+mod videos;
 mod voice;
 mod woke;
 

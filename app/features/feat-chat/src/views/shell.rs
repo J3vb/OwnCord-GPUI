@@ -545,9 +545,7 @@ impl ServerShell {
             this.update_placeholder(window, cx);
             cx.notify();
         }));
-        subs.push(
-            cx.observe_global_in::<owncord_services::YouTube>(window, Self::follow_full_video),
-        );
+        subs.extend(Self::follow_videos(window, cx));
         subs.push(cx.observe_global::<super::poll_card::PollCards>(|_, cx| cx.notify()));
         subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
             this.remeasure_on_new_names(cx);

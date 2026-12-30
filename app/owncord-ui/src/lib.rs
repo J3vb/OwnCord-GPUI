@@ -38,6 +38,7 @@ pub mod message_list;
 pub mod message_row;
 pub mod moderation_words;
 pub mod overlay;
+mod player_icon;
 pub mod popover;
 pub mod qr;
 mod reveal;
@@ -83,6 +84,7 @@ pub use message_list::{
 };
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
+pub use player_icon::{PlayerIcon, player_icon};
 pub use popover::popover;
 pub use reveal::Reveal;
 pub use rich_text::{

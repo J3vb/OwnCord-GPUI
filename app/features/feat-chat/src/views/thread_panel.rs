@@ -29,6 +29,7 @@ use owncord_ui::{
 use owncord_viewmodel::{Date, ShownAgain, ViewModels, now_unix, parse_rfc3339};
 
 use super::conversation::{Conversation, PaneShared};
+use super::keys::pane_has_keyboard;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::{Names, RowContext};
@@ -238,7 +239,7 @@ impl ThreadPanel {
     /// The box a letter typed with the panel focused goes to.
     pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
         let writes = self.open.is_some() && !self.posting.locked() && self.may_write(cx);
-        (self.focus.is_focused(window) && writes).then(|| self.message_box.clone())
+        (pane_has_keyboard(&self.focus, window, cx) && writes).then(|| self.message_box.clone())
     }
 
     /// Whether the panel itself has the focus.

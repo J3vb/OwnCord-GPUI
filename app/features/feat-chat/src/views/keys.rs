@@ -17,10 +17,12 @@ impl ServerShell {
         self.start_typing(ev, window, cx);
     }
 
-    /// Whether the keyboard is on the shell itself or on a row of the
-    /// channel list, which takes no text.
+    /// Whether the keyboard is on the shell itself, on a row of the channel
+    /// list or on a video, which take no text.
     pub(super) fn has_keyboard(&self, window: &Window) -> bool {
-        self.focus.is_focused(window) || self.channel_rows.keys.is_focused(window)
+        self.focus.is_focused(window)
+            || self.channel_rows.keys.is_focused(window)
+            || super::video::keyboard_is_at(window)
     }
 
     /// The rows the keyboard is on (tests).
@@ -78,12 +80,15 @@ impl ServerShell {
             return;
         }
         let on_shell = self.has_keyboard(window) || self.member_rows.has_keyboard(window);
-        let main = on_shell && self.open.is_some() && !self.posting.locked();
+        // A video there has the keyboard.
+        let beside = self.thread_panel.read(cx).holds_focus(window, cx)
+            || self.dock.read(cx).holds_focus(window, cx);
+        let main = on_shell && !beside && self.open.is_some() && !self.posting.locked();
         let message_box = if main {
             Some(self.message_box.clone())
         } else {
             (self.thread_panel.read(cx).typing_box(window, cx))
-                .or_else(|| self.dock.read(cx).typing_box(window))
+                .or_else(|| self.dock.read(cx).typing_box(window, cx))
         };
         let Some(message_box) = message_box else {
             return;
@@ -104,6 +109,17 @@ impl ServerShell {
         // Handled here: the platform would type the letter a second time.
         cx.stop_propagation();
     }
+}
+
+/// Whether the keyboard is on the pane of `focus` itself or on a video in it:
+/// what is typed is for its message box.
+pub(super) fn pane_has_keyboard(
+    focus: &gpui::FocusHandle,
+    window: &Window,
+    cx: &gpui::App,
+) -> bool {
+    focus.is_focused(window)
+        || (super::video::keyboard_is_at(window) && focus.contains_focused(window, cx))
 }
 
 /// What a key press means as text.

@@ -21,7 +21,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use file::VideoFile;
-pub use load::{Load, PartFetch, start_load};
+pub use load::{Load, PartFetch, load_poster, load_showing, start_load};
+pub use owncord_transport::MediaPart;
 pub use picture::Picture;
 pub use play::{Showing, SilentClock};
 

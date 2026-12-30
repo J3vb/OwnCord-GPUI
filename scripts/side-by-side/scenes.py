@@ -76,6 +76,9 @@ SCENES = (
     Scene("moderation", (("click", 249, 89),), "Reports"),
     Scene("announcements", go("announcements"), "announcements"),
     Scene("forum", go("ideas"), "Crash on start"),
+    # The current client's controls come from the system's web view: on Windows
+    # they are Chromium's, which this client's are drawn after.
+    Scene("video", (*go("pictures"), ("wheel", 640, 400, 20)), "Sunset clip"),
     settings("account", "Account", "Password", rust_see="Username"),
     settings("privacy", "Privacy", "Direct messages"),
     settings("uploads", "My uploads", "uploads"),

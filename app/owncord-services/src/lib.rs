@@ -36,7 +36,7 @@ pub use avatars::{
     Spot, avatar_picture, banner_picture, file_picture, member_picture, moving_picture,
 };
 pub use beat::Pace;
-pub use clips::{Clips, init_clips};
+pub use clips::{Clips, init_clips, init_videos};
 pub use downloads::{Downloads, init_downloads};
 pub use emoji::{emoji_picture, set_animate_emoji};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};

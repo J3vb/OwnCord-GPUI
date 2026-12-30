@@ -5,3 +5,4 @@ pub mod files;
 pub mod image_view;
 pub mod layout;
 pub mod pages;
+pub mod video_box;

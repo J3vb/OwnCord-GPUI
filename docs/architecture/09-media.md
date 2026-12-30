@@ -255,6 +255,7 @@ H.264 where the graphics card makes it. The screen pipeline: `docs/architecture/
   a voice message: the capture path of 9.5 on a stream of its own, encoded with
   `opus-pure` while it records (D-471).
 - Videos in messages: `owncord_client::videos` reads and decodes them (D-700),
-  by the clock of their sound (D-702).
+  by the clock of their sound (D-702). They play in their message or over the
+  whole screen, by the player of the audio clips (D-703, UI-250).
 - Animated GIF/WebP: lazy frame decoding a few frames ahead, caps per
   animation; plays while on screen, for ten seconds in a message (D-218).

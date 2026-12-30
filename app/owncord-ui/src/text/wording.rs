@@ -164,6 +164,7 @@ const AS_THERE: &[Key] = &[
     Key::ServerModeration,
     Key::ShareCrisp,
     Key::ShareSmooth,
+    Key::VideoFormatUnknown,
     Key::VoiceConnected,
     Key::VoicePanelNoise,
 ];

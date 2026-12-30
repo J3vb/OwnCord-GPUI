@@ -102,6 +102,8 @@ keys! {
     VideoOpening = "Opening {percent}%";
     /// "Can't open this video.".
     VideoFailed = "Can't open this video.";
+    /// "Can't play this format" (a video this client does not know).
+    VideoFormatUnknown = "Can't play this format";
     /// "Play on YouTube".
     YouTubePlay = "Play on YouTube";
     /// "Play on YouTube opens your browser".

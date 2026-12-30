@@ -1,9 +1,9 @@
 //! Downloads the user asked for (UI-19): the save dialog, then the file
 //! streams to the chosen path on the tokio runtime while its card shows the
 //! progress. One download per file at a time: a second click while one runs
-//! does nothing. A video opens in the system's player (O-05, D-157): it
-//! downloads into the account's cache first, or opens at once when it is
-//! already there.
+//! does nothing. A video this client cannot play opens in the system's
+//! player (D-157): it downloads into the account's cache first, or opens at
+//! once when it is already there.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

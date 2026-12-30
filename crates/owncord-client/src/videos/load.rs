@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use owncord_transport::{MediaPart, TransportError};
 
-use super::VideoError;
 use super::file::{RUN, VideoFile};
+use super::{Poster, Showing, Video, VideoError};
 use crate::images::store::BoxFuture;
 use crate::types::SessionId;
 
@@ -123,6 +123,49 @@ pub async fn start_load(
         }
     });
     Ok(file)
+}
+
+/// The poster of attachment `id` of `session`, about as large as `fit` pixels.
+/// Only the parts of the file it needs are loaded; dropping this ends that.
+pub async fn load_poster(
+    fetch: Arc<dyn PartFetch>,
+    session: SessionId,
+    id: String,
+    fit: (u32, u32),
+) -> Result<Poster, VideoError> {
+    let file = start_load(fetch, session, id, Load::Poster).await?;
+    let _loading = Loading(Some(Arc::clone(&file)));
+    let work = tokio::task::spawn_blocking(move || Video::poster(file, fit));
+    work.await.map_err(|_| VideoError::Corrupt)?
+}
+
+/// Attachment `id` of `session`, ready to play, its pictures about as large
+/// as `fit` pixels at first. Dropping this ends the load.
+pub async fn load_showing(
+    fetch: Arc<dyn PartFetch>,
+    session: SessionId,
+    id: String,
+    fit: (u32, u32),
+) -> Result<Showing, VideoError> {
+    let file = start_load(fetch, session, id, Load::Play).await?;
+    let mut loading = Loading(Some(Arc::clone(&file)));
+    let work = tokio::task::spawn_blocking(move || Showing::new(file, fit));
+    let showing = work.await.map_err(|_| VideoError::Corrupt)??;
+    // The one who plays it stops it from now on.
+    loading.0 = None;
+    Ok(showing)
+}
+
+/// A file that nobody else stops: whoever reads it waits no longer once this
+/// is dropped.
+struct Loading(Option<Arc<VideoFile>>);
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        if let Some(file) = &self.0 {
+            file.stop(VideoError::Stopped);
+        }
+    }
 }
 
 /// Stops the file when its loading ends, so no reader waits for nothing.

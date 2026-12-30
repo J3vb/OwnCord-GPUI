@@ -1,34 +1,29 @@
 //! A message's files (UI-19): a 420 px card per file with its type icon,
 //! the name (a click saves it), the size and a download button. An audio
 //! clip's card adds a player row: play or pause, the time, a seek bar, a
-//! mute toggle and a volume bar. A video shows as a 16:9 poster with a round
-//! play button that opens it in the system's player (O-05, D-157) and a name
-//! and size label; there is no decoder for a real frame. A
-//! video marked as a spoiler stays under a cover until the reader clicks it;
+//! mute toggle and a volume bar. A video plays in its message ([`video`]).
+//! One marked as a spoiler stays under a cover until the reader clicks it;
 //! the card of any other marked file says so (D-492). A voice message has a
 //! card of its own (`voice_message`).
 
 use std::sync::Arc;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, relative,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use owncord_client::clips::voice_clip;
 use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{Attachment, SessionId};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{
-    Button, Key, Text, Theme, UserText, file_icon, over_picture, over_picture_button,
-};
+use owncord_ui::{Button, Key, Text, Theme, UserText, file_icon};
 use owncord_viewmodel::files::{clip_time, is_video, kind, plays_inline, size_text};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 
-use super::pictures::{Reveal, spoiler_cover};
-use super::press_bar::press_bar;
-use super::voice_message;
+use super::pictures::Reveal;
+use super::press_bar::{BarColors, bar};
+use super::{video, voice_message};
 use owncord_services::clips::{ClipPlace, ClipView, Clips, Rest};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 
@@ -55,10 +50,8 @@ pub(crate) fn cards(
             voice_message::card((session, place), a, &clip, (row, ix), cx)
         } else if !is_video(a) {
             card((session, place), a, (row, ix), cx)
-        } else if let Some(reveal) = cover(a) {
-            covered_poster((row, ix), reveal, cx)
         } else {
-            poster(session, a, (row, ix), cx)
+            video::card((session, place), a, (row, ix), cover(a), cx)
         });
     }
     Some(out.into_any_element())
@@ -150,134 +143,6 @@ fn card(
         .into_any_element()
 }
 
-/// The 16:9 box of a video.
-fn poster_box(cx: &App) -> Div {
-    let t = *Theme::of(cx);
-    div()
-        .relative()
-        .w_full()
-        .max_w(px(MAX_WIDTH))
-        .aspect_ratio(16. / 9.)
-        .bg(t.colors.bg_tertiary)
-        .border_1()
-        .border_color(t.colors.border)
-        .rounded(t.radius.md)
-        .overflow_hidden()
-}
-
-/// The cover over a video marked as a spoiler, its name included.
-fn covered_poster((row, ix): (usize, usize), reveal: Reveal, cx: &App) -> AnyElement {
-    let id = ElementId::NamedInteger(format!("video-spoiler-{ix}").into(), row as u64);
-    let cover = poster_box(cx)
-        .id(id)
-        .debug_selector(move || format!("video-spoiler-{row}-{ix}"));
-    spoiler_cover(cover, reveal, cx)
-}
-
-/// A video's poster: the play button opens it in the system's player
-/// (downloading it into the account's cache first), a button at the top
-/// right saves it.
-fn poster(
-    session: SessionId,
-    a: &Attachment,
-    (row, ix): (usize, usize),
-    cx: &mut App,
-) -> AnyElement {
-    let t = *Theme::of(cx);
-    let state = Downloads::state(session, &a.id, cx);
-    let saving = Downloads::saving(session, &a.id, cx);
-    let id = |part: &str| ElementId::NamedInteger(format!("video-{part}-{ix}").into(), row as u64);
-    let center: AnyElement = match &state {
-        Some(d @ Download::Running { .. }) => div()
-            .text_size(t.text.sm)
-            .child(
-                Text::new(if saving {
-                    Key::Downloading
-                } else {
-                    Key::VideoOpening
-                })
-                .arg("percent", d.percent().unwrap_or(0).to_string())
-                .resolve(),
-            )
-            .into_any_element(),
-        _ => icon(IconName::Play).size(px(24.)).into_any_element(),
-    };
-    let label: SharedString =
-        format!("{} · {}", shown_file_name(&a.filename), size_text(a.size)).into();
-    let failed = match &state {
-        Some(Download::Failed(why)) if saving => Some(failure_text(*why)),
-        Some(Download::Failed(_)) => Some(Text::new(Key::VideoFailed)),
-        _ => None,
-    };
-    let on_play = a.clone();
-    let on_save = a.clone();
-    poster_box(cx)
-        .debug_selector(move || format!("video-poster-{row}-{ix}"))
-        .child(
-            div()
-                .absolute()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    over_picture_button(div().id(id("play")), cx)
-                        .debug_selector(move || format!("video-play-{row}-{ix}"))
-                        .size(px(56.))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .tooltip(owncord_ui::kit::tooltip(
-                            Text::new(Key::VideoOpen).resolve(),
-                        ))
-                        .on_click(move |_, _, cx| {
-                            Downloads::open(session, &on_play, cx);
-                        })
-                        .child(center),
-                ),
-        )
-        .child(
-            div().absolute().top(px(6.)).right(px(6.)).child(
-                Button::icon(id("save"), IconName::Download, Text::new(Key::Download))
-                    .on_click(move |_, cx| Downloads::save(session, &on_save, cx)),
-            ),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(8.))
-                .bottom(px(8.))
-                .max_w(relative(0.8))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    over_picture(div(), cx)
-                        .debug_selector(move || format!("video-label-{row}-{ix}"))
-                        .px(px(6.))
-                        .py(px(2.))
-                        .rounded(t.radius.sm)
-                        .text_size(t.text.xs)
-                        .truncate()
-                        .text_ellipsis_middle()
-                        .child(UserText::new(label).0),
-                )
-                .when_some(failed, |d, failed| {
-                    d.child(
-                        over_picture(div(), cx)
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(t.radius.sm)
-                            .text_size(t.text.xs)
-                            .child(failed.resolve()),
-                    )
-                }),
-        )
-        .into_any_element()
-}
-
 /// The player row of an audio clip's card.
 fn player(
     (session, place): (SessionId, Option<ClipPlace>),
@@ -354,62 +219,45 @@ fn seek_bar(
 ) -> AnyElement {
     let clip: Arc<str> = Arc::from(id);
     let seek = move |f: f32, cx: &mut App| Clips::seek(session, &clip, f, cx);
-    track("seek", fraction, (row, ix), active.then_some(seek), cx)
-        .flex_1()
-        .min_w(px(40.))
-        .into_any_element()
+    bar(
+        name("seek", (row, ix)),
+        fraction,
+        own(cx),
+        active.then_some(seek),
+    )
+    .flex_1()
+    .min_w(px(40.))
+    .into_any_element()
 }
 
 /// How loud clips play: a click or a drag sets it.
 fn volume_bar(at: (usize, usize), cx: &App) -> AnyElement {
-    let set = |f: f32, cx: &mut App| {
-        // The last pixels are silence: the very edge is hard to hit.
-        Clips::set_volume(if f < 0.04 { 0. } else { f }, cx);
-    };
-    track("volume", Clips::volume(cx), at, Some(set), cx)
-        .flex_none()
-        .w(px(56.))
-        .into_any_element()
+    bar(
+        name("volume", at),
+        Clips::volume(cx),
+        own(cx),
+        Some(set_volume),
+    )
+    .flex_none()
+    .w(px(56.))
+    .into_any_element()
 }
 
-/// A thin bar filled up to `fraction`. A press on it, or a drag along it,
-/// calls `set` with the place, 0 to 1.
-fn track(
-    name: &'static str,
-    fraction: f32,
-    (row, ix): (usize, usize),
-    set: Option<impl Fn(f32, &mut App) + 'static>,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    div()
-        .id(ElementId::NamedInteger(
-            format!("clip-{name}-{ix}").into(),
-            row as u64,
-        ))
-        .debug_selector(move || format!("clip-{name}-{row}-{ix}"))
-        .relative()
-        .h(px(16.))
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(4.))
-                .rounded(px(2.))
-                .bg(c.bg_active)
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .h_full()
-                        .w(relative(fraction.clamp(0., 1.)))
-                        .rounded(px(2.))
-                        .bg(c.accent),
-                ),
-        )
-        .when_some(set, |d, set| d.cursor_pointer().child(press_bar(set)))
+/// Plays clips as loud as a press on a bar asks.
+pub(super) fn set_volume(volume: f32, cx: &mut App) {
+    // The last pixels are silence: the very edge is hard to hit.
+    Clips::set_volume(if volume < 0.04 { 0. } else { volume }, cx);
+}
+
+fn name(part: &str, (row, ix): (usize, usize)) -> String {
+    format!("clip-{part}-{row}-{ix}")
+}
+
+/// The colors of a bar on a card.
+fn own(cx: &App) -> BarColors {
+    let c = Theme::of(cx).colors;
+    BarColors {
+        all: c.bg_active,
+        done: c.accent,
+    }
 }

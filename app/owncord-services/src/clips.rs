@@ -9,23 +9,32 @@
 //!
 //! A clip ends with the last list that shows its conversation, and with its
 //! message: nothing would be left to stop it with ([`Clips::follow_rows`]).
+//!
+//! A video is a clip with pictures ([`video`], D-703).
 
+mod follow;
+mod loudness;
+mod posters;
 mod still;
+pub mod video;
 mod voice;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use owncord_bridge::Tokio;
 use owncord_client::clips::{
     self, AudioOut, AudioStream, ClipFetch, LoadJob, Playhead, Sound, Speed,
 };
 use owncord_client::types::{Attachment, ChannelId, MessageId, SessionId};
-use owncord_ui::MessageList;
+use owncord_client::videos::Showing;
+use owncord_viewmodel::files::is_video;
 
+pub use posters::{PosterView, Posters, init_videos};
 pub use still::Rest;
+use video::Film;
 pub use voice::VoiceView;
 use voice::{Mark, tune};
 
@@ -62,17 +71,12 @@ pub enum ClipView {
 enum Now {
     /// Dropping the job cancels the load.
     Loading {
-        _job: LoadJob,
+        _job: Job,
         /// Where it goes on from when it was loaded before.
         rest: Option<Rest>,
     },
     Active {
-        clip: Sound,
-        /// The clip at its speed: what the output plays.
-        sound: Sound,
-        speed: Speed,
-        /// The clip is being made for another speed.
-        tuning: bool,
+        what: Played,
         head: Arc<Playhead>,
         /// The open output; `None` once closed after [`IDLE_CLOSE`].
         stream: Option<Box<dyn AudioStream>>,
@@ -81,18 +85,59 @@ enum Now {
     Resting(Rest),
 }
 
+/// A load. Dropping it cancels that.
+#[expect(dead_code, reason = "held for their drops")]
+enum Job {
+    Clip(LoadJob),
+    Video(Task<()>),
+}
+
+/// What the output plays.
+enum Played {
+    Clip {
+        clip: Sound,
+        /// The clip at its speed.
+        sound: Sound,
+        speed: Speed,
+        /// The clip is being made for another speed.
+        tuning: bool,
+    },
+    Video(Arc<Showing>),
+}
+
+impl Played {
+    fn length(&self) -> Duration {
+        match self {
+            Self::Clip { clip, .. } => clip.duration(),
+            Self::Video(showing) => showing.length(),
+        }
+    }
+
+    fn start(&self, head: &Arc<Playhead>, out: &dyn AudioOut) -> Box<dyn AudioStream> {
+        match self {
+            Self::Clip { sound, .. } => out.start(sound.fill(Arc::clone(head))),
+            Self::Video(showing) => showing.start(out),
+        }
+    }
+}
+
 struct Current {
     key: ClipKey,
     /// `None` when it plays outside a list of messages.
     place: Option<ClipPlace>,
     generation: u64,
     now: Now,
+    /// The pictures, when it is a video.
+    film: Option<Film>,
 }
 
 /// The clip that plays and the clips that failed.
 #[derive(Default)]
 pub struct ClipPlayer {
     current: Option<Current>,
+    /// The videos another clip took over from: each keeps its place and the
+    /// picture that shows it.
+    left: HashMap<ClipKey, Current>,
     /// The clips that failed; one that rested before keeps its place.
     failed: HashMap<ClipKey, Option<Rest>>,
     marks: HashMap<ClipKey, Mark>,
@@ -107,21 +152,27 @@ pub struct ClipPlayer {
 
 impl ClipPlayer {
     fn view(&self, key: &ClipKey) -> ClipView {
-        match &self.current {
-            Some(c) if c.key == *key => match &c.now {
+        match self.found(key) {
+            Some(c) => match &c.now {
                 Now::Loading { rest, .. } => ClipView::Loading(rest.clone()),
-                Now::Active { head, clip, .. } => ClipView::Active {
+                Now::Active { head, what, .. } => ClipView::Active {
                     head: Arc::clone(head),
-                    length: clip.duration(),
+                    length: what.length(),
                 },
                 Now::Resting(Rest { head, length }) => ClipView::Active {
                     head: Arc::clone(head),
                     length: *length,
                 },
             },
-            _ if self.failed.contains_key(key) => ClipView::Failed,
-            _ => ClipView::Idle,
+            None if self.failed.contains_key(key) => ClipView::Failed,
+            None => ClipView::Idle,
         }
+    }
+
+    /// The clip `key` while it plays, rests or loads.
+    fn found(&self, key: &ClipKey) -> Option<&Current> {
+        let current = self.current.as_ref().filter(|c| c.key == *key);
+        current.or_else(|| self.left.get(key))
     }
 
     /// Whether a clip's output is open (for tests and diagnostics).
@@ -139,51 +190,77 @@ impl ClipPlayer {
     }
 
     /// Stops the current clip: silenced first, then its output closes or
-    /// its load is cancelled as it drops.
-    fn stop(&mut self) {
-        if let Some(Current {
-            key,
-            now: Now::Active { head, .. } | Now::Resting(Rest { head, .. }),
-            ..
-        }) = &self.current
-        {
+    /// its load is cancelled as it drops. A video stays at its place.
+    fn stop(&mut self, cx: &mut App) {
+        self.ticker = None;
+        let Some(mut current) = self.current.take() else {
+            return;
+        };
+        if let Now::Active { head, .. } | Now::Resting(Rest { head, .. }) = &current.now {
             head.pause();
-            if let Some(mark) = self.marks.get_mut(key) {
+            if let Some(mark) = self.marks.get_mut(&current.key) {
                 mark.at = place(head);
             }
         }
-        self.current = None;
-        self.ticker = None;
+        if let Some(film) = &mut current.film
+            && let Some(rest) = current.now.rest()
+        {
+            film.rest(cx);
+            current.now = Now::Resting(rest);
+            self.left.insert(current.key.clone(), current);
+        }
+    }
+
+    /// Stops the current clip for `key`, which loads by `job`; `film` when it
+    /// is a video. What it is told apart by from the ones before and after.
+    fn begin(
+        &mut self,
+        key: ClipKey,
+        place: Option<ClipPlace>,
+        job: Job,
+        film: Option<Film>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let rest = self.rest(&key);
+        self.stop(cx);
+        self.left.remove(&key);
+        self.failed.remove(&key);
+        self.generation = self.generation.wrapping_add(1);
+        self.current = Some(Current {
+            key,
+            place,
+            generation: self.generation,
+            now: Now::Loading { _job: job, rest },
+            film,
+        });
+        cx.notify();
+        self.generation
+    }
+
+    /// `job` is how the current clip loads.
+    fn keep(&mut self, job: Job) {
+        if let Some(Current {
+            now: Now::Loading { _job, .. },
+            ..
+        }) = &mut self.current
+        {
+            *_job = job;
+        }
     }
 
     fn is_current(&self, generation: u64) -> bool {
         (self.current.as_ref()).is_some_and(|c| c.generation == generation)
     }
 
-    /// A list that showed `channel` is gone: the last one stops its clip.
-    fn leave(&mut self, at: (SessionId, ChannelId), cx: &mut Context<Self>) {
-        let left = self.shown.get(&at).map_or(0, |n| n.saturating_sub(1));
-        if left > 0 {
-            self.shown.insert(at, left);
-            return;
-        }
-        self.shown.remove(&at);
-        if self.current.as_ref().and_then(Current::shown_at) == Some(at) {
-            self.stop();
-            cx.notify();
-        }
-    }
-
-    /// The current clip is now `clip`, played as `sound` at `speed`: from its
-    /// mark when it just loaded, else from where it was.
+    /// The current clip is now `what`, steered by `head`: from its mark when
+    /// it just loaded, else from where it was.
     fn put(
         &mut self,
-        clip: Sound,
-        (sound, speed): (Sound, Speed),
+        what: Played,
+        head: Arc<Playhead>,
         out: &dyn AudioOut,
         cx: &mut Context<Self>,
     ) {
-        let head = Arc::new(sound.playhead());
         if let Some(current) = &self.current {
             self.sound(&current.key, &head);
         }
@@ -203,10 +280,7 @@ impl ClipPlayer {
             head.seek_to(at);
         }
         current.now = Now::Active {
-            clip,
-            sound,
-            speed,
-            tuning: false,
+            what,
             head,
             stream: None,
         };
@@ -221,13 +295,9 @@ impl ClipPlayer {
     /// Opens the output for the active clip and plays it.
     fn open(&mut self, out: &dyn AudioOut, cx: &mut Context<Self>) {
         let Some(Current {
-            now:
-                Now::Active {
-                    sound,
-                    head,
-                    stream,
-                    ..
-                },
+            now: Now::Active {
+                what, head, stream, ..
+            },
             ..
         }) = &mut self.current
         else {
@@ -235,45 +305,9 @@ impl ClipPlayer {
         };
         head.play();
         if stream.is_none() {
-            *stream = Some(out.start(sound.fill(Arc::clone(head))));
+            *stream = Some(what.start(head, out));
         }
         self.tick(cx);
-    }
-
-    /// Plays `head` as loud as the user set clips. A voice message plays at
-    /// full volume: its card has no control to turn the sound back on.
-    fn sound(&self, key: &ClipKey, head: &Playhead) {
-        if !self.marks.contains_key(key) {
-            head.set_muted(self.muted);
-            head.set_volume(self.volume);
-        }
-    }
-
-    /// The user changed how loud clips play.
-    fn sound_changed(&self, cx: &mut Context<Self>) {
-        if let Some(Current {
-            key,
-            now: Now::Active { head, .. },
-            ..
-        }) = &self.current
-        {
-            self.sound(key, head);
-        }
-        cx.notify();
-    }
-
-    fn end_session(&mut self, session: SessionId) {
-        if self.current.as_ref().is_some_and(|c| c.key.0 == session) {
-            self.stop();
-        }
-        self.failed.retain(|k, _| k.0 != session);
-        self.marks.retain(|k, _| k.0 != session);
-    }
-}
-
-impl Current {
-    fn shown_at(&self) -> Option<(SessionId, ChannelId)> {
-        self.place.map(|(channel, _)| (self.key.0, channel))
     }
 }
 
@@ -320,73 +354,6 @@ impl Clips {
         })
     }
 
-    /// Whether new and playing clips are muted.
-    pub fn muted(cx: &App) -> bool {
-        cx.try_global::<Self>()
-            .is_some_and(|c| c.player.read(cx).muted)
-    }
-
-    /// What to call when a session ends: its clip stops and its failures
-    /// are forgotten. Runs later on the UI thread, so it may be called
-    /// while the app is borrowed.
-    pub fn session_ender(cx: &App) -> impl Fn(SessionId) + use<> {
-        let app = cx.to_async();
-        move |session| {
-            app.spawn(async move |cx| {
-                cx.update(|cx| {
-                    if let Some(player) = Self::player(cx) {
-                        player.update(cx, |p, cx| {
-                            p.end_session(session);
-                            cx.notify();
-                        });
-                    }
-                });
-            })
-            .detach();
-        }
-    }
-
-    /// Redraws `list`, which shows `channel` of `session`, as its clips play.
-    /// A clip of the conversation stops when the last list that shows it
-    /// lets go of these, or when its message is deleted.
-    pub fn follow_rows<T: 'static>(
-        list: &Entity<MessageList>,
-        (session, channel): (SessionId, ChannelId),
-        cx: &mut Context<T>,
-    ) -> Vec<Subscription> {
-        let Some(player) = Self::player(cx) else {
-            return Vec::new();
-        };
-        let at = (session, channel);
-        player.update(cx, |p, _| *p.shown.entry(at).or_default() += 1);
-        let window = list.read(cx).window().clone();
-        let redraw = list.downgrade();
-        let (rows, app, weak) = (player.clone(), cx.to_async(), player.downgrade());
-        vec![
-            cx.observe(&player, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }),
-            cx.observe(&window, move |_, window, cx| {
-                let current = rows.read(cx).current.as_ref();
-                let gone = current.is_some_and(|c| {
-                    c.shown_at() == Some(at)
-                        && c.place.is_some_and(|(_, m)| window.read(cx).was_deleted(m))
-                });
-                if gone {
-                    rows.update(cx, |p, cx| {
-                        p.stop();
-                        cx.notify();
-                    });
-                }
-            }),
-            // Later: a list for the same conversation may take its place now.
-            Subscription::new(move || {
-                app.spawn(async move |cx| weak.update(cx, |p, cx| p.leave(at, cx)))
-                    .detach();
-            }),
-        ]
-    }
-
     /// Play or pause: loads and plays `attachment` of the message at `place`
     /// (stopping any other clip), pauses it while it plays, plays it on while
     /// paused. Nothing while it loads.
@@ -406,14 +373,19 @@ impl Clips {
                 head.pause();
                 c.player.update(cx, |_, cx| cx.notify());
             }
-            ClipView::Active { .. } if c.player.read(cx).in_memory() => {
+            ClipView::Active { .. } if c.player.read(cx).has_in_memory(&key) => {
                 c.player.update(cx, |p, cx| {
                     p.open(c.out.as_ref(), cx);
                     cx.notify();
                 });
             }
             ClipView::Active { .. } | ClipView::Idle | ClipView::Failed => {
-                Self::load(&c, key, attachment, place, cx);
+                // A voice message can look like one by its type.
+                if is_video(attachment) && clips::voice_clip(attachment).is_none() {
+                    Self::load_video(&c, key, attachment, place, cx);
+                } else {
+                    Self::load(&c, key, attachment, place, cx);
+                }
             }
         }
     }
@@ -437,21 +409,10 @@ impl Clips {
         );
         let voice = clips::voice_clip(attachment).is_some();
         let generation = c.player.update(cx, |p, cx| {
-            let rest = p.rest(&key);
-            p.stop();
             if voice {
                 p.marks.entry(key.clone()).or_default();
             }
-            p.failed.remove(&key);
-            p.generation = p.generation.wrapping_add(1);
-            p.current = Some(Current {
-                key: key.clone(),
-                place,
-                generation: p.generation,
-                now: Now::Loading { _job: job, rest },
-            });
-            cx.notify();
-            p.generation
+            p.begin(key.clone(), place, Job::Clip(job), None, cx)
         });
         let out = Arc::clone(&c.out);
         let player = c.player.downgrade();
@@ -480,40 +441,5 @@ impl Clips {
                 player.update(cx, |_, cx| cx.notify());
             }
         }
-    }
-
-    /// Turns clip sound off or on, for the playing clip and the next ones.
-    pub fn toggle_mute(cx: &mut App) {
-        let Some(player) = Self::player(cx) else {
-            return;
-        };
-        player.update(cx, |p, cx| {
-            p.muted = !p.muted;
-            p.sound_changed(cx);
-        });
-    }
-
-    /// How loud clips play, 0 to 1; 0 while they are muted.
-    pub fn volume(cx: &App) -> f32 {
-        cx.try_global::<Self>().map_or(1., |c| {
-            let p = c.player.read(cx);
-            if p.muted { 0. } else { p.volume }
-        })
-    }
-
-    /// Plays clips at `volume`, 0 to 1, the playing one and the next ones,
-    /// until the app quits. Zero mutes, and the sound comes back as loud as
-    /// it was; anything else ends a mute.
-    pub fn set_volume(volume: f32, cx: &mut App) {
-        let Some(player) = Self::player(cx) else {
-            return;
-        };
-        player.update(cx, |p, cx| {
-            p.muted = volume <= 0.;
-            if !p.muted {
-                p.volume = volume.min(1.);
-            }
-            p.sound_changed(cx);
-        });
     }
 }

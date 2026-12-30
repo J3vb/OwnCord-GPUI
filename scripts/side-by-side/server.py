@@ -105,7 +105,7 @@ class Server:
 
 def fingerprint(server_bin):
     digest = hashlib.sha256()
-    for path in (Path(server_bin), HERE / "seed.py", HERE / "server.py"):
+    for path in (Path(server_bin), HERE / "seed.py", HERE / "server.py", *sorted(HERE.glob("*.mp4"))):
         digest.update(path.read_bytes())
     return digest.hexdigest()[:16]
 
