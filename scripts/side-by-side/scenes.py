@@ -57,7 +57,7 @@ SCENES = (
     Scene("main", see="general"),
     Scene("messages-up", (("wheel", 640, 400, -6),), "general"),
     Scene("messages-top", (("wheel", 640, 400, -14),), "Release plan"),
-    Scene("files", (("wheel", 640, 400, -3),), "greet.py"),
+    Scene("files", (("wheel", 640, 400, -5),), "notes.txt"),
     Scene("message-menu", (("ron", "Newest line 4"),), "Reply"),
     Scene("plus-menu", (("click", 314, 708),), "Upload"),
     Scene("emoji", (("key", "ctrl+e"),), "Search"),

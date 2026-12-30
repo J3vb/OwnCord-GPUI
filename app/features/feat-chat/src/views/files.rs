@@ -196,6 +196,7 @@ fn head(
                 .min_w_0()
                 .flex()
                 .flex_col()
+                .line_height(relative(1.2))
                 .child(
                     div()
                         .id(id("name"))
