@@ -35,7 +35,7 @@
 "app/features/feat-chat/src/views/voice_bar.rs" = 550
 "app/features/feat-connect/src/flow.rs" = 550
 "app/features/feat-connect/src/register.rs" = 600
-"app/features/feat-connect/src/view.rs" = 2350
+"app/features/feat-connect/src/view.rs" = 2200
 "app/features/feat-settings/src/account.rs" = 1300
 "app/features/feat-settings/src/account/view.rs" = 1100
 "app/features/feat-settings/src/diagnostics.rs" = 1000

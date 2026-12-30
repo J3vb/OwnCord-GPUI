@@ -343,4 +343,6 @@ keys! {
     /// The server did not get the log out.
     LogOutNotTold =
         "You are logged out on this PC, but {server} did not get the message. The sign-in stays valid there until it expires.";
+    /// Over the sign-in form.
+    ConnectSubtitle = "Connect to your server";
 }
