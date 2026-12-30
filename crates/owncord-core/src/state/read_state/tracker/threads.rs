@@ -82,7 +82,7 @@ impl ReadTracker {
         if !self.threads.remove(&thread) {
             return None;
         }
-        let old = self.rows.get(&thread).copied();
+        let old = self.get(thread);
         self.channel_gone(thread);
         (old != Some(UnreadRow::default())).then(|| delta(thread, UnreadRow::default()))
     }
