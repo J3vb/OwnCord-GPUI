@@ -3,6 +3,8 @@
 //!
 //! Ported from J3vb/OwnCord `Client/src/features/messaging/textPreview.ts`.
 
+use std::sync::Arc;
+
 use crate::highlight::{Language, Token, highlight};
 use crate::sanitize::push_message_text;
 
@@ -12,6 +14,10 @@ pub const MAX_BYTES: usize = 64 * 1024;
 pub const MAX_LINES: usize = 2000;
 /// The lines shown until it is expanded.
 pub const COLLAPSED_LINES: usize = 6;
+/// The most characters of one line that show: every frame lays all of them out.
+const MAX_LINE_CHARS: usize = 2000;
+/// The most bytes a preview holds, as tabs grow into spaces.
+const MAX_SHOWN: usize = 2 * MAX_BYTES;
 
 const TAB: usize = 8;
 
@@ -71,7 +77,7 @@ pub fn file_type(filename: &str) -> Option<FileType> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Colored {
     /// The text, without a newline at its end.
-    pub text: String,
+    pub text: Arc<str>,
     /// The pieces to colour, as ranges of `text`.
     pub tokens: Vec<Token>,
 }
@@ -111,8 +117,13 @@ pub fn preview_text(data: &[u8], size: u64, language: Option<Language>) -> Optio
     let mut full = String::with_capacity(body.len());
     let mut head_end = None;
     let mut lines = 0usize;
+    let mut filled = false;
     let mut rest = (!text.is_empty()).then(|| body.split('\n'));
     for line in rest.iter_mut().flatten().take(MAX_LINES) {
+        if full.len() >= MAX_SHOWN {
+            filled = true;
+            break;
+        }
         if lines == COLLAPSED_LINES {
             head_end = Some(full.len());
         }
@@ -122,22 +133,26 @@ pub fn preview_text(data: &[u8], size: u64, language: Option<Language>) -> Optio
         push_line(&mut full, line);
         lines = lines.saturating_add(1);
     }
-    let line_capped = rest.and_then(|mut r| r.next()).is_some();
+    let line_capped = !filled && rest.and_then(|mut r| r.next()).is_some();
     let read = u64::try_from(data.len()).unwrap_or(u64::MAX);
     let head = full.get(..head_end.unwrap_or(full.len())).unwrap_or(&full);
     Some(Preview {
         head: colored(head, language),
         full: colored(&full, language),
         lines,
-        truncated: line_capped || size > read,
+        truncated: filled || line_capped || size > read,
         line_capped,
     })
 }
 
 fn push_line(out: &mut String, line: &str) {
+    let from = out.len();
     let mut marks = 0;
     let mut column = 0usize;
     for (i, part) in line.split('\t').enumerate() {
+        if column > MAX_LINE_CHARS {
+            break;
+        }
         if i > 0 {
             let spaces = TAB.saturating_sub(column.checked_rem(TAB).unwrap_or(0));
             out.extend(std::iter::repeat_n(' ', spaces));
@@ -150,12 +165,17 @@ fn push_line(out: &mut String, line: &str) {
         let added = out.get(start..).unwrap_or_default().chars().count();
         column = column.saturating_add(added);
     }
+    let shown = out.get(from..).unwrap_or_default();
+    if let Some((cut, _)) = shown.char_indices().nth(MAX_LINE_CHARS) {
+        out.truncate(from.saturating_add(cut));
+        out.push('…');
+    }
 }
 
 fn colored(text: &str, language: Option<Language>) -> Colored {
     let out = highlight(text, language);
     Colored {
-        text: out.text.into_owned(),
+        text: out.text.into(),
         tokens: out.tokens,
     }
 }
@@ -193,8 +213,8 @@ mod tests {
             assert_eq!(text_of(data.as_bytes()).lines, lines, "{data:?}");
         }
         let p = text_of(b"\xEF\xBB\xBF1\r2\n3\n4\n5\n6\n7\n8\n");
-        assert_eq!(p.head.text, "1\n2\n3\n4\n5\n6");
-        assert_eq!(p.full.text, "1\n2\n3\n4\n5\n6\n7\n8");
+        assert_eq!(&*p.head.text, "1\n2\n3\n4\n5\n6");
+        assert_eq!(&*p.full.text, "1\n2\n3\n4\n5\n6\n7\n8");
         assert!(!p.truncated && !p.line_capped);
     }
 
@@ -205,7 +225,8 @@ mod tests {
         let p = text_of("x\n".repeat(MAX_LINES + 1).as_bytes());
         assert!(p.line_capped && p.truncated && p.lines == MAX_LINES);
 
-        let mut data = "a".repeat(MAX_BYTES - 1).into_bytes();
+        let mut data = format!("{}\n", "a".repeat(999)).repeat(66).into_bytes();
+        data.truncate(MAX_BYTES - 1);
         data.extend_from_slice("é tail".as_bytes());
         let p = preview_text(&data, data.len() as u64, None).unwrap();
         assert_eq!(p.full.text.len(), MAX_BYTES - 1, "no half character");
@@ -220,7 +241,22 @@ mod tests {
     #[test]
     fn controls_are_dropped_and_tabs_line_up() {
         let p = text_of("a\tb\n\u{202E}c\u{1b}[31md\u{7}\n12345678\te".as_bytes());
-        assert_eq!(p.full.text, "a       b\nc[31md\n12345678        e");
+        assert_eq!(&*p.full.text, "a       b\nc[31md\n12345678        e");
+    }
+
+    #[test]
+    fn a_long_line_is_cut() {
+        let p = text_of(format!("{}\nend", "é".repeat(MAX_LINE_CHARS + 1)).as_bytes());
+        let first = format!("{}…", "é".repeat(MAX_LINE_CHARS));
+        assert_eq!(*p.full.text, format!("{first}\nend"));
+    }
+
+    #[test]
+    fn tabs_do_not_grow_a_file_without_end() {
+        let data = format!("{}\n", "\t".repeat(200)).repeat(MAX_LINES);
+        let p = preview_text(&data.as_bytes()[..MAX_BYTES], MAX_BYTES as u64, None).unwrap();
+        assert!(p.full.text.len() <= MAX_SHOWN + 8 * MAX_LINE_CHARS);
+        assert!(p.truncated && !p.line_capped);
     }
 
     #[test]

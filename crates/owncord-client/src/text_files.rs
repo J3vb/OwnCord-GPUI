@@ -38,8 +38,9 @@ pub enum TextFile {
 /// A file's state for a view.
 pub type TextFileState = Fetched<TextFile>;
 
-/// Most files kept, as the current client keeps.
-const MAX_ENTRIES: usize = 50;
+/// Most files kept. Every row laid out asks again each frame, so this is well
+/// above what fits on screen.
+const MAX_ENTRIES: usize = 200;
 
 /// Fetches one session runs at once.
 const PER_SESSION: usize = 4;
@@ -211,7 +212,7 @@ mod tests {
         let Fetched::Ready(TextFile::Text(preview)) = settled(&files).await else {
             panic!("no text");
         };
-        assert_eq!(preview.full.text, "hi");
+        assert_eq!(&*preview.full.text, "hi");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -4,6 +4,10 @@
 //! Ported from J3vb/OwnCord `Client/src/features/messaging/textPreview.ts`
 //! and `.msg-textpreview` in `Client/src/styles/app/messages.css`.
 
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::sync::Arc;
+
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -14,10 +18,10 @@ use owncord_client::text_files::{
     COLLAPSED_LINES, Colored, FileType, MAX_BYTES, MAX_LINES, Preview,
 };
 use owncord_client::types::{Attachment, SessionId};
-use owncord_ui::code::selectable_code;
+use owncord_ui::code::{ColoredCode, code_highlights, colored_code, selectable_code};
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, UserText, pressable};
+use owncord_ui::{Key, Text, Theme, UserText, pressable, streamer};
 
 use super::{PreviewFold, frame, head};
 
@@ -111,7 +115,8 @@ pub(super) fn card(
             ))
     });
     let toggle = more.then(|| toggle(unfolded.is_some(), fold.toggle, at, cx));
-    let view = view(code, lines, unfolded, (fold.place, at), cx);
+    let drawn = drawn(code, file, cx);
+    let view = view(drawn, lines, unfolded, (fold.place, at), cx);
     let note = preview.truncated.then(|| {
         let note = if preview.line_capped {
             Text::new(Key::FileCutLines).arg("count", MAX_LINES.to_string())
@@ -149,10 +154,22 @@ pub(super) fn card(
         .into_any_element()
 }
 
+/// `code` as it may show: while streaming an invite in it names no server.
+fn drawn(code: &Colored, file: FileType, cx: &App) -> ColoredCode {
+    let colors = Theme::of(cx).colors;
+    match streamer::without_invites(&code.text, cx) {
+        Cow::Borrowed(_) => ColoredCode {
+            text: SharedString::from(Arc::clone(&code.text)),
+            highlights: code_highlights(&code.tokens, &colors),
+        },
+        Cow::Owned(hidden) => colored_code(&hidden, file.language, &colors),
+    }
+}
+
 /// The line numbers and the code. Only the code scrolls sideways; unfolded,
 /// both scroll up and down.
 fn view(
-    code: &Colored,
+    code: ColoredCode,
     lines: usize,
     unfolded: Option<ScrollHandle>,
     (place, (row, ix)): (u64, (usize, usize)),
@@ -163,8 +180,7 @@ fn view(
     let id =
         |part: &str| ElementId::NamedInteger(format!("preview-{part}-{ix}").into(), row as u64);
     let numbers: Vec<String> = (1..=lines).map(|n| n.to_string()).collect();
-    let text = SharedString::from(code.text.clone());
-    let selectable = selectable_code(id("text"), (place, ix), text, &code.tokens, cx);
+    let selectable = selectable_code(id("text"), (place, ix), code, cx);
     let body = div()
         .id(id("body"))
         .debug_selector(move || format!("file-preview-code-{row}-{ix}"))
@@ -178,6 +194,7 @@ fn view(
         .line_height(relative(LINE))
         .child(
             div()
+                .debug_selector(move || format!("file-preview-numbers-{row}-{ix}"))
                 .flex_none()
                 .py(px(PAD))
                 .pl(px(12.))
@@ -189,6 +206,7 @@ fn view(
         .child(
             div()
                 .id(id("sideways"))
+                .debug_selector(move || format!("file-preview-text-{row}-{ix}"))
                 .flex_1()
                 .min_w_0()
                 .py(px(PAD))
@@ -203,16 +221,17 @@ fn view(
         return body.into_any_element();
     };
     let scrolled = handle.clone();
+    let seen = Cell::new(handle.offset().y);
     body.max_h(px(UNFOLDED))
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .track_scroll(&handle)
         // The message list takes the wheel only once this is at its end.
-        .on_scroll(move |event, window, cx| {
-            let delta = event.delta.pixel_delta(window.line_height()).y;
-            let before = scrolled.offset().y - delta;
-            let can_go_up = delta > px(0.) && before < px(0.);
-            let can_go_down = delta < px(0.) && before > -scrolled.max_offset().y;
-            if can_go_up || can_go_down {
+        .on_scroll(move |_, _, cx| {
+            let end = -scrolled.max_offset().y;
+            let within = |y: Pixels| y.max(end).min(px(0.));
+            let now = scrolled.offset().y;
+            if within(seen.replace(now)) != within(now) {
                 cx.stop_propagation();
             }
         })

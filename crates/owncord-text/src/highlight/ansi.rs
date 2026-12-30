@@ -1,6 +1,9 @@
 //! `ansi` blocks: `ESC [ params m` sets the style of the text after it and is
 //! left out, as are other control sequences. An escape that starts no whole
 //! sequence stays as text.
+//!
+//! Ported from J3vb/OwnCord
+//! `Client/src/features/messaging/content/syntaxHighlight.ts` (AGPL-3.0).
 
 use std::borrow::Cow;
 

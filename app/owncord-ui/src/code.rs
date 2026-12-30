@@ -49,18 +49,21 @@ pub fn code_highlights(tokens: &[Token], colors: &Colors) -> Vec<(Range<usize>, 
         .collect()
 }
 
-/// `code` with `tokens` in their colours, as a part of what the mouse can
+/// `code` as a part of what the mouse can
 /// select. `place` is its message's place among the window's selectable
 /// texts, as its body has it, and `part` numbers the texts after the body.
 pub fn selectable_code(
     id: impl Into<ElementId>,
     (place, part): (u64, usize),
-    code: SharedString,
-    tokens: &[Token],
+    code: ColoredCode,
     cx: &App,
 ) -> impl IntoElement {
     let colors = Theme::of(cx).colors;
-    let drawn = StyledText::new(code.clone()).with_highlights(code_highlights(tokens, &colors));
+    let ColoredCode {
+        text: code,
+        highlights,
+    } = code;
+    let drawn = StyledText::new(code.clone()).with_highlights(highlights);
     let layout = drawn.layout().clone();
     let part = u64::try_from(part).map_or(PARTS - 1, |p| p.min(PARTS - 1));
     let order = place

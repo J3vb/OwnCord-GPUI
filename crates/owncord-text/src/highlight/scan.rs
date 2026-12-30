@@ -2,6 +2,9 @@
 //! then a word, which is coloured when it is a keyword. A pattern gets the
 //! text before the place, for what it looks back at, and the text from it,
 //! and says how many bytes it takes.
+//!
+//! Ported from J3vb/OwnCord
+//! `Client/src/features/messaging/content/syntaxHighlight.ts` (AGPL-3.0).
 
 use super::{Token, TokenStyle};
 

@@ -1,4 +1,7 @@
 //! The languages: the tags that name one and what it colours.
+//!
+//! Ported from J3vb/OwnCord
+//! `Client/src/features/messaging/content/syntaxHighlight.ts` (AGPL-3.0).
 
 use super::TokenStyle::{Comment, Deleted, Inserted, Keyword, Number, String as Str};
 use super::scan::{self, Matcher, Spec};
