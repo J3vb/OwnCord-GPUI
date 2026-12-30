@@ -1,12 +1,13 @@
 //! The pictures of a video, one library per format (D-700). Each gives its
 //! pictures as [`Planes`], at once and in the order they are decoded.
 
-use std::sync::Arc;
+mod h264;
 
 use rav1d_safe::Planes as Av1Planes;
-use rusty_h264_decoder::{DecodeError, Decoder as H264, Decoder16 as H264Deep};
+use rusty_h264_decoder::{Decoder as H264, Decoder16 as H264Deep};
 use rusty_vp9::{BitReader, Vp9Decoder, parse_uncompressed_header};
 
+use self::h264::Lengths;
 use super::picture::{Plane, Planes};
 use super::{Codec, Colors, MAX_PIXELS, VideoError};
 
@@ -19,20 +20,10 @@ pub(super) enum Decoder {
     Av1(Box<rav1d_safe::Decoder>),
 }
 
-/// How the pieces of an H.264 picture are told apart in the file: each has its
-/// length in front of it.
-pub(super) struct Lengths {
-    size: usize,
-    /// The piece with its start codes, kept for its memory.
-    unit: Vec<u8>,
-}
-
-const START: [u8; 4] = [0, 0, 0, 1];
-
 impl Decoder {
     pub(super) fn new(codec: &Codec) -> Result<Self, VideoError> {
         Ok(match codec {
-            Codec::H264(setup) => return h264(setup),
+            Codec::H264(setup) => return h264::open(setup),
             Codec::Vp8 => {
                 let mut decoder = vp8_decoder::Decoder::new();
                 decoder.set_max_pixels(MAX_PIXELS);
@@ -110,57 +101,6 @@ impl Decoder {
 
 fn damaged<E>(_: E) -> VideoError {
     VideoError::Corrupt
-}
-
-/// A decoder from what an `avcC` box holds (ISO/IEC 14496-15): the size of the
-/// lengths, then the parameter sets.
-fn h264(setup: &Arc<[u8]>) -> Result<Decoder, VideoError> {
-    let size = usize::from(setup.get(4).ok_or(VideoError::Corrupt)? & 3) + 1;
-    let mut head = Vec::new();
-    let mut rest = setup.get(5..).unwrap_or_default();
-    for bits in [31, 255] {
-        let Some((count, mut sets)) = rest.split_first() else {
-            break;
-        };
-        for _ in 0..count & bits {
-            let (len, after) = sets.split_first_chunk().ok_or(VideoError::Corrupt)?;
-            let len = usize::from(u16::from_be_bytes(*len));
-            let (set, after) = after.split_at_checked(len).ok_or(VideoError::Corrupt)?;
-            head.extend(START);
-            head.extend(set);
-            sets = after;
-        }
-        rest = sets;
-    }
-    let lengths = Lengths {
-        size,
-        unit: Vec::new(),
-    };
-    let mut decoder = Box::new(H264::new());
-    match decoder.decode(&head) {
-        Ok(_) => Ok(Decoder::H264(decoder, lengths)),
-        Err(DecodeError::Unsupported("bit depth > 8")) => {
-            let mut decoder = Box::new(H264Deep::new());
-            decoder.decode(&head).map_err(|_| VideoError::Unsupported)?;
-            Ok(Decoder::H264Deep(decoder, lengths))
-        }
-        Err(DecodeError::Unsupported(_)) => Err(VideoError::Unsupported),
-        Err(_) => Err(VideoError::Corrupt),
-    }
-}
-
-impl Lengths {
-    fn unit(&mut self, mut data: &[u8]) -> Result<&[u8], VideoError> {
-        self.unit.clear();
-        while let Some((len, rest)) = data.split_at_checked(self.size) {
-            let len = len.iter().fold(0, |n, b| n << 8 | usize::from(*b));
-            let (piece, rest) = rest.split_at_checked(len).ok_or(VideoError::Corrupt)?;
-            self.unit.extend(START);
-            self.unit.extend(piece);
-            data = rest;
-        }
-        Ok(&self.unit)
-    }
 }
 
 /// The frames of a VP9 packet: it may end with a list of their sizes (Annex B
@@ -282,18 +222,7 @@ fn av1(frame: &rav1d_safe::Frame, take: &mut dyn FnMut(Planes<'_>)) {
 /// itself.
 pub(super) fn is_key(codec: &Codec, data: &[u8]) -> bool {
     match codec {
-        Codec::H264(setup) => {
-            let size = usize::from(setup.get(4).copied().unwrap_or(3) & 3) + 1;
-            let mut rest = data;
-            while let Some((len, after)) = rest.split_at_checked(size) {
-                let len = len.iter().fold(0, |n, b| n << 8 | usize::from(*b));
-                if after.first().is_some_and(|first| first & 31 == 5) {
-                    return true;
-                }
-                rest = after.get(len..).unwrap_or_default();
-            }
-            false
-        }
+        Codec::H264(setup) => h264::is_key(setup, data),
         Codec::Vp8 => data.first().is_some_and(|first| first & 1 == 0),
         Codec::Vp9 => vp9_frames(data).first().is_some_and(|frame| {
             let head = parse_uncompressed_header(&mut BitReader::new(frame), &[(0, 0); 8]);

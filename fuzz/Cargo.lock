@@ -2422,6 +2422,7 @@ dependencies = [
  "rav1d-safe",
  "regex",
  "rtrb",
+ "rusty_h264-common",
  "rusty_h264-decoder",
  "rusty_vp9",
  "secrecy",

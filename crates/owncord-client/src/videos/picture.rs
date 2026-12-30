@@ -67,6 +67,9 @@ impl std::fmt::Debug for Picture {
     }
 }
 
+/// The largest of those squares: the sum of its samples still fits.
+const MAX_STEP: usize = 512;
+
 /// One plane read in squares of `step` samples, each as their mean.
 struct Shrunk<'a> {
     plane: Plane<'a>,
@@ -215,7 +218,7 @@ pub(super) fn paint(
     let times = |size: usize, fit: u32| size / (fit.max(1) as usize);
     let step = times(planes.width, across)
         .min(times(planes.height, down))
-        .max(1);
+        .clamp(1, MAX_STEP);
     let (width, height) = (planes.width.div_ceil(step), planes.height.div_ceil(step));
     if width == 0 || height == 0 {
         return Err(VideoError::Corrupt);
@@ -369,5 +372,23 @@ fn turned(bgra: Vec<u8>, (width, height): (usize, usize), turn: Turn) -> Picture
             }
             picture(all, height, width)
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    /// Edge case: the largest and lightest picture there is, shown tiny.
+    #[test]
+    fn the_sum_of_many_samples_fits() {
+        let all = vec![(1 << 14) - 1; 2304 * 4096];
+        let half = vec![1 << 13; 1152 * 2048];
+        let data = [&all, &half, &half].map(|plane| Plane::Words(plane));
+        let planes = Planes::packed((4096, 2304), data).deep(14);
+        let picture = paint(&planes, &Shape::new(4096, 2304, None), (1, 1)).unwrap();
+        assert_eq!((picture.width, picture.height), (8, 5));
+        assert_eq!(picture.bgra, [255; 8 * 5 * 4]);
     }
 }

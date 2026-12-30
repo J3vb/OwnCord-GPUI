@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use libfuzzer_sys::fuzz_target;
-use owncord_client::videos::{Video, VideoFile};
+use owncord_client::videos::{Showing, Video, VideoFile};
 
 fuzz_target!(
     init: {
@@ -14,6 +14,8 @@ fuzz_target!(
     },
     |data: &[u8]| {
         let file = Arc::new(VideoFile::whole(data));
-        let _ = Video::poster(file, (64, 64));
+        let _ = Video::poster(Arc::clone(&file), (64, 64));
+        // Its length and its sound are read here, more pictures by its thread.
+        let _ = Showing::new(file, (64, 64));
     }
 );

@@ -31,3 +31,5 @@ make -i vp9.webm -c copy -f webm -live 1 - > live.webm
 make "${from[@]}" -c:v libaom-av1 -crf 12 -cpu-used 8 -pix_fmt yuv420p -c:a libopus -b:a 32k av1.mp4
 make "${from[@]}" -c:v libaom-av1 -crf 12 -cpu-used 8 -pix_fmt yuv420p10le -an av1-deep.webm
 make "${from[@]}" -c:v libx265 -x265-params log-level=error -tag:v hvc1 -pix_fmt yuv420p "${aac[@]}" hevc.mov
+# Every third picture, all from one place to start at, and a longer sound.
+make -i all.mkv -vf "select=not(mod(n\,3))" -r 5 -g 100 "${x264[@]}" -bf 0 -af apad=pad_dur=1 "${aac[@]}" slow.mp4

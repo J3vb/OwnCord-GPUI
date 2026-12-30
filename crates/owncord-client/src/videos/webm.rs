@@ -125,6 +125,7 @@ impl Webm {
     pub(super) fn open(file: Arc<VideoFile>) -> Result<Self, VideoError> {
         let header = Place::of(&file, 0)?.ok_or(VideoError::Unsupported)?;
         let after = header.end.ok_or(VideoError::Unsupported)?;
+        let start = header.read(&file, true)?;
         let segment = Place::of(&file, after)?.ok_or(VideoError::Unsupported)?;
         if header.id != EBML || segment.id != SEGMENT {
             return Err(VideoError::Unsupported);
@@ -172,13 +173,7 @@ impl Webm {
             cues = place.read(&file, false).ok();
         }
         let cues = cues.map(|body| points(&body, segment.data, (first, end), tick));
-        let head = [
-            &file.read(0, after)?,
-            OPEN_SEGMENT.as_slice(),
-            &info,
-            &tracks,
-        ]
-        .concat();
+        let head = [&start, OPEN_SEGMENT.as_slice(), &info, &tracks].concat();
         let mut webm = Self {
             file,
             head,
@@ -234,7 +229,7 @@ impl Webm {
                 FormatOptions::default(),
                 MetadataOptions::default(),
             )
-            .map_err(|_| VideoError::Corrupt)
+            .map_err(|_| self.file.end().unwrap_or(VideoError::Corrupt))
     }
 
     pub(super) fn codec(&self) -> Codec {
@@ -266,6 +261,9 @@ impl Webm {
             return Ok(length);
         }
         let last = self.all().last().map_or(self.first, |cluster| cluster.at);
+        if let Some(why) = self.file.end() {
+            return Err(why);
+        }
         let mut packets = self.packets(last, TrackType::Video)?;
         // The last cluster may have only sound.
         packets.track = None;

@@ -5,6 +5,7 @@
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::Notify;
@@ -28,6 +29,8 @@ pub struct VideoFile {
     /// How much is fetched past the last place read before anything asks.
     ahead: u64,
     state: Mutex<State>,
+    /// Whether any read waits, for who must not wait for the lock.
+    waits: AtomicBool,
     arrived: Condvar,
     asked: Notify,
 }
@@ -57,6 +60,7 @@ impl VideoFile {
                 read: 0,
                 end: None,
             }),
+            waits: AtomicBool::new(false),
             arrived: Condvar::new(),
             asked: Notify::new(),
         }
@@ -81,7 +85,7 @@ impl VideoFile {
 
     /// Whether a read waits for bytes that did not arrive yet.
     pub fn is_waiting(&self) -> bool {
-        !self.lock().waiting.is_empty()
+        self.waits.load(Ordering::Acquire)
     }
 
     /// Ends every read that waits, now and later, with `why`. Reads of what
@@ -97,8 +101,8 @@ impl VideoFile {
     }
 
     /// Adds `bytes`, which start at `at`. Only whole pieces count, and the
-    /// last one of the file.
-    pub(super) fn put(&self, at: u64, bytes: &[u8]) {
+    /// last one of the file. Says whether any of them were not there yet.
+    pub(super) fn put(&self, at: u64, bytes: &[u8]) -> bool {
         let skip = at.next_multiple_of(PIECE) - at;
         let first = at.saturating_add(skip) / PIECE;
         let bytes = usize::try_from(skip)
@@ -106,6 +110,7 @@ impl VideoFile {
             .and_then(|skip| bytes.get(skip..))
             .unwrap_or_default();
         let mut state = self.lock();
+        let mut added = false;
         for (ix, piece) in (first..).zip(bytes.chunks(PIECE as usize)) {
             let slot = usize::try_from(ix)
                 .ok()
@@ -116,11 +121,13 @@ impl VideoFile {
             {
                 *slot = Some(Arc::from(piece));
                 state.there += 1;
+                added = true;
             }
         }
         state.trim();
         drop(state);
         self.arrived.notify_all();
+        added
     }
 
     /// What to fetch next, in whole pieces; `None` when nothing is needed.
@@ -151,8 +158,9 @@ impl VideoFile {
         self.asked.notified().await;
     }
 
-    pub(super) fn is_stopped(&self) -> bool {
-        self.lock().end.is_some()
+    /// Why reads that wait end, once they do.
+    pub(super) fn end(&self) -> Option<VideoError> {
+        self.lock().end
     }
 
     /// The `len` bytes at `at`, once they are there. Blocks: never call it on
@@ -175,12 +183,16 @@ impl VideoFile {
             if let Some(why) = state.end {
                 return Err(why);
             }
+            // What was fetched for another place makes room for this one.
+            state.read = place;
             state.waiting.push(ix);
+            self.waits.store(true, Ordering::Release);
             self.asked.notify_one();
             state = (self.arrived.wait(state)).unwrap_or_else(PoisonError::into_inner);
             if let Some(mine) = state.waiting.iter().position(|w| *w == ix) {
                 state.waiting.swap_remove(mine);
             }
+            (self.waits).store(!state.waiting.is_empty(), Ordering::Release);
         }
         if state.read / PIECE != end / PIECE {
             self.asked.notify_one();
@@ -192,18 +204,21 @@ impl VideoFile {
 
 impl State {
     /// Lets go of what was read longest ago, or is furthest ahead, when more
-    /// is there than is kept. It is fetched again when it is read again.
+    /// is there than is kept. It is fetched again when it is read again. What
+    /// a read waits for stays until that read has it.
     fn trim(&mut self) {
         let from = usize::try_from(self.read.saturating_sub(BEHIND) / PIECE).unwrap_or(0);
         let from = from.min(self.pieces.len());
-        let needed = from + KEPT / 2;
-        let (before, after) = self.pieces.split_at_mut(from);
-        let far = after.iter_mut().skip(needed - from).rev();
-        for slot in before.iter_mut().chain(far) {
+        let ahead = from + KEPT / 2..self.pieces.len();
+        for ix in (0..from).chain(ahead.rev()) {
             if self.there <= KEPT {
                 return;
             }
-            self.there -= usize::from(slot.take().is_some());
+            if self.waiting.contains(&ix) {
+                continue;
+            }
+            let gone = self.pieces.get_mut(ix).and_then(Option::take);
+            self.there -= usize::from(gone.is_some());
         }
     }
 }
@@ -267,5 +282,55 @@ impl symphonia::core::io::MediaSource for Joined {
 
     fn byte_len(&self) -> Option<u64> {
         None
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    const MB: u64 = 1024 * 1024;
+
+    /// Edge case: more was fetched than is kept, and then a read goes back to
+    /// what was let go, or two readers are far apart.
+    #[test]
+    fn a_read_gets_what_it_waits_for_when_much_is_kept() {
+        let file = &VideoFile::new(400 * MB, 16 * MB);
+        for at in (0..200 * MB).step_by(RUN as usize) {
+            file.put(at, &vec![1; RUN as usize]);
+            file.read(at, RUN).unwrap();
+        }
+        std::thread::scope(|scope| {
+            let read = |places: [u64; 3]| {
+                move || {
+                    let read = |at: u64| file.read(at * MB, 1000).map(|bytes| bytes.len());
+                    places.map(read)
+                }
+            };
+            let readers = [
+                scope.spawn(read([10, 150, 20])),
+                scope.spawn(read([390, 30, 300])),
+            ];
+            let began = Instant::now();
+            let mut fetches = 0;
+            while !readers.iter().all(|reader| reader.is_finished()) {
+                if let Some(range) = file.wanted() {
+                    file.put(range.start, &vec![1; (range.end - range.start) as usize]);
+                    fetches += 1;
+                } else {
+                    std::thread::yield_now();
+                }
+                if began.elapsed() > Duration::from_secs(20) {
+                    file.stop(VideoError::Fetch);
+                }
+            }
+            for reader in readers {
+                assert_eq!(reader.join().unwrap(), [Ok(1000); 3], "{fetches} fetches");
+            }
+        });
+        assert!(file.lock().there <= KEPT + 2);
     }
 }

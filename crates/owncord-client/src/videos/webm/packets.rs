@@ -7,11 +7,7 @@ use symphonia::core::formats::{FormatReader, TrackType};
 use symphonia::core::units::TimeBase;
 
 use crate::videos::file::VideoFile;
-use crate::videos::{Codec, Unit, VideoError, decoder};
-
-/// How many packets are read ahead to know that no picture is still to come
-/// that is shown before the ones decoded: as many as H.264 lets one wait.
-const AHEAD: usize = 16;
+use crate::videos::{Codec, REORDER, Unit, VideoError, decoder};
 
 /// A packet, and how long it lasts when the file says so.
 pub(super) struct Packet {
@@ -62,10 +58,14 @@ impl Packets {
             let packet = match self.format.next_packet() {
                 Ok(Some(packet)) => packet,
                 Ok(None) => return Ok(None),
-                // A file cut short ends at the cut, one that stopped does not.
-                Err(SymError::IoError(_)) if !self.file.is_stopped() => return Ok(None),
-                Err(SymError::IoError(_)) => return Err(VideoError::Stopped),
-                Err(_) => return Err(VideoError::Corrupt),
+                Err(error) => {
+                    return match (self.file.end(), error) {
+                        (Some(why), _) => Err(why),
+                        // A file cut short ends at the cut.
+                        (None, SymError::IoError(_)) => Ok(None),
+                        (None, _) => Err(VideoError::Corrupt),
+                    };
+                }
             };
             if self.track.is_some_and(|track| track != packet.track_id) {
                 continue;
@@ -86,6 +86,7 @@ impl Packets {
                 unit: Unit {
                     time,
                     settled: i64::MAX,
+                    next: i64::MAX,
                     key,
                     trim: (packet.trim_start.get(), packet.trim_end.get()),
                     data: packet.data.into_vec(),
@@ -107,9 +108,10 @@ impl Packets {
     }
 
     pub(in crate::videos) fn next(&mut self) -> Result<Option<Unit>, VideoError> {
-        // Only H.264 shows pictures in another order than they are decoded.
+        // Only H.264 shows pictures in another order than they are decoded:
+        // what was read ahead says that none is still to come before one.
         let ahead = if matches!(self.codec, Some(Codec::H264(_))) {
-            AHEAD
+            REORDER
         } else {
             1
         };
@@ -123,6 +125,7 @@ impl Packets {
             return Ok(None);
         }
         let mut unit = self.ahead.remove(0).unit;
+        unit.before(self.ahead.iter().map(|p| p.time));
         unit.settled = self.ahead.iter().map(|p| p.time).min().unwrap_or(i64::MAX);
         Ok(Some(unit))
     }

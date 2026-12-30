@@ -14,7 +14,7 @@ use tokio::sync::Notify;
 
 use super::decoder::Decoder;
 use super::sound::VideoSound;
-use super::{Picture, Units, Video, VideoError, VideoFile, picture};
+use super::{Picture, REORDER, Units, Video, VideoError, VideoFile, picture};
 use crate::clips::{AudioOut, AudioStream, Fill, OUT_RATE, Playhead, long};
 
 /// How many pictures wait for their time.
@@ -39,7 +39,8 @@ const BACK: i64 = 50_000_000;
 /// The most packets in a row that cannot be decoded.
 const MAX_BAD: usize = 300;
 
-/// Decoded pictures that wait until no earlier one can come.
+/// Decoded pictures that wait until no earlier one can come, at most
+/// [`REORDER`] of them: a file that wants more shows the first too early.
 #[derive(Default)]
 pub(super) struct Held(Vec<(i64, Picture)>);
 
@@ -55,12 +56,16 @@ impl Held {
 
     /// The first one, when nothing before `settled` is still to come.
     pub(super) fn first_until(&mut self, settled: i64) -> Option<Picture> {
-        let ready = self.0.first().is_some_and(|(time, _)| *time <= settled);
-        ready.then(|| self.take_first()).flatten()
+        (self.ready(settled) > 0).then(|| self.take_first())?
+    }
+
+    fn ready(&self, settled: i64) -> usize {
+        let ready = self.0.partition_point(|(time, _)| *time <= settled);
+        ready.max(self.0.len().saturating_sub(REORDER))
     }
 
     fn until(&mut self, settled: i64) -> impl Iterator<Item = (i64, Picture)> + '_ {
-        let ready = self.0.partition_point(|(time, _)| *time <= settled);
+        let ready = self.ready(settled);
         self.0.drain(..ready)
     }
 }
@@ -72,6 +77,8 @@ struct Screen {
     changed: Notify,
     /// The size the pictures are shown at, in pixels.
     fit: (u32, u32),
+    /// No picture is ready, and the thread reads the file for the next one.
+    dry: AtomicBool,
     stop: AtomicBool,
     failed: AtomicBool,
 }
@@ -111,6 +118,7 @@ impl Showing {
                 now: Mutex::new(None),
                 changed: Notify::new(),
                 fit,
+                dry: AtomicBool::new(true),
                 stop: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
             });
@@ -159,9 +167,18 @@ impl Showing {
         }
     }
 
-    /// The output callback for its sound, from where it is.
+    /// The output callback for its sound, from where it is. The sound stands
+    /// still while the pictures wait for the file.
     pub fn fill(&self) -> Fill {
-        long::fill(Arc::clone(&self.sound) as _, Arc::clone(self.head()))
+        let mut fill = long::fill(Arc::clone(&self.sound) as _, Arc::clone(self.head()));
+        let (file, screen) = (Arc::clone(&self.file), Arc::clone(&self.screen));
+        Box::new(move |out, channels| {
+            if screen.dry.load(Ordering::Acquire) && file.is_waiting() {
+                out.fill(0.);
+            } else {
+                fill(out, channels);
+            }
+        })
     }
 
     /// Jumps to `fraction` (0 to 1) of it.
@@ -295,10 +312,11 @@ impl<'a> Projector<'a> {
     }
 
     fn jump(&mut self, at: i64) -> Result<(), VideoError> {
+        self.queue.clear();
+        self.screen.dry.store(true, Ordering::Release);
         self.units = self.video.pictures(at)?;
         self.decoder = Decoder::new(&self.video.codec)?;
         self.held = Held::default();
-        self.queue.clear();
         self.decoded = self.video.start_near(at).unwrap_or(i64::MIN);
         self.over = false;
         self.fresh = true;
@@ -322,7 +340,10 @@ impl<'a> Projector<'a> {
     }
 
     fn decode(&mut self, at: i64) -> Result<(), VideoError> {
-        let unit = match self.units.next() {
+        (self.screen.dry).store(self.queue.is_empty(), Ordering::Release);
+        let unit = self.units.next();
+        self.screen.dry.store(false, Ordering::Release);
+        let unit = match unit {
             Ok(Some(unit)) => unit,
             // What is damaged further on ends there.
             Ok(None) | Err(VideoError::Corrupt) => {
@@ -333,7 +354,8 @@ impl<'a> Projector<'a> {
             Err(why) => return Err(why),
         };
         let late = unit.time.saturating_add(LATE) < at;
-        let skip = late && !self.fresh && self.shown.elapsed() < SIGN_OF_LIFE;
+        // The last one whose time has come is always shown: it stays.
+        let skip = late && unit.next <= at && !self.fresh && self.shown.elapsed() < SIGN_OF_LIFE;
         let fit = self.screen.fit;
         let mut painted = None;
         let done = self.decoder.decode(&unit.data, &mut |planes| {
@@ -364,19 +386,26 @@ impl SilentClock {
     /// Frames for each call of the callback: a hundredth of a second.
     const FRAMES: usize = OUT_RATE as usize / 100;
 
+    /// How far behind it may be before it goes on from now: the computer
+    /// slept.
+    const BEHIND: Duration = Duration::from_secs(1);
+
     /// Starts calling `fill`.
     pub fn start(mut fill: Fill) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let work = move || {
             let mut out = [0.; Self::FRAMES * 2];
-            let (began, mut done) = (Instant::now(), 0_u32);
+            let (mut began, mut done) = (Instant::now(), 0_u32);
             while !stopped.load(Ordering::Acquire) {
                 let due = Duration::from_millis(10) * done;
                 let ahead = due.saturating_sub(began.elapsed());
                 if ahead > Duration::ZERO {
                     std::thread::park_timeout(ahead);
                     continue;
+                }
+                if began.elapsed() > due + Self::BEHIND {
+                    (began, done) = (Instant::now(), 0);
                 }
                 fill(&mut out, 2);
                 done = done.saturating_add(1);
@@ -399,5 +428,49 @@ impl Drop for SilentClock {
 impl AudioStream for SilentClock {
     fn failed(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+
+    /// Edge case: a file whose every picture is shown before the ones that
+    /// were decoded.
+    #[test]
+    fn only_so_many_pictures_wait() {
+        let picture = Picture {
+            width: 1,
+            height: 1,
+            bgra: vec![0; 4],
+        };
+        let (mut held, mut other) = (Held::default(), Held::default());
+        for time in (0..100).rev() {
+            held.add(time, picture.clone());
+            held.until(i64::MIN).for_each(drop);
+            other.add(time, picture.clone());
+            other.first_until(i64::MIN);
+            assert!(held.0.len() <= REORDER && other.0.len() <= REORDER);
+        }
+        assert_eq!(held.until(i64::MAX).count(), REORDER);
+    }
+
+    /// Edge case: the computer sleeps while a video without sound plays.
+    #[test]
+    fn a_clock_that_slept_does_not_catch_up() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let began = Instant::now();
+        let _clock = SilentClock::start(Box::new(move |_, _| {
+            if counted.fetch_add(1, Ordering::Relaxed) == 0 {
+                owncord_testutil::nap(Duration::from_millis(1500));
+            }
+        }));
+        owncord_testutil::nap(Duration::from_millis(1700));
+        // All of them a hundredth of a second apart, but for the sleep.
+        let most = (began.elapsed().as_millis() - 1500) / 10 + 2;
+        assert!(calls.load(Ordering::Relaxed) as u128 <= most);
     }
 }

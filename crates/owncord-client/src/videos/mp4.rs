@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use self::boxes::{Boxes, Fields, full};
 use super::file::VideoFile;
-use super::{Codec, Shape, SoundFormat, Turn, Unit, VideoError, nanos};
+use super::{Codec, REORDER, Shape, SoundFormat, Turn, Unit, VideoError, nanos};
 
 /// The most bytes the boxes about the tracks may take together: some twenty
 /// hours of video.
@@ -20,6 +20,10 @@ const MAX_INDEX: u64 = 64 * 1024 * 1024;
 
 /// The most pieces (pictures, packets of sound) of one track.
 const MAX_SAMPLES: usize = 2_000_000;
+
+/// The most bytes of one of them: far more than a picture of the largest size
+/// takes.
+const MAX_SAMPLE: u32 = 32 * 1024 * 1024;
 
 /// The most boxes a file may be made of.
 const MAX_BOXES: usize = 200_000;
@@ -84,14 +88,21 @@ impl<F> Track<F> {
         else {
             return Ok(None);
         };
+        if sample.len > MAX_SAMPLE {
+            return Err(VideoError::Corrupt);
+        }
         let settled = settled.first().map_or(i64::MAX, |t| nanos(*t, self.scale));
-        Ok(Some(Unit {
+        let mut unit = Unit {
             time: nanos(sample.time, self.scale),
             settled,
+            next: i64::MAX,
             key: sample.key,
             data: file.read(sample.at, sample.len.into())?,
             trim: (0, 0),
-        }))
+        };
+        let later = self.samples.iter().skip(ix + 1).take(REORDER);
+        unit.before(later.map(|s| nanos(s.time, self.scale)));
+        Ok(Some(unit))
     }
 }
 

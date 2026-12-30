@@ -14,11 +14,14 @@
 use std::future::pending;
 use std::ops::Range;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use owncord_client::types::SessionId;
-use owncord_client::videos::{Load, PartFetch, Showing, Video, VideoError, VideoFile, start_load};
+use owncord_client::videos::{
+    Load, PartFetch, Showing, SilentClock, Video, VideoError, VideoFile, start_load,
+};
 use owncord_transport::{MediaPart, Phase, TransportError};
 
 const FIT: (u32, u32) = (96, 64);
@@ -30,7 +33,10 @@ enum Answer {
     Part,
     /// The whole file: something between left out the range.
     Whole,
+    /// The start of it, less than a piece the client keeps.
+    Short,
     Drop,
+    Busy,
     Gone,
     Never,
 }
@@ -86,16 +92,17 @@ impl PartFetch for Server {
             Answer::Whole => 0..total,
             _ => range.start..range.end.min(total),
         };
-        let bytes = self.file[range.start as usize..range.end as usize].to_vec();
+        let mut bytes = self.file[range.start as usize..range.end as usize].to_vec();
         Box::pin(async move {
             match answer {
                 Answer::Part => {}
+                Answer::Short => bytes.truncate(1000),
                 Answer::Whole if total <= whole => {}
                 Answer::Whole => return Err(TransportError::BodyTooLarge { cap: whole }),
                 Answer::Drop => return Err(TransportError::Timeout(Phase::Body)),
-                Answer::Gone => {
+                Answer::Busy | Answer::Gone => {
                     return Err(TransportError::Http {
-                        status: 404,
+                        status: if answer == Answer::Busy { 503 } else { 404 },
                         api_code: None,
                     });
                 }
@@ -151,15 +158,17 @@ async fn a_poster_takes_only_the_parts_it_needs() {
 /// again, and after some tries the video fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_part_that_did_not_arrive_is_asked_for_again() {
-    let server = Server::new(large(3 * MB), |number, _| match number {
-        2 => Answer::Drop,
-        _ => Answer::Part,
-    });
-    poster(server.load(Load::Poster).await.unwrap())
-        .await
-        .unwrap();
-    let asked = server.asked();
-    assert_eq!(asked[1], asked[2], "{asked:?}");
+    for answer in [Answer::Drop, Answer::Busy] {
+        let server = Server::new(large(3 * MB), move |number, _| match number {
+            2 => answer,
+            _ => Answer::Part,
+        });
+        poster(server.load(Load::Poster).await.unwrap())
+            .await
+            .unwrap();
+        let asked = server.asked();
+        assert_eq!(asked[1], asked[2], "{asked:?}");
+    }
 
     let server = Server::new(large(3 * MB), |number, _| match number {
         1 => Answer::Part,
@@ -236,5 +245,134 @@ async fn a_video_nobody_watches_loads_no_further() {
     while weak.strong_count() > 0 {
         assert!(began.elapsed() < Duration::from_secs(20));
         tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Waits until `done`.
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let began = Instant::now();
+    while !done() {
+        assert!(began.elapsed() < Duration::from_secs(20), "{what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Edge case: a server that keeps giving less than a part.
+#[tokio::test(flavor = "multi_thread")]
+async fn parts_that_bring_nothing_end_the_load() {
+    let server = Server::new(large(3 * MB), |number, _| match number {
+        1 => Answer::Part,
+        _ => Answer::Short,
+    });
+    let file = server.load(Load::Poster).await.unwrap();
+    let read = tokio::time::timeout(Duration::from_secs(10), poster(Arc::clone(&file))).await;
+    file.stop(VideoError::Stopped);
+    assert_eq!(read, Ok(Err(VideoError::Fetch)));
+    assert_eq!(server.asked().len(), 2);
+}
+
+/// What is loaded beforehand may fail: only what is read ends the video.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_nothing_waits_for_may_not_come() {
+    let last = 3 * MB as u64;
+    let server = Server::new(large(4 * MB), move |number, range| {
+        if number == 1 || range.start >= last {
+            Answer::Part
+        } else {
+            Answer::Gone
+        }
+    });
+    let file = server.load(Load::Play).await.unwrap();
+    until("more is asked for", || server.asked().len() > 1).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    showing(file).await.unwrap();
+}
+
+/// A clip without sound whose pictures come long after its index, and where
+/// they start.
+fn apart() -> (Vec<u8>, u64) {
+    const GAP: usize = 3 * MB;
+    let mut file = include_bytes!("fixtures/videos/h264-deep.mp4").to_vec();
+    let find = |file: &[u8], name: &[u8]| file.windows(4).rposition(|n| n == name).unwrap();
+    let index = find(&file, b"moov") - 4;
+    let mut index = file.split_off(index);
+    let shift = (index.len() + GAP) as u32;
+    let place = find(&index, b"stco") + 12;
+    let entry = index[place..].first_chunk_mut::<4>().unwrap();
+    *entry = (u32::from_be_bytes(*entry) + shift).to_be_bytes();
+    index.extend((GAP as u32).to_be_bytes());
+    index.extend(b"free");
+    index.resize(shift as usize, 0);
+    let pictures = find(&file, b"mdat") - 4;
+    file.splice(pictures..pictures, index);
+    (file, (pictures + shift as usize) as u64)
+}
+
+/// Edge case: the network drops while a video without sound plays. It stands
+/// still until its pictures are there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_video_waits_for_its_pictures() {
+    let (file, pictures) = apart();
+    let down = Arc::new(AtomicBool::new(true));
+    let broken = Arc::clone(&down);
+    let server = Server::new(file, move |_, range| {
+        let needed = range.end > pictures;
+        if needed && broken.load(Ordering::Acquire) {
+            Answer::Drop
+        } else {
+            Answer::Part
+        }
+    });
+    let showing = showing(server.load(Load::Play).await.unwrap())
+        .await
+        .unwrap();
+    showing.head().play();
+    let _clock = SilentClock::start(showing.fill());
+    until("it waits", || showing.is_waiting()).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let at = showing.head().position();
+    assert!(at < Duration::from_millis(100), "{at:?}");
+    down.store(false, Ordering::Release);
+    until("it plays", || !showing.head().is_playing()).await;
+    assert!(!showing.failed());
+    assert_eq!(showing.head().position(), showing.length());
+}
+
+/// A WebM that says how long it is, with `size` bytes that say nothing before
+/// its last pictures.
+fn large_webm(size: usize) -> Vec<u8> {
+    let mut file = include_bytes!("fixtures/videos/live.webm").to_vec();
+    let find = |file: &[u8], id: &[u8]| file.windows(4).rposition(|n| n == id).unwrap();
+    let clusters = file.windows(4).enumerate();
+    let mut clusters = clusters.filter(|(_, n)| *n == [0x1F, 0x43, 0xB6, 0x75]);
+    let last = clusters.nth(1).unwrap().0;
+    let mut nothing = vec![0xEC, 1];
+    nothing.extend(&(size as u64).to_be_bytes()[1..]);
+    nothing.resize(size + nothing.len(), 0);
+    file.splice(last..last, nothing);
+    let about = find(&file, &[0x15, 0x49, 0xA9, 0x66]) + 4;
+    let mut length = vec![0x44, 0x89, 0x88];
+    length.extend(2000_f64.to_be_bytes());
+    file[about] += length.len() as u8;
+    file.splice(about + 1..=about, length);
+    file
+}
+
+/// Edge case: the network goes away for good while a video plays. The app
+/// hears of it, whatever the format.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_fails_when_the_rest_does_not_come() {
+    for file in [large_webm(3 * MB), apart().0] {
+        let server = Server::new(file, |number, _| match number {
+            1 => Answer::Part,
+            _ => Answer::Gone,
+        });
+        let showing = showing(server.load(Load::Play).await.unwrap()).await;
+        let showing = showing.unwrap();
+        showing.head().play();
+        let _clock = SilentClock::start(showing.fill());
+        until("it fails", || showing.failed()).await;
+        assert!(!showing.head().is_playing());
+        assert!(showing.head().position() < showing.length());
     }
 }

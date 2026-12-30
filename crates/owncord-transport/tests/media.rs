@@ -390,6 +390,18 @@ async fn a_part_that_was_not_asked_for_is_refused() {
     assert!(matches!(error, TransportError::BodyTooLarge { cap: 50 }));
 }
 
+/// Edge case: less of a part than there is. At the end of the file there is
+/// less than was asked for.
+#[tokio::test]
+async fn a_part_comes_whole_or_not() {
+    let (t, _) = serve(|_| ("206 Partial Content", PART, vec![7; 99])).await;
+    assert!(part(&t, 100..200, 1000).await.is_err());
+    const END: &str = "Content-Type: video/mp4\r\nContent-Range: bytes 100-198/199\r\n";
+    let (t, _) = serve(|_| ("206 Partial Content", END, vec![7; 99])).await;
+    let got = part(&t, 100..200, 1000).await.unwrap();
+    assert_eq!((got.start, got.total, got.bytes.len()), (100, 199, 99));
+}
+
 /// A proxy that refuses the extension is asked without it, once.
 #[tokio::test]
 async fn a_part_is_asked_for_without_the_extension_when_that_is_refused() {

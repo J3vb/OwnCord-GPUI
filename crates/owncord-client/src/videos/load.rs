@@ -80,11 +80,15 @@ pub async fn start_load(
     let loader = Loader(Arc::downgrade(&file));
     // detached: ends when the file is let go or stopped; a panic stops it.
     tokio::spawn(async move {
+        // What nothing waits for yet did not come: it is asked for again once
+        // something does.
+        let mut failed = false;
         loop {
-            let Some(file) = loader.0.upgrade().filter(|file| !file.is_stopped()) else {
+            let Some(file) = loader.0.upgrade().filter(|file| file.end().is_none()) else {
                 return;
             };
-            let Some(range) = file.wanted() else {
+            let rests = failed && !file.is_waiting();
+            let Some(range) = file.wanted().filter(|_| !rests) else {
                 // Looked at again now and then: it may be gone.
                 let asked = file.asked();
                 drop(tokio::time::timeout(Duration::from_secs(2), asked).await);
@@ -92,10 +96,14 @@ pub async fn start_load(
             };
             let part = fetched(&*fetch, session, &id, range.clone(), load);
             tokio::select! {
-                part = part => match part {
-                    Ok(part) if part.total == file.len() => file.put(part.start, &part.bytes),
-                    _ => file.stop(VideoError::Fetch),
-                },
+                part = part => {
+                    failed = !part.is_ok_and(|part| {
+                        part.total == file.len() && file.put(part.start, &part.bytes)
+                    });
+                    if failed && file.is_waiting() {
+                        file.stop(VideoError::Fetch);
+                    }
+                }
                 () = elsewhere(&file, &range) => {}
             }
         }
@@ -116,7 +124,7 @@ impl Drop for Loader {
 
 /// Resolves when what is read is no longer in `range`, or nothing is.
 async fn elsewhere(file: &VideoFile, range: &Range<u64>) {
-    while !file.left(range) && !file.is_stopped() {
+    while !file.left(range) && file.end().is_none() {
         file.asked().await;
     }
 }
@@ -134,12 +142,13 @@ async fn fetched(
         let part = fetch.fetch_part(session, id.to_owned(), range.clone(), load.whole());
         match part.await {
             Ok(part) => return Ok(part),
-            // What the server refuses it refuses again.
-            Err(
-                TransportError::Http { .. }
-                | TransportError::BodyTooLarge { .. }
-                | TransportError::ForeignOrigin,
-            ) => return Err(VideoError::Fetch),
+            // What the server refuses it refuses again, unless it is busy.
+            Err(TransportError::Http { status, .. }) if status < 500 && status != 429 => {
+                return Err(VideoError::Fetch);
+            }
+            Err(TransportError::BodyTooLarge { .. } | TransportError::ForeignOrigin) => {
+                return Err(VideoError::Fetch);
+            }
             Err(_) => tokio::time::sleep(wait).await,
         }
         wait *= 2;

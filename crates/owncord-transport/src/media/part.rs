@@ -89,6 +89,12 @@ impl Transport {
             };
             let cap = place.map_or(whole, |_| range.end.saturating_sub(range.start));
             let bytes = self.media_body(response, cap)?.rest().await?;
+            // One that has less than was asked for would be asked for again
+            // and again.
+            let wanted = place.map(|(start, total)| range.end.min(total).saturating_sub(start));
+            if wanted.is_some_and(|wanted| wanted != bytes.len() as u64) {
+                return Err(TransportError::Io(std::io::ErrorKind::UnexpectedEof).into());
+            }
             let (start, total) = place.unwrap_or((0, bytes.len() as u64));
             Ok(MediaPart {
                 start,

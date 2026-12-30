@@ -238,6 +238,23 @@ fn a_jump_shows_the_picture_of_its_place_while_paused() {
     }
 }
 
+/// Edge case: a jump to between two pictures that are far apart, or to where
+/// only the sound is left: the last picture before it shows, and stays.
+#[test]
+fn a_jump_shows_the_last_picture_there_is() {
+    let mut player = Player::new("slow.mp4");
+    let length = player.showing.length().as_secs_f32();
+    player.sees(0.);
+    for picture in [6_u8, 4, 9, 1, 7] {
+        // Late in the time it is shown.
+        let at = (f32::from(picture) + 0.9) / 5.;
+        player.showing.seek_to(at / length);
+        player.sees(f32::from(picture) * 3.);
+    }
+    player.showing.seek_to(2.8 / length);
+    player.sees(27.);
+}
+
 /// Edge case: playing on after the end starts over.
 #[test]
 fn it_plays_again_after_its_end() {
@@ -248,6 +265,23 @@ fn it_plays_again_after_its_end() {
     player.showing.head().play();
     player.hear(OUT_RATE as usize / 30);
     player.sees(0.);
+}
+
+/// Edge case: a file whose first element is as large as the file.
+#[test]
+fn what_says_nothing_is_not_read_whole() {
+    let mut bytes = clip("vp9.webm");
+    let nothing = 9 * 1024 * 1024_usize;
+    let size = usize::from(bytes[4] & 0x7F);
+    let mut head = vec![0xEC, 1];
+    head.extend(&(nothing as u64).to_be_bytes()[1..]);
+    head.resize(head.len() + nothing, 0);
+    let whole = (size + head.len()) as u64 | 1 << 56;
+    bytes.splice(5 + size..5 + size, head);
+    bytes.splice(4..5, whole.to_be_bytes());
+    let file = Arc::new(VideoFile::whole(&bytes));
+    let error = Video::poster(file, FIT).unwrap_err();
+    assert_eq!(error, VideoError::Unsupported);
 }
 
 /// A file cut short plays up to there; a damaged one does what it can, and

@@ -38,6 +38,10 @@ const MAX_LENGTH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How many packets may go by without a picture that can be shown.
 const MAX_BLIND: usize = 240;
 
+/// How many pictures may be decoded before one that is shown first: as many
+/// as H.264 lets one wait.
+const REORDER: usize = 16;
+
 /// Why a video does not play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoError {
@@ -129,11 +133,20 @@ struct Unit {
     time: i64,
     /// Nothing after it in the file is shown earlier than this.
     settled: i64,
+    /// When one after it in the file takes its place, as far as is known.
+    next: i64,
     /// Decoding can start here.
     key: bool,
     data: Vec<u8>,
     /// Frames of sound to leave out at its start and its end.
     trim: (u64, u64),
+}
+
+impl Unit {
+    /// Says what is known from `times`, those of the ones that follow.
+    fn before(&mut self, times: impl Iterator<Item = i64>) {
+        self.next = times.filter(|t| *t > self.time).min().unwrap_or(i64::MAX);
+    }
 }
 
 /// `ticks` of `scale` a second, in nanoseconds.
