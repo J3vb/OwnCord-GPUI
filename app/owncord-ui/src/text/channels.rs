@@ -157,7 +157,7 @@ keys! {
     /// The thread composer's placeholder.
     ThreadPlaceholder = "Message {name}";
     /// The message menu's Create thread (UI-31).
-    MenuCreateThread = "Create thread";
+    MenuCreateThread = "Create Thread";
     /// The Create Thread dialog's title.
     ThreadCreateTitle = "Create thread";
     /// The dialog's name field label.
@@ -200,7 +200,7 @@ keys! {
     /// joining the call.
     MenuOpenChat = "Open chat";
     /// The channel menu's last entry in developer mode.
-    MenuCopyChannelId = "Copy channel ID";
+    MenuCopyChannelId = "Copy Channel ID";
     /// The channel menu's entry that reads the channel.
     MenuMarkRead = "Mark as read";
     /// The channel menu's entry that pins the channel in the sidebar.
@@ -244,11 +244,11 @@ keys! {
     /// The category menu's entry that unfolds every category.
     MenuExpandAll = "Expand all categories";
     /// The message menu's Pin message.
-    MenuPin = "Pin message";
+    MenuPin = "Pin Message";
     /// The message menu's Unpin message.
-    MenuUnpin = "Unpin message";
+    MenuUnpin = "Unpin Message";
     /// The message menu's Delete message.
-    MenuDelete = "Delete message";
+    MenuDelete = "Delete Message";
     /// The message menu's Report, to the server's moderators.
     MenuReport = "Report";
 }

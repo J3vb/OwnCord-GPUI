@@ -35,7 +35,7 @@ use crate::theme::{Theme, ThemeTokens};
 mod paste;
 mod popover;
 
-use menu_entries::{browser_entry, detailed_row, header_row, keyed_entry, red_entry, server_entry};
+use menu_entries::{browser_entry, detailed_row, keyed_entry, red_entry, server_entry};
 pub use menu_head::MenuTile;
 pub use menu_mark::MenuMark;
 pub(crate) use popover::swatch_popover;
@@ -104,6 +104,7 @@ gpui_kit::assets::icon_assets!(
         MapPin,
         Pin,
         PinOff,
+        MapPinOff,
         Trash,
         Ellipsis,
         Copy,
@@ -1261,8 +1262,8 @@ enum EntryKind {
     /// What the menu is about, above the entries: its kind ("CHANNEL"), with
     /// the name in the label.
     Header(SharedString),
-    /// Whose thing the menu is for: a note after the name in the label.
-    About(SharedString),
+    /// A small heading over the entries after it.
+    Heading,
     /// A row of buttons.
     Tiles(Rc<[MenuTile]>),
     Separator,
@@ -1284,16 +1285,15 @@ impl MenuItem {
         Self::labelled(label.resolve(), EntryKind::Submenu(items))
     }
 
-    /// The menu's heading: what it is about, as "CHANNEL #games".
+    /// The bar at the top of the menu: what it is about, as "CHANNEL" at the
+    /// left and "#games" at the right.
     pub fn header(kind: Text, name: UserText) -> Self {
-        let kind = kind.resolve().to_uppercase().into();
-        Self::labelled(name.0, EntryKind::Header(kind))
+        Self::labelled(name.0, EntryKind::Header(kind.resolve()))
     }
 
-    /// The line at the top that says whose thing the menu is for, with a
-    /// `note` after the `name` (when they wrote it).
-    pub fn about(name: UserText, note: SharedString) -> Self {
-        Self::labelled(name.0, EntryKind::About(note))
+    /// A small heading over the entries after it.
+    pub fn heading(label: Text) -> Self {
+        Self::labelled(label.resolve(), EntryKind::Heading)
     }
 
     /// A row of buttons, with a line under it.
@@ -1563,14 +1563,8 @@ fn fill_menu(
         menu = match &item.kind {
             EntryKind::Separator => menu.separator(),
             EntryKind::Slider(s) => menu.item(s.entry(label, item.icon, icons, window, cx)),
-            EntryKind::Header(kind) => {
-                let kind = kind.clone();
-                let row = PopupMenuItem::element(move |_, cx| {
-                    header_row(kind.clone(), label.clone(), icons, cx)
-                });
-                menu.item(row.disabled(true)).separator()
-            }
-            EntryKind::About(note) => menu.item(menu_head::about(label, note.clone(), icons)),
+            EntryKind::Header(kind) => menu.item(menu_head::head(kind.clone(), label, icons)),
+            EntryKind::Heading => menu.item(menu_head::heading(label, icons)),
             EntryKind::Tiles(tiles) => {
                 let row = menu_head::row(tiles, icons, window, cx);
                 menu.item(row).separator()

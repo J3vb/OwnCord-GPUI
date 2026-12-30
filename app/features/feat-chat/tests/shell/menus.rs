@@ -278,7 +278,7 @@ fn a_reply_to_nobody_mentionable_has_no_toggle(cx: &mut TestAppContext) {
 fn copy_message_link_copies_a_link_the_chat_reads(cx: &mut TestAppContext) {
     let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Copy message link");
+    pick(&mut vcx, &menu, "Copy Message Link");
     let link = vcx
         .update(|_, cx| cx.read_from_clipboard())
         .and_then(|c| c.text())
@@ -298,7 +298,12 @@ fn copy_message_link_copies_a_link_the_chat_reads(cx: &mut TestAppContext) {
 fn report_is_about_the_message_of_somebody_else(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Report");
+    let harsh = menu
+        .iter()
+        .position(|i| i.label() == "Delete Message" || i.label() == "Report Message")
+        .unwrap();
+    assert_eq!(menu[harsh - 1].label(), "Moderate");
+    pick(&mut vcx, &menu, "Report Message");
     let (id, on) = (row_id(3).get(), session().get());
     assert_eq!(
         *sent.server_calls.borrow(),
@@ -311,7 +316,7 @@ fn report_is_about_the_message_of_somebody_else(cx: &mut TestAppContext) {
         .unwrap();
     let weak = shell.downgrade();
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &own.into(), cx));
-    assert!(!has(&menu, "Report"));
+    assert!(!has(&menu, "Report Message"));
 }
 
 /// Create Thread is offered only where the server has threads; its dialog
@@ -323,12 +328,12 @@ fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext)
     use owncord_client::types::ThreadAction;
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     assert!(
-        !has(&message_menu(&shell, &mut vcx, 3), "Create thread"),
+        !has(&message_menu(&shell, &mut vcx, 3), "Create Thread"),
         "the server has no threads"
     );
     threads_on(&models, &mut vcx, 2);
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Create thread");
+    pick(&mut vcx, &menu, "Create Thread");
     assert!(vcx.debug_bounds("create-thread").is_some());
 
     vcx.simulate_keystrokes("enter");
@@ -360,7 +365,7 @@ fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext)
     started.thread = Some(ch(50));
     let (weak, started) = (shell.downgrade(), Arc::new(started));
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &started, cx));
-    assert!(!has(&menu, "Create thread"), "one thread per message");
+    assert!(!has(&menu, "Create Thread"), "one thread per message");
 }
 
 /// Copy Text puts the message on the clipboard and says so.
@@ -368,7 +373,7 @@ fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext)
 fn copy_text_copies_and_says_so(cx: &mut TestAppContext) {
     let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Copy text");
+    pick(&mut vcx, &menu, "Copy Text");
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert!(copied.is_some_and(|text| !text.is_empty()));
     let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
@@ -380,7 +385,7 @@ fn copy_text_copies_and_says_so(cx: &mut TestAppContext) {
     row.content = Arc::from("hey <@2>, **look** <@999>");
     let (row, weak) = (Arc::new(row), shell.downgrade());
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &row, cx));
-    pick(&mut vcx, &menu, "Copy text");
+    pick(&mut vcx, &menu, "Copy Text");
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some("hey @fox, **look** <@999>"));
 }
@@ -393,7 +398,7 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     threads_on(&models, &mut vcx, 2);
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Create thread");
+    pick(&mut vcx, &menu, "Create Thread");
     vcx.simulate_keystrokes("ctrl-a backspace");
     click(&mut vcx, "create-thread-confirm");
     assert!(vcx.debug_bounds("create-thread-error").is_some(), "no name");
@@ -432,7 +437,7 @@ fn the_tray_keeps_the_name_of_a_thread(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     threads_on(&models, &mut vcx, 2);
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Create thread");
+    pick(&mut vcx, &menu, "Create Thread");
     vcx.simulate_keystrokes("ctrl-a backspace");
     vcx.simulate_input("plans");
     let (shell, mut vcx) = to_the_tray_and_back(shell, vcx, &models, &sent);
@@ -444,7 +449,7 @@ fn the_tray_keeps_the_name_of_a_thread(cx: &mut TestAppContext) {
     // Another message, the one it was written for, and that one after Cancel.
     for row in [4, 3, 3] {
         let menu = message_menu(&shell, &mut vcx, row);
-        pick(&mut vcx, &menu, "Create thread");
+        pick(&mut vcx, &menu, "Create Thread");
         vcx.simulate_keystrokes("enter");
         click(&mut vcx, "create-thread-cancel");
         match sent.thread_actions.borrow().last() {
@@ -459,11 +464,11 @@ fn the_tray_keeps_the_name_of_a_thread(cx: &mut TestAppContext) {
 #[gpui::test]
 fn developer_mode_offers_the_message_id(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
-    assert!(!has(&message_menu(&shell, &mut vcx, 3), "Copy message ID"));
+    assert!(!has(&message_menu(&shell, &mut vcx, 3), "Copy Message ID"));
     DEVELOPER_MODE.set(true);
     let menu = message_menu(&shell, &mut vcx, 3);
-    assert_eq!(menu.last().unwrap().label(), "Copy message ID");
-    pick(&mut vcx, &menu, "Copy message ID");
+    assert_eq!(menu.last().unwrap().label(), "Copy Message ID");
+    pick(&mut vcx, &menu, "Copy Message ID");
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied, Some(row_id(3).get().to_string()));
     assert_eq!(toast_texts(&mut vcx), ["Message ID copied"]);
@@ -514,8 +519,8 @@ fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
     let weak = shell.downgrade();
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &pin, cx));
     let labels: Vec<&str> = menu.iter().map(|i| i.label()).collect();
-    assert_eq!(labels, ["Delete message"]);
-    pick(&mut vcx, &menu, "Delete message");
+    assert_eq!(labels, ["Delete Message"]);
+    pick(&mut vcx, &menu, "Delete Message");
     assert!(
         sent.actions.borrow().is_empty(),
         "nothing before the confirm"
@@ -550,7 +555,7 @@ fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
     DEVELOPER_MODE.set(true);
     assert_eq!(
         labels(&mut vcx, &pin),
-        ["Delete message", "", "Copy message ID"]
+        ["Delete Message", "", "Copy Message ID"]
     );
     shell.update(&mut vcx, |_, cx| cx.notify());
     vcx.run_until_parked();

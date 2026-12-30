@@ -314,6 +314,17 @@ pub fn opens_person(el: Stateful<gpui::Div>, on_press: OnPerson) -> Stateful<gpu
         })
 }
 
+/// A small heading in capitals, over a group or in a bar
+/// (`.deck-eyebrow`).
+pub fn eyebrow(text: &str, t: &crate::theme::ThemeTokens) -> gpui::Div {
+    div()
+        .flex_none()
+        .text_size(t.text.xxs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.text_muted)
+        .child(text.to_uppercase())
+}
+
 /// A section label, drawn in capitals (`ONLINE — 3`).
 pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
     let t = Theme::of(cx);

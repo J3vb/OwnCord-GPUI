@@ -71,7 +71,7 @@ keys! {
     PersonUnblock = "Unblock";
     /// The button beside the roles on a profile.
     PersonChangeRoles = "Add a role";
-    /// "Copy user ID".
+    /// "Copy User ID".
     PersonCopyId = "Copy User ID";
     /// Why Message and Call are grey without a connection.
     PersonOffline = "You are not connected to the server right now.";
