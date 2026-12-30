@@ -211,8 +211,8 @@ keys! {
     SettingsUserHeading = "User settings";
     /// "App settings" (nav heading).
     SettingsAppHeading = "App settings";
-    /// "Search settings".
-    SettingsSearch = "Search settings";
+    /// The search field of the settings window.
+    SettingsSearch = "Search";
     /// No tab matches the search.
     SettingsNoMatch = "No settings match";
     /// "Close settings".

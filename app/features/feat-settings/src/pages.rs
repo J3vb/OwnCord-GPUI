@@ -218,6 +218,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         ],
         SettingsTab::Notifications => crate::notifications::SEARCH_NOTES,
         SettingsTab::PrivacySafety => &[
+            Key::PrivacyDmDesc,
             Key::PrivacyAllowDmsDesc,
             Key::PrivacyRequestsDesc,
             Key::PrivacyBlockedDesc,

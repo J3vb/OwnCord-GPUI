@@ -1111,10 +1111,11 @@ impl SettingsWindow {
     fn page(&self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
             SettingsTab::PrivacySafety => {
-                let mut page = self.standing.update(cx, |s, cx| s.sections(cx));
+                let mut page = Vec::new();
                 if self.active_session_id(cx).is_some() {
-                    page.extend(self.privacy.update(cx, |p, cx| p.sections(window, cx)));
+                    page = self.privacy.update(cx, |p, cx| p.sections(window, cx));
                 }
+                page.extend(self.standing.update(cx, |s, cx| s.sections(cx)));
                 page.push(self.trusted_servers.clone().into_any_element());
                 page
             }
