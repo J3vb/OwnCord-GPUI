@@ -59,6 +59,8 @@ struct Icu {
     /// "Fri 28 Nov", with and without the year.
     short_day: DateTimeFormatter<MDE>,
     short_day_year: DateTimeFormatter<YMDE>,
+    /// "14 Dec 2026".
+    medium: DateTimeFormatter<YMD>,
     full_time: DateTimeFormatter<YMDET>,
 }
 
@@ -179,6 +181,13 @@ impl TimeFormats {
         })
     }
 
+    /// The date with its month by name ("14 Dec 2026").
+    #[must_use]
+    pub fn medium_date(&self, date: Date) -> String {
+        let at = date.to_datetime(jiff::civil::Time::midnight());
+        self.write(at, "%-d %b %Y", |f, at| f.medium.format(at).to_string())
+    }
+
     /// The full date and time a hovered time shows ("Monday, 14 December
     /// 2026 at 18:14").
     #[must_use]
@@ -245,6 +254,11 @@ impl Icu {
             short_day_year: DateTimeFormatter::try_new(
                 prefs,
                 YMDE::medium().with_year_style(YearStyle::Full),
+            )
+            .ok()?,
+            medium: DateTimeFormatter::try_new(
+                prefs,
+                YMD::medium().with_year_style(YearStyle::Full),
             )
             .ok()?,
             full_time: DateTimeFormatter::try_new(prefs, YMDE::long().with_time_hm()).ok()?,
@@ -342,6 +356,8 @@ mod tests {
         let day = at().date();
         assert_eq!(f.short_day(day, day), "Sun 4 Jan");
         assert_eq!(f.short_day(day, date(2027, 1, 1)), "Sun, 4 Jan 2026");
+        assert_eq!(f.medium_date(day), "4 Jan 2026");
+        assert_eq!(region("en-US").medium_date(day), "Jan 4, 2026");
     }
 
     #[test]

@@ -8,7 +8,7 @@ keys! {
     /// The top bar's pin button (UI-29).
     PinsToggle = "Pins";
     /// The pins panel's title.
-    PinsTitle = "Pinned messages";
+    PinsTitle = "Pinned Messages";
     /// The pins panel's close button.
     PinsClose = "Close pinned messages";
     /// The top bar's Threads button and its pop-out's title (UI-80).
@@ -141,7 +141,7 @@ keys! {
     /// A pin card's Unpin.
     PinsUnpin = "Unpin message";
     /// A pinned message's Jump button.
-    PinsJump = "Jump";
+    PinsJump = "Jump to message";
     /// The thread panel's Follow button (UI-31).
     ThreadFollow = "Follow";
     /// The same button while the viewer follows the thread.
@@ -183,7 +183,7 @@ keys! {
     /// Any other refusal.
     ThreadCreateFailed = "Couldn't create the thread. Try again.";
     /// The pins panel with no pins.
-    PinsEmpty = "No pinned messages in this channel yet";
+    PinsEmpty = "This channel doesn't have any pinned messages… yet!";
     /// The pins panel when the read failed.
     PinsLoadFailed = "Couldn't load the pinned messages.";
     /// A channel row's type: "Text".
