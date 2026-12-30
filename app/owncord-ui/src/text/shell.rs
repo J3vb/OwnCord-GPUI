@@ -49,7 +49,7 @@ keys! {
     /// "Idle" (UI-14 status menu).
     StatusIdle = "Idle";
     /// "Do not disturb".
-    StatusDnd = "Do not disturb";
+    StatusDnd = "Do Not Disturb";
     /// "Invisible".
     StatusInvisible = "Invisible";
     /// Settings > Account: heading of the status section.
@@ -73,6 +73,7 @@ keys! {
     StatusEmoji = "Add an emoji to your custom status";
     /// A custom status past the limit: `{max}`.
     StatusTooLong = "At most {max} characters";
+    StatusCustomTooLong = "Custom status must be at most {max} characters.";
     /// The server did not take the custom status.
     CustomStatusRefused = "Couldn't set your custom status. Try again.";
     /// The same, during a moderator's timeout.
@@ -111,13 +112,13 @@ keys! {
     /// "For 3 days".
     StatusFor3d = "For 3 days";
     /// The status stays.
-    StatusForever = "Until I turn it off";
+    StatusForever = "Forever";
     /// Folds the times of a status open or shut.
     StatusTimes = "Choose how long";
     /// Opens the status menu (the user bar's tooltip).
     StatusChange = "Change status";
     /// "Copy user ID".
-    CopyUserId = "Copy user ID";
+    CopyUserId = "Copy User ID";
     /// "Close".
     Close = "Close";
     /// "Dismiss notification" (a toast's close button).

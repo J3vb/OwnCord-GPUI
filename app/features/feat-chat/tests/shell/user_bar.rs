@@ -2,10 +2,18 @@
 
 use gpui::Modifiers;
 
+use super::server_menu::pick_in_tab_menu;
 use super::*;
 
-/// UI-17: Log out in the status menu asks first, with Cancel focused;
-/// Cancel and Escape both cancel; only the red button logs out, once.
+/// Picks Log out in the menu of the only server tab; its row follows Mark
+/// as read, Copy address and Close tab.
+pub(crate) fn ask_to_log_out(vcx: &mut VisualTestContext) {
+    pick_in_tab_menu(vcx, "server-tab-0", 4);
+}
+
+/// UI-17: Log out in the server tab's menu asks first, with Cancel
+/// focused; Cancel and Escape both cancel; only the red button logs out,
+/// once.
 #[gpui::test]
 fn log_out_asks_first_with_cancel_focused(cx: &mut TestAppContext) {
     use owncord_client::types::UserId;
@@ -23,9 +31,7 @@ fn log_out_asks_first_with_cancel_focused(cx: &mut TestAppContext) {
         vcx.run_until_parked();
     };
     let ask = |vcx: &mut VisualTestContext| {
-        click(vcx, "user-identity");
-        click(vcx, "log-out");
-        assert!(vcx.debug_bounds("status-menu").is_none());
+        ask_to_log_out(vcx);
         bounds(vcx, "log-out-confirm");
     };
     let depth =
@@ -72,12 +78,8 @@ fn the_focus_comes_back_after_the_log_out_dialog(cx: &mut TestAppContext) {
         vcx.update(|w, cx| shell.read(cx).composer().is_focused(w, cx))
     };
     assert!(focused(&mut vcx), "a fresh session focuses the composer");
-    let b = bounds(&mut vcx, "user-identity");
-    vcx.simulate_click(b.center(), gpui::Modifiers::none());
-    vcx.run_until_parked();
-    let b = bounds(&mut vcx, "log-out");
-    vcx.simulate_click(b.center(), gpui::Modifiers::none());
-    vcx.run_until_parked();
+    ask_to_log_out(&mut vcx);
+    bounds(&mut vcx, "log-out-confirm");
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(focused(&mut vcx));
@@ -94,7 +96,7 @@ fn the_user_bar_gear_opens_settings(cx: &mut TestAppContext) {
     assert!(open.is_some());
 }
 
-/// The status menu's Edit profile opens Settings on Account (UI-16).
+/// The status menu's Edit Profile opens Settings on Account (UI-16).
 #[gpui::test]
 fn edit_profile_in_the_status_menu_opens_account(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));

@@ -1,6 +1,7 @@
 //! The shortcuts between channels, for the whole server, the emoji picker
 //! and files (D-491).
 
+use super::user_bar::ask_to_log_out;
 use super::*;
 
 fn unread(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rows: &[(i64, u32, u32)]) {
@@ -98,8 +99,7 @@ fn the_search_field_and_a_dialog_keep_the_keys(cx: &mut TestAppContext) {
         let me = owncord_client::types::UserId::new(1).unwrap();
         servers.update(cx, |s, _| s.set_user(session(), me));
     });
-    click(&mut vcx, "user-identity");
-    click(&mut vcx, "log-out");
+    ask_to_log_out(&mut vcx);
     bounds(&mut vcx, "log-out-confirm");
     assert_eq!(keys_open(&shell, &mut vcx, "alt-shift-down"), 1);
     vcx.simulate_keystrokes("shift-escape ctrl-e ctrl-shift-u");

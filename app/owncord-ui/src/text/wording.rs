@@ -156,14 +156,28 @@ const SAYS: &[(Key, &[Key])] = &[
 /// Texts that are, letter by letter, those of the current client, which has
 /// other habits than these rules (D-597).
 const AS_THERE: &[Key] = &[
+    Key::CopyUserId,
+    Key::EditProfile,
     Key::HeaderSearch,
+    Key::MemberForceLogout,
     Key::MemberListToggle,
+    Key::MemberRemoveTimeout,
+    Key::MemberTimeout60s,
+    Key::MemberTimeout5m,
+    Key::MemberTimeout10m,
+    Key::MemberTimeout1h,
+    Key::MemberTimeout1d,
+    Key::MemberTimeout1w,
+    Key::ModNicknameItem,
+    Key::PersonCopyId,
+    Key::PersonMemberSince,
     Key::RoomAfkHint,
     Key::RoomCreateHint,
     Key::RoomTempHint,
     Key::ServerModeration,
     Key::ShareCrisp,
     Key::ShareSmooth,
+    Key::StatusDnd,
     Key::VoiceConnected,
     Key::VoicePanelNoise,
 ];
