@@ -358,6 +358,14 @@ fn large_webm(size: usize) -> Vec<u8> {
     file
 }
 
+/// The same, with sound this client does not play.
+fn silent_webm() -> Vec<u8> {
+    let mut file = large_webm(3 * MB);
+    let sound = file.windows(6).position(|n| n == b"A_OPUS").unwrap();
+    file[sound + 2] = b'X';
+    file
+}
+
 /// Edge case: the network goes away for good while a video plays. The app
 /// hears of it, whatever the format.
 #[tokio::test(flavor = "multi_thread")]
@@ -382,9 +390,7 @@ async fn a_video_fails_when_the_rest_does_not_come() {
 /// goes on from there.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_video_goes_on_from_the_picture_it_waited_at() {
-    let mut file = large_webm(3 * MB);
-    let sound = file.windows(6).position(|n| n == b"A_OPUS").unwrap();
-    file[sound + 2] = b'X';
+    let file = silent_webm();
     let down = Arc::new(AtomicBool::new(true));
     let broken = Arc::clone(&down);
     let server = Server::new(file, move |number, _| {
@@ -413,6 +419,33 @@ async fn a_video_goes_on_from_the_picture_it_waited_at() {
     down.store(false, Ordering::Release);
     until("it plays", || !showing.head().is_playing()).await;
     assert_eq!(showing.head().position(), showing.length());
+}
+
+/// Edge case: somebody jumps while pictures of the old place are ready, and
+/// the file does not arrive. The video stands still where it jumped to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_waits_where_it_jumped_to() {
+    let server = Server::new(silent_webm(), |number, _| match number {
+        1 => Answer::Part,
+        _ => Answer::Drop,
+    });
+    let showing = showing(server.load(Load::Play).await.unwrap()).await;
+    let showing = showing.unwrap();
+    let _clock = SilentClock::start(showing.fill());
+    let near = |at: Duration, to: u64| at.abs_diff(Duration::from_millis(to)).as_millis() < 150;
+    // The pictures up to 874 ms are there.
+    showing.seek_to(0.35);
+    until("it waits", || showing.is_waiting()).await;
+    for to in [200, 1600] {
+        showing.seek_to(to as f32 / 2000.);
+        // The thread hears of it.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        showing.head().play();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let at = showing.head().position();
+        assert!(near(at, to), "{at:?}");
+        showing.head().pause();
+    }
 }
 
 /// Edge case: a file whose first pictures lie behind much that says nothing.

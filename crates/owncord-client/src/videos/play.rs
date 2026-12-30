@@ -79,6 +79,8 @@ struct Reel {
     /// Nothing was shown since decoding started here.
     fresh: bool,
     shown: Instant,
+    /// Where the video was when the thread last looked, in nanoseconds.
+    at: i64,
 }
 
 /// What the app and the thread share.
@@ -122,16 +124,20 @@ impl Screen {
         }
     }
 
-    /// Shows what is ready while the file does not arrive; after the last
-    /// picture the sound stands still.
+    /// Shows what is ready while the file does not arrive. After the last
+    /// picture the sound stands still, and after a jump: the thread starts
+    /// over there.
     fn turn_while_waiting(&self) {
         let at = self.at();
-        // After a jump the thread starts over.
         let near = |(time, _): &(i64, Picture)| time.saturating_add(LOST) >= at;
-        if self.reel().queue.back().is_none_or(near) {
+        let jumped = {
+            let reel = self.reel();
+            at.saturating_add(BACK) < reel.at || !reel.queue.back().is_none_or(near)
+        };
+        if !jumped {
             self.turn(at, |_| false);
         }
-        let dry = self.reel().queue.is_empty();
+        let dry = jumped || self.reel().queue.is_empty();
         self.dry.store(dry, Ordering::Release);
     }
 
@@ -170,6 +176,7 @@ impl Showing {
                     queue: VecDeque::new(),
                     fresh: true,
                     shown: Instant::now(),
+                    at: 0,
                 }),
                 now: Mutex::new(None),
                 changed: Notify::new(),
@@ -309,8 +316,6 @@ struct Projector<'a> {
     /// In a file that starts it earlier, the packets up to there are on the
     /// way.
     decoded: i64,
-    /// Where the video was when last looked at.
-    at: i64,
     over: bool,
     bad: usize,
 }
@@ -326,7 +331,6 @@ impl<'a> Projector<'a> {
             decoder,
             held: Held::default(),
             decoded: i64::MIN,
-            at: 0,
             over: false,
             bad: 0,
         })
@@ -338,7 +342,7 @@ impl<'a> Projector<'a> {
             if self.is_elsewhere(at) {
                 self.jump(at)?;
             }
-            self.at = at;
+            self.screen.reel().at = at;
             let over = self.over;
             (self.screen).turn(at, |reel| reel.queue.len() >= AHEAD || over);
             if self.screen.reel().queue.len() < AHEAD && !self.over {
@@ -361,7 +365,7 @@ impl<'a> Projector<'a> {
 
     /// Whether what is decoded next is not what is needed at `at`.
     fn is_elsewhere(&self, at: i64) -> bool {
-        if at.saturating_add(BACK) < self.at {
+        if at.saturating_add(BACK) < self.screen.reel().at {
             return true;
         }
         self.decoded.saturating_add(LOST) < at

@@ -75,7 +75,8 @@ impl VideoFile {
         }
     }
 
-    /// A file that is there whole.
+    /// A file that is there whole, for tests: what is let go of a large one does
+    /// not come back.
     pub fn whole(bytes: &[u8]) -> Self {
         let file = Self::new(bytes.len() as u64, 0);
         file.put(0, bytes);
