@@ -161,6 +161,7 @@ const AS_THERE: &[Key] = &[
     Key::ForumNewPost,
     Key::ModRetry,
     Key::ModEnforceHint,
+    Key::ChannelSlowLater,
     Key::CopyUserId,
     Key::HeaderSearch,
     Key::SearchLoadingMore,

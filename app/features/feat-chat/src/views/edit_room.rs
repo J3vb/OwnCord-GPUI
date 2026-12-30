@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::types::{ChannelId, ChannelOp};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, tell_if_closed};
+use owncord_ui::dialog::{buttons, card, closable_title, close_later, error_line, tell_if_closed};
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 
@@ -161,8 +161,17 @@ impl Render for EditRoom {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let count = self.name.value(cx).trim().chars().count();
-        let (cancel, save) = (cx.entity().downgrade(), cx.entity().downgrade());
-        frame(&t, Text::new(Key::RoomEditTitle))
+        let (shut, cancel, save) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+        );
+        let title = Text::new(Key::RoomEditTitle);
+        let head = closable_title(&t, title, "edit-room-close", move |_, cx| {
+            shut.update(cx, |d, cx| d.close(cx)).ok();
+        });
+        card(&t)
+            .child(head)
             .debug_selector(|| "edit-room".into())
             .child(label(&t, Key::ChannelName, Some((count, MAX_NAME_CHARS))))
             .child(

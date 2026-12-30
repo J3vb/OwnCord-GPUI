@@ -584,6 +584,11 @@ impl TextField {
             .prefix(icon(IconName::Search).size(gpui::px(14.)).text_color(muted))
     }
 
+    /// The field with `lead` before the text.
+    pub fn render_led(&self, id: ElementId, lead: gpui::Div) -> impl IntoElement + use<> {
+        self.input(id).large().prefix(lead)
+    }
+
     /// A masked field with an eye button that shows the text.
     pub fn render_password(&self, id: ElementId) -> impl IntoElement + use<> {
         self.input(id).large().mask_toggle()

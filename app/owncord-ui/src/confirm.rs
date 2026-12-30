@@ -6,12 +6,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    StyledText, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
-use crate::dialog::{How, frame, row};
+use crate::dialog::{How, card, closable_title, frame, row};
 use crate::kit::ButtonKind;
 use crate::text::{Key, Text};
 use crate::theme::{Theme, ThemeTokens};
@@ -51,6 +51,10 @@ pub struct Question {
     pub quote: Option<Quote>,
     /// A quieter last line.
     pub tip: Option<Text>,
+    /// The words of a line written bold, such as the name of what goes.
+    pub strong: Option<SharedString>,
+    /// Whether a close button stands at the heading.
+    pub closable: bool,
     /// The button that does it.
     pub confirm: Text,
 }
@@ -79,8 +83,18 @@ impl Question {
             lines,
             quote: None,
             tip: None,
+            strong: None,
+            closable: false,
             confirm: Text::new(confirm),
         }
+    }
+
+    /// The question about `what`, written bold, with a close button.
+    #[must_use]
+    pub fn about(mut self, what: SharedString) -> Self {
+        self.strong = Some(what);
+        self.closable = true;
+        self
     }
 
     /// Whether to take the saved server `name` out of the app; `open` when
@@ -220,7 +234,7 @@ impl Render for ConfirmDialog {
                 .debug_selector(move || name)
                 .mb(t.space.s2)
                 .text_color(t.colors.text_muted)
-                .child(text.resolve())
+                .child(bolded(text.resolve(), self.question.strong.as_ref()))
         };
         let lines = self.question.lines.iter().enumerate();
         let lines = lines.map(|(i, text)| {
@@ -233,8 +247,17 @@ impl Render for ConfirmDialog {
                 .mt(t.space.s2)
                 .text_size(t.text.sm)
         });
-        frame(&t, self.question.title.clone())
-            .children(lines)
+        let heading = self.question.title.clone();
+        let head = if self.question.closable {
+            let close = Rc::clone(&on_cancel);
+            let id = format!("{}-close", self.id);
+            card(&t).child(closable_title(&t, heading, id, move |window, cx| {
+                close(window, cx);
+            }))
+        } else {
+            frame(&t, heading)
+        };
+        head.children(lines)
             .children(self.question.quote.as_ref().map(|q| quoted(&t, self.id, q)))
             .children(tip)
             .child(row(
@@ -247,6 +270,16 @@ impl Render for ConfirmDialog {
                 move |window, cx| on_confirm(window, cx),
             ))
     }
+}
+
+/// `line` with `strong`, where it stands in it, in bold.
+fn bolded(line: SharedString, strong: Option<&SharedString>) -> StyledText {
+    let at = strong.and_then(|s| line.find(s.as_ref()).map(|at| at..at + s.len()));
+    let bold = HighlightStyle {
+        font_weight: Some(FontWeight::BOLD),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(line).with_highlights(at.map(|r| (r, bold)))
 }
 
 /// The quote, with a bar at its left (`.msg-delete-preview`).
