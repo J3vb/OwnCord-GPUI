@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{CallAction, ChannelId, ChannelRow, SessionId, UserId};
 use owncord_services::{Spot, member_picture};
@@ -304,7 +304,7 @@ pub(super) fn status_line(
             .pr(t.space.s2)
             .pb(px(4.))
             .text_size(t.text.xs)
-            .line_height(px(18.))
+            .line_height(relative(1.25))
             .text_color(c.text_muted)
     };
     if let Some(e) = (shell.rooms.editing.as_ref())

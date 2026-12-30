@@ -4,7 +4,7 @@
 //! (`createChannelLink`, AGPL-3.0).
 
 use gpui::{
-    App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div,
 };
 use owncord_ui::kit::tooltip;
@@ -17,17 +17,15 @@ impl VoicePanelView {
     /// conversation of a direct call.
     pub(super) fn call_link(&self, name: SharedString, cx: &App) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
-        let models = self.models.clone();
+        let (models, ink) = (self.models.clone(), t.colors.text_normal);
         owncord_ui::pressable(div().id("voice-name"), cx)
             .debug_selector(|| "voice-name".into())
             .min_w_0()
             .truncate()
             .rounded(t.radius.sm)
-            .text_size(t.text.md)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(t.colors.header_primary)
+            .underline()
             .cursor_pointer()
-            .hover(|s| s.underline())
+            .hover(move |s| s.text_color(ink))
             .tooltip(tooltip(Text::new(Key::VoiceGoToCall).resolve()))
             .on_click(move |_, _, cx| models.update(cx, |m, cx| m.open_call(cx)))
             .child(name)

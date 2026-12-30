@@ -28,6 +28,37 @@ pub(super) fn quality_look(quality: CallQuality, cx: &App) -> (Hsla, Key) {
     }
 }
 
+/// Four signal bars in a square of `size`: as many lit as `quality` is good,
+/// none without one.
+pub(super) fn signal_bars(quality: Option<CallQuality>, size: f32, cx: &App) -> gpui::Div {
+    let lit = match quality {
+        Some(CallQuality::Good) => 4,
+        Some(CallQuality::Fair) => 3,
+        Some(CallQuality::Poor) => 2,
+        Some(CallQuality::Bad) => 1,
+        None => 0,
+    };
+    let dim = Theme::of(cx).colors.bg_active;
+    let ink = quality.map_or(dim, |q| quality_look(q, cx).0);
+    // The picture is 22 wide and 16 high.
+    let unit = size / 22.;
+    div()
+        .flex_none()
+        .relative()
+        .size(px(size))
+        .children((0..4_u8).map(|n| {
+            let n = (n, f32::from(n));
+            div()
+                .absolute()
+                .left(px((2. + n.1 * 5.) * unit))
+                .bottom(px((size - 16. * unit) / 2.))
+                .w(px(3. * unit))
+                .h(px((n.1 + 1.) * 4. * unit))
+                .rounded(px(0.5))
+                .bg(if n.0 < lit { ink } else { dim })
+        }))
+}
+
 /// The ping view.
 pub struct PingView {
     models: Entity<ViewModels>,
@@ -65,21 +96,8 @@ impl Render for PingView {
         };
         let t = *Theme::of(cx);
         let c = t.colors;
-        let lit = match ping.quality {
-            CallQuality::Good => 4,
-            CallQuality::Fair => 3,
-            CallQuality::Poor => 2,
-            CallQuality::Bad => 1,
-        };
-        let (color, word) = quality_look(ping.quality, cx);
+        let word = quality_look(ping.quality, cx).1;
         let ms = ping.ms.to_string();
-        let bars = (0..4_u8).map(|n| {
-            div()
-                .w(px(3.))
-                .h(px(f32::from(n + 1) * 3.))
-                .rounded(px(0.5))
-                .bg(if n < lit { color } else { c.border_control })
-        });
         div()
             .id("call-ping")
             .debug_selector(|| "call-ping".into())
@@ -95,14 +113,7 @@ impl Render for PingView {
                     .arg("quality", Text::new(word).resolve().to_string())
                     .resolve(),
             ))
-            .child(
-                div()
-                    .h(px(12.))
-                    .flex()
-                    .items_end()
-                    .gap(px(2.))
-                    .children(bars),
-            )
+            .child(signal_bars(Some(ping.quality), 16., cx))
             // The narrow top bar has room for the bars alone.
             .when(ServerShell::fold(window) != Fold::Narrow, |d| {
                 d.child(Text::new(Key::VoicePing).arg("ms", ms).resolve())

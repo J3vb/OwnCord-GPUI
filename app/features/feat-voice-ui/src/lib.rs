@@ -13,6 +13,7 @@ mod call_ui;
 mod follow;
 mod key_bindings;
 pub mod music;
+mod noise;
 mod people;
 pub mod popout;
 pub mod preview;
@@ -20,18 +21,20 @@ pub mod share;
 pub mod view;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{AnyView, App, AppContext as _, Entity, Window};
 use owncord_client::settings::registry;
 use owncord_viewmodel::ViewModels;
 
 pub use actions::{CallActions, EachPreview};
-pub use call_ui::{Build, BuildVolumes, CallUi, KeepLength, OnPress, Piece};
+pub use call_ui::{Build, BuildVolumes, CallUi, KeepLength, OnPress};
 pub(crate) use call_ui::{Own, Pickers, above_buttons, keep_length};
 use follow::{camera_on, follow_choices, follow_watching};
 pub use key_bindings::{CALL_CONTEXT, ToggleCamera, ToggleFullScreen, bind_keys};
 use key_bindings::{CameraOffOrPaste, paste};
 pub use music::Music;
+use noise::NoiseButton;
 use people::shared_volumes::PersonVolumes;
 pub use preview::{CameraCheck, CameraPreview, PreviewPlace};
 pub use share::ScreenShares;
@@ -102,7 +105,7 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
             shares.update(cx, |s, cx| s.press(PreviewPlace::Panel, window, cx));
         }) as OnPress
     });
-    let arrow = preview.clone();
+    let noise = Arc::clone(&store);
     let mini = (models.clone(), actions);
     let shared = (models.clone(), music.clone());
     let (slots, pickers) = (own.clone(), own);
@@ -115,12 +118,12 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
         camera: Rc::new(move |_, cx| {
             preview.update(cx, |p, cx| p.press(PreviewPlace::Panel, cx));
         }),
-        camera_arrow: Rc::new(move || preview::camera_arrow(&arrow)),
         screen,
         music: Rc::new(move |window, cx| {
             press_music.update(cx, |m, cx| m.press(window, cx));
         }),
         listening: Rc::new(move |_, cx| music::ListeningBar::new(&bar, cx).into()),
+        noise: Rc::new(move |_, cx| NoiseButton::new(Arc::clone(&noise), cx).into()),
         picker: Rc::new(move |window, cx| Pickers::new(&pickers, window, cx).into()),
         mini: Rc::new(move |window, cx| {
             mini::MiniPlayer::new(&mini.0, Rc::clone(&mini.1), window, cx).into()

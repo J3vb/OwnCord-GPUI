@@ -75,6 +75,7 @@ gpui_kit::assets::icon_assets!(
         Lock,
         Video,
         Monitor,
+        MonitorOff,
         Music,
         AudioLines,
         Activity,

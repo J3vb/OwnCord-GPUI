@@ -92,6 +92,17 @@ fn the_rows_of_the_channel_list_leave_no_gap(cx: &mut TestAppContext) {
     assert_eq!(gap(&mut vcx, "channel-100", "channel-101"), px(0.));
 }
 
+/// The rows make room for the bar only when the list has one.
+#[gpui::test]
+fn a_channel_list_makes_room_for_its_bar(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let row = |vcx: &mut VisualTestContext| bounds(vcx, "channel-1").right();
+    let short = row(&mut vcx);
+    many_channels(&models, &mut vcx, 50);
+    vcx.run_until_parked();
+    assert_eq!(row(&mut vcx), short - px(9.));
+}
+
 /// A channel that gets a line more while it is out of view is that much
 /// higher when the wheel brings it back.
 #[gpui::test]

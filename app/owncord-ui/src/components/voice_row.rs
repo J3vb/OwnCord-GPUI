@@ -195,7 +195,7 @@ fn person_name(
             .items_center()
             .gap(px(4.))
             .text_size(t.text.xs)
-            .line_height(px(18.))
+            .line_height(px(15.))
             .text_color(t.colors.text_muted)
             .child(icon(glyph).size(px(12.)).flex_none())
             .child(div().min_w_0().truncate().child(text))
@@ -206,6 +206,7 @@ fn person_name(
         .child(
             div()
                 .truncate()
+                .when(line.is_some(), |d| d.line_height(px(17.)))
                 .when(own, |d| d.text_color(t.colors.accent_text))
                 .child(name),
         )
@@ -240,7 +241,7 @@ impl RenderOnce for VoiceParticipantRow {
             .items_center()
             .gap(px(4.))
             // Beside the name, not between it and the line under it.
-            .when(two_lines, |d| d.self_start().h(px(20.)))
+            .when(two_lines, |d| d.self_start().mt(px(3.)))
             .children(self.first)
             .when(self.camera, |d| {
                 d.child(mark("participant-camera", IconName::Camera, c.text_muted))

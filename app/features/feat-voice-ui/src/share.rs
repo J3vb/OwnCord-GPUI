@@ -300,7 +300,8 @@ struct Segment<T> {
     note: Option<SharedString>,
 }
 
-/// A row of choices of which one is picked.
+/// A row of choices of which one is picked, in the look of `.vw-quality` in
+/// J3vb/OwnCord (AGPL-3.0) `Client/src/styles/app/voice-widget.css`.
 fn segments<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: Vec<Segment<T>>,
@@ -315,41 +316,44 @@ fn segments<T: Copy + PartialEq + 'static>(
         let (on, pick) = (option.value == now, Rc::clone(&pick));
         owncord_ui::pressable(div().id(ElementId::from((id, i))), cx)
             .debug_selector(move || format!("{id}-{i}"))
-            .relative()
             .flex_1()
             .min_w_0()
+            .px(px(2.))
             .py(px(5.))
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .text_center()
+            .rounded(t.radius.sm)
             .cursor_pointer()
-            .when(i > 0, |d| d.border_l_1().border_color(c.border_strong))
-            .bg(if on { c.bg_active } else { c.bg_input })
-            .hover(move |s| s.bg(c.bg_active))
-            .text_color(if on { c.header_primary } else { c.text_muted })
-            .child(
-                div()
-                    .text_size(t.text.sm)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(option.name),
+            .map(|d| {
+                if on {
+                    d.bg(c.accent)
+                        .text_color(c.on_accent)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                } else {
+                    d.text_color(c.text_muted)
+                        .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
+                }
+            })
+            .child(option.name)
+            .children(
+                option
+                    .note
+                    .map(|note| div().text_size(t.text.xxs).child(note)),
             )
-            .children(option.note.map(|note| {
-                div()
-                    .text_size(t.text.between(11.))
-                    .text_color(c.text_muted)
-                    .child(note)
-            }))
-            .when(on, |d| d.child(crate::view::top_bar::in_use(cx)))
             .on_click(move |_, _, cx| pick(option.value, cx))
     });
     div()
         .flex()
+        .gap(px(3.))
+        .p(px(3.))
         .rounded(t.radius.sm)
         .border_1()
-        .border_color(c.border_strong)
-        .overflow_hidden()
+        .border_color(c.border)
+        .bg(c.bg_tertiary)
+        .text_size(t.text.xs)
         .children(cells)
 }
 

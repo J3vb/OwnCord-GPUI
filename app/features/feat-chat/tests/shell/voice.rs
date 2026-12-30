@@ -126,10 +126,8 @@ fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
     );
     bounds(&mut vcx, "voice-secured");
     bounds(&mut vcx, "voice-timer");
-    assert!(
-        vcx.debug_bounds("voice-ping").is_none(),
-        "no stats, no ping"
-    );
+    // Also before the first measurement, with a dash for the ping.
+    bounds(&mut vcx, "voice-ping");
     for name in ["voice-camera", "voice-screen", "voice-music"] {
         let button = vcx.debug_bounds(name);
         assert!(button.is_none(), "no {name} without calls with video");

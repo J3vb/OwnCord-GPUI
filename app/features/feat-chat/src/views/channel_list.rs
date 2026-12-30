@@ -24,6 +24,7 @@ use super::shell::ServerShell;
 use super::{channel_moves, followed_threads, voice_gate, voice_person, voice_rooms};
 use row_menu::with_menu;
 
+mod bar_room;
 mod places;
 mod row_menu;
 
@@ -196,11 +197,14 @@ impl ChannelList {
                 .children(row.ok().flatten())
                 .into_any_element()
         });
-        // Beside the bar. No space above: a list leaves that out of where it
-        // says a row is (G-940).
-        let list = list.pb(px(2.)).pr(px(3.));
+        // No space above: a list leaves that out of where it says a row is
+        // (G-940).
+        let (room, look) = bar_room::beside(self.rows.list(), cx);
+        let list = list.pb(px(2.)).pr(room);
         vec![
             barred_list(list, &self.rows.list(), Bar::List).into_any_element(),
+            // After the list, which has its height by then.
+            look,
             self.keys.entry().into_any_element(),
         ]
     }

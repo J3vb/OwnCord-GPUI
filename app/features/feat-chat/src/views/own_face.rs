@@ -1,7 +1,8 @@
 //! The user's own picture in the user bar, with the green ring of the
 //! channel list while they speak: it says that the microphone hears them.
 //!
-//! After J3vb/OwnCord `Client/src/features/voice/UserBar.ts` (AGPL-3.0).
+//! After J3vb/OwnCord (AGPL-3.0) `Client/src/features/voice/UserBar.ts` and
+//! `Client/src/styles/app/user-bar.css`.
 //! A view of its own, so that a ring tells none of the columns that listen
 //! to the shell to draw themselves again (G-781).
 
@@ -12,6 +13,7 @@ use gpui::{
 };
 use owncord_client::types::CallStatus;
 use owncord_services::{Spot, member_picture};
+use owncord_ui::components::status_color;
 use owncord_ui::{Avatar, AvatarPicture, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -79,14 +81,28 @@ impl Render for OwnFace {
         let face = self.shell.upgrade().map(|shell| {
             let shell = shell.read(cx);
             let m = shell.models.read(cx);
-            Avatar::new(own_name(m, cx), px(32.))
-                .picture(own_picture(m, cx))
-                .status(shell.own_presence(cx).status, c.bg_tertiary)
+            let fill = status_color(shell.own_presence(cx).status, &c);
+            let face = Avatar::new(own_name(m, cx), px(32.)).picture(own_picture(m, cx));
+            (face, fill)
         });
         let ring = self.ring;
         div()
             .flex_none()
+            .relative()
             .when(ring, |d| d.debug_selector(|| "own-speaking".into()))
-            .children(face.map(|f| if ring { f.ring(c.green) } else { f }))
+            .children(face.map(|(face, fill)| {
+                let face = if ring { face.ring(c.green) } else { face };
+                // The status, with an edge that lets some of it through.
+                let dot = div()
+                    .absolute()
+                    .left(px(22.))
+                    .top(px(21.))
+                    .size(px(12.))
+                    .rounded_full()
+                    .border_3()
+                    .border_color(fill.blend(c.bg_tertiary.opacity(0.6)))
+                    .bg(fill);
+                div().child(face).child(dot)
+            }))
     }
 }

@@ -162,6 +162,10 @@ const AS_THERE: &[Key] = &[
     Key::RoomCreateHint,
     Key::RoomTempHint,
     Key::ServerModeration,
+    Key::ShareCrisp,
+    Key::ShareSmooth,
+    Key::VoiceConnected,
+    Key::VoicePanelNoise,
 ];
 
 /// Short marks, date patterns and formats that are capitals only.

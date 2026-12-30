@@ -8,6 +8,7 @@
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    relative,
 };
 use owncord_client::types::{ChannelId, UserId};
 use owncord_ui::components::VoiceParticipantRow;
@@ -121,11 +122,12 @@ fn listen(
         .items_center()
         .gap(px(3.))
         .px(px(7.))
-        .h(px(18.))
+        .py(px(1.))
         .rounded_full()
         .border_1()
-        .text_size(t.text.xs)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_size(t.text.xxs)
+        .line_height(relative(1.2))
+        .font_weight(gpui::FontWeight::BOLD)
         .cursor_pointer();
     let pill = if on {
         (pill

@@ -134,7 +134,6 @@ mod video_full_screen;
 pub(crate) mod viewer;
 pub mod voice;
 mod voice_bar;
-mod voice_buttons;
 mod voice_gate;
 mod voice_message;
 pub(crate) mod voice_password;

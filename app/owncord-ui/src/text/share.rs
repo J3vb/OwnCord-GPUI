@@ -5,7 +5,7 @@ keys! {
     /// The share button.
     ShareButton = "Share your screen";
     /// The share button while a screen is shared.
-    ShareButtonOn = "You share your screen";
+    ShareButtonOn = "Screen share: quality, source, stop";
     /// The share button's short name.
     CallScreen = "Share";
     /// The picker's title.
@@ -25,11 +25,11 @@ keys! {
     /// In place of the large picture.
     ShareNoPicture = "No preview";
     /// A way to share.
-    ShareCrisp = "Crisp text";
+    ShareCrisp = "Crisp Text";
     /// What it is for.
     ShareCrispFor = "for text and apps";
     /// A way to share.
-    ShareSmooth = "Smooth motion";
+    ShareSmooth = "Smooth Motion";
     /// What it is for.
     ShareSmoothFor = "for games and video";
     /// A quality.
@@ -43,7 +43,7 @@ keys! {
     /// What a quality is.
     Share720 = "720p";
     /// What a quality is.
-    Share720Slow = "720p, 5 fps";
+    Share720Slow = "720p \u{b7} 5 fps";
     /// What a quality is.
     Share1080 = "1080p";
     /// What a quality is.
@@ -61,7 +61,7 @@ keys! {
     /// The card's title.
     ShareCardWindow = "You're sharing a window";
     /// The card's title.
-    ShareCardScreen = "You're sharing a screen";
+    ShareCardScreen = "You're sharing your screen";
     /// The card's title when only the desktop knows what the user picked.
     ShareCardAny = "You're sharing";
     /// On the user's own picture.
@@ -75,11 +75,11 @@ keys! {
     /// Brings it back.
     ShareShowPreview = "Show preview";
     /// The sound goes along.
-    ShareSoundOn = "Sound on";
+    ShareSoundOn = "Audio on";
     /// It will in a moment.
-    ShareSoundStarting = "Sound starting\u{2026}";
+    ShareSoundStarting = "Audio starting\u{2026}";
     /// It does not.
-    ShareSoundOff = "Sound off";
+    ShareSoundOff = "Audio off";
     /// On the card: what goes out.
     ShareSending = "Sending {height}p, {fps} fps, {rate}";
     /// The same before why it is not more.
@@ -95,11 +95,11 @@ keys! {
     /// Switch on the card, where only the sound of everything can go along.
     ShareAllSound = "Share this PC's sound";
     /// Above the ways to share.
-    ShareModeHeading = "Mode";
+    ShareModeHeading = "Stream mode";
     /// Above the qualities.
     ShareQualityHeading = "Quality";
     /// Picks another source.
-    ShareChange = "Change";
+    ShareChange = "Change source";
     /// Ends it.
     ShareStop = "Stop sharing";
     /// Why no screen is shared.

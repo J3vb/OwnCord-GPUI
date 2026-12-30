@@ -148,12 +148,14 @@ pub fn rate_text(bytes_per_sec: u32) -> String {
     }
 }
 
-/// A total: `512 B`, `6.0 MB`, `1.2 GB` (powers of 1000, one decimal).
+/// A total: `512 B`, `6.01 MB`, `1250.00 MB` (powers of 1000, two decimals),
+/// as `formatBytes` in J3vb/OwnCord
+/// `Client/src/lib/voice/connectionStatsFormat.ts` writes it.
 pub fn total_text(bytes: u64) -> String {
-    for (unit, name) in [(1_000_000_000, "GB"), (1_000_000, "MB"), (1_000, "kB")] {
+    for (unit, name) in [(1_000_000, "MB"), (1_000, "kB")] {
         if bytes >= unit {
-            let t = tenths(bytes, unit);
-            return format!("{}.{} {name}", t / 10, t % 10);
+            let hundredths = (bytes.saturating_mul(100) + unit / 2) / unit;
+            return format!("{}.{:02} {name}", hundredths / 100, hundredths % 100);
         }
     }
     format!("{bytes} B")
@@ -245,7 +247,7 @@ mod tests {
         ];
         assert_eq!(rates.map(rate_text), texts);
         let totals = [0, 512, 1_500, 6_010_000, 1_250_000_000].map(total_text);
-        assert_eq!(totals, ["0 B", "512 B", "1.5 kB", "6.0 MB", "1.3 GB"]);
+        assert_eq!(totals, ["0 B", "512 B", "1.50 kB", "6.01 MB", "1250.00 MB"]);
         assert_eq!(
             [7, 999, 6_204, 1_234_567].map(count_text),
             ["7", "999", "6,204", "1,234,567"]

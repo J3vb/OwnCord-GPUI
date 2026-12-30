@@ -30,7 +30,7 @@ pub enum PanelPhase {
     Waiting(UserId),
     /// In the room, the call key not in use yet.
     Securing,
-    /// In the room with the call key: "Voice connected".
+    /// In the room with the call key: "Voice Connected".
     Connected,
     /// The media connection is being won back.
     Reconnecting,

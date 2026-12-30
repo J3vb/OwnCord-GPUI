@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use owncord_client::types::{ChannelRow, SessionId};
 use owncord_ui::components::{ChannelRowView, live_badge};
@@ -120,7 +120,7 @@ pub(in crate::views) fn restriction(
             .pr(t.space.s2)
             .pb(px(4.))
             .text_size(t.text.xs)
-            .line_height(px(18.))
+            .line_height(relative(1.25))
             .text_color(t.colors.text_muted)
             .child(why.resolve())
             .into_any_element(),

@@ -32,7 +32,6 @@
 "app/features/feat-chat/src/views/thread_panel.rs" = 1000
 "app/features/feat-chat/src/views/upload_tray.rs" = 1050
 "app/features/feat-chat/src/views/viewer.rs" = 1150
-"app/features/feat-chat/src/views/voice.rs" = 550
 "app/features/feat-chat/src/views/voice_bar.rs" = 550
 "app/features/feat-connect/src/flow.rs" = 550
 "app/features/feat-connect/src/register.rs" = 600
@@ -80,7 +79,6 @@
 [function-lines]
 "app/features/feat-chat CallCard::render" = 120
 "app/features/feat-chat CallPanel::render" = 110
-"app/features/feat-chat ConnectionCard::render" = 150
 "app/features/feat-chat CreateChannel::render" = 150
 "app/features/feat-chat DirectDock::new" = 130
 "app/features/feat-chat DirectDock::person_row" = 110
@@ -97,7 +95,6 @@
 "app/features/feat-chat ServerShell::show_window" = 110
 "app/features/feat-chat ThreadPanel::render" = 190
 "app/features/feat-chat UploadTray::tile" = 160
-"app/features/feat-chat VoicePanelView::render" = 160
 "app/features/feat-chat VolumeMenu::render" = 130
 "app/features/feat-chat autocomplete_list" = 210
 "app/features/feat-chat card" = 110
