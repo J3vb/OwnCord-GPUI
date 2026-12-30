@@ -132,8 +132,6 @@ keys! {
     /// Why: something else.
     ModReasonOther = "Something else";
 
-    /// Signs them out.
-    ModKick = "Sign out everywhere";
     /// Ends it.
     ModLiftTimeout = "End the timeout";
     /// The window that signs out: its title.
