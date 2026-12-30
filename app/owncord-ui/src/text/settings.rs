@@ -10,10 +10,9 @@ keys! {
     /// Appearance settings.
     AppearanceSampleThree = "I will bring the snacks.";
     /// Appearance settings.
-    AppearanceAccent = "Accent colour";
+    AppearanceAccent = "Accent color";
     /// Appearance settings.
-    AppearanceAccentDesc =
-        "Where a colour would be hard to read, text and focus outlines keep the theme's own.";
+    AppearanceAccentDesc = "Custom colors may reduce readability; text and focus indicators fall back to a readable color when needed, and High contrast restores tested colors.";
     /// Appearance settings.
     AppearanceAccentTheme = "The theme's own colour";
     /// Appearance settings.
@@ -43,9 +42,10 @@ keys! {
     /// Appearance settings.
     AppearanceDensity = "Chat density";
     /// Appearance settings.
-    AppearanceDensityDesc = "Log puts the time, name and message on one line";
+    AppearanceDensityDesc =
+        "Log puts the time, name and message on one line. Compact mode is here too.";
     /// Appearance settings.
-    AppearanceTime = "Date & time";
+    AppearanceTime = "Layout, date & time";
     /// Appearance settings.
     AppearanceClock = "Time format";
     /// Appearance settings.
