@@ -14,9 +14,8 @@ use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::files::size_text;
 use owncord_viewmodel::image_view::ZoomPan;
 
-use super::{
-    CopyAction, IMAGE_CLIPBOARD, ImageViewer, Item, TOP, Target, copy_action, not_beside, tool,
-};
+use super::{ImageViewer, Item, TOP, Target, not_beside, tool};
+use crate::views::files::download_button;
 use crate::views::pictures;
 
 impl ImageViewer {
@@ -214,32 +213,23 @@ impl ImageViewer {
     ) -> impl Iterator<Item = Div> + use<> {
         let session = self.session;
         let download = Downloads::state(session, item.id(), cx);
-        let saving = matches!(download, Some(Download::Running { .. }));
-        let copy = copy_action(IMAGE_CLIPBOARD, &item.target).map(|action| {
-            let label = match action {
-                CopyAction::Image => Key::ViewerCopy,
-                CopyAction::Link(_) => Key::ViewerCopyLink,
-            };
-            let enabled = action != CopyAction::Image || has_picture;
-            tool(
-                "image-viewer-copy",
-                IconName::Copy,
-                Text::new(label),
-                enabled,
-                me,
-                |v, _, cx| v.copy(cx),
-            )
-        });
-        let on_save = item.clone();
-        let save = div().debug_selector(|| "image-viewer-save".into()).child(
-            Button::icon(
-                "image-viewer-save",
-                IconName::Download,
-                Text::new(Key::ViewerSave),
-            )
-            .loading(saving)
-            .on_click(move |_, cx| on_save.save(session, cx)),
+        let copy = tool(
+            "image-viewer-copy",
+            IconName::Copy,
+            Text::new(Key::ViewerCopy),
+            has_picture,
+            me,
+            |v, _, cx| v.copy(cx),
         );
+        let on_save = item.clone();
+        let save = div()
+            .debug_selector(|| "image-viewer-save".into())
+            .child(download_button(
+                ("image-viewer-save", Key::ViewerSave),
+                (session, item.id()),
+                download.as_ref(),
+                move |cx| on_save.save(session, cx),
+            ));
         let open = match &item.target {
             Target::External(url) => {
                 let url = Arc::clone(url);
@@ -256,6 +246,6 @@ impl ImageViewer {
             }
             Target::Attachment(_) => None,
         };
-        copy.into_iter().chain([save]).chain(open)
+        [copy, save].into_iter().chain(open)
     }
 }

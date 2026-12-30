@@ -138,7 +138,6 @@
 
 [function-branches]
 "app/features/feat-chat ServerShell::close_overlays" = 30
-"app/owncord-ui inline" = 25
 "app/owncord-viewmodel mention_suggestions" = 25
 "crates/owncord-client VoiceOrchestrator::apply_signal" = 35
 "crates/owncord-core DeltaAccumulator::add" = 35

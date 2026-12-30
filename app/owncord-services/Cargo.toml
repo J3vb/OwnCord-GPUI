@@ -13,7 +13,7 @@ owncord-viewmodel.workspace = true
 owncord-ui.workspace = true
 fastrand.workspace = true
 gpui.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 
 [dev-dependencies]
 owncord-client = { workspace = true, features = ["test-support"] }
