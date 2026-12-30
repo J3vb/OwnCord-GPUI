@@ -524,7 +524,10 @@ mod tests {
         let players = ["a", "b"].map(|name| {
             let key = gif_at(&format!("https://i.example.net/{name}.gif"));
             let changes = Rc::clone(&changes);
-            clock.advance_clock(ms(13));
+            // A multiple of the step below, so that a beat is always the end
+            // of a step: a frame that was decoded in time and one that was
+            // not then show at the same moment (G-939).
+            clock.advance_clock(ms(10));
             vcx.update(|window, cx| {
                 let player = cx.new(|cx| GifPlayer::new(key, Place::Picker, window, cx));
                 let mut last = None;
@@ -560,7 +563,7 @@ mod tests {
         };
         pass(10, 1_000);
         let times = changes.borrow().len();
-        assert!((10..=30).contains(&times), "{times} draws in a second");
+        assert!((10..=21).contains(&times), "{times} draws in a second");
         assert_eq!(pass(50, 9_500), [State::Playing(Cause::OnScreen); 2]);
         assert_eq!(pass(50, 11_000), [State::Stopped; 2]);
     }
