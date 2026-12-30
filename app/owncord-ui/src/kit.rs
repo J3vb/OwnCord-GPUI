@@ -138,6 +138,7 @@ gpui_kit::assets::icon_assets!(
         Plus,
         Link,
         UserPlus,
+        UserX,
         CheckCheck,
         Timer,
         Funnel,
@@ -1377,11 +1378,6 @@ impl MenuItem {
     pub fn checked(mut self, on: bool) -> Self {
         self.checked = Some(on);
         self
-    }
-
-    /// Whether the entry's choice is on; `None` for one that is no choice.
-    pub fn is_checked(&self) -> Option<bool> {
-        self.checked
     }
 
     /// Draws `icon` before the label.

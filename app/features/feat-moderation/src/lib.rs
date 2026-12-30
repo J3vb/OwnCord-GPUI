@@ -22,7 +22,7 @@ pub use center::{ModerationCenter, Tab};
 pub use member::Member;
 pub use member::ban_dialog::BanDialog;
 pub use member::banned::BannedList;
-pub use member::menu::{member_items, role_items};
+pub use member::menu::{member_items, report_member, role_items};
 pub use member::nickname_dialog::NicknameDialog;
 pub use notices::Notices;
 pub use purge_dialog::{PurgeDialog, Purged};

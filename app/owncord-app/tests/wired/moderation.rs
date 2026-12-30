@@ -10,11 +10,12 @@ use owncord_client::forums::{ForumSettings, ForumTagWrite};
 use owncord_client::moderation::ReportFilter;
 use owncord_client::types::{NewPost, PostOutcome, TagId, ThreadQuery, UploadPolicy};
 use owncord_client::uploads::{PostFiles, UploadData, UploadFile};
+use owncord_services::Person;
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::Right;
 use serde_json::{Value, json};
 
-use crate::rig::{Rig, ch, grant};
+use crate::rig::{Rig, ch, grant, uid};
 
 #[gpui::test]
 fn each_moderation_part_asks_its_own_route(cx: &mut TestAppContext) {
@@ -110,6 +111,32 @@ fn a_report_and_a_purge_are_about_what_was_picked(cx: &mut TestAppContext) {
         "POST /api/v1/channels/2/messages/purge",
         &json!({"limit": 50}),
         || click(&mut vcx, "mod-purge-confirm"),
+    );
+}
+
+/// The Report of a profile card is about that member.
+#[gpui::test]
+fn a_profile_reports_its_member(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let rig = Rig::new(cx, |_| {});
+    let who = Person {
+        session: rig.here,
+        user: uid(3),
+    };
+    let (overlay, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(900.), px(800.)), |_, cx| {
+            cx.new(OverlayHost::new)
+        });
+    rig.wait("the report window", || {
+        vcx.update(|window, cx| rig.people.report(who, &overlay, window, cx));
+        vcx.run_until_parked();
+        vcx.debug_bounds("report").is_some()
+    });
+    click(&mut vcx, "report-reason-0");
+    rig.asks_after(
+        "POST /api/v1/reports/",
+        &json!({"target_type": "user", "target_id": "3", "reason": "spam", "detail": ""}),
+        || click(&mut vcx, "report-confirm"),
     );
 }
 

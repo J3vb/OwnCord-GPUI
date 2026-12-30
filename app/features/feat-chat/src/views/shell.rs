@@ -1276,6 +1276,12 @@ impl ServerShell {
         fold == Fold::Wide && open
     }
 
+    /// Whether the column on the right shows, docked or over the chat.
+    pub(super) fn right_column_shown(&self, fold: Fold, cx: &App) -> bool {
+        let open = self.models.read(cx).navigator.read(cx).members_open();
+        self.members_overlay || Self::members_docked(fold, open)
+    }
+
     /// The fold for `window`'s width now.
     pub fn fold(window: &Window) -> Fold {
         Fold::for_width(f32::from(window.viewport_size().width))

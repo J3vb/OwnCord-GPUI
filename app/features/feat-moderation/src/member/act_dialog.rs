@@ -22,7 +22,7 @@ use crate::parts::{OnPick, chips, field_label};
 use crate::questions;
 
 /// The lengths to pick from, in seconds; the last choice is another length.
-const LENGTHS: [(Key, u32); 6] = [
+pub(crate) const LENGTHS: [(Key, u32); 6] = [
     (Key::ModLength60s, 60),
     (Key::ModLength5m, 300),
     (Key::ModLength10m, 600),

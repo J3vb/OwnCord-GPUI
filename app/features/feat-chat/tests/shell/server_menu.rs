@@ -108,7 +108,7 @@ fn the_join_dialog_takes_an_invite_link(cx: &mut TestAppContext) {
 }
 
 /// Opens the menu of tab `name` and presses Enter on its row `row`, from 1.
-fn pick_in_tab_menu(vcx: &mut VisualTestContext, name: &'static str, row: usize) {
+pub(crate) fn pick_in_tab_menu(vcx: &mut VisualTestContext, name: &'static str, row: usize) {
     let at = bounds(vcx, name).center();
     vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());

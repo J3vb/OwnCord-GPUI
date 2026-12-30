@@ -161,7 +161,7 @@ keys! {
     /// Refused: the member is gone.
     ModRefusedMember = "This member isn't on the server any more.";
     /// The entry of a member's menu that changes their nickname.
-    ModNicknameItem = "Change nickname";
+    ModNicknameItem = "Change Nickname";
     /// The window that changes a nickname: its title.
     ModNicknameTitle = "Change nickname for {name}";
     /// What it does.
