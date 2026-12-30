@@ -42,7 +42,6 @@
 "app/features/feat-settings/src/microphone.rs" = 600
 "app/features/feat-settings/src/my_uploads.rs" = 650
 "app/features/feat-settings/src/notifications.rs" = 600
-"app/features/feat-settings/src/profile_page.rs" = 600
 "app/features/feat-settings/src/standing.rs" = 750
 "app/features/feat-settings/src/voice_keys.rs" = 800
 "app/features/feat-settings/src/window.rs" = 1350
@@ -113,7 +112,6 @@
 "app/features/feat-settings BadEnding::render" = 110
 "app/features/feat-settings MicrophoneSettings::level_bar" = 160
 "app/features/feat-settings PicturePart::section" = 120
-"app/features/feat-settings ProfilePage::section" = 120
 "app/features/feat-settings SettingsWindow::new" = 190
 "app/features/feat-settings UploadsPage::file_row" = 110
 "app/features/feat-settings sample" = 130

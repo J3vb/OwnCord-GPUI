@@ -493,6 +493,11 @@ pub fn bounds(vcx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels>
         .unwrap_or_else(|| panic!("{name} was not drawn"))
 }
 
+/// Opens Edit profile on the Account page.
+pub fn open_editor(vcx: &mut VisualTestContext) {
+    click(vcx, "profile-edit-toggle");
+}
+
 /// Scrolls the open page until `name` is in view.
 pub fn reveal(vcx: &mut VisualTestContext, name: &'static str) {
     let Some(pane) = vcx.debug_bounds("settings-window") else {

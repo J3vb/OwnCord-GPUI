@@ -59,6 +59,7 @@ fn the_arrow_keys_go_through_the_menu(cx: &mut TestAppContext) {
 fn the_menu_keeps_its_place_while_edits_wait(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     click(&mut vcx, "settings-banner-6c5fc7");
     for key in ["ctrl-f", "down"] {
         press(&mut vcx, key);

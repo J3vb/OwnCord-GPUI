@@ -286,6 +286,7 @@ fn the_search_keys(cx: &mut TestAppContext) {
 fn a_banner_colour_has_a_name_on_hover(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     assert!(vcx.debug_bounds("tooltip").is_none());
     for dot in ["settings-banner-none", "settings-banner-6c5fc7"] {
         let at = bounds(&mut vcx, dot).center();
@@ -307,6 +308,7 @@ fn a_banner_colour_has_a_name_on_hover(cx: &mut TestAppContext) {
 fn the_search_does_not_leave_unsaved_edits(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     click(&mut vcx, "settings-banner-6c5fc7");
     search(&mut vcx, "headphones");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
@@ -341,6 +343,7 @@ fn a_click_beside_the_window_closes_it(cx: &mut TestAppContext) {
 fn the_banner_takes_any_colour(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     let banner = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| view.read(cx).profile(cx).current(cx).banner_color)
     };

@@ -290,9 +290,9 @@ impl Profiles {
         self.close(window, cx);
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
-            if n.open_settings(SettingsTab::Account) {
-                cx.notify();
-            }
+            n.open_settings(SettingsTab::Account);
+            n.request_profile_editor();
+            cx.notify();
         });
     }
 
