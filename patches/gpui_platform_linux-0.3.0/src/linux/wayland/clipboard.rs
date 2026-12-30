@@ -1,5 +1,6 @@
 // Modified for OwnCord-GPUI (see patches/README.md): `read` reads files copied in a
 // file manager, or text; a picture is read beside the UI thread (`offered_picture`).
+// A copied picture is offered to other programs (`offered_types`, `contents_as`).
 
 use std::{
     fs::File,
@@ -14,7 +15,7 @@ use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
 use crate::linux::{
-    OfferedPicture, PICTURE_LIMIT, PICTURE_PATIENCE,
+    OfferedPicture, PICTURE_LIMIT, PICTURE_PATIENCE, copied_picture,
     platform::{
         COPIED_FILES_MIME_TYPES, PIPE_READ_TIMEOUT, copied_files, read_fd_while,
         read_fd_with_timeout,
@@ -29,6 +30,25 @@ pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
 
 /// Text mime types that we'll accept from other programs.
 pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
+
+/// The types `item` is offered in: those of text, and that of its picture.
+pub(crate) fn offered_types(item: &ClipboardItem) -> Vec<&'static str> {
+    let picture = copied_picture(item).map(|image| image.format.mime_type());
+    let mut types = Vec::new();
+    if picture.is_none() || item.text().is_some() {
+        types.extend(TEXT_MIME_TYPES);
+    }
+    types.extend(picture);
+    types
+}
+
+/// What `item` hands to a program that asks for `mime_type`.
+fn contents_as(item: &ClipboardItem, mime_type: &str) -> Option<Vec<u8>> {
+    match copied_picture(item) {
+        Some(image) if image.format.mime_type() == mime_type => Some(image.bytes.clone()),
+        _ => item.text().map(String::into_bytes),
+    }
+}
 
 pub(crate) struct Clipboard {
     connection: Connection,
@@ -192,9 +212,13 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
-            self.send_bytes(fd, text.as_bytes().to_owned());
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        if let Some(bytes) = self
+            .contents
+            .as_ref()
+            .and_then(|contents| contents_as(contents, &mime_type))
+        {
+            self.send_bytes(fd, bytes);
         }
     }
 
@@ -252,6 +276,8 @@ impl Clipboard {
     }
 
     pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {
+        // A program that reads slowly must not hold the window.
+        unblock(&fd);
         let mut written = 0;
         self.loop_handle
             .insert_source(
@@ -278,5 +304,40 @@ impl Clipboard {
                 },
             )
             .unwrap();
+    }
+}
+
+fn unblock(fd: &OwnedFd) {
+    // SAFETY: `fd` is open for as long as it is borrowed here.
+    unsafe {
+        let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+        if flags == -1 || libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) == -1
+        {
+            log::warn!("a clipboard pipe stays blocking");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copied_picture_is_offered_as_a_picture_and_text_as_text() {
+        let image = gpui::Image::from_bytes(ImageFormat::Png, b"a picture".to_vec());
+        let picture = ClipboardItem::new_image(&image);
+        assert_eq!(offered_types(&picture), ["image/png"]);
+        assert_eq!(
+            contents_as(&picture, "image/png").as_deref(),
+            Some(&b"a picture"[..])
+        );
+        assert_eq!(contents_as(&picture, "UTF8_STRING"), None);
+
+        let text = ClipboardItem::new_string("a text".into());
+        assert_eq!(offered_types(&text), TEXT_MIME_TYPES);
+        assert_eq!(
+            contents_as(&text, "UTF8_STRING").as_deref(),
+            Some(&b"a text"[..])
+        );
     }
 }
