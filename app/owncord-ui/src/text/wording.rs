@@ -158,6 +158,10 @@ const SAYS: &[(Key, &[Key])] = &[
 const AS_THERE: &[Key] = &[
     Key::HeaderSearch,
     Key::MemberListToggle,
+    Key::PictureCopy,
+    Key::PictureCopyLink,
+    Key::PictureOpenLink,
+    Key::PictureSave,
     Key::RoomAfkHint,
     Key::RoomCreateHint,
     Key::RoomTempHint,

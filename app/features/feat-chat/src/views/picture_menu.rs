@@ -124,10 +124,10 @@ mod tests {
         };
         let own = Target::Attachment("a1".into());
         let linked = Target::External("https://i.example.net/cat.png".into());
-        assert_eq!(labels(own), ["Copy image", "Save image"]);
+        assert_eq!(labels(own), ["Copy Image", "Save Image"]);
         assert_eq!(
             labels(linked),
-            ["Copy image", "Copy link", "Open link", "Save image"]
+            ["Copy Image", "Copy Link", "Open Link", "Save Image"]
         );
     }
 }

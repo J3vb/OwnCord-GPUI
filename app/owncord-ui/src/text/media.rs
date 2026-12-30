@@ -33,14 +33,14 @@ keys! {
     DownloadTooLarge = "Couldn't download the file. It is too large.";
     /// "Couldn't save the file. Try another folder, or free up disk space.".
     DownloadNotWritten = "Couldn't save the file. Try another folder, or free up disk space.";
-    /// "Copy image" (a picture's menu).
-    PictureCopy = "Copy image";
-    /// "Copy link".
-    PictureCopyLink = "Copy link";
-    /// "Open link".
-    PictureOpenLink = "Open link";
-    /// "Save image".
-    PictureSave = "Save image";
+    /// "Copy Image" (a picture's menu).
+    PictureCopy = "Copy Image";
+    /// "Copy Link".
+    PictureCopyLink = "Copy Link";
+    /// "Open Link".
+    PictureOpenLink = "Open Link";
+    /// "Save Image".
+    PictureSave = "Save Image";
     /// Notice after Copy Image.
     PictureCopied = "Image copied";
     /// Notice when Copy Image did not work.
