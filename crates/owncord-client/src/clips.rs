@@ -4,15 +4,15 @@
 //! while it plays ([`LongClip`], D-494). A voice message ([`VoiceClip`],
 //! UI-102) is a clip that names its length and loudness.
 
-mod decode;
-mod long;
+pub(crate) mod decode;
+pub(crate) mod long;
 mod ogg;
 mod play;
 mod speed;
 mod voice;
 mod vorbis;
 mod wav;
-mod webm;
+pub(crate) mod webm;
 
 pub use decode::{Clip, ClipError, MAX_CLIP_SAMPLES, decode_clip};
 pub use long::LongClip;
@@ -91,7 +91,7 @@ impl Sound {
     pub fn fill(&self, head: Arc<Playhead>) -> Fill {
         match self {
             Self::Whole(clip) => Box::new(fill(Arc::clone(clip), head)),
-            Self::Long(clip) => long::fill(Arc::clone(clip), head),
+            Self::Long(clip) => long::fill(Arc::clone(clip) as _, head),
         }
     }
 }

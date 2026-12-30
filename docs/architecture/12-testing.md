@@ -13,7 +13,7 @@
 | Wired | The app's own actions over a running client, with a fake server and a fake voice engine; a guard names an action no test calls (`app/owncord-app/tests/wired/`, D-558) | every PR |
 | UI | `#[gpui::test]`: wiring, keyboard paths, list virtualisation counters, VisiblePanes derivation | every PR |
 | Visual | Golden screenshots on lavapipe, perceptual diff | off until the first release (D-461) |
-| Fuzz | markup, server frames, pictures, voice clips, pages of other sites, themes, deep links (`crates/owncord-text/fuzz`, `fuzz/`; D-461) | PR corpus replay (markup); nightly |
+| Fuzz | markup, server frames, pictures, voice clips, videos, pages of other sites, themes, deep links (`crates/owncord-text/fuzz`, `fuzz/`; D-461) | PR corpus replay (markup); nightly |
 | Mutation | `cargo-mutants` sharded, score ratchets | off until the first release (D-461) |
 | Perf and memory | the scroll benchmark (`app/owncord-app/examples/scroll.rs`, perf.yml); `budgets.rs` beside it and `scripts/measure-b3.sh`; `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | scroll gate on PRs that change the app or a crate (D-460); nightly release-build measurements on Linux and Windows runners (software rendering; those that hardly move are held to `budgets.json`); release manual |
 
