@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{App, AppContext as _, ClipboardItem, Image, ImageFormat, RenderImage};
 use owncord_client::images::{ImageState, encode_png};
 use owncord_client::types::SessionId;
-use owncord_ui::kit::MenuItem;
+use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{Key, Text, Toast, ToastKind};
 
 use super::viewer::{Item, Target};
@@ -22,27 +22,35 @@ const COPY_TRIES: u32 = 600;
 /// The menu of `item`.
 pub(super) fn items(session: SessionId, item: &Item) -> Vec<MenuItem> {
     let copied = item.clone();
-    let mut out = vec![MenuItem::new(Text::new(Key::PictureCopy), move |_, cx| {
-        copy(session, &copied, cx)
-    })];
+    let mut out = vec![
+        MenuItem::new(Text::new(Key::PictureCopy), move |_, cx| {
+            copy(session, &copied, cx)
+        })
+        .icon(IconName::Copy),
+    ];
     if let Target::External(url) = &item.target {
         let (copied, opened) = (Arc::clone(url), Arc::clone(url));
-        out.push(MenuItem::new(
-            Text::new(Key::PictureCopyLink),
-            move |_, cx| {
+        out.push(
+            MenuItem::new(Text::new(Key::PictureCopyLink), move |_, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
                 say(ToastKind::Success, Key::PictureLinkCopied, cx);
-            },
-        ));
-        out.push(MenuItem::new(
-            Text::new(Key::PictureOpenLink),
-            move |_, cx| cx.open_url(&opened),
-        ));
+            })
+            .icon(IconName::Link),
+        );
+        out.push(
+            MenuItem::new(Text::new(Key::PictureOpenLink), move |_, cx| {
+                cx.open_url(&opened)
+            })
+            .icon(IconName::ExternalLink),
+        );
     }
     let item = item.clone();
-    out.push(MenuItem::new(Text::new(Key::PictureSave), move |_, cx| {
-        item.save(session, cx)
-    }));
+    out.push(
+        MenuItem::new(Text::new(Key::PictureSave), move |_, cx| {
+            item.save(session, cx)
+        })
+        .icon(IconName::Download),
+    );
     out
 }
 
