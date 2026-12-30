@@ -203,6 +203,8 @@ pub struct UploadTray {
     pub(super) at: Option<DraftKey>,
     /// Where the buttons at the box's end are.
     pub(super) buttons: Place,
+    /// Where the emoji button is, which the popup stands over.
+    pub(super) emoji_at: Place,
     /// It is beside a call, where it is as plain as a direct message's.
     pub(super) beside_call: Cell<bool>,
     /// The box's own placeholder, or why it is locked; with files an open box
@@ -283,6 +285,7 @@ impl UploadTray {
             pane,
             at: None,
             buttons: Place::default(),
+            emoji_at: Place::default(),
             beside_call: Cell::new(false),
             placeholder: Text::new(Key::ComposerPlaceholder).arg("channel", ""),
             had_files: 0,

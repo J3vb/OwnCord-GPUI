@@ -5,14 +5,14 @@
 
 use std::rc::Rc;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
+    Anchor, AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
+    Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
+use owncord_ui::components::Segments;
 use owncord_ui::{ComposerEditor, Key, MessageList, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -44,9 +44,9 @@ impl PickerTab {
 
     fn id(self) -> &'static str {
         match self {
-            Self::Gifs => "picker-tab-gifs",
-            Self::Stickers => "picker-tab-stickers",
-            Self::Emoji => "picker-tab-emoji",
+            Self::Gifs => "gifs",
+            Self::Stickers => "stickers",
+            Self::Emoji => "emoji",
         }
     }
 
@@ -65,8 +65,11 @@ pub(crate) struct Field {
     pub(crate) composer: ComposerEditor,
     pub(crate) session: SessionId,
     pub(crate) message_box: WeakEntity<MessageBox>,
-    /// The popup's bottom right corner.
+    /// The popup's bottom edge: its middle over the emoji button, else its
+    /// right corner.
     pub(crate) at: Point<Pixels>,
+    /// The emoji button the popup stands over and its arrow points at.
+    pub(crate) button: Option<Bounds<Pixels>>,
 }
 
 /// The open popup.
@@ -80,8 +83,8 @@ pub struct Expressions {
     gifs: Option<Entity<GifPicker>>,
     stickers: Option<Entity<StickerPicker>>,
     focus: FocusHandle,
-    /// The tab row, whose arrow keys change the tab.
-    row: FocusHandle,
+    /// The blocks of the tabs, whose arrow keys change the tab.
+    stops: Vec<FocusHandle>,
     _gifs_off: Option<Subscription>,
     _locked: Option<Subscription>,
 }
@@ -105,17 +108,19 @@ impl Expressions {
                 .message_box
                 .upgrade()
                 .map(|b| cx.observe_in(&b, window, Self::close_if_locked));
+            let tabs = PickerTab::offered(field.session, cx);
+            let stops = tabs.iter().map(|_| cx.focus_handle()).collect();
             let mut popup = Self {
                 shell,
                 models,
-                tabs: PickerTab::offered(field.session, cx),
+                tabs,
                 field,
                 tab,
                 emoji,
                 gifs: None,
                 stickers: None,
                 focus: cx.focus_handle(),
-                row: cx.focus_handle().tab_stop(true),
+                stops,
                 _gifs_off: off,
                 _locked: locked,
             };
@@ -219,7 +224,7 @@ impl Expressions {
 
     /// A key while the popup is open; returns whether it was used.
     pub(super) fn key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.row.is_focused(window) {
+        if !self.stops.iter().any(|stop| stop.is_focused(window)) {
             return match self.tab {
                 PickerTab::Emoji => (self.emoji).update(cx, |p, cx| p.key(key, window, cx)),
                 PickerTab::Gifs => (self.gifs.clone())
@@ -244,45 +249,37 @@ impl Expressions {
             _ => return false,
         };
         self.switch(self.tabs[to], window, cx);
+        if let Some(stop) = self.stops.get(to) {
+            window.focus(stop, cx);
+        }
         true
     }
 
-    fn tab_row(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let focused = self.row.is_focused(window);
-        let tabs = self.tabs.iter().map(|&tab| {
-            let on = tab == self.tab;
-            div()
-                .id(tab.id())
-                .debug_selector(move || tab.id().into())
-                .flex_1()
-                .h(px(36.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .border_b_2()
-                .border_color(if on {
-                    c.accent
-                } else {
-                    gpui::transparent_black()
-                })
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if on { c.header_primary } else { c.text_muted })
-                .hover(move |d| d.text_color(c.text_normal))
-                .when(on && focused, |d| d.bg(c.bg_active))
-                .on_click(cx.listener(move |this, _, window, cx| this.show(tab, window, cx)))
-                .child(Text::new(tab.label()).resolve())
-        });
+    fn tab_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = Theme::of(cx).colors;
+        let chosen = self.tabs.iter().position(|t| *t == self.tab).unwrap_or(0);
+        let me = cx.entity().downgrade();
+        let control = (self.tabs.iter())
+            .fold(Segments::new("picker-tab", chosen), |control, tab| {
+                control.segment(tab.id(), Text::new(tab.label()).resolve())
+            })
+            .focus(&self.stops)
+            .on_pick(move |i, window, cx| {
+                drop(me.update(cx, |p, cx| {
+                    if let Some(&tab) = p.tabs.get(i) {
+                        p.show(tab, window, cx);
+                    }
+                }));
+            });
         div()
-            .track_focus(&self.row)
             .flex_none()
             .flex()
+            .px(px(8.))
+            .py(px(6.))
+            .bg(c.bg_secondary)
             .border_b_1()
             .border_color(c.border)
-            .text_size(t.text.sm)
-            .children(tabs.collect::<Vec<_>>())
+            .child(control)
     }
 }
 
@@ -330,12 +327,18 @@ impl Render for Expressions {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.tab_row(window, cx))
+            .child(self.tab_row(cx))
             .child(div().flex_1().min_h_0().children(panel));
         picker_frame(
             "expression-popup",
             &self.shell,
-            (Anchor::BottomRight, self.field.at),
+            (
+                match self.field.button {
+                    Some(_) => (Anchor::BottomCenter, self.field.at),
+                    None => (Anchor::BottomRight, self.field.at),
+                },
+                self.field.button,
+            ),
             456.,
             body,
             window,

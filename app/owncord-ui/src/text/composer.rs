@@ -94,7 +94,9 @@ keys! {
     /// Where to add stickers, for who can.
     StickerNoneHint = "Add some in the admin panel, under Stickers.";
     /// The reaction picker's search placeholder.
-    EmojiSearch = "Search emoji";
+    EmojiSearch = "Search emoji...";
+    /// Under the emoji grid.
+    EmojiAddSeveral = "Shift+click to add several";
     /// The reaction picker when nothing matches.
     EmojiEmpty = "No emoji found";
     /// Picker category "Recent".
