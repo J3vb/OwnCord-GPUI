@@ -1170,7 +1170,7 @@ fn the_direct_panel_lists_chats_and_opens_the_popup(cx: &mut TestAppContext) {
     r.click("direct-button");
     assert!(r.drawn("direct-panel"));
     let panel = r.bounds("direct-panel");
-    assert_eq!((panel.size.width, panel.size.height), (px(380.), px(420.)));
+    assert_eq!((panel.size.width, panel.size.height), (px(330.), px(420.)));
     let button = r.bounds("direct-button");
     assert!(panel.bottom() <= button.origin.y && (panel.right() - button.right()).abs() < px(1.));
     // Row 0 is the most recent chat (DM 2).

@@ -31,7 +31,7 @@ use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, VirtualRow
 use owncord_viewmodel::{ConnectionBadge, DirectTab, now_unix};
 
 use super::direct::DirectDock;
-use super::dm_data::ago_text;
+use super::dm_data::request_time;
 use super::questions;
 use crate::Dismissal;
 
@@ -183,7 +183,7 @@ impl DirectDock {
             id: r.id,
             name,
             handle,
-            time: at.and_then(|at| ago_text(at, now)),
+            time: at.and_then(|at| request_time(at, m.times.read(cx), m.tz())),
             preview: (r.preview.as_ref()).map(|held| super::dm_data::held_line(m, held, now, cx)),
             busy: state.and_then(|s| s.busy),
             error: state.and_then(|s| s.error.as_ref()).map(Text::resolve),
@@ -521,7 +521,7 @@ impl DirectDock {
             .into_any_element()
     }
 
-    /// The Requests tab: its intro, the rows or the empty line.
+    /// The Requests tab: what happens to the list, then its rows.
     pub(super) fn requests_body(
         &self,
         session: SessionId,
@@ -544,15 +544,11 @@ impl DirectDock {
             .child(
                 div()
                     .flex_none()
-                    .px(t.space.s3)
-                    .py(t.space.s2)
-                    .text_size(t.text.xs)
+                    .px(px(4.))
                     .text_color(c.text_muted)
                     .flex()
                     .flex_col()
                     .gap(t.space.s1)
-                    .child(Text::new(Key::RequestsIntro).resolve())
-                    .child(Text::new(Key::RequestsHelp).resolve())
                     .when_some(status, |d, k| {
                         d.child(
                             div()
@@ -579,11 +575,8 @@ impl DirectDock {
                     d.child(
                         div()
                             .debug_selector(|| "requests-empty".into())
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(t.text.md)
+                            .mx(px(4.))
+                            .my(px(8.))
                             .text_color(c.text_muted)
                             .child(Text::new(Key::RequestsEmpty).resolve()),
                     )
@@ -599,102 +592,104 @@ impl DirectDock {
     fn request_row(&self, i: usize, line: &RequestLine, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let id = line.id;
-        let buttons = Decision::ALL.map(|how| {
-            let dock = cx.entity().downgrade();
-            let sel = format!("request-{}-{i}", how.slug());
-            div().debug_selector(move || sel.clone()).flex_none().child(
-                Button::new(
-                    (how.slug(), id.get().unsigned_abs()),
-                    if how == Decision::Accept {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Secondary
-                    },
-                    Text::new(how.label(line.busy)),
-                )
-                .small()
-                .on_first_click(move |window, cx| {
-                    drop(dock.update(cx, |d, cx| d.press(id, how, window, cx)));
-                }),
+        let head = div()
+            .flex()
+            .items_baseline()
+            .gap(px(6.))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(t.text.md)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c.header_primary)
+                    .child(line.name.clone()),
             )
-        });
+            .child(div().flex_1())
+            .when_some(line.time.clone(), |d, time| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(t.text.xs)
+                        .text_color(c.text_muted)
+                        .child(time),
+                )
+            });
+        let preview = div()
+            .debug_selector(move || format!("request-preview-{i}"))
+            .mt(px(2.))
+            .mb(px(6.))
+            .truncate()
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(
+                line.preview
+                    .clone()
+                    .unwrap_or_else(|| Text::new(Key::RequestNoText).resolve()),
+            );
         div()
             .debug_selector(move || format!("request-row-{i}"))
             .flex_none()
-            .p(t.space.s2)
+            .px(px(6.))
+            .py(px(8.))
             .flex()
-            .flex_col()
-            .gap(t.space.s1)
-            .rounded(t.radius.sm)
-            .bg(c.bg_primary)
+            .gap(px(10.))
+            .border_b_1()
+            .border_color(c.border)
+            .child(Avatar::new(line.name.clone(), px(32.)))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .gap(t.space.s2)
-                    .child(Avatar::new(line.name.clone(), px(28.)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_baseline()
-                            .gap(t.space.s2)
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(t.text.md)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.header_primary)
-                                    .child(line.name.clone()),
-                            )
-                            .when_some(line.handle.clone(), |d, h| {
-                                d.child(
-                                    div()
-                                        .truncate()
-                                        .text_size(t.text.xs)
-                                        .text_color(c.text_muted)
-                                        .child(h),
-                                )
-                            }),
-                    )
-                    .when_some(line.time.clone(), |d, time| {
+                    .flex_col()
+                    .child(head)
+                    .child(preview)
+                    .child(request_buttons(i, line, cx))
+                    .when_some(line.error.clone(), |d, e| {
                         d.child(
                             div()
-                                .flex_none()
+                                .debug_selector(move || format!("request-error-{i}"))
                                 .text_size(t.text.xs)
-                                .text_color(c.text_muted)
-                                .child(time),
+                                .text_color(c.text_danger)
+                                .child(e),
                         )
                     }),
             )
-            .child(
-                div()
-                    .debug_selector(move || format!("request-preview-{i}"))
-                    .text_size(t.text.sm)
-                    .text_color(if line.preview.is_some() {
-                        c.text_normal
-                    } else {
-                        c.text_muted
-                    })
-                    .line_clamp(3)
-                    .child(
-                        line.preview
-                            .clone()
-                            .unwrap_or_else(|| Text::new(Key::RequestNoText).resolve()),
-                    ),
-            )
-            .child(div().flex().flex_wrap().gap(t.space.s1).children(buttons))
-            .when_some(line.error.clone(), |d, e| {
-                d.child(
-                    div()
-                        .debug_selector(move || format!("request-error-{i}"))
-                        .text_size(t.text.xs)
-                        .text_color(c.text_danger)
-                        .child(e),
-                )
-            })
             .into_any_element()
     }
+}
+
+/// A row's decisions, two to a line: Accept and Decline, then Delete and
+/// Block.
+fn request_buttons(i: usize, line: &RequestLine, cx: &mut Context<DirectDock>) -> gpui::Div {
+    let id = line.id;
+    let buttons = Decision::ALL.map(|how| {
+        let dock = cx.entity().downgrade();
+        let sel = format!("request-{}-{i}", how.slug());
+        div().debug_selector(move || sel.clone()).flex_1().child(
+            Button::new(
+                (how.slug(), id.get().unsigned_abs()),
+                if how == Decision::Accept {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                },
+                Text::new(how.label(line.busy)),
+            )
+            .small()
+            .full_width()
+            .on_first_click(move |window, cx| {
+                drop(dock.update(cx, |d, cx| d.press(id, how, window, cx)));
+            }),
+        )
+    });
+    let [accept, decline, delete, block] = buttons;
+    let pair = |a, b| div().flex().gap(px(6.)).child(a).child(b);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(pair(accept, decline))
+        .child(pair(delete, block))
 }

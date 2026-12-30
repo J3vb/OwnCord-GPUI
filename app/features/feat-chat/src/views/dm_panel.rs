@@ -1,4 +1,4 @@
-//! The Direct panel (design UI-12): its frame and its three tabs, whose
+//! The Direct panel (design UI-12): its head and its three tabs, whose
 //! bodies are in `super::dm_rows`, `super::dm_people` and
 //! `super::dm_requests`.
 
@@ -6,83 +6,76 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    Pixels, Styled as _, Window, div, prelude::FluentBuilder as _,
     px,
 };
 use owncord_client::types::SessionId;
+use owncord_ui::components::Segments;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::DirectTab;
 
 use super::direct::DirectDock;
-use super::dm_bar::{count_pill, probe};
+use super::dm_bar::probe;
 use super::dm_data::PANEL_W;
-use super::dm_data::Pill;
+
+/// The panel's tabs in their order.
+const TABS: [(DirectTab, &str, Key); 3] = [
+    (DirectTab::Chats, "chats", Key::DmChats),
+    (DirectTab::People, "people", Key::DmPeople),
+    (DirectTab::Requests, "requests", Key::DmRequestsTab),
+];
 
 impl DirectDock {
-    /// One of the panel's two tabs, underlined while it is the one shown.
-    fn panel_tab(
-        &self,
-        id: &'static str,
-        label: Key,
-        tab: DirectTab,
-        shown: DirectTab,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let on = tab == shown;
-        owncord_ui::pressable(div().id(id), cx)
-            .debug_selector(move || id.into())
-            .h_full()
-            .px(t.space.s3)
-            .flex()
-            .items_center()
-            .border_b_2()
-            .border_color(if on {
-                c.accent
-            } else {
-                gpui::transparent_black()
+    /// The three tabs, with the number of requests waiting on the last.
+    fn panel_tabs(&self, shown: DirectTab, waiting: usize, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = TABS.iter().position(|(tab, ..)| *tab == shown);
+        let mut tabs = Segments::new("dm-tab", chosen.unwrap_or(0));
+        for (_, suffix, label) in TABS {
+            tabs = tabs.segment(suffix, Text::new(label).resolve());
+        }
+        let dock = cx.entity().downgrade();
+        let tabs = tabs
+            .count(u32::try_from(waiting).unwrap_or(u32::MAX))
+            .fill(true)
+            .on_pick(move |i, _, cx| {
+                let Some(&(tab, ..)) = TABS.get(i) else {
+                    return;
+                };
+                drop(dock.update(cx, |d, cx| {
+                    d.nav_update(cx, |n| n.set_direct_tab(tab));
+                    cx.notify();
+                }));
+            });
+        div()
+            .relative()
+            .flex_none()
+            .child(tabs)
+            .when(waiting > 0, |d| {
+                // Says in the tests that the count is there.
+                let name = || "dm-tab-requests-count".into();
+                d.child(div().debug_selector(name).absolute())
             })
-            .text_size(t.text.md)
-            .font_weight(FontWeight::BOLD)
-            .text_color(if on { c.header_primary } else { c.text_muted })
-            .cursor_pointer()
-            .hover(move |s| s.text_color(c.header_primary))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.nav_update(cx, |n| n.set_direct_tab(tab));
-                cx.notify();
-            }))
-            .child(Text::new(label).resolve())
             .into_any_element()
     }
 
-    /// The "Requests" tab: its label and the number of requests waiting.
-    fn requests_tab(&self, shown: DirectTab, waiting: usize, cx: &mut Context<Self>) -> AnyElement {
-        let tab = self.panel_tab(
-            "dm-tab-requests",
-            Key::DmRequestsTab,
-            DirectTab::Requests,
-            shown,
-            cx,
-        );
+    /// "Direct" and the "+" beside it.
+    fn panel_head(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
         div()
-            .h_full()
+            .flex_none()
+            .px(px(4.))
+            .pb(px(4.))
             .flex()
             .items_center()
-            .child(tab)
-            .when(waiting > 0, |d| {
-                d.child(
-                    div()
-                        .debug_selector(|| "dm-tab-requests-count".into())
-                        .ml(px(-6.))
-                        .child(count_pill(
-                            u32::try_from(waiting).unwrap_or(u32::MAX),
-                            Pill::Unread,
-                            cx,
-                        )),
-                )
-            })
+            .justify_between()
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.colors.header_primary)
+                    .child(Text::new(Key::Direct).resolve()),
+            )
+            .child(self.new_message_button(cx))
             .into_any_element()
     }
 
@@ -92,9 +85,6 @@ impl DirectDock {
         div()
             .debug_selector(|| "dm-new".into())
             .flex_none()
-            .h_full()
-            .flex()
-            .items_center()
             .child(
                 Button::icon("dm-new", IconName::Plus, Text::new(Key::DmNew)).on_click(
                     move |window, cx| {
@@ -132,7 +122,9 @@ impl DirectDock {
             .h(height)
             .flex()
             .flex_col()
-            .rounded(t.radius.panel)
+            .gap(px(4.))
+            .p(px(10.))
+            .rounded(px(10.))
             .bg(c.bg_secondary)
             .border_1()
             .border_color(c.border)
@@ -141,36 +133,12 @@ impl DirectDock {
                 this.press_outside_panel(ev, window, cx);
             }))
             .child(probe(Rc::clone(&self.panel_bounds)))
-            .child(
-                div()
-                    .flex_none()
-                    .h(px(44.))
-                    .px(t.space.s2)
-                    .flex()
-                    .items_end()
-                    .gap(t.space.s2)
-                    .border_b_1()
-                    .border_color(c.border)
-                    .child(self.panel_tab("dm-tab-chats", Key::DmChats, DirectTab::Chats, tab, cx))
-                    .child(self.panel_tab(
-                        "dm-tab-people",
-                        Key::DmPeople,
-                        DirectTab::People,
-                        tab,
-                        cx,
-                    ))
-                    .child(self.requests_tab(tab, waiting, cx))
-                    .child(div().flex_1())
-                    .child(self.new_message_button(cx)),
-            )
-            .map(|d| {
-                if tab == DirectTab::People {
-                    d.child(self.people_body(session, window, cx))
-                } else if tab == DirectTab::Requests {
-                    d.child(self.requests_body(session, now, window, cx))
-                } else {
-                    d.child(self.chats_body(session, now, cx))
-                }
+            .child(self.panel_head(cx))
+            .child(self.panel_tabs(tab, waiting, cx))
+            .map(|d| match tab {
+                DirectTab::People => d.child(self.people_body(session, window, cx)),
+                DirectTab::Requests => d.child(self.requests_body(session, now, window, cx)),
+                DirectTab::Chats => d.child(self.chats_body(session, now, cx)),
             })
             .into_any_element()
     }

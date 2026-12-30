@@ -1,7 +1,10 @@
 //! The Direct panel's "People" tab (design UI-12): the session's members
-//! except the viewer, chips that filter them and carry their counts, and a
-//! search box. A row opens or creates the DM; the phone calls the person and
-//! "Join" joins the voice channel they are in.
+//! except the viewer and those they blocked, "Online" and "All" with their
+//! counts, and a search box. A row or its button opens or creates the DM.
+//!
+//! Ported from J3vb/OwnCord (AGPL-3.0):
+//! `Client/src/features/direct-messages/directPeople.ts` and
+//! `Client/src/features/people-home/model.ts`.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,14 +14,14 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
+use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
 use owncord_ui::scroll_bar::{Bar, barred_list};
-use owncord_ui::{Button, ButtonKind, Key, Stops, Text, Theme, UserText, streamer};
-use owncord_viewmodel::{ConnectionBadge, Member, ViewModels};
+use owncord_ui::{Button, Key, Stops, Text, Theme, UserText, streamer};
+use owncord_viewmodel::{Member, ViewModels};
 
 use super::direct::DirectDock;
 use super::dm_data::activity_line;
@@ -34,21 +37,15 @@ use kept::{Around, Listed};
 pub(super) enum PeopleFilter {
     Online,
     All,
-    /// In a voice channel.
-    Voice,
-    /// In a game.
-    Playing,
 }
 
 impl PeopleFilter {
-    const ALL: [Self; 4] = [Self::Online, Self::All, Self::Voice, Self::Playing];
+    const ALL: [Self; 2] = [Self::Online, Self::All];
 
     fn id(self) -> &'static str {
         match self {
             Self::Online => "dm-people-online",
             Self::All => "dm-people-all",
-            Self::Voice => "dm-people-voice",
-            Self::Playing => "dm-people-playing",
         }
     }
 
@@ -56,8 +53,6 @@ impl PeopleFilter {
         match self {
             Self::Online => Key::DmPeopleOnline,
             Self::All => Key::DmPeopleAll,
-            Self::Voice => Key::DmPeopleVoice,
-            Self::Playing => Key::DmPeoplePlaying,
         }
     }
 
@@ -66,8 +61,6 @@ impl PeopleFilter {
         match self {
             Self::Online => Key::DmPeopleNoneOnline,
             Self::All => Key::DmPeopleNone,
-            Self::Voice => Key::DmPeopleNoneInVoice,
-            Self::Playing => Key::DmPeopleNonePlaying,
         }
     }
 
@@ -75,19 +68,8 @@ impl PeopleFilter {
         match self {
             Self::Online => !matches!(p.status, UserStatus::Offline | UserStatus::Invisible),
             Self::All => true,
-            Self::Voice => p.voice.is_some(),
-            Self::Playing => p.playing,
         }
     }
-}
-
-/// The voice channel a person is in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Voice {
-    channel: ChannelId,
-    name: SharedString,
-    /// The viewer can go there now: they are not in it, and it takes them.
-    join: bool,
 }
 
 /// One person as the tab lists them.
@@ -98,13 +80,9 @@ struct Person {
     username: SharedString,
     avatar: Option<Arc<str>>,
     status: UserStatus,
-    playing: bool,
     /// The custom status, else the game or song with its icon, as sent: the
     /// list is kept while streamer mode comes and goes.
     line: Option<(Option<IconName>, SharedString)>,
-    voice: Option<Voice>,
-    /// This device is in a call with them.
-    called: bool,
 }
 
 fn line(m: &Member) -> Option<(Option<IconName>, SharedString)> {
@@ -121,27 +99,25 @@ fn line(m: &Member) -> Option<(Option<IconName>, SharedString)> {
     activity_line(m).map(|words| (Some(glyph), words))
 }
 
-/// Everybody the member list holds but the viewer, in name order. Nobody
-/// while it belongs to another session.
+/// Everybody the member list holds but the viewer and the blocked, in name
+/// order. Nobody while it belongs to another session.
 fn people(m: &ViewModels, around: &Around, cx: &App) -> Vec<Person> {
     let members = m.shown_members().read(cx);
     if members.session() != Some(around.session) {
         return Vec::new();
     }
+    let listed = |user| Some(user) != around.me && around.blocked.binary_search(&user).is_err();
     members
         .members()
         .iter()
-        .filter(|x| Some(x.user) != around.me)
+        .filter(|x| listed(x.user))
         .map(|x| Person {
             user: x.user,
             name: SharedString::from(Arc::clone(&x.name)),
             username: SharedString::from(Arc::clone(&x.row.username)),
             avatar: x.row.avatar.clone(),
             status: x.status(),
-            playing: x.presence.activity.is_some(),
             line: line(x),
-            voice: around.voices.get(&x.user).cloned(),
-            called: around.called == Some(x.user),
         })
         .collect()
 }
@@ -164,13 +140,10 @@ fn shown<'a>(people: &'a [Person], filter: PeopleFilter, query: &str) -> Vec<&'a
 }
 
 impl Person {
-    /// The line under the name. Someone who only sits in a voice channel
-    /// needs no "Online" above it.
-    fn says(&self) -> Option<(Option<IconName>, SharedString)> {
-        self.line.clone().or_else(|| {
-            let status = || (None, status_name(self.status));
-            self.voice.is_none().then(status)
-        })
+    /// The line under the name: what they say or do, else their status.
+    fn says(&self) -> (Option<IconName>, SharedString) {
+        let status = || (None, status_name(self.status));
+        self.line.clone().unwrap_or_else(status)
     }
 }
 
@@ -179,7 +152,7 @@ impl DirectDock {
     pub fn people_lines(&self, cx: &App) -> Vec<String> {
         let session = self.models.read(cx).navigator.read(cx).session();
         let rows = session.map(|s| self.people_listed(s, cx).rows);
-        let lines = rows.iter().flat_map(|r| r.iter()).filter_map(Person::says);
+        let lines = rows.iter().flat_map(|r| r.iter()).map(Person::says);
         lines
             .map(|(_, words)| streamer::line(&words, cx).0.to_string())
             .collect()
@@ -187,64 +160,20 @@ impl DirectDock {
 
     /// The People tab as shown: the chips' counts and the names listed
     /// (tests).
-    pub fn people_view(&self, cx: &App) -> Option<([usize; 4], Vec<String>)> {
+    pub fn people_view(&self, cx: &App) -> Option<([usize; 2], Vec<String>)> {
         let session = self.models.read(cx).navigator.read(cx).session()?;
         let listed = self.people_listed(session, cx);
         let names = listed.rows.iter().map(|p| p.name.to_string()).collect();
         Some((listed.counts, names))
     }
 
-    /// A click on a row or its "Message": the client opens (or creates) the DM and the
-    /// popup follows when it answers.
+    /// A click on a row or its button: the client opens (or creates) the DM
+    /// and the popup follows when it answers.
     pub(super) fn message_person(&mut self, user: UserId, cx: &mut Context<Self>) {
         let Some(session) = self.models.read(cx).navigator.read(cx).session() else {
             return;
         };
         self.chat.open_dm(session, user, cx);
-    }
-
-    /// The call button on a row.
-    pub(super) fn call_person(&mut self, user: UserId, cx: &mut Context<Self>) {
-        let Some(session) = self.models.read(cx).navigator.read(cx).session() else {
-            return;
-        };
-        self.chat.call_person(session, user, cx);
-    }
-
-    /// The call button on the row `i` of `p`; off without a connection and
-    /// while the user is in a call with them.
-    fn person_call(&self, i: usize, p: &Person, cx: &mut Context<Self>) -> AnyElement {
-        let m = self.models.read(cx);
-        let connected = (m.navigator.read(cx).session())
-            .and_then(|s| m.servers.read(cx).entry(s))
-            .is_some_and(|e| e.badge == ConnectionBadge::Connected);
-        let (dock, user) = (cx.entity().downgrade(), p.user);
-        let name = UserText::new(p.name.to_string()).0;
-        div()
-            .debug_selector(move || format!("dm-person-call-{i}"))
-            .flex_none()
-            .child(
-                Button::icon(
-                    SharedString::from(format!("dm-person-call-{user}")),
-                    IconName::Phone,
-                    Text::new(Key::DmPeopleCall).arg("name", name),
-                )
-                .small()
-                .disabled(!connected || p.called)
-                .on_click(move |_, cx| {
-                    cx.stop_propagation();
-                    dock.update(cx, |d, cx| d.call_person(user, cx)).ok();
-                }),
-            )
-            .into_any_element()
-    }
-
-    /// "Join" on a row, as a click on that voice channel's row.
-    fn join_person(&self, channel: ChannelId, cx: &mut Context<Self>) {
-        drop(
-            self.shell
-                .update(cx, |s, cx| s.click_voice_channel(channel, cx)),
-        );
     }
 
     /// A chip: "Online 3".
@@ -256,19 +185,18 @@ impl DirectDock {
         owncord_ui::pressable(div().id(id), cx)
             .debug_selector(move || id.into())
             .flex_none()
-            .h(px(26.))
+            .h(px(28.))
             .px(px(10.))
             .flex()
             .items_center()
             .rounded_full()
             .border_1()
-            .border_color(if on { c.accent } else { c.border })
-            .bg(if on { c.bg_active } else { c.bg_secondary })
+            .border_color(if on { c.border_control } else { c.border })
+            .when(on, |d| d.bg(c.bg_primary))
             .text_size(t.text.sm)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(if on { c.header_primary } else { c.text_muted })
             .cursor_pointer()
-            .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.people_filter = filter;
                 cx.notify();
@@ -281,48 +209,12 @@ impl DirectDock {
             .into_any_element()
     }
 
-    /// One person: name, what they do, their voice channel and the buttons.
+    /// One person: picture, name, status line and the message button.
     fn person_row(&self, i: usize, p: &Person, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let user = p.user;
-        let small = |glyph: Option<IconName>, words: &SharedString, color| {
-            div()
-                .flex()
-                .items_center()
-                .gap(t.space.s1)
-                .text_size(t.text.xs)
-                .text_color(color)
-                .when_some(glyph, |d, g| {
-                    d.child(div().flex_none().child(icon(g).size(px(12.))))
-                })
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(streamer::line(words, cx).0),
-                )
-        };
-        let line = p.says();
-        let dock = cx.entity().downgrade();
-        let join = p.voice.as_ref().filter(|v| v.join).map(|v| {
-            let (dock, channel) = (dock.clone(), v.channel);
-            div()
-                .debug_selector(move || format!("dm-person-join-{i}"))
-                .flex_none()
-                .child(
-                    Button::new(
-                        SharedString::from(format!("dm-person-join-{user}")),
-                        ButtonKind::Primary,
-                        Text::new(Key::DmPeopleJoin),
-                    )
-                    .small()
-                    .on_click(move |_, cx| {
-                        cx.stop_propagation();
-                        dock.update(cx, |d, cx| d.join_person(channel, cx)).ok();
-                    }),
-                )
-        });
+        let (glyph, words) = p.says();
         let session = self.models.read(cx).navigator.read(cx).session();
         let picture = session
             .zip(p.avatar.as_deref())
@@ -332,18 +224,17 @@ impl DirectDock {
         play_on_hover(self.people.keys.row(&user, div().id(id), cx), &picture)
             .debug_selector(move || format!("dm-person-{i}"))
             .flex_none()
-            .min_h(px(52.))
-            .px(t.space.s2)
-            .py(t.space.s1)
+            .px(px(6.))
+            .py(px(4.))
             .flex()
             .items_center()
-            .gap(t.space.s3)
-            .rounded(t.radius.sm)
+            .gap(px(10.))
+            .rounded(px(6.))
             .cursor_pointer()
-            .hover(move |s| s.bg(c.bg_hover))
+            .hover(move |s| s.bg(c.bg_tertiary))
             .on_click(cx.listener(move |this, _, _, cx| this.message_person(user, cx)))
             .child(
-                Avatar::new(p.name.clone(), px(36.))
+                Avatar::new(p.name.clone(), px(32.))
                     .picture(picture)
                     .status(p.status, c.bg_secondary),
             )
@@ -361,32 +252,44 @@ impl DirectDock {
                             .text_color(c.header_primary)
                             .child(p.name.clone()),
                     )
-                    .children(line.map(|(glyph, words)| small(glyph, &words, c.text_muted)))
-                    .when_some(p.voice.as_ref(), |d, v| {
-                        d.child(
-                            small(Some(IconName::Volume2), &v.name, c.text_positive)
-                                .debug_selector(move || format!("dm-person-voice-{i}")),
-                        )
-                    }),
-            )
-            .child(self.person_call(i, p, cx))
-            .children(join)
-            .child(
-                div()
-                    .debug_selector(move || format!("dm-person-message-{i}"))
-                    .flex_none()
                     .child(
-                        Button::new(
-                            SharedString::from(format!("dm-person-message-{user}")),
-                            ButtonKind::Secondary,
-                            Text::new(Key::DmMessage),
-                        )
-                        .small()
-                        .on_click(move |_, cx| {
-                            cx.stop_propagation();
-                            dock.update(cx, |d, cx| d.message_person(user, cx)).ok();
-                        }),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space.s1)
+                            .text_size(t.text.sm)
+                            .text_color(c.text_muted)
+                            .when_some(glyph, |d, g| {
+                                d.child(div().flex_none().child(icon(g).size(px(12.))))
+                            })
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(streamer::line(&words, cx).0),
+                            ),
                     ),
+            )
+            .child(self.message_button(i, p, cx))
+            .into_any_element()
+    }
+
+    fn message_button(&self, i: usize, p: &Person, cx: &mut Context<Self>) -> AnyElement {
+        let (dock, user) = (cx.entity().downgrade(), p.user);
+        let name = UserText::new(p.name.to_string()).0;
+        div()
+            .debug_selector(move || format!("dm-person-message-{i}"))
+            .flex_none()
+            .child(
+                Button::icon(
+                    SharedString::from(format!("dm-person-message-{user}")),
+                    IconName::MessageSquare,
+                    Text::new(Key::DmPeopleMessage).arg("name", name),
+                )
+                .on_click(move |_, cx| {
+                    cx.stop_propagation();
+                    dock.update(cx, |d, cx| d.message_person(user, cx)).ok();
+                }),
             )
             .into_any_element()
     }
@@ -403,29 +306,26 @@ impl DirectDock {
         if !came && super::placeholders::members_to_come(m, cx) {
             return super::placeholders::member_rows(cx).into_any_element();
         }
+        let query = query.trim();
         let words = if !came {
-            Key::MembersNotLoaded
-        } else if query.trim().is_empty() {
-            self.people_filter.nobody()
+            Text::new(Key::MembersNotLoaded)
+        } else if query.is_empty() {
+            Text::new(self.people_filter.nobody())
         } else {
-            Key::MembersSearchEmpty
+            Text::new(Key::DmPeopleNoMatch).arg("query", UserText::new(query.to_owned()).0)
         };
         div()
             .debug_selector(|| "dm-people-empty".into())
             .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(t.space.s4)
-            .text_size(t.text.md)
+            .mx(px(4.))
+            .my(px(8.))
             .text_color(t.colors.text_muted)
-            .child(Text::new(words).resolve())
+            .child(words.resolve())
             .into_any_element()
     }
 
     /// The rows in view, one stop for Tab.
     fn people_list(&self, rows: Rc<Vec<Person>>, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
         let people = gpui::list(
             self.people.rows.list(),
             cx.processor(move |this, i: usize, _, cx| {
@@ -435,9 +335,7 @@ impl DirectDock {
                 });
                 div().w_full().children(row).into_any_element()
             }),
-        )
-        .px(t.space.s2)
-        .pb(t.space.s2);
+        );
         let people = barred_list(people, &self.people.rows.list(), Bar::List)
             .id("dm-people-list")
             .flex_1()
@@ -452,7 +350,6 @@ impl DirectDock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = *Theme::of(cx);
         let Listed { counts, rows } = self.people_listed(session, cx);
         let PeopleList {
             rows: list, keys, ..
@@ -469,19 +366,16 @@ impl DirectDock {
             .min_h_0()
             .flex()
             .flex_col()
+            .gap(px(4.))
+            .child(div().flex_none().flex().gap(px(6.)).py(px(2.)).children(chips))
             .child(
                 div()
+                    .debug_selector(|| "dm-people-search".into())
                     .flex_none()
-                    .p(t.space.s2)
-                    .flex()
-                    .flex_col()
-                    .gap(t.space.s2)
-                    .child(div().flex().flex_wrap().gap(t.space.s2).children(chips))
+                    .py(px(4.))
                     .child(
-                        div().debug_selector(|| "dm-people-search".into()).child(
-                            self.people_search
-                                .render_search("dm-people-search".into(), cx),
-                        ),
+                        self.people_search
+                            .render_search("dm-people-search".into(), cx),
                     ),
             )
             .child(if empty {
@@ -504,27 +398,16 @@ mod tests {
             username: SharedString::from(format!("user{n}")),
             avatar: None,
             status,
-            playing: false,
             line: None,
-            voice: None,
-            called: false,
         }
     }
 
     fn sample() -> Vec<Person> {
-        let mut heron = person(3, "heron", UserStatus::Idle);
-        heron.playing = true;
-        let mut otter = person(5, "otter", UserStatus::Dnd);
-        otter.voice = Some(Voice {
-            channel: ChannelId::new(9).unwrap(),
-            name: "Lounge".into(),
-            join: true,
-        });
         vec![
             person(2, "Fox", UserStatus::Online),
-            heron,
+            person(3, "heron", UserStatus::Idle),
             person(4, "Lynx", UserStatus::Offline),
-            otter,
+            person(5, "otter", UserStatus::Dnd),
         ]
     }
 
@@ -537,11 +420,9 @@ mod tests {
 
     #[test]
     fn each_chip_counts_and_lists_its_people() {
-        assert_eq!(PeopleFilter::ALL.map(|f| count(&sample(), f)), [3, 4, 1, 1]);
+        assert_eq!(PeopleFilter::ALL.map(|f| count(&sample(), f)), [3, 4]);
         assert_eq!(names(PeopleFilter::Online, ""), ["Fox", "heron", "otter"]);
         assert_eq!(names(PeopleFilter::All, "").len(), 4);
-        assert_eq!(names(PeopleFilter::Voice, ""), ["otter"]);
-        assert_eq!(names(PeopleFilter::Playing, ""), ["heron"]);
         assert_eq!(count(&[], PeopleFilter::All), 0);
     }
 

@@ -133,7 +133,6 @@ const SAYS: &[(Key, &[Key])] = &[
         Key::ReportUnconfirmed,
         &[Key::StandReports, Key::Settings, Key::TabPrivacySafety],
     ),
-    (Key::RequestsHelp, &[Key::RequestIgnore, Key::ActionDelete]),
     (Key::ServersAutoLoginOff, &[Key::ServersAutoLogin]),
     (Key::ServersAutoLoginOn, &[Key::ServersAutoLogin]),
     (Key::ShareDefaults, &[Key::Settings]),
