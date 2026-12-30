@@ -150,11 +150,11 @@ impl ClientHandle {
         self.inner.voice.share_screen(share);
     }
 
-    /// Where the desktop's own dialog picks what is shared, the source that
-    /// opens it, another one each time; `None` where
-    /// [`Self::shareable_screens`] lists them.
-    pub fn desktop_picks_screen(&self) -> Option<ScreenSource> {
-        self.inner.engine.desktop_picks()
+    /// The source that opens the system's own dialog, another one each time,
+    /// where only that picks what is shared or where it can and is `wanted`;
+    /// `None` where [`Self::shareable_screens`] lists them.
+    pub fn desktop_picks_screen(&self, wanted: bool) -> Option<ScreenSource> {
+        self.inner.engine.desktop_picks(wanted)
     }
 
     /// The screens that can be shared now, then the windows from front to

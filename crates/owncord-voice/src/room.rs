@@ -34,9 +34,9 @@ pub(crate) use self::receive_video::{FrameStream, VideoSignal, WantedVideo};
 #[cfg(test)]
 pub(crate) use self::stats::Packets;
 pub(crate) use self::stats::{RoomCounters, StatsMeter};
-pub(crate) use self::stream_stats::{Allowed, StreamCounters, StreamMeter};
 #[cfg(test)]
-pub(crate) use self::stream_stats::{Layer, Sending};
+pub(crate) use self::stream_stats::Layer;
+pub(crate) use self::stream_stats::{Allowed, Sending, SentCopy, StreamCounters, StreamMeter};
 pub(crate) use self::url::signal_url;
 pub(crate) use self::video_track::{Copies, VideoSpec};
 
@@ -301,6 +301,11 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// [`RoomSignal::Video`]. The answer lists those that are refused
     /// because they are not encrypted with the call's scheme.
     fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource>;
+
+    /// Has the media server add repair packets to every camera and screen
+    /// this client receives, now or later, while packets get lost; a room
+    /// starts without.
+    fn repair_video(&self, on: bool);
 
     /// Receives exactly these shared sounds from now on, whether they are
     /// published already or later; what arrives comes as

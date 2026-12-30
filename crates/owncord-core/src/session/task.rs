@@ -124,7 +124,7 @@ impl Task {
             last_join: None,
             desk: calls::CallDesk::default(),
             video_frames: Vec::new(),
-            video_cap: 0,
+            video_rules: (0, false),
             watching: Arc::default(),
             watching_anew: false,
             game: crate::session::GameOut::default(),

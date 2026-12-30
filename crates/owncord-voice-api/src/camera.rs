@@ -1,5 +1,10 @@
 //! This client's camera: its settings, its state and why it is off.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::video::PictureSize;
+
 /// How large and how often this client's camera is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CameraQuality {
@@ -47,6 +52,17 @@ pub struct VideoSettings {
     pub format: Option<VideoFormat>,
 }
 
+/// What the server says of the video in its calls; a call starts with the
+/// default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VideoRules {
+    /// The most a person may send, in bit/s (`0`: no limit).
+    pub cap: u64,
+    /// The media server adds repair packets to received video while packets
+    /// get lost.
+    pub repair: bool,
+}
+
 /// This client's camera in a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CameraState {
@@ -58,6 +74,57 @@ pub enum CameraState {
     Starting,
     /// It is sent.
     On,
+}
+
+/// Whether the pictures of a camera that is [`CameraState::On`] go out, for
+/// the diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CameraFlow {
+    /// None went out for a while, though somebody watches.
+    Stalled(CameraFacts),
+    /// They go out again.
+    Resumed {
+        /// How.
+        facts: CameraFacts,
+        /// How long none went out.
+        gap: Duration,
+    },
+    /// It is sent in so many sizes now; `0`: nobody watches.
+    Copies(u32),
+}
+
+/// How a camera is sent. The size, the rate and the encoder are those of the
+/// largest copy that somebody watches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraFacts {
+    /// The pictures of all copies since the start.
+    pub frames_sent: u64,
+    /// The name libwebrtc gives its encoder.
+    pub encoder: Option<Arc<str>>,
+    /// The encoder says that it saves power: a graphics card's.
+    pub hardware: bool,
+    /// What the encoder says holds it back.
+    pub held_back: HeldBack,
+    /// The size.
+    pub size: PictureSize,
+    /// The pictures a second.
+    pub fps: u32,
+    /// In how many sizes it is sent.
+    pub copies: u32,
+}
+
+/// What an encoder says holds it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldBack {
+    /// Nothing.
+    No,
+    /// The computer.
+    Computer,
+    /// The connection.
+    Upload,
+    /// Something else.
+    Other,
 }
 
 /// Why the camera is off although it was turned on, or shows no preview.

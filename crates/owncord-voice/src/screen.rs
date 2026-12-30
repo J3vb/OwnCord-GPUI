@@ -28,8 +28,9 @@ pub type Tell = Box<dyn FnMut(Event<'_>) + Send>;
 
 /// Where the pictures of screens come from.
 pub trait Screens: Send + Sync + 'static {
-    /// The source that opens the desktop's own dialog, where that one picks.
-    fn desktop_picks(&self) -> Option<ScreenSource> {
+    /// The source that opens the system's own dialog, where that one picks or
+    /// is `wanted` and there is one.
+    fn desktop_picks(&self, _wanted: bool) -> Option<ScreenSource> {
         None
     }
 
@@ -88,8 +89,8 @@ pub trait RunningScreen: Send + Sync {
 pub struct SystemScreens;
 
 impl Screens for SystemScreens {
-    fn desktop_picks(&self) -> Option<ScreenSource> {
-        system::desktop_picks().map(source_of)
+    fn desktop_picks(&self, wanted: bool) -> Option<ScreenSource> {
+        system::desktop_picks(wanted).map(source_of)
     }
 
     fn list(&self) -> Result<Vec<ShareableScreen>, ScreenProblem> {

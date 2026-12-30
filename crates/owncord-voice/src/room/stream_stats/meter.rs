@@ -5,10 +5,10 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use livekit::webrtc::stats::QualityLimitationReason;
-use owncord_voice_api::{StreamInfo, StreamLimit};
+use owncord_voice_api::{StreamCopy, StreamInfo, StreamLimit};
 use tokio::time::Instant;
 
-use super::{Layer, Packets, Sending, StreamCounters};
+use super::{Layer, Packets, Sending, SentCopy, StreamCounters};
 
 /// Fewest packets a loss is judged over.
 const LOSS_PACKETS: u64 = 200;
@@ -36,6 +36,7 @@ struct Last {
     at: Instant,
     bytes: u64,
     encoding: Duration,
+    captured: Option<u64>,
 }
 
 /// Another limit than the one that is said.
@@ -85,13 +86,18 @@ impl StreamMeter {
             at: now,
             bytes: counters.bytes,
             encoding: sending.as_ref().map_or(Duration::ZERO, |s| s.encoding),
+            captured: counters.captured,
         });
         let over = last.map(|last| now.duration_since(last.at));
-        let bps = last.zip(over).and_then(|(last, over)| {
-            let bits = counters.bytes.saturating_sub(last.bytes).saturating_mul(8);
-            let ms = u64::try_from(over.as_millis()).ok()?;
-            bits.saturating_mul(1_000).checked_div(ms)
-        });
+        let a_second = |count: u64| {
+            let ms = u64::try_from(over?.as_millis()).ok()?;
+            count.saturating_mul(1_000).checked_div(ms)
+        };
+        let bps = last
+            .and_then(|last| a_second(counters.bytes.saturating_sub(last.bytes).saturating_mul(8)));
+        // Another capture counts from zero.
+        let captured = (counters.captured.zip(last.and_then(|l| l.captured)))
+            .and_then(|(now, then)| a_second(now.checked_sub(then)?));
         if let (Some(sending), Some(allowed), Some(bps)) = (&sending, allowed, bps) {
             // The encoder makes one picture after another: it is at its end
             // when it works all the time.
@@ -103,7 +109,10 @@ impl StreamMeter {
         let unwanted = (sending.as_ref()).is_some_and(|s| s.layer == Layer::Unwanted);
         StreamInfo {
             size: (sending.as_ref().map(|s| s.size)).filter(|s| s.height > 0),
-            fps: sending.map(|s| s.fps),
+            fps: sending.as_ref().map(|s| s.fps),
+            captured: captured.and_then(|fps| u32::try_from(fps).ok()),
+            encoder: sending.as_ref().and_then(|s| s.encoder.clone()),
+            copies: sending.map_or_else(Vec::new, |s| s.copies.iter().filter_map(copy).collect()),
             bps,
             codec: counters.codec,
             loss_permille: counters.packets.and_then(|p| self.loss(p, now)),
@@ -159,6 +168,14 @@ impl StreamMeter {
     }
 }
 
+/// A size a video goes out in, once it has one.
+fn copy(sent: &SentCopy) -> Option<StreamCopy> {
+    (sent.size.height > 0).then_some(StreamCopy {
+        size: sent.size,
+        fps: sent.wanted.then_some(sent.fps),
+    })
+}
+
 /// Why a video that sends `bps` falls short of what it may be. libwebrtc's own
 /// answer is not enough: it has none for a shared screen (G-864).
 fn held_back(sending: &Sending, allowed: Allowed, bps: u64, busy: bool) -> Option<StreamLimit> {
@@ -205,6 +222,9 @@ mod tests {
             targets: 2_500_000,
             encoding: Duration::ZERO,
             held_back: QualityLimitationReason::None,
+            encoder: None,
+            hardware: false,
+            copies: Vec::new(),
         }
     }
 
@@ -264,6 +284,51 @@ mod tests {
         assert_eq!(read("a", 1_725_000, 2), None, "at once again");
         assert_eq!(read("b", 2_000_000, 3), None, "published again");
         assert_eq!(read("b", 2_001_000, 5), Some(4_000));
+    }
+
+    #[test]
+    fn the_source_has_a_rate_of_its_own() {
+        let start = Instant::now();
+        let mut meter = StreamMeter::new(start);
+        let mut read = |captured, s| {
+            let counters = StreamCounters {
+                id: "out".into(),
+                captured,
+                ..StreamCounters::default()
+            };
+            let info = meter.next(counters, None, start + Duration::from_secs(s));
+            info.captured
+        };
+        assert_eq!(read(Some(100), 1), None);
+        assert_eq!(read(Some(148), 3), Some(24));
+        assert_eq!(read(Some(10), 4), None, "another window is shared");
+        assert_eq!(read(Some(40), 5), Some(30));
+        assert_eq!(read(None, 6), None);
+    }
+
+    #[test]
+    fn every_size_that_goes_out_is_told() {
+        let sent = |height, wanted, fps| SentCopy {
+            rid: String::new(),
+            wanted,
+            size: PictureSize { width: 16, height },
+            fps,
+            frames: 0,
+        };
+        let told = |height, fps| StreamCopy {
+            size: PictureSize { width: 16, height },
+            fps,
+        };
+        let copies = vec![sent(1080, true, 24), sent(720, false, 0), sent(0, true, 0)];
+        let sending = Sending {
+            encoder: Some("libvpx".into()),
+            copies,
+            ..sending()
+        };
+        let info = Readings::new().next(&sending, 0, 0);
+        assert_eq!(info.encoder.as_deref(), Some("libvpx"));
+        // The last one has no picture yet.
+        assert_eq!(info.copies, [told(1080, Some(24)), told(720, None)]);
     }
 
     #[test]

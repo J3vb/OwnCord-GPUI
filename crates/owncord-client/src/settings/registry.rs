@@ -284,6 +284,9 @@ pub const SHARE_FPS: &str = "voice.share_fps";
 pub const SHARE_CURSOR: &str = "voice.share_cursor";
 /// `voice.share_copy`: a smaller copy goes out beside a shared screen.
 pub const SHARE_COPY: &str = "voice.share_copy";
+/// `voice.share_windows_picker`: Windows' own dialog picks what is shared.
+/// The other systems do not look at it.
+pub const SHARE_WINDOWS_PICKER: &str = "voice.share_windows_picker";
 /// `voice.remember_muted_streams`: a shared screen that was muted is muted
 /// the next time that person shares.
 pub const REMEMBER_MUTED_STREAMS: &str = "voice.remember_muted_streams";
@@ -484,6 +487,12 @@ const fn def(
         default,
         keywords,
     }
+}
+
+/// A switch of Voice & Video.
+const fn switch(key: &'static str, on: bool, keywords: &'static [&'static str]) -> SettingDef {
+    let on = SettingValue::Bool(on);
+    def(key, SettingGroup::Voice, SettingKind::Bool, on, keywords)
 }
 
 /// The switch of a sound (UI-37).
@@ -706,25 +715,24 @@ pub fn all() -> &'static [SettingDef] {
                 text("30"),
                 &["screen", "share", "stream", "smooth", "motion"],
             ),
-            def(
+            switch(
                 SHARE_CURSOR,
-                Voice,
-                Bool,
-                SettingValue::Bool(true),
+                true,
                 &["screen", "share", "stream", "mouse", "pointer"],
             ),
-            def(
+            switch(
                 SHARE_COPY,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
+                false,
                 &["screen", "share", "stream", "simulcast", "slow"],
             ),
-            def(
+            switch(
+                SHARE_WINDOWS_PICKER,
+                false,
+                &["screen", "share", "stream", "source"],
+            ),
+            switch(
                 REMEMBER_MUTED_STREAMS,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
+                false,
                 &["screen", "share", "volume", "silent"],
             ),
             def(
@@ -734,13 +742,7 @@ pub fn all() -> &'static [SettingDef] {
                 text("auto"),
                 &["codec", "encoder", "camera"],
             ),
-            def(
-                AUTO_PLAY_CAMERAS,
-                Voice,
-                Bool,
-                SettingValue::Bool(true),
-                &["webcam", "video", "data"],
-            ),
+            switch(AUTO_PLAY_CAMERAS, true, &["webcam", "video", "data"]),
             def(
                 MIRROR_CAMERA,
                 Voice,
