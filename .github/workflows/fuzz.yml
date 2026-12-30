@@ -71,10 +71,11 @@ jobs:
             shift
             (cd "$dir" && cargo "+$FUZZ_TOOLCHAIN" fuzz run "$@" > /dev/null 2>&1) || failed=1
           }
-          run_target crates/owncord-text/fuzz markup -- -dict=markup.dict -max_total_time=600
+          run_target crates/owncord-text/fuzz markup -- -dict=markup.dict -max_total_time=480
           run_target fuzz frames -- -dict=frames.dict -max_total_time=300
-          run_target fuzz images -- -max_len=4096 -max_total_time=480
+          run_target fuzz images -- -max_len=4096 -max_total_time=300
           run_target fuzz clip -- -max_len=16384 -timeout=10 -max_total_time=300
+          run_target fuzz video -- -max_len=20480 -timeout=20 -max_total_time=300
           run_target fuzz page -- -max_len=8192 -max_total_time=180
           run_target fuzz theme -- -max_len=8192 -max_total_time=120
           run_target fuzz deep_link -- -max_total_time=120

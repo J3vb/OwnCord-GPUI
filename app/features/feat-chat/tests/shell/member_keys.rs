@@ -76,6 +76,27 @@ fn the_keys_reach_everybody_of_a_long_list(cx: &mut TestAppContext) {
     assert_eq!(pressed(&mut vcx, "down enter"), second);
 }
 
+/// The row with the keyboard leaves the view at the bottom, a little further
+/// each time: the keyboard stays with the list at every step.
+#[gpui::test]
+fn the_keyboard_stays_with_a_list_that_scrolls_away(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| fixtures::crowd(&models, session(), 200, 0, cx));
+    vcx.run_until_parked();
+    tab_to(&shell, &mut vcx, "members");
+    press(&mut vcx, "end");
+    let position = bounds(&mut vcx, "member-list").center();
+    for step in 0..60 {
+        vcx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(1.))),
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+        assert!(on_members(&shell, &mut vcx), "{step} px");
+    }
+}
+
 /// Down in the search goes to the first person it found. When that person
 /// leaves the server the keyboard goes to who is in their place.
 #[gpui::test]
