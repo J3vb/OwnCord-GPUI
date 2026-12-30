@@ -99,10 +99,6 @@ const SAYS: &[(Key, &[Key])] = &[
     ),
     (Key::DeleteShiftTip, &[Key::ActionDelete]),
     (
-        Key::DeveloperModeDesc,
-        &[Key::MenuCopyId, Key::CopyUserId, Key::MenuCopyChannelId],
-    ),
-    (
         Key::DiagMicrophoneFailed,
         &[Key::Settings, Key::TabVoiceVideo],
     ),
