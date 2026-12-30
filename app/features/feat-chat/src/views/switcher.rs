@@ -73,11 +73,6 @@ impl Switcher {
 }
 
 impl ServerShell {
-    /// Whether the box of Ctrl+K is open.
-    pub fn switcher_open(&self) -> bool {
-        self.switcher.open
-    }
-
     /// The text of its field (tests).
     pub fn switcher_text(&self, cx: &App) -> SharedString {
         self.switcher.field.value(cx)

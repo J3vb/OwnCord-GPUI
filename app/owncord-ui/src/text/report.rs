@@ -37,8 +37,6 @@ keys! {
     ModWarn = "Warn";
     /// Times them out.
     ModTimeOut = "Time out";
-    /// Deletes the message.
-    ModRemove = "Remove message";
     /// Bans them.
     ModBan = "Ban";
     /// The message is gone.
