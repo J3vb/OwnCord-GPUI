@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, relative,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use owncord_client::clips::voice_clip;
 use owncord_client::downloads::shown_file_name;
@@ -215,9 +215,7 @@ fn poster(
         _ => None,
     };
     let on_play = a.clone();
-    let on_save = a.clone();
     let group: SharedString = format!("video-{row}-{ix}").into();
-    let ring = owncord_ui::focus_ring(cx);
     poster_box(a, cx)
         .group(group.clone())
         .debug_selector(move || format!("video-poster-{row}-{ix}"))
@@ -248,25 +246,7 @@ fn poster(
                         .child(center),
                 ),
         )
-        .child(
-            over_picture_button(div().id(id("save")), cx)
-                .debug_selector(move || format!("video-save-{row}-{ix}"))
-                .absolute()
-                .top(px(8.))
-                .right(px(8.))
-                .size(px(28.))
-                .rounded(t.radius.sm)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .opacity(0.)
-                .group_hover(group, |s| s.opacity(1.))
-                .focus_visible(move |s| s.opacity(1.).shadow(ring))
-                .tooltip(owncord_ui::kit::tooltip(Text::new(Key::Download).resolve()))
-                .on_click(move |_, _, cx| Downloads::save(session, &on_save, cx))
-                .child(icon(IconName::Download).size(px(16.))),
-        )
+        .child(save_button(session, a, (row, ix), group, cx))
         .child(
             div()
                 .absolute()
@@ -299,6 +279,37 @@ fn poster(
                 }),
         )
         .into_any_element()
+}
+
+/// The poster's save button, seen under the pointer on the poster `group` or
+/// with the focus on it.
+fn save_button(
+    session: SessionId,
+    a: &Attachment,
+    (row, ix): (usize, usize),
+    group: SharedString,
+    cx: &App,
+) -> Stateful<Div> {
+    let id = ElementId::NamedInteger(format!("video-save-{ix}").into(), row as u64);
+    let ring = owncord_ui::focus_ring(cx);
+    let on_save = a.clone();
+    over_picture_button(div().id(id), cx)
+        .debug_selector(move || format!("video-save-{row}-{ix}"))
+        .absolute()
+        .top(px(8.))
+        .right(px(8.))
+        .size(px(28.))
+        .rounded(Theme::of(cx).radius.sm)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .opacity(0.)
+        .group_hover(group, |s| s.opacity(1.))
+        .focus_visible(move |s| s.opacity(1.).shadow(ring))
+        .tooltip(owncord_ui::kit::tooltip(Text::new(Key::Download).resolve()))
+        .on_click(move |_, _, cx| Downloads::save(session, &on_save, cx))
+        .child(icon(IconName::Download).size(px(16.)))
 }
 
 /// The player row of an audio clip's card.
