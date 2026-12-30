@@ -249,7 +249,7 @@ jobs:
         with:
           name: notices
           path: notices
-      # 3 % over what they were on 2026-12-28 (D-552).
+      # 3 % over what they were on 2026-12-30 (D-552).
       - name: Size budgets
         shell: bash
         run: |

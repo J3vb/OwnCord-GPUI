@@ -4,6 +4,7 @@ use super::super::frames::clamp_i16;
 use super::super::lookahead::LOOKAHEAD;
 use super::super::processing::LEVEL_FRESH;
 use super::*;
+use owncord_testutil::recording;
 use owncord_voice_api::PeerVolume;
 use owncord_voice_api::{Sensitivity, TalkGate};
 use rtrb::{Producer, RingBuffer};
@@ -17,6 +18,7 @@ const RAW: AudioProcessing = AudioProcessing {
     noise_suppression: false,
     enhanced_suppression: false,
     voice_buffer_ms: 100,
+    soft_speech: true,
     auto_gain: false,
     input_volume: PeerVolume::DEFAULT,
     output_volume: PeerVolume::DEFAULT,
@@ -61,6 +63,14 @@ impl Rig {
         })
     }
 
+    /// A second of somebody who speaks.
+    fn speak(&mut self) {
+        for mut frame in sound("speech", 1.0) {
+            self.clock.fetch_add(FRAME_MS, Ordering::SeqCst);
+            self.stage.process(&mut frame);
+        }
+    }
+
     /// `frames` of noise in; the last verdict and the level of the last
     /// quarter out.
     fn run(&mut self, frames: usize, amplitude: f32) -> (Option<bool>, f32) {
@@ -76,6 +86,16 @@ impl Rig {
         }
         (verdict, level / counted)
     }
+}
+
+/// A recording at `gain`, in frames.
+fn sound(name: &str, gain: f32) -> Vec<[i16; FRAME]> {
+    let samples = recording(name);
+    let frames = samples.chunks(FRAME);
+    let at = |frame: &[f32], i| frame.get(i).map_or(0, |s| clamp_i16(s * gain * 32_768.0));
+    frames
+        .map(|frame| std::array::from_fn(|i| at(frame, i)))
+        .collect()
 }
 
 #[test]
@@ -138,6 +158,84 @@ fn steady_noise_is_suppressed_and_does_not_hold_the_gate_open() {
     }
 }
 
+/// What the user can choose for the noise in Voice & video.
+fn choices() -> impl Iterator<Item = AudioProcessing> {
+    let first = AudioProcessing::default();
+    [(false, false), (true, false), (true, true)]
+        .into_iter()
+        .flat_map(move |(noise_suppression, enhanced_suppression)| {
+            [Sensitivity::Auto, Sensitivity::Manual(60)].map(|sensitivity| AudioProcessing {
+                noise_suppression,
+                enhanced_suppression,
+                sensitivity,
+                ..first
+            })
+        })
+}
+
+/// The settings of a new install and each of the others: a room with a loud
+/// fan is silent for the others, and stays so while somebody types and clicks.
+#[test]
+fn a_fan_and_a_mouse_are_never_sent() {
+    for settings in choices() {
+        for fan in [0.003, 0.05] {
+            let mut rig = Rig::new(settings);
+            let click = sound("mouse-click", 2.5);
+            let mut sent = 0;
+            for n in 0..800 {
+                let mut frame = rig.noise(fan);
+                // Two a second, from the third second on.
+                if let Some(click) = click.get(n % 50).filter(|_| n >= 200) {
+                    for (s, click) in frame.iter_mut().zip(click) {
+                        *s = s.saturating_add(*click);
+                    }
+                }
+                rig.stage.process(&mut frame);
+                sent += usize::from(rms(&frame) > 0.0);
+            }
+            assert_eq!(sent, 0, "a fan at {fan} with {settings:?}");
+        }
+    }
+}
+
+/// A voice is sent from its first sound on, soft or loud and wherever it falls
+/// in the 32 ms of a verdict. The microphone closes after it although somebody
+/// clicks.
+#[test]
+fn a_voice_is_sent_whole_and_the_clicks_after_it_are_not() {
+    let click = sound("mouse-click", 2.5);
+    for (n, settings) in choices().enumerate() {
+        for gain in [0.3, 1.0, 2.0] {
+            let speech = sound("speech", gain);
+            for start in [150, 151, 152, 153 + n] {
+                let mut rig = Rig::new(settings);
+                let mut sent = Vec::new();
+                for n in 0..450_usize {
+                    let mut frame = rig.noise(0.002);
+                    let voice = n.checked_sub(start).and_then(|n| speech.get(n));
+                    let clicks = n >= start + speech.len();
+                    let key = click.get(n % 25).filter(|_| clicks);
+                    for add in voice.into_iter().chain(key) {
+                        for (s, add) in frame.iter_mut().zip(add) {
+                            *s = s.saturating_add(*add);
+                        }
+                    }
+                    rig.stage.process(&mut frame);
+                    sent.push(rms(&frame) > 0.0);
+                }
+                let what = format!("from {start} at {gain} with {settings:?}");
+                // Behind the gate's buffer. The first 30 ms are breath.
+                let from = start + LOOKAHEAD;
+                let end = from + speech.len();
+                assert!(sent[from + 3..end].iter().all(|sent| *sent), "{what}");
+                assert!(!sent[..from - 5].contains(&true), "{what}");
+                // The hold after the last word, and nothing from then on.
+                assert!(!sent[end + 45..].contains(&true), "{what}");
+            }
+        }
+    }
+}
+
 /// What the speakers play and the microphone hears a little later is
 /// taken out; without echo cancellation it is sent.
 #[test]
@@ -187,8 +285,8 @@ fn the_learned_threshold_outlives_the_stream_and_changes_apply_live() {
         sensitivity: Sensitivity::Manual(50),
         ..RAW
     });
-    assert_eq!(r.run(1, 0.05).0, Some(false), "open, but nobody spoke");
-    assert!(r.run(40, 0.05).1 > 0.0, "a new gate starts open");
+    assert_eq!(r.run(1, 0.05).0, Some(false), "nobody spoke");
+    assert_eq!(r.run(40, 0.05), (Some(false), 0.0), "a new gate is closed");
 }
 
 #[test]
@@ -207,7 +305,7 @@ fn a_reading_holds_the_loudest_level_since_the_last_one() {
         sensitivity: Sensitivity::Manual(50),
         ..RAW
     });
-    // Past the gate's grace and hold: noise under it is not sent.
+    // Noise under it is not sent.
     rig.run(120, 0.001);
     let gated = rig.shared.take_level().unwrap();
     assert_eq!((gated.threshold_db, gated.open), (Some(-40.0), false));
@@ -349,28 +447,30 @@ fn push_to_talk_replaces_the_voice_gate() {
     assert_eq!(r.run(300, 0.002).1, 0.0);
 }
 
-/// How many frames after it went in a click comes out.
+/// How many frames after it went in a click between words comes out.
 #[test]
 fn a_click_comes_out_at_once_after_a_pause() {
     let mut rig = Rig::new(AudioProcessing {
         sensitivity: Sensitivity::Manual(50),
         ..RAW
     });
-    // Ten frames after a click, or without one.
+    rig.speak();
+    // As many frames as the voice runs behind, and one, with a click or not.
     let mut hear = |click: bool| {
-        let out: Vec<bool> = (0..10)
+        let out: Vec<bool> = (0..=LOOKAHEAD)
             .map(|n| {
-                let mut frame = [if click && n == 0 { 20_000 } else { 0 }; FRAME];
+                let loud = if click && n == 0 { 20_000 } else { 0 };
+                let mut frame = std::array::from_fn(|i| if i % 20 < 10 { loud } else { -loud });
                 rig.stage.process(&mut frame);
-                rms(&frame) > 0.1
+                // Louder than any of the words.
+                rms(&frame) > 0.4
             })
             .collect();
         out.iter().position(|out| *out)
     };
     assert_eq!(hear(true), Some(LOOKAHEAD));
-    // A new gate counts a pause after its first 500 ms, and closes on one
-    // of another 500 ms.
-    for _ in 0..6 {
+    // Long enough to catch up, too short to close.
+    for _ in 0..2 {
         assert_eq!(hear(false), None);
     }
     assert_eq!(hear(true), Some(0));
@@ -383,6 +483,7 @@ fn a_moved_sensitivity_keeps_the_voice_on_its_way() {
         ..RAW
     };
     let mut rig = Rig::new(at(50));
+    rig.speak();
     rig.run(LOOKAHEAD, 0.5);
     rig.shared.set(at(60));
     let mut frame = [0; FRAME];
@@ -400,16 +501,32 @@ fn the_voice_buffer_counts_with_the_enhanced_suppression_only() {
     let at = |enhanced| AudioProcessing {
         noise_suppression: true,
         enhanced_suppression: enhanced,
-        voice_buffer_ms: 95,
+        voice_buffer_ms: 195,
         ..RAW
     };
-    assert_eq!(buffer(&at(true)), 10);
+    assert_eq!(buffer(&at(true)), 20);
     assert_eq!(buffer(&at(false)), LOOKAHEAD);
     let off = AudioProcessing {
         noise_suppression: false,
         ..at(true)
     };
     assert_eq!(buffer(&off), LOOKAHEAD);
+}
+
+#[test]
+fn soft_speech_is_kept_back_with_the_enhanced_suppression_only() {
+    let at = |noise_suppression, enhanced_suppression, soft_speech| {
+        super::soft_speech(&AudioProcessing {
+            noise_suppression,
+            enhanced_suppression,
+            soft_speech,
+            ..RAW
+        })
+    };
+    assert!(at(true, true, true));
+    assert!(!at(true, true, false));
+    assert!(at(true, false, false));
+    assert!(at(false, true, false));
 }
 
 /// The setting reaches the voice's delay when the processing starts, when it

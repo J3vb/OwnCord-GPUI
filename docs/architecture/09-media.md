@@ -178,8 +178,8 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 
 - Capture: `cpal` (WASAPI; PulseAudio protocol with ALSA fallback) -> 10 ms
   frames -> libwebrtc APM (echo cancellation, noise suppression, gain
-  control) -> RNNoise (`nnnoiseless`: the enhanced suppression, and the
-  gate's speech probability) -> input volume -> voice gate ->
+  control) -> RNNoise (`nnnoiseless`: the enhanced suppression) -> input volume -> voice gate,
+  which the speech models of `owncord-speech` open (D-710) ->
   `NativeAudioSource` (D-258). What the output plays reaches the echo
   canceller over a ring; no device callback calls libwebrtc.
 - Playout: one stream per remote audio track -> per-peer ring (prime 30 ms, cap

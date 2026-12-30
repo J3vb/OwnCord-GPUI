@@ -69,6 +69,9 @@ pub struct AudioProcessing {
     /// [`Self::enhanced_suppression`], in milliseconds: the start of a short
     /// word comes along, and everything is heard that much later.
     pub voice_buffer_ms: u16,
+    /// Send more soft words, and with them more coughs and other short sounds.
+    /// Without [`Self::enhanced_suppression`] it counts as on.
+    pub soft_speech: bool,
     /// Keep the voice at an even level.
     pub auto_gain: bool,
     /// The microphone's volume.
@@ -86,6 +89,7 @@ impl Default for AudioProcessing {
             noise_suppression: true,
             enhanced_suppression: false,
             voice_buffer_ms: 100,
+            soft_speech: true,
             auto_gain: true,
             input_volume: PeerVolume::DEFAULT,
             output_volume: PeerVolume::DEFAULT,

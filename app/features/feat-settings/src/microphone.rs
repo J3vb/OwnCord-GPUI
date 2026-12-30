@@ -40,6 +40,11 @@ pub(crate) const NOISE: Setting = Setting::noted(
     Key::MicNoise,
     Key::MicNoiseDesc,
 );
+pub(crate) const SOFT_SPEECH: Setting = Setting::noted(
+    registry::SOFT_SPEECH,
+    Key::MicSoftSpeech,
+    Key::MicSoftSpeechDesc,
+);
 pub(crate) const ECHO: Setting =
     Setting::noted(registry::ECHO_CANCELLATION, Key::MicEcho, Key::MicEchoDesc);
 pub(crate) const GAIN: Setting =
@@ -513,17 +518,19 @@ impl MicrophoneSettings {
             }),
             cx,
         );
-        let flag = |name: &str, key: &'static str, cx: &mut Context<Self>| {
+        let strong = self.noise() == Noise::Strong;
+        let flag = |name: &str, key: &'static str, works: bool, cx: &mut Context<Self>| {
             let set: SetSwitch<Self> = Rc::new(move |m, on, cx| {
                 m.set_on(key, on);
                 cx.notify();
             });
-            on_off(name, self.on(key), true, set, cx)
+            on_off(name, self.on(key), works, set, cx)
         };
         let auto = self.on(registry::AUTO_SENSITIVITY);
-        let automatic = flag("sensitivity", registry::AUTO_SENSITIVITY, cx);
-        let echo = flag("echo_cancellation", registry::ECHO_CANCELLATION, cx);
-        let gain = flag("auto_gain", registry::AUTO_GAIN, cx);
+        let automatic = flag("sensitivity", registry::AUTO_SENSITIVITY, true, cx);
+        let echo = flag("echo_cancellation", registry::ECHO_CANCELLATION, true, cx);
+        let gain = flag("auto_gain", registry::AUTO_GAIN, true, cx);
+        let soft = flag("soft_speech", registry::SOFT_SPEECH, strong, cx);
         let noise = segments(
             "noise",
             &[
@@ -555,7 +562,7 @@ impl MicrophoneSettings {
             cx,
         );
         let test = self.test_row(cx);
-        let buffer = self.buffer.row(self.noise() == Noise::Strong, cx);
+        let buffer = self.buffer.row(strong, cx);
         let problem = problem.map(|why| mode_problem(why, cx));
         let input = div().py(px(8.)).flex().child(input).into_any_element();
         let (mode_rows, sensitivity) = if by_key {
@@ -575,6 +582,7 @@ impl MicrophoneSettings {
                 Key::MicProcessingHeading,
                 [
                     NOISE.row(noise, cx),
+                    SOFT_SPEECH.row(soft, cx),
                     buffer,
                     ECHO.row(echo, cx),
                     GAIN.row(gain, cx),

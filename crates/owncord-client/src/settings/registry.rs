@@ -270,6 +270,9 @@ pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
 /// `voice.voice_buffer_ms`: how far the sent voice runs behind the voice
 /// gate, with [`ENHANCED_SUPPRESSION`] on.
 pub const VOICE_BUFFER_MS: &str = "voice.voice_buffer_ms";
+/// `voice.soft_speech`: more soft words open the voice gate, with
+/// [`ENHANCED_SUPPRESSION`] on.
+pub const SOFT_SPEECH: &str = "voice.soft_speech";
 /// `voice.auto_gain`.
 pub const AUTO_GAIN: &str = "voice.auto_gain";
 /// `voice.camera_quality`.
@@ -674,6 +677,13 @@ pub fn all() -> &'static [SettingDef] {
                 (0, 300),
                 100,
                 &["microphone", "delay", "latency", "noise", "short words"],
+            ),
+            def(
+                SOFT_SPEECH,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                &["microphone", "noise", "quiet", "short words", "coughs"],
             ),
             def(
                 AUTO_GAIN,

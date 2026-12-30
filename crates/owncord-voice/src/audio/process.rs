@@ -3,12 +3,12 @@
 //! RNNoise, the input volume and the voice gate.
 //!
 //! Ported from J3vb/OwnCord `Client/src-tauri/src/native_voice/capture.rs`
-//! (`Processor`, `Reference`, `apply_gain`) and
-//! `Client/src/features/voice/native/nativeVoiceGate.ts` (AGPL-3.0): the
-//! same order and constants. While push-to-talk is in use its key replaces the
-//! voice gate, at the same place. RNNoise runs after the echo canceller, which
-//! needs the linear echo path RNNoise would break; the volume applies
-//! before the gate, so the gate judges what is sent. Unlike the current
+//! (`Processor`, `Reference`, `apply_gain`, AGPL-3.0): the same order. While
+//! push-to-talk is in use its key replaces the voice gate, at the same place.
+//! RNNoise runs after the echo canceller, which needs the linear echo path
+//! RNNoise would break; the volume applies before the gate, so the gate judges
+//! the level of what is sent. Whether it is a voice is judged on the sound
+//! before RNNoise, which takes from soft words too. Unlike the current
 //! client, no device callback calls libwebrtc: the output callback writes
 //! what it plays onto a ring, and the sender thread feeds it to the echo
 //! canceller right before each captured frame (section 3.1).
@@ -18,7 +18,7 @@ use owncord_voice_api::AudioProcessing;
 
 use super::capture::CaptureStage;
 use super::denoise::{
-    Denoiser, Gated, apply_gain, buffer, enhances, module, module_parts, rms, volume,
+    Denoiser, Gated, apply_gain, buffer, enhances, module, module_parts, rms, soft_speech, volume,
 };
 use super::frames::{FRAME, Framer, SAMPLE_RATE};
 use super::processing::{Processing, TALK_UP};
@@ -36,7 +36,7 @@ pub(crate) struct Processor {
     seen: u64,
     settings: AudioProcessing,
     apm: AudioProcessingModule,
-    /// Runs for the enhanced suppression, for the gate's verdict, or both.
+    /// Runs for the enhanced suppression.
     denoise: Option<Denoiser>,
     /// The gain the last frame ended on.
     gain: f32,
@@ -85,12 +85,11 @@ impl Processor {
             self.apm = module(&next);
         }
         if old.sensitivity != next.sensitivity && self.talk.off() {
-            let late = self.gated.take().map(|g| g.late);
-            self.gated = Gated::new(&next, self.shared.learned());
-            // The voice on its way goes on.
-            if let (Some(gated), Some(late)) = (&mut self.gated, late) {
-                gated.late = late;
-            }
+            let learned = self.shared.learned();
+            self.gated = match self.gated.take() {
+                Some(gated) => gated.at(next.sensitivity, learned),
+                None => Gated::new(&next, learned),
+            };
         }
         if let Some(gated) = &mut self.gated {
             gated.late.set_depth(buffer(&next));
@@ -111,8 +110,7 @@ impl Processor {
         if off != was_off {
             self.gated = off
                 .then(|| Gated::new(&self.settings, self.shared.learned()))
-                .flatten()
-                .map(Gated::closed);
+                .flatten();
         }
     }
 
@@ -155,16 +153,19 @@ impl CaptureStage for Processor {
         self.now += FRAME_MS;
         // A frame the module refuses goes on as it was captured.
         drop(self.apm.process_stream(frame, RATE, 1));
-        let enhance = enhances(&self.settings);
-        let probability = if enhance || self.gated.is_some() {
+        let target = volume(&self.settings);
+        let voice = self.gated.as_mut().and_then(|gated| {
+            let opens_at = gated.gate.opens_at();
+            let soft = soft_speech(&self.settings);
+            gated.speech.hear(frame, target, opens_at, soft)
+        });
+        if enhances(&self.settings) {
             self.denoise
                 .get_or_insert_with(Denoiser::new)
-                .process(frame, enhance)
+                .process(frame);
         } else {
             self.denoise = None;
-            0.0
-        };
-        let target = volume(&self.settings);
+        }
         apply_gain(frame, self.gain, target);
         self.gain = target;
         let level = rms(frame);
@@ -174,7 +175,7 @@ impl CaptureStage for Processor {
             // Closed is a verdict; open, the server hears who speaks.
             return (!talks).then_some(false);
         };
-        let open = gated.gate.update(level, probability);
+        let open = gated.gate.update(level, voice);
         if let Some(db) = gated.auto.as_mut().and_then(|a| a.hear(level, self.now)) {
             gated.gate.retune(db);
             gated.threshold_db = db;
@@ -182,7 +183,7 @@ impl CaptureStage for Processor {
         }
         self.shared.hear(level, Some(gated.threshold_db), open);
         gated.late.pass(frame, open, gated.gate.quiet());
-        Some(gated.gate.speaking())
+        Some(open)
     }
 }
 
