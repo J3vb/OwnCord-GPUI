@@ -119,6 +119,7 @@ pub(super) fn picture(id: &str) -> owncord_client::types::Attachment {
     let mime = match id.rsplit_once('.') {
         Some((_, "mp4")) => "video/mp4",
         Some((_, "heic")) => "image/heic",
+        Some((_, "rs")) => "text/plain; charset=utf-8",
         Some(_) => "application/zip",
         None => "image/png",
     };

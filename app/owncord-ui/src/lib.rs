@@ -16,6 +16,7 @@ pub mod certificate;
 mod channel_icon;
 pub mod chrome;
 mod clean;
+pub mod code;
 pub mod color_field;
 pub mod components;
 pub mod confirm;

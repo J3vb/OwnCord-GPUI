@@ -28,6 +28,7 @@ pub mod diagnostics;
 pub mod downloads;
 pub mod error;
 pub mod event_log;
+mod fetched;
 mod filter_watch;
 pub mod flow;
 pub mod forums;
@@ -63,6 +64,7 @@ pub mod streamer;
 pub mod support;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod text_files;
 pub mod themes;
 pub mod trusted_sites;
 pub mod types;
@@ -89,6 +91,7 @@ pub use consent::Consent;
 pub use error::{
     ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,
 };
+pub use fetched::Fetched;
 pub use flow::{
     Connected, FlowError, RefusalText, Registrations, Retry, SavedPassword, ServerHealth,
     SignInFlow, SignInForm, SignInNote, SignInSteps, SignIns, Step, StepFailure, StepFuture,
