@@ -84,10 +84,11 @@ fn others(tab: SettingsTab) -> &'static [&'static str] {
             "settings-sound_message-play",
         ],
         SettingsTab::Keybinds => &[
-            "voice-key-talk",
-            "voice-key-mute",
-            "voice-key-deafen",
+            "voice-key-talk-change",
+            "voice-key-mute-change",
+            "voice-key-deafen-change",
             "voice-key-release",
+            "voice-key-reset-all",
         ],
         SettingsTab::Advanced => &["settings-clear-logs", "settings-clear-all"],
         SettingsTab::Logs => &["diag-start", "help-copy", "help-folder", "help-save"],
@@ -366,7 +367,7 @@ fn the_voice_keys_are_whole_at_every_width(cx: &mut TestAppContext) {
     let (mut vcx, models) = open_at(cx, (1280., 900.));
     open_tab(&mut vcx, &models, SettingsTab::Keybinds);
     let caps = |vcx: &mut VisualTestContext| {
-        ["voice-key-mute-cap", "voice-key-deafen-cap"].map(|cap| bounds(vcx, cap).size.width)
+        ["voice-key-mute-change", "voice-key-deafen-change"].map(|cap| bounds(vcx, cap).size.width)
     };
     let whole = caps(&mut vcx);
     for width in (480_u16..=1000).step_by(20) {

@@ -38,6 +38,7 @@ pub mod graphics;
 pub mod images;
 pub mod import;
 pub mod invites;
+pub mod keybinds;
 pub mod last_run;
 pub mod layout;
 pub mod leftovers;
