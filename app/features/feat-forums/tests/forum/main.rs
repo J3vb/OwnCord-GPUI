@@ -181,18 +181,18 @@ fn the_guidelines_open_and_are_kept(cx: &mut TestAppContext) {
     assert!(!f.seen("forum-guidelines") && !f.seen("forum-guidelines-text"));
 }
 
-/// A narrow pane keeps the first tags in sight and the rest in a menu, and
-/// the posts without the table's columns.
+/// In a narrow pane the header's buttons and tags go onto more lines, and
+/// the posts have no columns.
 #[gpui::test]
 fn a_narrow_pane_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let mut f = Forum::open(cx, size(px(300.), px(700.)));
-    assert!(f.seen("forum-tag-1") && !f.seen("forum-tag-5"));
-    assert!(f.seen("forum-more-tags") && !f.seen("forum-columns"));
+    assert!(f.seen("forum-tag-1") && f.seen("forum-tag-5"));
+    assert!(!f.seen("forum-columns"));
     let bar = f.bounds("forum-bar");
     for name in [
-        "forum-tag-2",
-        "forum-more-tags",
+        "forum-tag-5",
         "forum-sort",
+        "forum-cards",
         "forum-feed",
         "forum-new-post",
         "forum-post-70",

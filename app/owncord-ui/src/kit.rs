@@ -142,8 +142,6 @@ gpui_kit::assets::icon_assets!(
         ZoomOut,
         LayoutGrid,
         List,
-        Columns2,
-        GalleryVertical,
         Tag,
         Maximize,
         Minimize,

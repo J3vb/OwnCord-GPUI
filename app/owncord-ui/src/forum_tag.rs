@@ -36,12 +36,9 @@ pub fn tag_labels(board: &ForumBoard, tags: &Arc<[TagId]>) -> Vec<SharedString> 
 pub fn tag_mark(label: SharedString, t: &ThemeTokens) -> Div {
     div()
         .flex_none()
-        .px(px(6.))
-        .rounded(t.radius.sm)
+        .px(px(8.))
+        .rounded_full()
         .bg(t.colors.bg_active)
-        // Still a chip on a selected row, which has this ground too.
-        .border_1()
-        .border_color(t.colors.border)
         .text_size(t.text.xs)
         .text_color(t.colors.text_normal)
         .child(label)
@@ -78,4 +75,52 @@ pub fn tag_chip(
         })
         .when(!off, |d| d.cursor_pointer())
         .child(tag_label(tag))
+}
+
+/// A tag in the filter over a forum's posts: the chosen one is filled and
+/// underlined, as the current client's forum draws it
+/// (`Client/src/styles/app/deck-forums.css` in J3vb/OwnCord).
+pub fn tag_filter_chip(
+    t: &ThemeTokens,
+    name: String,
+    tag: &ForumTag,
+    on: bool,
+    off: bool,
+) -> Stateful<Div> {
+    let under = div().absolute().left_0().right_0().bottom_0().h(px(2.));
+    filter_button(t, name, on, off)
+        .child(tag_label(tag))
+        .when(on, |d| d.child(under.bg(t.colors.header_primary)))
+}
+
+/// The dashed button that takes every tag out of the filter.
+pub fn clear_filter_chip(t: &ThemeTokens, name: String, label: SharedString) -> Stateful<Div> {
+    filter_button(t, name, false, false)
+        .border_dashed()
+        .child(label)
+}
+
+fn filter_button(t: &ThemeTokens, name: String, on: bool, off: bool) -> Stateful<Div> {
+    let c = t.colors;
+    let ring = focus_ring_in(c.focus_ring);
+    gpui_kit::base::revealed(div().id(SharedString::from(name.clone())))
+        .debug_selector(move || name)
+        .relative()
+        .h(px(TAG_CHIP_HEIGHT))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .rounded(t.radius.sm)
+        .border_1()
+        .border_color(c.border_control)
+        .text_size(t.text.xs)
+        .focusable()
+        .tab_index(0)
+        .focus_visible(move |s| s.shadow(ring))
+        .when(on, |d| d.bg(c.bg_active).text_color(c.header_primary))
+        .map(|d| match (on, off) {
+            (_, true) => d.opacity(0.5),
+            (true, _) => d.cursor_pointer(),
+            _ => d.cursor_pointer().hover(move |s| s.bg(c.bg_hover)),
+        })
 }

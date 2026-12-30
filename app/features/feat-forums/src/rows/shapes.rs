@@ -1,5 +1,6 @@
 //! One row drawn: a post in each layout, the older posts' heading and the
-//! last row.
+//! last row. The measures are those of J3vb/OwnCord (AGPL-3.0):
+//! `Client/src/styles/app/{forums,deck-forums}.css`.
 
 use gpui::{
     AnyElement, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -40,7 +41,7 @@ pub(super) fn press(
         .border_color(gpui::transparent_black())
         .hover(move |s| s.bg(c.bg_hover))
         .map(|d| match (current, block) {
-            (true, _) => d.bg(c.bg_active),
+            (true, _) => d.bg(c.bg_hover),
             (_, true) => d.bg(c.bg_secondary),
             _ => d,
         })
@@ -59,19 +60,31 @@ pub(super) fn press(
     let row = play_on_hover(row, &post.picture);
     match shape {
         Shape::Table => table_row(row, post, t),
-        Shape::Lines => lines_row(row, post, t),
+        Shape::Lines => compact_row(row, post, t)
+            .px(t.space.s3)
+            .children(news(post, t)),
+        Shape::Reader => compact_row(row, post, t).px(t.space.s4),
         Shape::Cards(_) => card(row, post, t),
         Shape::Feed => feed_block(row, post, t),
     }
 }
 
-/// The title, a lock on a locked post, and its tags.
-fn head(post: &PostText, size: Pixels, t: &ThemeTokens) -> Div {
+/// The title, a lock on a locked post, and its tags; `squared` as the
+/// columns of the list draw them.
+fn head(post: &PostText, size: Pixels, squared: bool, t: &ThemeTokens) -> Div {
     let c = t.colors;
+    let tag = |label| {
+        tag_mark(label, t).when(squared, |d| {
+            d.rounded(t.radius.sm)
+                .bg(c.bg_tertiary)
+                .border_1()
+                .border_color(c.border_strong)
+        })
+    };
     div()
         .flex()
         .items_center()
-        .gap(t.space.s2)
+        .gap(px(6.))
         .min_w_0()
         .child(
             div()
@@ -99,7 +112,7 @@ fn head(post: &PostText, size: Pixels, t: &ThemeTokens) -> Div {
                     .overflow_hidden()
                     .flex()
                     .gap(t.space.s1)
-                    .children(post.tags.iter().cloned().map(|tag| tag_mark(tag, t))),
+                    .children(post.tags.iter().cloned().map(tag)),
             )
         })
 }
@@ -111,9 +124,8 @@ fn preview(post: &PostText, lines: usize, t: &ThemeTokens) -> Div {
             1 => d.truncate(),
             n => d.line_clamp(n),
         })
-        .when(post.stand_in, |d| d.italic())
-        .when(post.stand_in || lines == 1, |d| {
-            d.text_color(t.colors.text_muted)
+        .when(post.stand_in, |d| {
+            d.italic().text_color(t.colors.text_muted)
         })
         .text_size(t.text.sm)
         .child(post.preview.clone())
@@ -128,6 +140,25 @@ fn small(text: SharedString, t: &ThemeTokens) -> Div {
         .child(text)
 }
 
+/// The message sign and the number of replies.
+fn stats(post: &PostText, t: &ThemeTokens) -> Div {
+    let c = t.colors;
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(t.space.s1)
+        .text_size(t.text.sm)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c.text_muted)
+        .child(
+            icon(IconName::MessageSquare)
+                .size(px(14.))
+                .text_color(c.text_muted),
+        )
+        .child(post.replies.to_string())
+}
+
 /// "+3 new", on a followed post with replies the user did not read.
 fn news(post: &PostText, t: &ThemeTokens) -> Option<Div> {
     let count = post.unread.filter(|n| *n > 0)?;
@@ -140,8 +171,8 @@ fn news(post: &PostText, t: &ThemeTokens) -> Option<Div> {
             })
             .flex_none()
             .text_size(t.text.xs)
-            .font_weight(FontWeight::BOLD)
-            .text_color(t.colors.header_primary)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.colors.text_normal)
             .child(text.resolve()),
     )
 }
@@ -151,38 +182,44 @@ fn table_row(row: Stateful<Div>, post: &PostText, t: &ThemeTokens) -> Stateful<D
     // Filled with something new, a ring when read, nothing on a post the
     // user does not follow.
     let dot = post.unread.map(|n| {
-        div()
-            .size(px(8.))
-            .rounded_full()
-            .border_1()
-            .border_color(if n > 0 {
-                c.header_primary
+        div().size(px(8.)).rounded_full().map(|d| {
+            if n > 0 {
+                d.bg(c.header_primary)
             } else {
-                c.border_strong
-            })
-            .when(n > 0, |d| d.bg(c.header_primary))
+                d.border_1().border_color(c.border_strong)
+            }
+        })
     });
     row.flex()
         .items_center()
-        .gap(t.space.s2)
+        .gap(t.space.s3)
         .px(t.space.s3)
         .py(t.space.s2)
-        .child(div().flex_none().w(px(DOT)).children(dot))
+        .min_h(px(56.))
+        .child(
+            div()
+                .flex_none()
+                .w(px(DOT))
+                .flex()
+                .justify_center()
+                .children(dot),
+        )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(head(post, t.text.md, t))
-                .child(preview(post, 1, t)),
+                .gap(px(2.))
+                .child(head(post, t.text.md, true, t))
+                .child(preview(post, 1, t).text_color(c.text_muted)),
         )
         .child(
             cell(BY)
                 .flex()
                 .items_center()
                 .gap(t.space.s2)
-                .child(Avatar::new(post.author.clone(), px(20.)).picture(post.picture.clone()))
+                .child(Avatar::new(post.author.clone(), px(18.)).picture(post.picture.clone()))
                 .child(div().min_w_0().truncate().child(post.author.clone())),
         )
         .child(
@@ -193,66 +230,63 @@ fn table_row(row: Stateful<Div>, post: &PostText, t: &ThemeTokens) -> Stateful<D
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.header_primary)
                         .child(post.replies.to_string()),
                 )
                 .children(news(post, t)),
         )
-        .child(cell(LAST).text_right().child(small(post.last.clone(), t)))
+        .child(
+            cell(LAST)
+                .text_right()
+                .text_size(t.text.sm)
+                .text_color(c.text_muted)
+                .child(post.last.clone()),
+        )
 }
 
-fn lines_row(row: Stateful<Div>, post: &PostText, t: &ThemeTokens) -> Stateful<Div> {
+/// The short row of the list beside the reader, and of a narrow list.
+fn compact_row(row: Stateful<Div>, post: &PostText, t: &ThemeTokens) -> Stateful<Div> {
     row.flex()
-        .flex_col()
-        .gap(px(2.))
-        .px(t.space.s3)
+        .items_start()
+        .gap(t.space.s2)
         .py(t.space.s2)
-        .child(head(post, t.text.md, t))
-        .child(preview(post, 1, t))
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
-                .gap(t.space.s2)
-                .child(small(post.detail(), t))
-                .children(news(post, t)),
+                .flex_col()
+                .gap(t.space.s1)
+                .child(head(post, t.text.md, false, t))
+                .child(preview(post, 1, t))
+                .child(small(post.detail(), t)),
         )
+        .child(stats(post, t))
 }
 
 fn card(row: Stateful<Div>, post: &PostText, t: &ThemeTokens) -> Stateful<Div> {
-    let c = t.colors;
-    let by = if post.last.is_empty() {
-        post.author.clone()
-    } else {
-        format!("{} \u{b7} {}", post.author, post.last).into()
-    };
     row.flex()
         .flex_col()
-        .gap(t.space.s1)
+        .gap(t.space.s3)
         .p(t.space.s3)
-        .child(head(post, t.text.md, t))
-        .child(preview(post, 3, t).flex_1().min_h(px(54.)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(t.space.s1)
+                .child(head(post, t.text.lg, false, t))
+                .child(preview(post, 3, t))
+                .child(small(post.detail(), t)),
+        )
         .child(
             div()
                 .flex()
-                .items_center()
-                .gap(t.space.s2)
-                .pt(t.space.s2)
-                .child(Avatar::new(post.author.clone(), px(20.)).picture(post.picture.clone()))
-                .child(small(by, t).flex_1())
-                .children(news(post, t))
-                .child(
-                    icon(IconName::MessageSquare)
-                        .flex_none()
-                        .size(px(14.))
-                        .text_color(c.text_muted),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(t.text.sm)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c.text_muted)
-                        .child(post.replies.to_string()),
-                ),
+                .items_end()
+                .justify_between()
+                .child(Avatar::new(post.author.clone(), px(24.)).picture(post.picture.clone()))
+                .child(stats(post, t)),
         )
 }
 
@@ -260,7 +294,8 @@ fn feed_block(row: Stateful<Div>, post: &PostText, t: &ThemeTokens) -> Stateful<
     row.flex()
         .items_start()
         .gap(t.space.s3)
-        .p(t.space.s4)
+        .px(t.space.s4)
+        .py(px(14.))
         .child(Avatar::new(post.author.clone(), px(36.)).picture(post.picture.clone()))
         .child(
             div()
@@ -269,16 +304,11 @@ fn feed_block(row: Stateful<Div>, post: &PostText, t: &ThemeTokens) -> Stateful<
                 .flex()
                 .flex_col()
                 .gap(t.space.s1)
-                .child(head(post, t.text.lg, t))
+                .child(head(post, px(18.), false, t))
                 .child(preview(post, 6, t))
-                .child(
-                    div()
-                        .flex()
-                        .gap(t.space.s2)
-                        .child(small(post.detail(), t))
-                        .children(news(post, t)),
-                ),
+                .child(small(post.detail(), t)),
         )
+        .child(stats(post, t))
 }
 
 pub(super) fn older(t: &ThemeTokens) -> AnyElement {
@@ -288,7 +318,7 @@ pub(super) fn older(t: &ThemeTokens) -> AnyElement {
         .pt(t.space.s4)
         .pb(t.space.s1)
         .text_size(t.text.xs)
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.colors.text_muted)
         .child(Text::new(Key::ForumOlder).resolve().to_uppercase())
         .into_any_element()
