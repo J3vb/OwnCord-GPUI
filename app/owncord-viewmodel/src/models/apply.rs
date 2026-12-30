@@ -346,9 +346,6 @@ impl ViewModels {
         }
         if changed.chat {
             self.call_grid.update(cx, |_, cx| cx.notify());
-        }
-        // A channel list can turn the channel on screen into a forum.
-        if changed.chat || changed.channels {
             self.refresh_chat_shown(cx);
         }
         self.tell_pins(changed, cx);
@@ -367,6 +364,8 @@ impl ViewModels {
                 }
                 cx.notify();
             });
+            // A channel list can turn the channel on screen into a forum.
+            self.refresh_chat_shown(cx);
         }
         if changed.members {
             self.shown_members.update(cx, |m, cx| {
