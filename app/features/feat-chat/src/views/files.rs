@@ -56,7 +56,7 @@ pub(crate) fn cards(
         } else if !is_video(a) {
             card((session, place), a, (row, ix), cx)
         } else if let Some(reveal) = cover(a) {
-            covered_poster((row, ix), reveal, cx)
+            covered_poster(a, (row, ix), reveal, cx)
         } else {
             poster(session, a, (row, ix), cx)
         });
@@ -151,24 +151,29 @@ fn card(
 }
 
 /// The 16:9 box of a video.
-fn poster_box(cx: &App) -> Div {
+fn poster_box(a: &Attachment, cx: &App) -> Div {
     let t = *Theme::of(cx);
+    let (width, height) = media_layout::video_box(a.width.zip(a.height));
     div()
         .relative()
-        .w_full()
-        .max_w(px(MAX_WIDTH))
-        .aspect_ratio(16. / 9.)
-        .bg(t.colors.bg_tertiary)
-        .border_1()
-        .border_color(t.colors.border)
+        .w(px(width))
+        .max_w_full()
+        .aspect_ratio(width / height)
+        // Black in every theme, as around a playing picture.
+        .bg(gpui::black())
         .rounded(t.radius.md)
         .overflow_hidden()
 }
 
 /// The cover over a video marked as a spoiler, its name included.
-fn covered_poster((row, ix): (usize, usize), reveal: Reveal, cx: &App) -> AnyElement {
+fn covered_poster(
+    a: &Attachment,
+    (row, ix): (usize, usize),
+    reveal: Reveal,
+    cx: &App,
+) -> AnyElement {
     let id = ElementId::NamedInteger(format!("video-spoiler-{ix}").into(), row as u64);
-    let cover = poster_box(cx)
+    let cover = poster_box(a, cx)
         .id(id)
         .debug_selector(move || format!("video-spoiler-{row}-{ix}"));
     spoiler_cover(cover, reveal, cx)
@@ -176,7 +181,7 @@ fn covered_poster((row, ix): (usize, usize), reveal: Reveal, cx: &App) -> AnyEle
 
 /// A video's poster: the play button opens it in the system's player
 /// (downloading it into the account's cache first), a button at the top
-/// right saves it.
+/// right saves it and shows under the pointer or on focus.
 fn poster(
     session: SessionId,
     a: &Attachment,
@@ -211,7 +216,10 @@ fn poster(
     };
     let on_play = a.clone();
     let on_save = a.clone();
-    poster_box(cx)
+    let group: SharedString = format!("video-{row}-{ix}").into();
+    let ring = owncord_ui::focus_ring(cx);
+    poster_box(a, cx)
+        .group(group.clone())
         .debug_selector(move || format!("video-poster-{row}-{ix}"))
         .child(
             div()
@@ -223,7 +231,9 @@ fn poster(
                 .child(
                     over_picture_button(div().id(id("play")), cx)
                         .debug_selector(move || format!("video-play-{row}-{ix}"))
-                        .size(px(56.))
+                        .h(px(48.))
+                        .min_w(px(48.))
+                        .px(t.space.s2)
                         .rounded_full()
                         .flex()
                         .items_center()
@@ -239,10 +249,23 @@ fn poster(
                 ),
         )
         .child(
-            div().absolute().top(px(6.)).right(px(6.)).child(
-                Button::icon(id("save"), IconName::Download, Text::new(Key::Download))
-                    .on_click(move |_, cx| Downloads::save(session, &on_save, cx)),
-            ),
+            over_picture_button(div().id(id("save")), cx)
+                .debug_selector(move || format!("video-save-{row}-{ix}"))
+                .absolute()
+                .top(px(8.))
+                .right(px(8.))
+                .size(px(28.))
+                .rounded(t.radius.sm)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .opacity(0.)
+                .group_hover(group, |s| s.opacity(1.))
+                .focus_visible(move |s| s.opacity(1.).shadow(ring))
+                .tooltip(owncord_ui::kit::tooltip(Text::new(Key::Download).resolve()))
+                .on_click(move |_, _, cx| Downloads::save(session, &on_save, cx))
+                .child(icon(IconName::Download).size(px(16.))),
         )
         .child(
             div()
