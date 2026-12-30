@@ -681,7 +681,6 @@ fn request_buttons(i: usize, line: &RequestLine, cx: &mut Context<DirectDock>) -
                 },
                 Text::new(how.label(line.busy)),
             )
-            .small()
             .full_width()
             .on_first_click(move |window, cx| {
                 drop(dock.update(cx, |d, cx| d.press(id, how, window, cx)));

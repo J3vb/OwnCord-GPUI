@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Pixels, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::SessionId;
 use owncord_ui::components::Segments;
@@ -119,6 +119,7 @@ impl DirectDock {
             .right_0()
             .w(px(PANEL_W))
             .max_h(room)
+            .line_height(relative(1.2))
             .flex()
             .flex_col()
             .gap(px(4.))
