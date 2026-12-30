@@ -222,6 +222,7 @@ impl AboutPage {
             Some(release) => lines().items_stretch().child(
                 div()
                     .debug_selector(|| "about-notes".into())
+                    .text_size(Theme::of(cx).text.sm)
                     .child(release_notes::view("about-notes", &release.notes)),
             ),
             None => lines().child(link(

@@ -113,7 +113,6 @@
 "app/features/feat-settings MicrophoneSettings::level_bar" = 160
 "app/features/feat-settings PicturePart::section" = 120
 "app/features/feat-settings SettingsWindow::new" = 190
-"app/features/feat-settings UploadsPage::file_row" = 110
 "app/features/feat-settings sample" = 130
 "app/features/feat-voice-ui CallView::dock" = 160
 "app/features/feat-voice-ui ShareCard::render" = 140
