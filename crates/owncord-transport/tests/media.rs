@@ -52,7 +52,12 @@ async fn serve(route: fn(&str) -> (&'static str, &'static str, Vec<u8>)) -> (Tra
                 let bearer = head
                     .to_ascii_lowercase()
                     .contains("authorization: bearer tok");
-                log.lock().unwrap().push((path.clone(), bearer));
+                let range = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("range: "))
+                    .map(|r| format!(" {r}"))
+                    .unwrap_or_default();
+                log.lock().unwrap().push((format!("{path}{range}"), bearer));
                 let (status, headers, body) = route(&path);
                 let mut out = format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
@@ -284,6 +289,35 @@ async fn a_download_reads_the_canonical_path_in_pieces() {
         seen.lock().unwrap().clone(),
         [("/api/v1/files/f1".to_owned(), true)]
     );
+}
+
+#[tokio::test]
+async fn the_start_of_a_file_is_asked_for_and_read_no_further() {
+    let (t, seen) = serve(|p| match p {
+        "/api/v1/files/log" => ("200 OK", PNG, vec![7u8; 100_000]),
+        "/api/v1/files/short" => ("206 Partial Content", PNG, vec![8u8; 5]),
+        _ => ("404 Not Found", "Vary: *\r\n", Vec::new()),
+    })
+    .await;
+    let head = t
+        .get_media_head("/api/v1/files/log", Some(&token()), 65_536)
+        .await
+        .unwrap();
+    assert_eq!(head, vec![7u8; 65_536]);
+    let head = t
+        .get_media_head("/api/v1/files/short", Some(&token()), 65_536)
+        .await
+        .unwrap();
+    assert_eq!(head, vec![8u8; 5]);
+    assert_eq!(
+        seen.lock().unwrap().first().cloned(),
+        Some(("/api/v1/files/log bytes=0-65535".to_owned(), true))
+    );
+    let err = t
+        .get_media_head("/api/v1/users/me", Some(&token()), 16)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, TransportError::ForeignOrigin), "{err:?}");
 }
 
 #[tokio::test]

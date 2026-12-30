@@ -32,6 +32,9 @@ const MAY: &[(&str, &str)] = &[
     ("marks.rs", "text_micro"),
     // The language's name on a code block, as there (`.msg-codeblock-lang`).
     ("code_block.rs", "text_micro"),
+    // The line numbers of a file's preview, as there
+    // (`.msg-textpreview-gutter`).
+    ("file_preview.rs", "text_micro"),
 ];
 
 #[expect(

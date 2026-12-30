@@ -2,14 +2,23 @@
 //! coloured pieces, with the colours of the current client (`.tok-*` and
 //! `.ansi-*` in J3vb/OwnCord `Client/src/styles/app/messages.css`,
 //! AGPL-3.0). Code that was tokenized before, off the UI thread, gets the
-//! same colours from [`code_highlights`].
+//! same colours from [`code_highlights`]; [`selectable_code`] draws it as
+//! text the mouse can select.
 
 use std::ops::Range;
 
-use gpui::{FontStyle, FontWeight, HighlightStyle, Hsla, SharedString, UnderlineStyle, px, rgb};
+use gpui::{
+    App, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, IntoElement, SharedString,
+    StyledText, UnderlineStyle, px, rgb,
+};
 use owncord_text::highlight::{Ansi, Language, Token, TokenStyle, highlight};
 
-use crate::theme::Colors;
+use crate::rich_text::BLOCK_ORDERS;
+use crate::selectable::Selectable;
+use crate::theme::{Colors, Theme};
+
+/// The most texts [`selectable_code`] numbers after one message's body.
+const PARTS: u64 = 64;
 
 /// Code ready to draw: hand both to `StyledText`.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +47,26 @@ pub fn code_highlights(tokens: &[Token], colors: &Colors) -> Vec<(Range<usize>, 
         .iter()
         .map(|t| (t.range.clone(), style(t.style, colors)))
         .collect()
+}
+
+/// `code` with `tokens` in their colours, as a part of what the mouse can
+/// select. `place` is its message's place among the window's selectable
+/// texts, as its body has it, and `part` numbers the texts after the body.
+pub fn selectable_code(
+    id: impl Into<ElementId>,
+    (place, part): (u64, usize),
+    code: SharedString,
+    tokens: &[Token],
+    cx: &App,
+) -> impl IntoElement {
+    let colors = Theme::of(cx).colors;
+    let drawn = StyledText::new(code.clone()).with_highlights(code_highlights(tokens, &colors));
+    let layout = drawn.layout().clone();
+    let part = u64::try_from(part).map_or(PARTS - 1, |p| p.min(PARTS - 1));
+    let order = place
+        .saturating_mul(BLOCK_ORDERS)
+        .saturating_add(BLOCK_ORDERS - PARTS + part);
+    Selectable::new(id, order, code, layout, colors.selection(), drawn)
 }
 
 fn style(token: TokenStyle, c: &Colors) -> HighlightStyle {

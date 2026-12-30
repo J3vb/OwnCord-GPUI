@@ -12,7 +12,7 @@
 use std::sync::atomic::Ordering;
 
 use reqwest::header::{
-    ACCEPT, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE, HeaderMap, HeaderValue, VARY,
+    ACCEPT, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE, HeaderMap, HeaderValue, RANGE, VARY,
 };
 use secrecy::SecretString;
 use url::Url;
@@ -270,9 +270,48 @@ impl Transport {
         bearer: Option<&SecretString>,
         cap: u64,
     ) -> Result<MediaDownload, TransportError> {
+        let response = self.open_media(path, bearer, None).await?;
+        self.media_body(response, cap)
+    }
+
+    /// The first `max` bytes of a media route (`path`, no label extension):
+    /// they are asked for with a `Range`, and the body is read no further, so
+    /// a server that sends the whole file costs no more.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::ForeignOrigin`] for a path outside the media routes,
+    /// or any other [`TransportError`].
+    pub async fn get_media_head(
+        &self,
+        path: &str,
+        bearer: Option<&SecretString>,
+        max: usize,
+    ) -> Result<Vec<u8>, TransportError> {
+        let range = format!("bytes=0-{}", max.saturating_sub(1));
+        let response = self.open_media(path, bearer, Some(range)).await?;
+        let mut body = self.media_body(response, u64::MAX)?;
+        let mut bytes = Vec::new();
+        while bytes.len() < max {
+            let Some(piece) = body.chunk().await? else {
+                break;
+            };
+            bytes.extend_from_slice(&piece);
+        }
+        bytes.truncate(max);
+        Ok(bytes)
+    }
+
+    /// The reply to a `GET` of a media route that serves the file.
+    async fn open_media(
+        &self,
+        path: &str,
+        bearer: Option<&SecretString>,
+        range: Option<String>,
+    ) -> Result<reqwest::Response, TransportError> {
         let canonical = path.split_once('?').map_or(path, |(p, _)| p);
         self.check_media_route(canonical)?;
-        let response = self.media_response(path, bearer).await?;
+        let response = self.media_response(path, bearer, range).await?;
         let status = response.status();
         if status.is_redirection() {
             return Err(TransportError::Redirect);
@@ -289,7 +328,7 @@ impl Transport {
         if is_foreign_page(response.headers()) {
             return Err(self.media_page(status));
         }
-        self.media_body(response, cap)
+        Ok(response)
     }
 
     /// The reply to a `GET` of `path`. Its body may take as long as it needs
@@ -298,9 +337,13 @@ impl Transport {
         &self,
         path: &str,
         bearer: Option<&SecretString>,
+        range: Option<String>,
     ) -> Result<reqwest::Response, TransportError> {
         let (url, headers) = self.media_request(path, bearer)?;
-        let request = self.http().get(url).headers(headers);
+        let mut request = self.http().get(url).headers(headers);
+        if let Some(range) = range {
+            request = request.header(RANGE, range);
+        }
         let request = request.timeout(DOWNLOAD_LIMIT);
         tokio::time::timeout(self.options().request_timeout, request.send())
             .await
