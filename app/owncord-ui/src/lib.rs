@@ -93,7 +93,7 @@ pub use rich_text::{
     selected_in,
 };
 pub use row_focus::{
-    RowFocus, RowHandle, focus_ring, focus_ring_in, pressable, pressable_on, with_stops,
+    RowFocus, RowHandle, focus_ring, focus_ring_in, pressable, pressable_on, stops, with_stops,
 };
 pub use server_icon::{ServerIcon, ServerPictures};
 pub use server_marks::{AwaySign, Ground, ServerFace, away_mark, dimmed, unread_mark};

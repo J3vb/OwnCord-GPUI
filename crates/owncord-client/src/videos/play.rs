@@ -99,6 +99,26 @@ struct Screen {
 }
 
 impl Screen {
+    fn new(head: Playhead, fit: (u32, u32)) -> Self {
+        let screen = Self {
+            head: Arc::new(head),
+            reel: Mutex::new(Reel {
+                queue: VecDeque::new(),
+                fresh: true,
+                shown: Instant::now(),
+                at: 0,
+            }),
+            now: Mutex::new(None),
+            changed: Notify::new(),
+            fit: AtomicU64::default(),
+            dry: AtomicBool::new(true),
+            stop: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+        };
+        screen.set_fit(fit);
+        screen
+    }
+
     fn reel(&self) -> MutexGuard<'_, Reel> {
         self.reel.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -182,22 +202,7 @@ impl Showing {
             let video = Arc::new(Video::read(Arc::clone(&file), true)?);
             let sound = Arc::new(VideoSound::open(&video)?);
             let head = Playhead::over(long::Source::frames(&*sound), long::Source::rate(&*sound));
-            let screen = Arc::new(Screen {
-                head: Arc::new(head),
-                reel: Mutex::new(Reel {
-                    queue: VecDeque::new(),
-                    fresh: true,
-                    shown: Instant::now(),
-                    at: 0,
-                }),
-                now: Mutex::new(None),
-                changed: Notify::new(),
-                fit: AtomicU64::default(),
-                dry: AtomicBool::new(true),
-                stop: AtomicBool::new(false),
-                failed: AtomicBool::new(false),
-            });
-            screen.set_fit(fit);
+            let screen = Arc::new(Screen::new(head, fit));
             let shared = Arc::clone(&screen);
             let read = Arc::clone(&file);
             let thread = std::thread::Builder::new()
@@ -341,6 +346,9 @@ struct Projector<'a> {
     over: bool,
     /// The size the pictures are made for.
     fit: (u32, u32),
+    /// Where the picture that shows is made again for another size: until it
+    /// is there no earlier one takes its place.
+    again: Option<i64>,
     bad: usize,
 }
 
@@ -357,6 +365,7 @@ impl<'a> Projector<'a> {
             decoded: i64::MIN,
             over: false,
             fit: screen.fit(),
+            again: None,
             bad: 0,
         })
     }
@@ -409,6 +418,8 @@ impl<'a> Projector<'a> {
             let mut reel = self.screen.reel();
             reel.fresh = fresh;
             reel.shown = Instant::now();
+            drop(reel);
+            self.again = Some(at);
         }
         Ok(())
     }
@@ -444,7 +455,7 @@ impl<'a> Projector<'a> {
             let reel = self.screen.reel();
             !reel.fresh && reel.shown.elapsed() < SIGN_OF_LIFE
         };
-        let skip = late && unit.next <= at && lively;
+        let skip = unit.next <= at && (self.again == Some(at) || late && lively);
         let fit = self.fit;
         let mut painted = None;
         let done = self.decoder.decode(&unit.data, &mut |planes| {
@@ -467,26 +478,4 @@ impl<'a> Projector<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Edge case: a file whose every picture is shown before the ones that
-    /// were decoded.
-    #[test]
-    fn only_so_many_pictures_wait() {
-        let picture = Picture {
-            width: 1,
-            height: 1,
-            bgra: vec![0; 4],
-        };
-        let (mut held, mut other) = (Held::default(), Held::default());
-        for time in (0..100).rev() {
-            held.add(time, picture.clone());
-            held.until(i64::MIN).for_each(drop);
-            other.add(time, picture.clone());
-            other.first_until(i64::MIN);
-            assert!(held.0.len() <= REORDER && other.0.len() <= REORDER);
-        }
-        assert_eq!(held.until(i64::MAX).count(), REORDER);
-    }
-}
+mod tests;

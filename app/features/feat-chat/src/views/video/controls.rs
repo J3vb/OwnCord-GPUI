@@ -4,8 +4,8 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Div, Entity, Hsla, InteractiveElement as _, MouseButton, ParentElement as _, Pixels,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, black, div,
-    linear_color_stop, linear_gradient, px, rgba, white,
+    Stateful, StatefulInteractiveElement as _, Styled as _, black, div, linear_color_stop,
+    linear_gradient, px, rgba, white,
 };
 use owncord_services::clips::Clips;
 use owncord_ui::{PlayerIcon, Theme, player_icon, pressable};
@@ -26,7 +26,7 @@ const FILM: u32 = 0x2021_24b5;
 impl VideoPlayer {
     fn button(&self, part: &str, icon: PlayerIcon, cx: &App) -> Stateful<Div> {
         let name = self.part(part);
-        pressable(div().id(SharedString::from(name.clone())), cx)
+        pressable(div().id(self.key(part)), cx)
             .debug_selector(move || name)
             .size(BUTTON)
             .flex_none()
@@ -168,7 +168,7 @@ impl VideoPlayer {
         let open = held.read(cx).on_volume;
         let held = held.clone();
         div()
-            .id(SharedString::from(self.part("sound")))
+            .id(self.key("sound"))
             .absolute()
             .right(px(52.))
             .bottom(ROW)

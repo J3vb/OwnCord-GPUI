@@ -73,6 +73,9 @@ pub struct Posters {
     waiting: Vec<ClipKey>,
     /// Counts what is asked, to know which was not for the longest time.
     asked: u64,
+    /// What `asked` was when the cards were last told to draw, and the time
+    /// before that: one asked for since then is on screen.
+    told: (u64, u64),
 }
 
 struct ThePosters(Entity<Posters>);
@@ -88,6 +91,7 @@ pub fn init_videos(fetch: Arc<dyn PartFetch>, cx: &mut App) {
         sizes: HashMap::new(),
         waiting: Vec::new(),
         asked: 0,
+        told: (0, 0),
     });
     cx.set_global(ThePosters(posters));
 }
@@ -190,12 +194,16 @@ impl Posters {
         if let Some((old, _)) = self.looks.get_mut(key) {
             *old = look;
         }
+        if self.asked > self.told.0 {
+            self.told = (self.asked, self.told.0);
+        }
         self.trim(cx);
         self.load_next(cx);
         cx.notify();
     }
 
-    /// Lets go of the pictures that were not drawn for the longest time.
+    /// Lets go of the pictures that were not drawn for the longest time, and
+    /// of none on screen: its card would ask for it again at once.
     fn trim(&mut self, cx: &mut Context<Self>) {
         let ready = |(key, (look, asked)): (&ClipKey, &(Look, u64))| {
             matches!(look, Look::Ready(_)).then(|| (*asked, key.clone()))
@@ -203,8 +211,10 @@ impl Posters {
         let mut kept: Vec<_> = self.looks.iter().filter_map(ready).collect();
         kept.sort_unstable();
         let over = kept.len().saturating_sub(MOST_KEPT);
-        for (_, key) in kept.into_iter().take(over) {
-            self.forget(&key, cx);
+        for (asked, key) in kept.into_iter().take(over) {
+            if asked <= self.told.1 {
+                self.forget(&key, cx);
+            }
         }
     }
 

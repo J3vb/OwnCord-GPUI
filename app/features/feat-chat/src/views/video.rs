@@ -59,7 +59,8 @@ pub(super) fn card(
         let cover = spoiler_cover(cover, reveal, cx);
         return empty.child(cover).into_any_element();
     }
-    if !plays || matches!(Posters::view(session, &a.id, cx), PosterView::Unplayable) {
+    let unplayable = matches!(Posters::view(session, &a.id, cx), PosterView::Unplayable);
+    if !plays || unplayable && Clips::video(session, &a.id, cx).is_none() {
         return elsewhere::poster(session, a, at, plays, cx);
     }
     VideoPlayer {
@@ -68,6 +69,7 @@ pub(super) fn card(
         place,
         at,
         full: false,
+        stops: owncord_ui::stops(),
     }
     .into_any_element()
 }
@@ -155,6 +157,8 @@ pub(super) struct VideoPlayer {
     at: (usize, usize),
     /// It fills the window.
     full: bool,
+    /// Whether Tab stops at its buttons: it is drawn later than it is made.
+    stops: bool,
 }
 
 /// How a video plays now.
@@ -178,7 +182,14 @@ impl VideoPlayer {
             place: None,
             at: (0, 0),
             full: true,
+            stops: true,
         }
+    }
+
+    /// The element id of a part: its row can move while it has the keyboard.
+    fn key(&self, part: &str) -> SharedString {
+        let full = if self.full { "full-" } else { "" };
+        format!("video-{full}{part}-{}", self.attachment.id).into()
     }
 
     fn part(&self, part: &str) -> String {
@@ -197,6 +208,7 @@ impl VideoPlayer {
         };
         let state = Clips::state(self.session, &self.attachment.id, cx);
         let loads = matches!(state, ClipView::Loading(_));
+        let active = matches!(state, ClipView::Active { .. });
         let (playing, fraction, time) = match &state {
             ClipView::Active { head, length } | ClipView::Loading(Some(Rest { head, length })) => (
                 head.is_playing(),
@@ -213,27 +225,37 @@ impl VideoPlayer {
         };
         Now {
             playing: playing || loads,
-            waits: waits || loads || matches!(look, PosterView::Loading),
+            waits: waits || loads || !active && matches!(look, PosterView::Loading),
             failed: matches!(state, ClipView::Failed),
-            active: matches!(state, ClipView::Active { .. }),
+            active,
             fraction,
             time,
         }
     }
 
-    /// Its picture: as it plays, or the first one.
-    fn picture(&self, look: &PosterView, corners: Pixels, cx: &mut App) -> Option<AnyElement> {
+    /// Its pictures as it plays; the first one until they are there.
+    fn pictures(&self, look: &PosterView, corners: Pixels, cx: &mut App) -> Div {
         let view = Clips::video(self.session, &self.attachment.id, cx);
-        if let Some(view) = view.filter(|v| v.full == self.full && v.screen.read(cx).has_picture())
-        {
-            view.screen.update(cx, |s, _| s.set_corners(corners));
-            return Some(over(view.screen).into_any_element());
-        }
-        let PosterView::Ready(still) = look else {
-            return None;
+        let screen = view.filter(|v| v.full == self.full).map(|v| v.screen);
+        let plays = (screen.as_ref()).is_some_and(|screen| screen.read(cx).has_picture());
+        let still = match look {
+            PosterView::Ready(still) if !plays => Some(img(still.image.clone())),
+            _ => None,
         };
-        let still = img(still.image.clone()).object_fit(ObjectFit::Contain);
-        Some(over(still.size_full().rounded(corners)).into_any_element())
+        // The screen is drawn without a picture too: that is how it knows
+        // that it is seen, and how large its first one is to be.
+        if let Some(screen) = &screen {
+            screen.update(cx, |s, _| s.set_corners(corners));
+        }
+        let still = still.map(|still| {
+            let still = still.object_fit(ObjectFit::Contain);
+            over(still.size_full().rounded(corners))
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .children(still)
+            .children(screen.map(over))
     }
 
     /// Saves it: shows while the pointer is over the player; over the whole
@@ -251,7 +273,7 @@ impl VideoPlayer {
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                over_picture_button(div().id(SharedString::from(name.clone())), cx)
+                over_picture_button(div().id(self.key("save")), cx)
                     .debug_selector(move || name)
                     .size(px(32.))
                     .rounded(Theme::of(cx).radius.sm)
@@ -302,8 +324,14 @@ fn middle(child: impl IntoElement) -> Div {
 
 impl RenderOnce for VideoPlayer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        owncord_ui::with_stops(self.stops, || self.draw(window, cx))
+    }
+}
+
+impl VideoPlayer {
+    fn draw(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let full = self.full;
-        let name = SharedString::from(self.part("pointer"));
+        let name = self.key("pointer");
         let held = window.use_keyed_state(name, cx, |window, cx| {
             let new = Pointer::new(cx);
             if full {
@@ -322,7 +350,7 @@ impl RenderOnce for VideoPlayer {
             Theme::of(cx).radius.md
         };
         let name = self.part("player");
-        let group = SharedString::from(name.clone());
+        let group = self.key("player");
         let empty = if self.full {
             div().relative().size_full().bg(black())
         } else {
@@ -348,10 +376,10 @@ impl RenderOnce for VideoPlayer {
                     left.update(cx, Pointer::left);
                 }
             })
-            .children(self.picture(&look, corners, cx))
+            .child(self.pictures(&look, corners, cx))
             .child(
                 div()
-                    .id(SharedString::from(self.part("press")))
+                    .id(self.key("press"))
                     .absolute()
                     .inset_0()
                     // A press selects no text.

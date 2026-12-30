@@ -18,11 +18,28 @@ impl ServerShell {
     }
 
     /// Whether the keyboard is on the shell itself, on a row of the channel
-    /// list or on a video, which take no text.
-    pub(super) fn has_keyboard(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
-            || self.channel_rows.keys.is_focused(window)
-            || super::video::keyboard_is_at(window)
+    /// list or on a video in the main pane, which take no text.
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
+        let on_video = || {
+            super::video::keyboard_is_at(window)
+                && !self.thread_panel.read(cx).holds_focus(window, cx)
+                && !self.dock.read(cx).holds_focus(window, cx)
+        };
+        self.focus.is_focused(window) || self.channel_rows.keys.is_focused(window) || on_video()
+    }
+
+    /// What had the keyboard is gone, such as a video that scrolled away: the
+    /// pane it was in takes it, else the shell.
+    pub(super) fn keep_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let around = window.focus_lost_restore_target(cx);
+        let panes = [
+            &self.thread_panel.read(cx).focus,
+            &self.dock.read(cx).popup_focus,
+        ];
+        let pane =
+            around.and_then(|around| panes.into_iter().find(|p| p.contains(&around, window)));
+        let to = pane.unwrap_or(&self.focus).clone();
+        window.focus(&to, cx);
     }
 
     /// The rows the keyboard is on (tests).
@@ -55,7 +72,8 @@ impl ServerShell {
         let in_composer = self.composer.is_focused(window, cx) && !self.composer.is_composing(cx);
         // The thread scrolls the main list too, as the message box does; the
         // DM popup covers it, so it is left alone there.
-        let on_main = self.has_keyboard(window) || self.thread_panel.read(cx).is_focused(window);
+        let on_main =
+            self.has_keyboard(window, cx) || self.thread_panel.read(cx).is_focused(window, cx);
         if !(in_composer || on_main) || self.overlay.read(cx).depth() > 0 {
             return false;
         }
@@ -79,11 +97,8 @@ impl ServerShell {
         if self.overlay.read(cx).depth() > 0 {
             return;
         }
-        let on_shell = self.has_keyboard(window) || self.member_rows.has_keyboard(window);
-        // A video there has the keyboard.
-        let beside = self.thread_panel.read(cx).holds_focus(window, cx)
-            || self.dock.read(cx).holds_focus(window, cx);
-        let main = on_shell && !beside && self.open.is_some() && !self.posting.locked();
+        let on_shell = self.has_keyboard(window, cx) || self.member_rows.has_keyboard(window);
+        let main = on_shell && self.open.is_some() && !self.posting.locked();
         let message_box = if main {
             Some(self.message_box.clone())
         } else {

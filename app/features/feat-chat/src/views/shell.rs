@@ -341,7 +341,7 @@ impl ServerShell {
             cx.on_focus_lost(window, |this, window, cx| {
                 let covered = this.overlay.read(cx).depth() > 0 || this.under_settings(cx);
                 if !covered && !this.regain_pick(window, cx) {
-                    window.focus(&this.focus, cx);
+                    this.keep_keyboard(window, cx);
                 }
             }),
         ];

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use owncord_client::clips::{AudioOut, AudioStream, Fill};
 use owncord_client::images::{BoxFuture, TransportError};
+use owncord_client::types::{DeltaKind, MessageKey};
 use owncord_client::videos::{MediaPart, PartFetch};
 use owncord_services::Clips;
 use owncord_services::clips::ClipView;
@@ -78,22 +79,27 @@ impl AudioOut for Out {
 
 /// The videos `ids` in row 12.
 fn with_videos(cx: &mut TestAppContext, ids: &[&str]) -> (Arc<Server>, VisualTestContext) {
-    let (server, _, vcx) = shell_with_videos(cx, ids);
+    let (server, _, vcx, _) = shell_with_videos(cx, ids);
     (server, vcx)
 }
 
 fn shell_with_videos(
     cx: &mut TestAppContext,
     ids: &[&str],
-) -> (Arc<Server>, Entity<ServerShell>, VisualTestContext) {
+) -> (
+    Arc<Server>,
+    Entity<ServerShell>,
+    VisualTestContext,
+    Entity<ViewModels>,
+) {
     let server = Arc::new(Server::default());
     let files = Arc::new(Files(Arc::clone(&server)));
     cx.update(|cx| {
         owncord_services::init_videos(files, cx);
         owncord_services::init_clips(Arc::new(NoClips), Arc::new(Out), cx);
     });
-    let (shell, vcx, _, _, _) = with_pictures(cx, "trip", ids, 0);
-    (server, shell, vcx)
+    let (shell, vcx, models, _, _) = with_pictures(cx, "trip", ids, 0);
+    (server, shell, vcx, models)
 }
 
 struct NoClips;
@@ -290,7 +296,7 @@ fn a_video_that_did_not_arrive_can_be_tried_again(cx: &mut TestAppContext) {
 /// beside it is.
 #[gpui::test]
 fn keys_steer_the_video_that_was_pressed(cx: &mut TestAppContext) {
-    let (_, shell, mut vcx) = shell_with_videos(cx, &["one.mp4"]);
+    let (_, shell, mut vcx, models) = shell_with_videos(cx, &["one.mp4"]);
     assert!(has_poster(&mut vcx, "video-player-12-0"));
     click(&mut vcx, "video-player-12-0");
     assert!(soon(&mut vcx, |vcx| plays(vcx, "one-mp4") == Some(true)));
@@ -299,11 +305,19 @@ fn keys_steer_the_video_that_was_pressed(cx: &mut TestAppContext) {
     click(&mut vcx, "video-seek-12-0");
     vcx.simulate_keystrokes("right right right");
     assert!((place(&mut vcx, "one-mp4") - 0.53).abs() < 0.005);
+    // The video is one row higher now.
+    let removed = DeltaKind::MessageRemoved {
+        window: WindowKey(ch(fixtures::GENERAL)),
+        key: MessageKey::Server(row_id(0)),
+    };
+    apply(&models, &mut vcx, 3, removed);
+    vcx.simulate_keystrokes("right");
+    assert!((place(&mut vcx, "one-mp4") - 0.54).abs() < 0.005);
     vcx.simulate_keystrokes("down");
     assert!((vcx.update(|_, cx| Clips::volume(cx)) - 0.95).abs() < 0.001);
 
     // Over the whole screen too.
-    click(&mut vcx, "video-fill-12-0");
+    click(&mut vcx, "video-fill-11-0");
     vcx.simulate_keystrokes("space");
     assert_eq!(plays(&mut vcx, "one-mp4"), Some(true));
     vcx.simulate_keystrokes("space escape home");
@@ -315,10 +329,112 @@ fn keys_steer_the_video_that_was_pressed(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("space");
     assert_eq!(plays(&mut vcx, "one-mp4"), Some(false));
     // A letter goes there, and leaves the video alone.
-    click(&mut vcx, "video-seek-12-0");
+    click(&mut vcx, "video-seek-11-0");
     vcx.simulate_keystrokes("a space");
     assert_eq!(plays(&mut vcx, "one-mp4"), Some(false));
     assert_eq!(composer_text(&shell, &mut vcx), " a ");
+}
+
+/// What is typed after a press on a video in a thread is for the thread, also
+/// once the video scrolled away.
+#[gpui::test]
+fn a_letter_after_a_video_in_a_thread_goes_to_the_thread(cx: &mut TestAppContext) {
+    let (_, shell, mut vcx, models) = shell_with_videos(cx, &[]);
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(true)]);
+    vcx.simulate_resize(size(px(1280.), px(1200.)));
+    click(&mut vcx, "thread-chip-3");
+    let mut rows = fixtures::messages(50, 60).to_vec();
+    let mut last = (*rows[59]).clone();
+    last.attachments = Arc::from(vec![pics::picture("one.mp4")]);
+    rows[59] = Arc::new(last);
+    super::threads::replies(&models, &mut vcx, 4, &rows.into());
+    assert!(has_poster(&mut vcx, "video-player-59-0"));
+    let texts = |vcx: &mut VisualTestContext| {
+        let panel = vcx.read_entity(&shell, |s, _| s.thread_panel().clone());
+        let thread = vcx.update(|_, cx| panel.read(cx).composer().value(cx).to_string());
+        (composer_text(&shell, vcx), thread)
+    };
+    click(&mut vcx, "video-player-59-0");
+    assert!(soon(&mut vcx, |vcx| plays(vcx, "one-mp4") == Some(true)));
+    vcx.simulate_keystrokes("h");
+    assert_eq!(texts(&mut vcx), (String::new(), "h".into()));
+
+    click(&mut vcx, "video-player-59-0");
+    let position = bounds(&mut vcx, "video-player-59-0").center();
+    for _ in 0..4 {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(900.))),
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+    }
+    assert!(vcx.debug_bounds("video-player-59-0").is_none());
+    vcx.simulate_keystrokes("i");
+    assert_eq!(texts(&mut vcx), (String::new(), "hi".into()));
+}
+
+/// Tab stops at the buttons of a video in the picked message only.
+#[gpui::test]
+fn tab_passes_the_videos_of_other_messages(cx: &mut TestAppContext) {
+    let (_, mut vcx) = with_videos(cx, &["one.mp4"]);
+    assert!(has_poster(&mut vcx, "video-player-12-0"));
+    let mut on_video = |keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        vcx.update(|w, _| w.context_stack().iter().any(|c| c.contains("Video")))
+    };
+    // From the message box to the message, and to the parts of it.
+    assert!(!on_video("shift-tab"), "at the message");
+    assert!(on_video("tab"));
+    // Away from it, and once around the window.
+    assert!(!on_video("escape escape"));
+    assert!((0..60).all(|_| !on_video("tab")));
+}
+
+/// Of the videos that others took over from, the last pictures of the newest
+/// ones are kept.
+#[gpui::test]
+fn only_so_many_last_pictures_are_kept(cx: &mut TestAppContext) {
+    let (_, mut vcx) = with_videos(cx, &[]);
+    let ids: Vec<_> = (0..10).map(|n| format!("v{n}.mp4")).collect();
+    let pictures = |vcx: &mut VisualTestContext, id: &str| {
+        let id = id.replace('.', "-");
+        vcx.update(|_, cx| {
+            Clips::video(session(), &id, cx).is_some_and(|v| v.screen.read(cx).has_picture())
+        })
+    };
+    for id in &ids {
+        vcx.update(|_, cx| Clips::toggle(session(), &pics::picture(id), None, cx));
+        assert!(soon(&mut vcx, |vcx| pictures(vcx, id)), "{id}");
+    }
+    let kept: Vec<_> = ids.iter().map(|id| pictures(&mut vcx, id)).collect();
+    assert!(!kept[0] && kept[1..].iter().all(|k| *k), "{kept:?}");
+    // The one left longest ago keeps its picture while it loads again.
+    vcx.update(|_, cx| Clips::toggle(session(), &pics::picture(&ids[1]), None, cx));
+    assert!(pictures(&mut vcx, &ids[1]));
+    // One that lost its picture gets a new one.
+    vcx.update(|_, cx| Clips::toggle(session(), &pics::picture(&ids[0]), None, cx));
+    assert!(soon(&mut vcx, |vcx| pictures(vcx, &ids[0])));
+}
+
+/// Edge case: the sound is there, and the first picture is still on its way.
+/// The video is on screen all the time, so it does not pause.
+#[gpui::test]
+fn a_video_that_waits_for_its_first_picture_plays_on(cx: &mut TestAppContext) {
+    let (_, mut vcx) = with_videos(cx, &["one.mp4"]);
+    assert!(has_poster(&mut vcx, "video-player-12-0"));
+    click(&mut vcx, "video-player-12-0");
+    assert!(soon(&mut vcx, |vcx| plays(vcx, "one-mp4") == Some(true)));
+    for _ in 0..12 {
+        vcx.update(|_, cx| {
+            let video = Clips::video(session(), "one-mp4", cx).unwrap();
+            video.screen.update(cx, |s, cx| s.clear(cx));
+        });
+        vcx.executor().advance_clock(Duration::from_millis(250));
+        vcx.run_until_parked();
+    }
+    assert_eq!(plays(&mut vcx, "one-mp4"), Some(true));
 }
 
 /// Edge case: the reader scrolls on while a video plays. It pauses once it

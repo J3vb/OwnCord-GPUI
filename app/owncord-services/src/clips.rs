@@ -206,8 +206,10 @@ impl ClipPlayer {
             && let Some(rest) = current.now.rest()
         {
             film.rest(cx);
+            film.full = false;
             current.now = Now::Resting(rest);
             self.left.insert(current.key.clone(), current);
+            self.trim_left(cx);
         }
     }
 
@@ -222,6 +224,7 @@ impl ClipPlayer {
         cx: &mut Context<Self>,
     ) -> u64 {
         let rest = self.rest(&key);
+        self.left.remove(&key);
         self.stop(cx);
         self.left.remove(&key);
         self.failed.remove(&key);

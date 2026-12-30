@@ -85,7 +85,7 @@ pub struct ThreadPanel {
     starter: Starter,
     _subs: Vec<Subscription>,
     /// The panel has the focus after a press on it: typing is for its box.
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
 }
 
 /// The starter message read on its own, while the parent's rows do not hold
@@ -242,9 +242,9 @@ impl ThreadPanel {
         (pane_has_keyboard(&self.focus, window, cx) && writes).then(|| self.message_box.clone())
     }
 
-    /// Whether the panel itself has the focus.
-    pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
+    /// Whether the panel itself or a video in it has the focus.
+    pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        pane_has_keyboard(&self.focus, window, cx)
     }
 
     /// Whether the keyboard is anywhere in the panel.

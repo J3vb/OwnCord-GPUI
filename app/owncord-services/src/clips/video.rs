@@ -22,6 +22,10 @@ use super::{ClipKey, ClipPlace, ClipPlayer, Clips, Current, Job, Played, Posters
 /// How long a video plays on while it is not on screen.
 const UNSEEN: Duration = Duration::from_secs(1);
 
+/// Of how many videos that another clip took over from the last picture is
+/// kept. The others show their first one, and keep their place.
+const LEFT_PICTURES: usize = 8;
+
 /// The most pixels asked for per point: more is not seen.
 const MOST_SCALE: f32 = 2.;
 
@@ -116,6 +120,17 @@ impl VideoScreen {
         cx.notify();
     }
 
+    /// Lets go of its last picture.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if let Some(image) = self.image.take() {
+            cx.drop_image(image, None);
+        }
+        // None is there to be drawn first.
+        self.drawn.done.set(true);
+        self.drawn.more.set(false);
+        cx.notify();
+    }
+
     /// Lets go of the video; its last picture stays.
     fn rest(&mut self) {
         self.showing = None;
@@ -181,7 +196,7 @@ pub(super) struct Film {
     attachment: Attachment,
     screen: Entity<VideoScreen>,
     /// It fills the window.
-    full: bool,
+    pub(super) full: bool,
     /// It plays, and waits for its file.
     waits: bool,
     /// Where it was at the last look.
@@ -333,6 +348,19 @@ impl Clips {
 }
 
 impl ClipPlayer {
+    /// Lets go of the pictures of the videos that were left first.
+    pub(super) fn trim_left(&self, cx: &mut App) {
+        let mut kept: Vec<_> = (self.left.values())
+            .filter_map(|c| Some((c.generation, c.film.as_ref()?.screen.clone())))
+            .filter(|(_, screen)| screen.read(cx).has_picture())
+            .collect();
+        kept.sort_unstable_by_key(|(generation, _)| *generation);
+        let over = kept.len().saturating_sub(LEFT_PICTURES);
+        for (_, screen) in kept.into_iter().take(over) {
+            screen.update(cx, VideoScreen::clear);
+        }
+    }
+
     /// The current video is there, or is not coming.
     fn loaded(
         &mut self,
@@ -344,7 +372,7 @@ impl ClipPlayer {
             Ok(showing) => Arc::new(showing),
             Err(why) => {
                 if let Some(Current { key, now, .. }) = self.current.take() {
-                    if why != VideoError::Fetch {
+                    if !matches!(why, VideoError::Fetch | VideoError::Stopped) {
                         Posters::cannot_play(&key, cx);
                     }
                     self.failed.insert(key, now.rest());
