@@ -20,12 +20,12 @@ pub(crate) type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub(crate) fn heading(key: Key, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
     div()
-        .mt(t.space.s4)
-        .mb(t.space.s2)
-        .text_size(t.text.xs)
+        .mt(t.space.s3)
+        .mb(t.space.s1)
+        .text_size(t.text.lg)
         .font_weight(FontWeight::BOLD)
-        .text_color(t.colors.text_muted)
-        .child(Text::new(key).resolve().to_uppercase())
+        .text_color(t.colors.header_primary)
+        .child(Text::new(key).resolve())
         .into_any_element()
 }
 
@@ -35,7 +35,7 @@ pub(crate) fn title(text: SharedString, cx: &App) -> AnyElement {
     div()
         .debug_selector(|| "mod-title".into())
         .mb(t.space.s2)
-        .text_size(t.text.lg)
+        .text_size(t.text.xl)
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.header_primary)
         .child(text)
@@ -85,31 +85,29 @@ pub(crate) fn both_names(name: &str, username: &str) -> SharedString {
 pub(crate) fn written(text: &str, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
     div()
-        .text_size(t.text.sm)
+        .text_size(t.text.lg)
         .text_color(t.colors.text_normal)
         .child(streamer::written(text, cx))
         .into_any_element()
 }
 
-/// Label and value pairs, two beside each other.
+/// Label and value pairs, one under the other.
 pub(crate) fn facts(rows: Vec<(Key, SharedString)>, cx: &App) -> AnyElement {
     let t = *Theme::of(cx);
     div()
         .flex()
-        .flex_wrap()
-        .gap_x(t.space.s4)
-        .gap_y(t.space.s1)
-        .text_size(t.text.sm)
+        .flex_col()
+        .gap(t.space.s1)
         .children(rows.into_iter().map(|(label, value)| {
             div()
-                .min_w(px(220.))
-                .flex_1()
                 .flex()
-                .gap(t.space.s2)
+                .items_baseline()
+                .gap(t.space.s3)
                 .child(
                     div()
-                        .w(px(84.))
+                        .w(px(96.))
                         .flex_none()
+                        .text_size(t.text.md)
                         .text_color(t.colors.text_muted)
                         .child(Text::new(label).resolve()),
                 )
@@ -117,6 +115,7 @@ pub(crate) fn facts(rows: Vec<(Key, SharedString)>, cx: &App) -> AnyElement {
                     div()
                         .flex_1()
                         .min_w_0()
+                        .text_size(t.text.lg)
                         .text_color(t.colors.text_normal)
                         .child(value),
                 )

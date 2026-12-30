@@ -76,7 +76,7 @@ fn screen(cx: &mut TestAppContext) -> Screen {
     let actions = Rc::new(Fake(Arc::clone(&api), Cell::new(ALL)));
     let (m, a) = (models.clone(), Rc::clone(&actions));
     let (host, _, vcx) =
-        owncord_ui::testing::open_window(cx, size(px(1100.), px(1600.)), move |w, cx| {
+        owncord_ui::testing::open_window(cx, size(px(1100.), px(2000.)), move |w, cx| {
             let overlay = cx.new(OverlayHost::new);
             let page = cx.new(|cx| CenterPage::new(m, a, overlay.clone(), w, cx));
             cx.new(|_| Host { page, overlay })

@@ -138,7 +138,7 @@ impl CreateChannel {
                 .id(SharedString::from(id))
                 .debug_selector(move || selector)
                 .track_focus(focus)
-                .w(px(226.))
+                .w(px(200.))
                 .flex_grow_1()
                 .min_h(px(64.))
                 .px(t.space.s3)

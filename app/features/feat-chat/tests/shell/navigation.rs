@@ -121,7 +121,9 @@ fn ctrl_k_lists_every_place_with_its_marks(cx: &mut TestAppContext) {
     vcx.update(|_, cx| {
         let dms = vec![fixtures::dm(100, "ann", 2, "hello")];
         fixtures::set_dms(&models, session(), dms, cx);
-        for (channel, unread, mentions) in [(2, 4, 0), (3, 4, 0), (4, 4, 2), (100, 1, 0)] {
+        // The first is the one that is open.
+        for (channel, unread, mentions) in [(1, 5, 0), (2, 4, 0), (3, 4, 0), (4, 4, 2), (100, 1, 0)]
+        {
             fixtures::set_unread(&models, session(), channel, unread, mentions, cx);
         }
         let m = models.read(cx);

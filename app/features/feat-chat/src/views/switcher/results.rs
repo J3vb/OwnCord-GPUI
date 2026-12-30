@@ -77,6 +77,22 @@ fn dm_rank(dm: &DmEntry, query: &str) -> Option<u8> {
     names.filter_map(|name| rank(name, query)).min()
 }
 
+/// What a row is marked with: whether it has unread messages, and its unread
+/// mentions. A muted conversation shows its mentions only, a voice channel
+/// too, and the one that is being read no unread mark.
+fn marks_of(
+    m: &ViewModels,
+    session: SessionId,
+    id: ChannelId,
+    voice: bool,
+    cx: &App,
+) -> (bool, u32) {
+    let (unread, mentions) = m.activity.read(cx).unread(session, id);
+    let here = m.navigator.read(cx).main_channel_shown() == Some(id);
+    let quiet = here || voice || unread == 0 || m.muted(session, id, cx).is_some();
+    (!quiet, mentions)
+}
+
 /// The results for `query`: the open server's channels and DMs, then
 /// people the user has no DM with, then the servers, each part ranked by
 /// [`rank`] and then in the order the sidebar and the Direct panel have.
@@ -86,16 +102,10 @@ fn dm_rank(dm: &DmEntry, query: &str) -> Option<u8> {
 pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     let query = query.trim().to_lowercase();
     let tree = m.shown_tree().read(cx);
-    let (open, activity) = (tree.session(), m.activity.read(cx));
+    let open = tree.session();
     let mut places: Vec<(u8, JumpItem)> = Vec::new();
     if let Some(session) = open {
-        // What draws a mark: a muted conversation its mentions only, a voice
-        // channel too.
-        let marks = |id: ChannelId, voice: bool| {
-            let (unread, mentions) = activity.unread(session, id);
-            let quiet = voice || unread == 0 || m.muted(session, id, cx).is_some();
-            (!quiet, mentions)
-        };
+        let marks = |id: ChannelId, voice: bool| marks_of(m, session, id, voice, cx);
         for group in tree.sidebar(m.sidebar_pins.read(cx)).iter() {
             for c in &group.channels {
                 let Some(rank) = rank(&c.name, &query) else {
