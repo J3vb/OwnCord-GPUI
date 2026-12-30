@@ -58,6 +58,9 @@ impl EngineTask {
             return;
         }
         stats.due = None;
+        if camera.is_none() {
+            stats.camera.off(Instant::now());
+        }
         let Some(counters) = room.counters() else {
             return;
         };

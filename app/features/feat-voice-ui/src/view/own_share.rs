@@ -46,7 +46,7 @@ struct OwnShare {
     reading: Reading,
     small: Rc<Cell<bool>>,
     keyed: bool,
-    hide: Rc<dyn Fn(&mut App)>,
+    hide: Rc<dyn Fn(&mut Window, &mut App)>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -87,8 +87,12 @@ impl RenderOnce for Cover {
                 reading: Reading::new(watch, cx),
                 small: Rc::default(),
                 keyed: false,
-                hide: Rc::new(move |cx| {
-                    view.update(cx, |v, cx| v.play(source, false, cx)).ok();
+                hide: Rc::new(move |window, cx| {
+                    view.update(cx, |v, cx| {
+                        v.keys_to_tile(source, window, cx);
+                        v.play(source, false, cx);
+                    })
+                    .ok();
                 }),
             }
         });
@@ -191,9 +195,9 @@ impl OwnShare {
             .gap(px(6.))
             .child(
                 self.button("own-share-hide", Key::ShareHidePreview, quiet, cx)
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         cx.stop_propagation();
-                        hide(cx);
+                        hide(window, cx);
                     }),
             )
             .child(

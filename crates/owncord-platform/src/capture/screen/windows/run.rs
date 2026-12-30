@@ -66,6 +66,7 @@ pub(super) fn run(mut request: Request, link: &Arc<Link>, mut sink: Sink) {
                 sink(Event::Picked {
                     window: pick.window,
                 });
+                request.source = pick.source(request.source);
                 picked = Some(pick);
             }
             Ok(None) => return, // The owner ended it before the user answered.

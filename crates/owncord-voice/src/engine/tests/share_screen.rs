@@ -753,7 +753,8 @@ async fn a_share_goes_on_while_the_desktop_asks_for_another() {
     assert_eq!(h.screens.captures()[0], (portal(1), running));
     h.screens.tell(Event::Ended(ScreenProblem::Failed));
     let (picked, kept) = (desktop(5).source, desktop(2).source);
-    let kept = format!("error:ScreenShareKept {{ picked: {picked:?}, kept: {kept:?} }}");
+    let kept =
+        format!("error:ScreenShareKept {{ picked: {picked:?}, kept: {kept:?}, declined: false }}");
     assert_eq!(told(&mut h, a).await, [kept]);
     assert_eq!(
         h.screens.captures()[0],

@@ -173,29 +173,29 @@ impl VoiceOrchestrator {
         self.set_shared(st, SharedSound::Stream, sound);
     }
 
-    /// The engine goes on with the source `kept`, as the one `picked` in its
-    /// place does not work. Its sound follows.
+    /// The engine goes on with the source `kept`, as nothing came of the one
+    /// `picked` in its place. Its sound follows. False when the user picked
+    /// something else meanwhile.
     pub(super) fn share_kept(
         &self,
         st: &mut State,
         owner: VoiceOwner,
         picked: ScreenSource,
         kept: ScreenSource,
-    ) {
+    ) -> bool {
         let videos = &mut st.videos;
         if videos.share.as_ref().map(|s| s.screen.source) != Some(picked) {
-            // The user picked something else meanwhile.
-            return;
+            return false;
         }
         let Some(at) = videos.earlier.iter().position(|s| s.screen.source == kept) else {
-            return;
+            return false;
         };
         let share = videos.earlier.remove(at);
         let sound = share.sound.clone();
         videos.share = Some(share);
         self.set_shared(st, SharedSound::Stream, sound);
         Self::media_of(st, owner).share_kept = Some((picked, kept));
-        self.notify_user(VoiceNotice::ScreenShareKept);
+        true
     }
 
     /// A new call starts: with the videos of the one before when that was

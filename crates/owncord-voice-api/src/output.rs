@@ -92,12 +92,14 @@ pub enum VoiceError {
     ScreenShare(ScreenShareProblem),
     /// The screen or window the user picked in place of another does not
     /// work, and the one before it is still shared.
-    #[error("the chosen screen cannot be shared, the one before it still is")]
+    #[error("the chosen screen is not shared, the one before it still is")]
     ScreenShareKept {
         /// The one picked.
         picked: ScreenSource,
         /// The one that is shared.
         kept: ScreenSource,
+        /// The user closed the system's dialog: nothing went wrong.
+        declined: bool,
     },
     /// A newer join replaced this one.
     #[error("superseded by a newer join")]

@@ -24,6 +24,16 @@ pub(super) struct Picked {
     pub(super) window: bool,
 }
 
+impl Picked {
+    /// What is shared, asked for as `asked`: a known screen has the same ways
+    /// out as one from our own list when its capture does not work.
+    pub(super) fn source(&self, asked: SourceId) -> SourceId {
+        self.monitor.map_or(asked, |monitor| SourceId::Screen {
+            monitor: number(monitor.0),
+        })
+    }
+}
+
 /// Opens the dialog and waits for the answer; `None` when the owner of the
 /// share ended it before.
 ///

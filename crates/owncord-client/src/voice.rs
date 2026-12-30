@@ -2092,8 +2092,16 @@ impl VoiceOrchestrator {
                         self.notify_user(VoiceNotice::ScreenShare(*problem));
                     }
                 }
-                VoiceOutputKind::Error(VoiceError::ScreenShareKept { picked, kept }) => {
-                    self.share_kept(&mut st, output.owner, *picked, *kept);
+                VoiceOutputKind::Error(VoiceError::ScreenShareKept {
+                    picked,
+                    kept,
+                    declined,
+                }) => {
+                    let went = self.share_kept(&mut st, output.owner, *picked, *kept);
+                    // The user knows that they picked nothing.
+                    if went && !declined {
+                        self.notify_user(VoiceNotice::ScreenShareKept);
+                    }
                 }
                 VoiceOutputKind::ScreenShare(state) => {
                     if *state != ScreenShareState::Off {

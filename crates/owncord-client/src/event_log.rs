@@ -24,7 +24,7 @@ use crate::voice::CallStatus;
 mod camera;
 mod link;
 
-pub use camera::{CameraNow, Encoder, Limitation};
+pub use camera::{CameraNow, Encoder, Limitation, Track};
 pub use link::{Link, LinkWhy};
 
 /// Events kept in memory.
@@ -229,8 +229,10 @@ pub enum Event {
         gap_ms: u64,
     },
     /// It is sent in more or fewer sizes than before.
-    #[serde(rename = "camera.layers_changed")]
+    #[serde(rename = "track.layers_changed")]
     CameraLayers {
+        /// Which track, as in the current client's log.
+        source: Track,
         /// In how many; `0`: nobody watches.
         active_layers: u32,
     },

@@ -43,11 +43,15 @@ impl CameraWatch {
         }
     }
 
-    /// What a reading at `now` says; `None`: the camera is not sent, or could
-    /// not be read.
+    /// The camera is not sent.
+    pub(super) fn off(&mut self, now: Instant) {
+        *self = Self::new(now);
+    }
+
+    /// What a reading at `now` says; one that failed, which happens on a busy
+    /// computer, says nothing.
     pub(super) fn next(&mut self, camera: Option<StreamCounters>, now: Instant) -> Vec<CameraFlow> {
         let Some((id, sending)) = camera.and_then(|c| Some((c.id, c.sending?))) else {
-            *self = Self::new(now);
             return Vec::new();
         };
         if id != self.id {
@@ -227,9 +231,33 @@ mod tests {
         let told = read(vec![
             camera("a", &[("f", 500, true)]),
             camera("b", &[("f", 3, true), ("q", 3, true)]),
-            None,
-            camera("b", &[("f", 3, true)]),
         ]);
-        assert_eq!(told, vec![Vec::new(); 4]);
+        assert_eq!(told, vec![Vec::new(); 2]);
+
+        let start = Instant::now();
+        let mut watch = CameraWatch::new(start);
+        let one = || camera("b", &[("f", 3, true)]);
+        assert_eq!(watch.next(one(), start), []);
+        let later = start + STALLED_AFTER;
+        watch.off(later);
+        assert_eq!(watch.next(one(), later), []);
+    }
+
+    /// Edge case: a busy computer does not answer in time. The stall goes on,
+    /// and its end is told with all of its length.
+    #[test]
+    fn a_reading_that_fails_changes_nothing() {
+        let one = |frames| camera("a", &[("f", frames, true)]);
+        let told = read(vec![one(70), one(70), None, one(70), None, one(90)]);
+        let quiet = [&told[..1], &told[2..5]].concat();
+        assert_eq!(quiet, vec![Vec::new(); 4]);
+        assert_eq!(told[1], [CameraFlow::Stalled(stalled(70, 1))]);
+        assert_eq!(
+            told[5],
+            [CameraFlow::Resumed {
+                facts: stalled(90, 1),
+                gap: STALLED_AFTER * 5,
+            }]
+        );
     }
 }

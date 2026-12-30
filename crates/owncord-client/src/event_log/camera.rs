@@ -7,6 +7,14 @@ use serde::Serialize;
 
 use super::Event;
 
+/// The track an event is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Track {
+    /// The user's camera.
+    Camera,
+}
+
 /// What makes the pictures ready to send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,6 +113,7 @@ impl Event {
                 gap_ms: u64::try_from(gap.as_millis()).unwrap_or(u64::MAX),
             },
             CameraFlow::Copies(active_layers) => Self::CameraLayers {
+                source: Track::Camera,
                 active_layers: *active_layers,
             },
             _ => return None,
@@ -153,7 +162,7 @@ mod tests {
             [
                 format!(r#""code":"camera.stalled",{how}}}"#),
                 format!(r#""code":"camera.resumed",{how},"gap_ms":6000}}"#),
-                r#""code":"camera.layers_changed","active_layers":0}"#.to_owned(),
+                r#""code":"track.layers_changed","source":"camera","active_layers":0}"#.to_owned(),
             ]
         );
     }
