@@ -6,6 +6,7 @@ impl ReadTracker {
     /// `id` no longer exists. Kept when it is the newest message the
     /// counter of `channel` heard of.
     pub fn gone(&mut self, channel: ChannelId, id: MessageId) {
+        self.settle_found(channel, None);
         if self.last_message(channel) == Some(id) {
             self.gone.insert(channel, id);
         }

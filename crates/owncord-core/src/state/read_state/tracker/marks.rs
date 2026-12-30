@@ -85,6 +85,7 @@ impl ReadTracker {
         if !self.is_reading(channel) {
             return None;
         }
+        self.settle_found(channel, None);
         let row = self.rows.get(&channel).copied()?;
         let gone = self
             .gone
@@ -119,6 +120,7 @@ impl ReadTracker {
     /// except at the newest message, where nothing unread is left. Nothing in
     /// a held channel is.
     pub fn seen(&mut self, channel: ChannelId, id: MessageId) -> Option<DeltaKind> {
+        self.settle_found(channel, None);
         let row = self.rows.get(&channel).copied()?;
         if row.last_read >= Some(id) || self.held.contains_key(&channel) {
             return None;
@@ -139,6 +141,7 @@ impl ReadTracker {
     /// its badge, queues a mark up to its newest message and ends a hold.
     pub fn mark(&mut self, channel: ChannelId) -> Option<DeltaKind> {
         let held = self.held.remove(&channel).is_some();
+        self.settle_found(channel, None);
         let row = self.rows.get(&channel).copied()?;
         if row.unread == 0 && row.mentions == 0 && !held {
             return None;
