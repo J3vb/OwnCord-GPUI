@@ -1,10 +1,13 @@
 // Modified for OwnCord-GPUI (see patches/README.md): a file of ours.
-//! A picture another program offers on the clipboard is read beside the UI thread.
+//! Pictures on the clipboard: one another program offers is read beside the UI
+//! thread, and one that is copied here is found in the item.
 
 use std::time::Duration;
 
 use futures::channel::oneshot;
-use gpui::{BackgroundExecutor, Image, ImageFormat, OfferedImage, hash};
+use gpui::{
+    BackgroundExecutor, ClipboardEntry, ClipboardItem, Image, ImageFormat, OfferedImage, hash,
+};
 
 /// How long the other program may take before its answer and between two pieces.
 /// The window does not wait for it, and a large picture can take seconds to make.
@@ -16,6 +19,14 @@ pub(crate) const PICTURE_LIMIT: usize = 256 * 1024 * 1024;
 
 /// Waits for the other program as long as the picture is wanted.
 type ReadPicture = Box<dyn FnOnce(&dyn Fn() -> bool) -> anyhow::Result<Vec<u8>> + Send>;
+
+/// The picture a copied item holds.
+pub(crate) fn copied_picture(item: &ClipboardItem) -> Option<&Image> {
+    item.entries().iter().find_map(|entry| match entry {
+        ClipboardEntry::Image(image) => Some(image),
+        _ => None,
+    })
+}
 
 pub(crate) struct OfferedPicture {
     pub(crate) format: ImageFormat,
