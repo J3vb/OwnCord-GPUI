@@ -7,7 +7,7 @@ keys! {
     QrSignInTitle = "Sign in with your phone";
     /// What to do with the code.
     QrSignInSteps =
-        "Open OwnCord on your phone, go to Settings > Account and tap {button}.";
+        "Open OwnCord on your phone, go to Settings \u{203a} Account and tap {button}.";
     /// The button on the phone, inside the two texts that name it.
     QrScanButton = "Scan QR code";
     /// Under the code: its server and when a new one comes.
@@ -20,10 +20,10 @@ keys! {
     /// Back to the form.
     QrSignInUsePassword = "Use a password instead";
     /// The heading over the number.
-    QrSignInNumber = "Enter this number on your phone";
+    QrSignInNumber = "Type this number on your phone";
     /// What the number is for.
     QrSignInNumberHint =
-        "{username} is approving. Your phone asks for it before it signs this PC in.";
+        "{username} is approving. Your phone asks for it before it signs this computer in.";
     /// The code cannot be drawn.
     QrSignInNoCode = "Couldn't draw the QR code.";
     /// The server is too old.

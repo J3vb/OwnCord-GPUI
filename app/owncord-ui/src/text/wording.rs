@@ -147,6 +147,7 @@ const SAYS: &[(Key, &[Key])] = &[
 /// Texts that are, letter by letter, those of the current client, which has
 /// other habits than these rules (D-597).
 const AS_THERE: &[Key] = &[
+    Key::QrSignInNumberHint,
     Key::CertFirstUseDescription,
     Key::CertFirstUseAccept,
     Key::CertMismatchHeading,
