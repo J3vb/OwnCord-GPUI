@@ -7,6 +7,7 @@ use gpui::{
 };
 use owncord_client::keybinds::{KeyAction, Keys};
 use owncord_client::platform::global_keys::{Backend, KeysStatus};
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
@@ -85,7 +86,8 @@ impl VoiceKeys {
             .border_1()
             .border_color(edge)
             .bg(c.bg_tertiary)
-            .text_size(t.text.sm)
+            .font_family(MONO_FONT)
+            .text_size(t.text.xs)
             .text_color(if usable { c.text_normal } else { c.text_faint })
             .when(usable, |d| {
                 d.track_focus(&self.focus[slot.index()])
@@ -118,7 +120,7 @@ impl VoiceKeys {
         let me = cx.weak_entity();
         let reset = Button::new(
             SharedString::from(format!("voice-key-{}-reset", slot.name())),
-            ButtonKind::Secondary,
+            ButtonKind::Ghost,
             Text::new(Key::KeybindsResetOne),
         )
         .small()
@@ -137,18 +139,25 @@ impl VoiceKeys {
         .on_click(move |_, cx| {
             me.update(cx, |this, cx| this.remove(action, cx)).ok();
         });
+        let t = *Theme::of(cx);
+        let boxed = move || {
+            div()
+                .rounded(t.radius.sm)
+                .border_1()
+                .border_color(t.colors.border)
+        };
         let control = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .child(self.key_button(slot, keys, cx))
             .child(
-                div()
+                boxed()
                     .debug_selector(move || format!("voice-key-{}-reset", slot.name()))
                     .child(reset),
             )
             .child(
-                div()
+                boxed()
                     .debug_selector(move || format!("voice-key-{}-clear", slot.name()))
                     .child(remove),
             );

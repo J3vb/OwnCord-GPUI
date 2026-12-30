@@ -149,7 +149,7 @@ const MESSAGES: &[Shortcut] = &[
     row(Key::KeybindsAttachFiles, Keys::Chosen(KeyAction::Upload)),
     row(Key::KeybindsEmoji, Keys::Chosen(KeyAction::Emoji)),
     row(Key::KeybindsGifPicker, Keys::Chosen(KeyAction::Gif)),
-    row(Key::KeybindsEditLast, Keys::Fixed(&["up"])),
+    row(Key::KeybindsEditLast, Keys::Fixed(&["arrowup"])),
     row(Key::KeybindsBold, Keys::Fixed(&["ctrl-b"])),
     row(Key::KeybindsItalic, Keys::Fixed(&["ctrl-i"])),
     row(Key::KeybindsUnderline, Keys::Fixed(&["ctrl-u"])),
@@ -259,6 +259,7 @@ pub fn combo_text(modifiers: &Modifiers, key: &str) -> String {
 fn key_name(key: &str) -> String {
     let named = match key {
         "up" => "↑",
+        "arrowup" => "Arrow Up",
         "down" => "↓",
         "left" => "←",
         "right" => "→",

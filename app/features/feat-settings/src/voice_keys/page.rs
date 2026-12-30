@@ -1,7 +1,7 @@
 //! The page's sections, in the current client's order.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Styled as _, div, px,
 };
 use owncord_client::SettingValue;
@@ -13,7 +13,7 @@ use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 use super::{Slot, VoiceKeys};
 use crate::keybinds::{GROUPS, Keys as Source, ShortcutGroup};
-use crate::pages::{row, section};
+use crate::pages::section;
 
 impl VoiceKeys {
     /// The page.
@@ -77,14 +77,14 @@ impl VoiceKeys {
             .into_any_element();
         let ms = self.int(registry::PUSH_TO_TALK_RELEASE_MS);
         let t = *Theme::of(cx);
-        let release = div()
+        let slider = div()
             .flex()
             .items_center()
             .gap(t.space.s3)
             .child(
                 div()
                     .debug_selector(|| "voice-key-release".into())
-                    .w(px(180.))
+                    .flex_1()
                     .child(self.release.render()),
             )
             .child(
@@ -99,7 +99,22 @@ impl VoiceKeys {
                             .resolve(),
                     ),
             );
-        let mut rows = vec![key, row(Key::KeybindsReleaseDelay, None, release, cx)];
+        let label = Text::new(Key::KeybindsReleaseDelay).resolve();
+        let release = div()
+            .py(t.space.s2)
+            .flex()
+            .flex_col()
+            .gap(t.space.s2)
+            .child(
+                div()
+                    .text_size(t.text.xs)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.colors.text_muted)
+                    .child(crate::search::marked(label.to_uppercase().into(), cx)),
+            )
+            .child(slider)
+            .into_any_element();
+        let mut rows = vec![key, release];
         let talk = SettingValue::Text(registry::PUSH_TO_TALK.into());
         if self.actions.store().get(registry::INPUT_MODE) != Some(talk) {
             rows.push(
