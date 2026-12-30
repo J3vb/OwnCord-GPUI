@@ -16,7 +16,8 @@
 use std::sync::{Arc, Mutex};
 
 use owncord_transport::{
-    AddrPolicy, MediaKind, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
+    AddrPolicy, MediaKind, MediaPart, PinStore, ServerAddr, Transport, TransportError,
+    TransportOptions,
 };
 use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -374,4 +375,85 @@ async fn a_web_page_is_no_media_unless_it_is_the_stored_file() {
         .await
         .unwrap();
     assert_eq!(d.chunk().await.unwrap(), Some(b"<p>".to_vec()));
+}
+
+/// `Content-Range` as a file of 1,000 bytes gives it.
+const PART: &str = "Content-Type: video/mp4\r\nVary: *\r\nContent-Range: bytes 100-199/1000\r\n";
+
+#[tokio::test]
+async fn a_part_of_a_video_says_where_it_goes() {
+    let (t, seen) = serve(|p| match p {
+        "/api/v1/files/f1.mp4" => ("206 Partial Content", PART, vec![7; 100]),
+        _ => ("404 Not Found", "Vary: *\r\n", Vec::new()),
+    })
+    .await;
+    let part = part(&t, 100..200, 0).await.unwrap();
+    assert_eq!((part.start, part.total), (100, 1000));
+    assert_eq!(part.bytes, [7; 100]);
+    let paths = seen.lock().unwrap().clone();
+    assert_eq!(paths, [("/api/v1/files/f1.mp4".to_owned(), true)]);
+}
+
+async fn part(
+    t: &Transport,
+    range: std::ops::Range<u64>,
+    whole: u64,
+) -> Result<MediaPart, TransportError> {
+    let kind = Some(MediaKind::Video);
+    t.get_media_part("/api/v1/files/f1", Some(&token()), kind, range, whole)
+        .await
+}
+
+/// What stands in front of the server may send the file whole: taken when it
+/// is small enough.
+#[tokio::test]
+async fn a_whole_file_in_place_of_a_part_is_taken_up_to_a_size() {
+    let (t, _) = serve(|_| ("200 OK", "Content-Type: video/mp4\r\n", vec![7; 1000])).await;
+    let got = part(&t, 100..200, 1000).await.unwrap();
+    assert_eq!((got.start, got.total, got.bytes.len()), (0, 1000, 1000));
+    let error = part(&t, 100..200, 999).await.unwrap_err();
+    assert!(matches!(error, TransportError::BodyTooLarge { cap: 999 }));
+}
+
+/// Another part than the one asked for, or more of it, is refused.
+#[tokio::test]
+async fn a_part_that_was_not_asked_for_is_refused() {
+    let (t, _) = serve(|_| ("206 Partial Content", PART, vec![7; 100])).await;
+    assert!(part(&t, 0..100, 1000).await.is_err(), "it starts elsewhere");
+    let error = part(&t, 100..150, 1000).await.unwrap_err();
+    assert!(matches!(error, TransportError::BodyTooLarge { cap: 50 }));
+}
+
+/// Edge case: less of a part than there is. At the end of the file there is
+/// less than was asked for.
+#[tokio::test]
+async fn a_part_comes_whole_or_not() {
+    let (t, _) = serve(|_| ("206 Partial Content", PART, vec![7; 99])).await;
+    assert!(part(&t, 100..200, 1000).await.is_err());
+    const END: &str = "Content-Type: video/mp4\r\nContent-Range: bytes 100-198/199\r\n";
+    let (t, _) = serve(|_| ("206 Partial Content", END, vec![7; 99])).await;
+    let got = part(&t, 100..200, 1000).await.unwrap();
+    assert_eq!((got.start, got.total, got.bytes.len()), (100, 199, 99));
+}
+
+/// A proxy that refuses the extension is asked without it, once.
+#[tokio::test]
+async fn a_part_is_asked_for_without_the_extension_when_that_is_refused() {
+    let (t, seen) = serve(|p| match p {
+        "/api/v1/files/f1" => ("206 Partial Content", PART, vec![7; 100]),
+        _ => ("404 Not Found", "", Vec::new()),
+    })
+    .await;
+    for _ in 0..2 {
+        part(&t, 100..200, 0).await.unwrap();
+    }
+    let paths: Vec<_> = seen.lock().unwrap().iter().map(|s| s.0.clone()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/v1/files/f1.mp4",
+            "/api/v1/files/f1",
+            "/api/v1/files/f1"
+        ]
+    );
 }
