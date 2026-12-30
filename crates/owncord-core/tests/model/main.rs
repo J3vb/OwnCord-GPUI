@@ -44,7 +44,7 @@ async fn all(c: &mut Client, present: bool) -> Result<(), String> {
     }
     check::outbox(c, &s.receipts)?;
     check::threads(c, &s.world, &s.silent)?;
-    check::marked(c, &s.world, &s.silent)
+    check::marked(c, &s.world, &(&s.silent | &s.untold))
 }
 
 /// Every open window loads its older pages, up to the first message.
@@ -316,6 +316,49 @@ fn rare_orders_end_right() {
                 mention(19, 3),
                 wait(600),
                 look_away,
+            ],
+        ),
+        (
+            "a channel is opened and left while messages come",
+            Parts {
+                channels: true,
+                sends: true,
+                drops: true,
+                threads: true,
+                ..Parts::default()
+            },
+            1,
+            vec![
+                wait(100),
+                post(0, 0),
+                Step::View(View::Dm(true)),
+                Step::Net(Net::Answer(36)),
+                post(0, 11),
+                Step::Net(Net::Read(1)),
+                post(108, 0),
+                Step::View(View::Main(29)),
+                Step::Net(Net::Answer(20)),
+                Step::View(View::Main(74)),
+                Step::Net(Net::Answer(103)),
+            ],
+        ),
+        (
+            "a channel is left before the read that shows its new message",
+            Parts {
+                channels: true,
+                sends: true,
+                reading: true,
+                ..Parts::default()
+            },
+            0,
+            vec![
+                Step::Act(Act::Unread { w: 0, which: 0 }),
+                post(19, 9),
+                Step::Net(Net::Dispatch(1)),
+                Step::View(View::Main(151)),
+                wait(100),
+                wait(600),
+                Step::View(View::Main(32)),
             ],
         ),
         (

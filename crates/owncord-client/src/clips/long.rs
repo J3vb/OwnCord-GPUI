@@ -115,19 +115,55 @@ enum Mark {
     End { at: u64 },
 }
 
+/// Sound that is decoded while it plays.
+pub(crate) trait Source: Send + Sync {
+    /// Frames per second, up to [`MAX_RATE`].
+    fn rate(&self) -> u32;
+    /// Channels per frame, up to [`MAX_CHANNELS`].
+    fn channels(&self) -> u16;
+    /// Frames in all.
+    fn frames(&self) -> u64;
+    /// The sound from one of its frames on; `None` when it cannot be read.
+    fn from(&self, frame: u64) -> Option<Box<dyn Stream>>;
+}
+
+/// The sound of a [`Source`] from a frame on.
+pub(crate) trait Stream {
+    /// Decodes some more into the empty `pcm`; `false` at the end.
+    fn read(&mut self, pcm: &mut Pcm) -> Result<bool, ClipError>;
+}
+
+impl Source for LongClip {
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+
+    fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    fn from(&self, frame: u64) -> Option<Box<dyn Stream>> {
+        self.from(frame).map(|from| Box::new(from) as _)
+    }
+}
+
 /// The output callback for `clip`, as [`super::fill`]. Starts the thread
 /// that decodes; dropping the callback ends it.
-pub(super) fn fill(clip: Arc<LongClip>, head: Arc<Playhead>) -> super::Fill {
-    let channels = usize::from(clip.channels);
-    let ahead = clip.rate as usize * channels * AHEAD_SECS;
+pub(crate) fn fill(clip: Arc<dyn Source>, head: Arc<Playhead>) -> super::Fill {
+    let channels = usize::from(clip.channels());
+    let ahead = clip.rate() as usize * channels * AHEAD_SECS;
     let (samples, heard) = RingBuffer::new(ahead.max(channels));
     let (marks, seen) = RingBuffer::new(MARKS);
     let mut player = Player {
         samples: heard,
         marks: seen,
         channels,
-        step: f64::from(clip.rate) / f64::from(OUT_RATE),
-        ..Player::new(clip.frames, Arc::clone(&head))
+        step: f64::from(clip.rate()) / f64::from(OUT_RATE),
+        ..Player::new(clip.frames(), Arc::clone(&head))
     };
     let feeder = Feeder {
         clip,
@@ -148,7 +184,7 @@ pub(super) fn fill(clip: Arc<LongClip>, head: Arc<Playhead>) -> super::Fill {
 
 /// The decoding side.
 struct Feeder {
-    clip: Arc<LongClip>,
+    clip: Arc<dyn Source>,
     head: Arc<Playhead>,
     samples: Producer<i16>,
     marks: Producer<Mark>,
@@ -157,14 +193,14 @@ struct Feeder {
 
 impl Feeder {
     fn run(mut self) {
-        let channels = usize::from(self.clip.channels);
+        let channels = usize::from(self.clip.channels());
         let mut seen = self.head.jump();
         let mut goal = Some((seen.map_or_else(|| self.head.place(), Jump::frame), seen));
         let mut reader = None;
         // The shape the ring and the callback have.
         let mut pcm = Pcm {
-            rate: self.clip.rate,
-            channels: self.clip.channels,
+            rate: self.clip.rate(),
+            channels: self.clip.channels(),
             ..Pcm::default()
         };
         let mut sent = 0;
@@ -218,7 +254,7 @@ impl Feeder {
     /// Hands over the whole frames of `from` that fit; returns how many
     /// samples that was.
     fn send(&mut self, from: &[i16]) -> usize {
-        let channels = usize::from(self.clip.channels);
+        let channels = usize::from(self.clip.channels());
         let room = self.samples.slots().min(from.len());
         let whole = room - room % channels;
         let Ok(chunk) = self.samples.write_chunk_uninit(whole) else {
@@ -275,7 +311,7 @@ impl LongClip {
     }
 }
 
-impl From {
+impl Stream for From {
     /// Decodes the next packet into the empty `pcm`; `false` at the end.
     fn read(&mut self, pcm: &mut Pcm) -> Result<bool, ClipError> {
         // A decoder needs the packets just before the first one it is
