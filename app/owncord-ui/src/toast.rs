@@ -1,16 +1,17 @@
-//! In-app toasts (UI-35): short messages stacked in the bottom right corner,
-//! drawn over everything by the window root.
+//! In-app toasts (UI-35): short messages stacked over the message box, drawn
+//! over everything by the window root.
 //!
 //! Rules ported from J3vb/OwnCord (AGPL-3.0):
-//! `Client/src/lib/ui/toastContainer.ts` (the look and the place are UI-35's
-//! own). At most [`MAX_TOASTS`] show; a
+//! `Client/src/lib/ui/toastContainer.ts`, with the look of
+//! `Client/src/styles/app/overlays.css` `.toast`. At most [`MAX_TOASTS`] show; a
 //! toast leaves after [`DEFAULT_DURATION`] unless it is an error or asked to
 //! stay; the pointer over it or the keyboard in it holds its countdown; an
 //! identical repeat adds to a count instead of stacking.
 //!
-//! Any feature raises one with [`Toast::show`]. What the stack must stay
-//! clear of marks itself: the bottom bar and the cards in the corner with
-//! [`above_here`], the DM popup with [`beside_here`]. A mark lasts one frame,
+//! Any feature raises one with [`Toast::show`]. What the stack goes by marks
+//! itself: the message box with [`over_here`], the bottom bar and the cards in
+//! the corner with [`above_here`], the DM popup with [`beside_here`], what
+//! covers the message box with [`under_dialog`]. A mark lasts one frame,
 //! so whatever is not drawn any more no longer counts.
 
 mod call;
@@ -24,14 +25,15 @@ use gpui::{
     Context, DispatchPhase, Entity, FocusHandle, FontWeight, Global, HoverListenerMode,
     InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _,
     Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    WeakFocusHandle, Window, WindowId, canvas, deferred, div, px, relative,
+    WeakFocusHandle, Window, WindowId, canvas, deferred, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 
-use crate::kit::{Button, ButtonKind, IconName, icon};
+use crate::kit::{Button, ButtonKind, IconName};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
 use marks::{Marks, place};
-pub use marks::{above_here, beside_here};
+pub use marks::{above_here, beside_here, over_here, under_dialog};
 
 /// Most toasts shown at once.
 pub const MAX_TOASTS: usize = 5;
@@ -39,14 +41,16 @@ pub const MAX_TOASTS: usize = 5;
 pub const DEFAULT_DURATION: Duration = Duration::from_secs(5);
 /// How long a toast fades in and out.
 const FADE: Duration = Duration::from_millis(200);
-/// The width of a toast, where the window has room for it.
-const WIDTH: Pixels = px(340.);
-/// Space between toasts, and to the DM popup beside them.
+/// The width of a toast, where there is room for it.
+const WIDTH: Pixels = px(560.);
+/// Space between toasts, to what is under them and to the DM popup.
 const GAP: Pixels = px(8.);
-/// Space to the window's edge and the bottom bar.
+/// How wide the bar at a toast's left is.
+const KIND_BAR: f32 = 4.;
+/// Space to the edges of the window and of the column.
 const MARGIN: Pixels = px(16.);
 
-/// What a toast is about: its icon, and whether it stays.
+/// What a toast is about: the colour of its bar, and whether it stays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
     /// Neutral news.
@@ -279,6 +283,8 @@ impl Toasts {
     /// Keeps the marks while what set them is not drawn with every frame.
     pub fn keep_marks(&mut self, on: bool) {
         self.marks.kept = on;
+        // What covers the message box says so in every frame it does.
+        self.marks.covered = false;
     }
 
     /// Those that show, oldest first, without those fading out.
@@ -482,23 +488,22 @@ impl Toasts {
         let t = *Theme::of(cx);
         let c = t.colors;
         let id = e.id;
-        let (glyph, tint) = match e.toast.kind {
-            ToastKind::Info => (IconName::Info, c.accent_text),
-            ToastKind::Success => (IconName::CircleCheck, c.text_positive),
-            ToastKind::Warning => (IconName::TriangleAlert, c.text_warning),
-            ToastKind::Error => (IconName::CircleX, c.text_danger),
+        let tint = match e.toast.kind {
+            ToastKind::Info => c.accent,
+            ToastKind::Success => c.green,
+            ToastKind::Warning => c.yellow,
+            ToastKind::Error => c.red,
         };
+        let detail = e.toast.detail.clone();
         let text = div()
             .flex_1()
             .min_w_0()
-            .child(e.toast.message.clone())
-            .children(e.toast.detail.clone().map(|detail| {
+            .child(
                 div()
-                    .mt(px(2.))
-                    .text_size(t.text.xs)
-                    .text_color(c.text_muted)
-                    .child(detail)
-            }));
+                    .when(detail.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(e.toast.message.clone()),
+            )
+            .children(detail.map(|detail| div().text_color(c.text_muted).child(detail)));
         let count = (e.count > 1).then(|| {
             div()
                 .debug_selector(|| "toast-count".into())
@@ -557,6 +562,23 @@ impl Toasts {
                 )
         });
         let leaving = e.leaving;
+        let line = if e.focused { c.focus_ring } else { c.border };
+        let face = div()
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .px(t.space.s5)
+            .py(t.space.s3)
+            .rounded(t.radius.md)
+            .bg(c.bg_secondary)
+            .border_t_1()
+            .border_r_1()
+            .border_b_1()
+            .border_color(line)
+            .child(text)
+            .children(count)
+            .children(actions)
+            .children(close);
         div()
             .id(("toast", id.0))
             .debug_selector(|| "toast".into())
@@ -571,28 +593,15 @@ impl Toasts {
             }))
             .occlude()
             .w(width)
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(14.))
-            .py(px(11.))
+            // The bar of its kind is what shows left of its face.
+            .pl(px(KIND_BAR))
             .rounded(t.radius.md)
-            .bg(c.bg_secondary)
-            .border_1()
-            .border_color(if e.focused {
-                c.focus_ring
-            } else {
-                c.border_strong
-            })
-            .shadow_lg()
-            .text_size(t.text.md)
+            .bg(tint)
+            .shadow_md()
+            .text_size(t.text.sm)
             .line_height(relative(1.4))
             .text_color(c.text_normal)
-            .child(icon(glyph).flex_none().size(px(18.)).text_color(tint))
-            .child(text)
-            .children(count)
-            .children(actions)
-            .children(close)
+            .child(face)
             .with_animation(
                 (if leaving { "toast-out" } else { "toast-in" }, id.0),
                 Animation::new(FADE),
@@ -644,7 +653,7 @@ impl Render for Toasts {
                         window,
                         cx,
                     );
-                    let origin = gpui::point(at.x - width, (at.y - size.height).max(MARGIN));
+                    let origin = gpui::point(at.x - width / 2., (at.y - size.height).max(MARGIN));
                     stack.prepaint_at(origin, window, cx);
                     stack
                 })
