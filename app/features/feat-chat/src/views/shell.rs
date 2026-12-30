@@ -341,7 +341,7 @@ impl ServerShell {
             cx.on_focus_lost(window, |this, window, cx| {
                 let covered = this.overlay.read(cx).depth() > 0 || this.under_settings(cx);
                 if !covered && !this.regain_pick(window, cx) {
-                    window.focus(&this.focus, cx);
+                    this.keep_keyboard(window, cx);
                 }
             }),
         ];
@@ -545,9 +545,7 @@ impl ServerShell {
             this.update_placeholder(window, cx);
             cx.notify();
         }));
-        subs.push(
-            cx.observe_global_in::<owncord_services::YouTube>(window, Self::follow_full_video),
-        );
+        subs.extend(Self::follow_videos(window, cx));
         subs.push(cx.observe_global::<super::poll_card::PollCards>(|_, cx| cx.notify()));
         subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
             this.remeasure_on_new_names(cx);

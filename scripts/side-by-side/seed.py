@@ -10,10 +10,13 @@ import math
 import struct
 import sys
 import wave
+from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 from api import PASSWORD, Socket, call, message_id, sign_in
+
+HERE = Path(__file__).resolve().parent
 
 TOKEN = sys.argv[1]
 
@@ -219,6 +222,9 @@ async def files(ws, channel_ids, tokens):
     await ws["bob"].say(pictures, "A tiny one and a gif", files=[
         upload(tokens["bob"], "tiny.png", picture(24, 24, (0, 90, 60)), "image/png"),
         upload(tokens["bob"], "move.gif", moving_picture(240, 160), "image/gif")])
+    for who, text, name in (("dave", "Held upright", "upright.mp4"), ("carol", "Sunset clip", "clip.mp4")):
+        video = upload(tokens[who], name, (HERE / name).read_bytes(), "video/mp4")
+        await ws[who].say(pictures, text, files=[video])
     long_name = "report-with-a-very-long-file-name-that-will-not-fit-on-one-line-2026-final-v2.pdf"
     await ws["bob"].say(general, "Files", files=[
         upload(tokens["bob"], long_name, b"%PDF-1.4 test" * 900, "application/pdf"),

@@ -30,6 +30,7 @@ mod site_files;
 mod status;
 mod text;
 mod unsent;
+mod videos;
 mod voice;
 mod woke;
 

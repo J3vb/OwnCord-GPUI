@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use owncord_testutil::{needs, until_blocking};
 use owncord_voice::audio::{AudioIo, FRAME, FrameSink, SAMPLE_RATE, SoundOutput, SystemAudio};
-use owncord_voice_api::{DeviceKind, DeviceSelection};
+use owncord_voice_api::{AudioProcessing, DeviceKind, DeviceSelection, Sensitivity};
 
 struct Running(Child);
 
@@ -113,6 +113,11 @@ fn playing_on() -> Vec<String> {
 
 fn on_this_pulseaudio() {
     let audio = SystemAudio::new();
+    // A tone is no voice, which the gate waits for.
+    audio.set_processing(&AudioProcessing {
+        sensitivity: Sensitivity::Manual(100),
+        ..AudioProcessing::default()
+    });
     let heard = Arc::new(Heard::default());
     audio.start_call(1);
     audio.attach_microphone(Some(heard.clone()));

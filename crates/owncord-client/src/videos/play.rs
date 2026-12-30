@@ -7,7 +7,7 @@ mod clock;
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
@@ -87,10 +87,11 @@ struct Reel {
 struct Screen {
     head: Arc<Playhead>,
     reel: Mutex<Reel>,
-    now: Mutex<Option<Arc<Picture>>>,
+    now: Mutex<Option<Picture>>,
     changed: Notify,
-    /// The size the pictures are shown at, in pixels.
-    fit: (u32, u32),
+    /// The size the pictures are shown at, in pixels: the width in the high
+    /// half.
+    fit: AtomicU64,
     /// No picture is ready, and the thread reads the file for the next one.
     dry: AtomicBool,
     stop: AtomicBool,
@@ -98,6 +99,26 @@ struct Screen {
 }
 
 impl Screen {
+    fn new(head: Playhead, fit: (u32, u32)) -> Self {
+        let screen = Self {
+            head: Arc::new(head),
+            reel: Mutex::new(Reel {
+                queue: VecDeque::new(),
+                fresh: true,
+                shown: Instant::now(),
+                at: 0,
+            }),
+            now: Mutex::new(None),
+            changed: Notify::new(),
+            fit: AtomicU64::default(),
+            dry: AtomicBool::new(true),
+            stop: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+        };
+        screen.set_fit(fit);
+        screen
+    }
+
     fn reel(&self) -> MutexGuard<'_, Reel> {
         self.reel.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -142,8 +163,19 @@ impl Screen {
     }
 
     fn show(&self, picture: Picture) {
-        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(picture));
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = Some(picture);
         self.changed.notify_one();
+    }
+
+    fn set_fit(&self, (width, height): (u32, u32)) {
+        let both = u64::from(width) << 32 | u64::from(height);
+        self.fit.store(both, Ordering::Relaxed);
+    }
+
+    #[expect(clippy::cast_possible_truncation, reason = "each half is a u32")]
+    fn fit(&self) -> (u32, u32) {
+        let both = self.fit.load(Ordering::Relaxed);
+        ((both >> 32) as u32, both as u32)
     }
 
     fn fail(&self) {
@@ -171,21 +203,7 @@ impl Showing {
             let video = Arc::new(Video::read(Arc::clone(&file), true)?);
             let sound = Arc::new(VideoSound::open(&video)?);
             let head = Playhead::over(long::Source::frames(&*sound), long::Source::rate(&*sound));
-            let screen = Arc::new(Screen {
-                head: Arc::new(head),
-                reel: Mutex::new(Reel {
-                    queue: VecDeque::new(),
-                    fresh: true,
-                    shown: Instant::now(),
-                    at: 0,
-                }),
-                now: Mutex::new(None),
-                changed: Notify::new(),
-                fit,
-                dry: AtomicBool::new(true),
-                stop: AtomicBool::new(false),
-                failed: AtomicBool::new(false),
-            });
+            let screen = Arc::new(Screen::new(head, fit));
             let shared = Arc::clone(&screen);
             let read = Arc::clone(&file);
             let thread = std::thread::Builder::new()
@@ -259,14 +277,23 @@ impl Showing {
         self.wake();
     }
 
-    /// The picture to show now.
-    pub fn picture(&self) -> Option<Arc<Picture>> {
+    /// The size its pictures are shown at now, in pixels. While it is paused
+    /// the one that shows is made again.
+    pub fn set_fit(&self, fit: (u32, u32)) {
+        if self.screen.fit() != fit {
+            self.screen.set_fit(fit);
+            self.wake();
+        }
+    }
+
+    /// The picture to show now, when there is a new one.
+    pub fn take_picture(&self) -> Option<Picture> {
         let now = self.screen.now.lock();
-        now.unwrap_or_else(PoisonError::into_inner).clone()
+        now.unwrap_or_else(PoisonError::into_inner).take()
     }
 
     /// Something that resolves at the next picture, or when the video fails.
-    pub fn changed(&self) -> impl Future<Output = ()> + Send + 'static {
+    pub fn changed(&self) -> impl Future<Output = ()> + Send + use<> {
         let screen = Arc::clone(&self.screen);
         async move { screen.changed.notified().await }
     }
@@ -318,6 +345,11 @@ struct Projector<'a> {
     /// way.
     decoded: i64,
     over: bool,
+    /// The size the pictures are made for.
+    fit: (u32, u32),
+    /// Where the picture that shows is made again for another size: until it
+    /// is there no earlier one takes its place.
+    again: Option<i64>,
     bad: usize,
 }
 
@@ -333,6 +365,8 @@ impl<'a> Projector<'a> {
             held: Held::default(),
             decoded: i64::MIN,
             over: false,
+            fit: screen.fit(),
+            again: None,
             bad: 0,
         })
     }
@@ -344,6 +378,7 @@ impl<'a> Projector<'a> {
                 self.jump(at)?;
             }
             self.screen.reel().at = at;
+            self.refit(at)?;
             let over = self.over;
             (self.screen).turn(at, |reel| reel.queue.len() >= AHEAD || over);
             if self.screen.reel().queue.len() < AHEAD && !self.over {
@@ -366,11 +401,30 @@ impl<'a> Projector<'a> {
 
     /// Whether what is decoded next is not what is needed at `at`.
     fn is_elsewhere(&self, at: i64) -> bool {
-        if at.saturating_add(BACK) < self.screen.reel().at {
+        let last = self.screen.reel().at;
+        if at.saturating_add(BACK) < last {
             return true;
         }
+        let jumped = last.saturating_add(LOST) < at;
         self.decoded.saturating_add(LOST) < at
-            && (self.video.start_near(at)).is_some_and(|start| start > self.decoded)
+            && (self.video.start_near(at, jumped)).is_some_and(|start| start > self.decoded)
+    }
+
+    /// Takes over the size the pictures are shown at. Those to come have it;
+    /// while no more come, the last one is made again.
+    fn refit(&mut self, at: i64) -> Result<(), VideoError> {
+        let fit = self.screen.fit();
+        if std::mem::replace(&mut self.fit, fit) != fit && !self.screen.head.is_playing() {
+            // An old one stays until the new one is there.
+            let fresh = self.screen.reel().fresh;
+            self.jump(at)?;
+            let mut reel = self.screen.reel();
+            reel.fresh = fresh;
+            reel.shown = Instant::now();
+            drop(reel);
+            self.again = Some(at);
+        }
+        Ok(())
     }
 
     fn jump(&mut self, at: i64) -> Result<(), VideoError> {
@@ -379,7 +433,7 @@ impl<'a> Projector<'a> {
         self.units = self.video.pictures(at)?;
         self.decoder = Decoder::new(&self.video.codec)?;
         self.held = Held::default();
-        self.decoded = self.video.start_near(at).unwrap_or(i64::MIN);
+        self.decoded = self.video.start_near(at, false).unwrap_or(i64::MIN);
         self.over = false;
         self.screen.reel().fresh = true;
         Ok(())
@@ -404,8 +458,9 @@ impl<'a> Projector<'a> {
             let reel = self.screen.reel();
             !reel.fresh && reel.shown.elapsed() < SIGN_OF_LIFE
         };
-        let skip = late && unit.next <= at && lively;
-        let fit = self.screen.fit;
+        let early = unit.next <= 0;
+        let skip = early || unit.next <= at && (self.again == Some(at) || late && lively);
+        let fit = self.fit;
         let mut painted = None;
         let done = self.decoder.decode(&unit.data, &mut |planes| {
             if !skip {
@@ -427,26 +482,4 @@ impl<'a> Projector<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Edge case: a file whose every picture is shown before the ones that
-    /// were decoded.
-    #[test]
-    fn only_so_many_pictures_wait() {
-        let picture = Picture {
-            width: 1,
-            height: 1,
-            bgra: vec![0; 4],
-        };
-        let (mut held, mut other) = (Held::default(), Held::default());
-        for time in (0..100).rev() {
-            held.add(time, picture.clone());
-            held.until(i64::MIN).for_each(drop);
-            other.add(time, picture.clone());
-            other.first_until(i64::MIN);
-            assert!(held.0.len() <= REORDER && other.0.len() <= REORDER);
-        }
-        assert_eq!(held.until(i64::MAX).count(), REORDER);
-    }
-}
+mod tests;

@@ -413,7 +413,7 @@ async fn a_video_goes_on_from_the_picture_it_waited_at() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     let at = showing.head().position();
     assert!(at < Duration::from_millis(934), "{at:?}");
-    let picture = showing.picture().unwrap();
+    let picture = showing.take_picture().unwrap();
     let gray = picture.bgra[(32 * 96 + 80) * 4];
     assert!(gray.abs_diff(20 + 13 * 7) < 5, "{gray}");
     down.store(false, Ordering::Release);

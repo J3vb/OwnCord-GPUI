@@ -64,7 +64,7 @@ pub fn with_stops<R>(on: bool, build: impl FnOnce() -> R) -> R {
 
 /// Whether Tab stops at what is built now. A component that is drawn later
 /// than it is made asks for this when it is made.
-pub(crate) fn stops() -> bool {
+pub fn stops() -> bool {
     STOPS.get()
 }
 

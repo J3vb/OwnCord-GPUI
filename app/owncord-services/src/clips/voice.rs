@@ -7,7 +7,7 @@ use gpui::{App, AsyncApp, WeakEntity};
 use owncord_client::clips::{AudioOut, Sound, Speed, at_speed};
 use owncord_client::types::SessionId;
 
-use super::{ClipKey, ClipPlayer, ClipView, Clips, Current, Now, place};
+use super::{ClipKey, ClipPlayer, ClipView, Clips, Current, Now, Played, place};
 
 /// A voice message as its card shows it.
 #[derive(Clone)]
@@ -46,9 +46,19 @@ pub(super) async fn tune(
             let wanted = marks.get(&current.key).map_or(Speed::Normal, |m| m.speed);
             match &mut current.now {
                 // Back at the speed it plays at: it plays on.
-                Now::Active { speed, tuning, .. } if *speed == wanted => *tuning = false,
+                Now::Active {
+                    what: Played::Clip { speed, tuning, .. },
+                    ..
+                } if *speed == wanted => *tuning = false,
                 _ if wanted == made => {
-                    p.put(clip.clone(), (sound.clone(), made), out.as_ref(), cx);
+                    let head = Arc::new(sound.playhead());
+                    let what = Played::Clip {
+                        clip: clip.clone(),
+                        sound: sound.clone(),
+                        speed: made,
+                        tuning: false,
+                    };
+                    p.put(what, head, out.as_ref(), cx);
                 }
                 _ => return Some(wanted),
             }
@@ -119,7 +129,11 @@ impl Clips {
                 Some(Current {
                     key: k,
                     generation,
-                    now: Now::Active { clip, tuning, .. },
+                    now:
+                        Now::Active {
+                            what: Played::Clip { clip, tuning, .. },
+                            ..
+                        },
                     ..
                 }) if *k == key && !*tuning => {
                     *tuning = true;

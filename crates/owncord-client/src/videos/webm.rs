@@ -250,9 +250,14 @@ impl Webm {
     }
 
     /// The last time at or before `time` where the index lets decoding start.
-    pub(super) fn start_near(&self, time: i64) -> Option<i64> {
-        let later = self.cues.partition_point(|c| c.time <= time);
-        self.cues.get(later.checked_sub(1)?).map(|c| c.time)
+    /// With `look` a file without one is gone over for its clusters.
+    pub(super) fn start_near(&self, time: i64, look: bool) -> Option<i64> {
+        let list = match self.cues.as_slice() {
+            [] if look => self.all(),
+            cues => cues,
+        };
+        let later = list.partition_point(|c| c.time <= time);
+        list.get(later.checked_sub(1)?).map(|c| c.time)
     }
 
     /// How long it plays, when need be by reading to its end.
