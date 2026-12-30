@@ -83,8 +83,8 @@ pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use calls::DmCallOutcome;
 pub use channel_error::ChannelError;
 pub use client::{
-    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MessageReply, MicWatch,
-    PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,
+    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MessageReply, MicTest,
+    MicWatch, PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,
     VOICE_SIGNAL_QUEUE,
 };
 pub use consent::Consent;

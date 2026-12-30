@@ -16,6 +16,7 @@ const RAW: AudioProcessing = AudioProcessing {
     echo_cancellation: false,
     noise_suppression: false,
     enhanced_suppression: false,
+    voice_buffer_ms: 100,
     auto_gain: false,
     input_volume: PeerVolume::DEFAULT,
     output_volume: PeerVolume::DEFAULT,
@@ -392,4 +393,87 @@ fn a_moved_sensitivity_keeps_the_voice_on_its_way() {
     rig.stage.sending_starts();
     rig.stage.process(&mut frame);
     assert_eq!(frame, [0; FRAME]);
+}
+
+#[test]
+fn the_voice_buffer_counts_with_the_enhanced_suppression_only() {
+    let at = |enhanced| AudioProcessing {
+        noise_suppression: true,
+        enhanced_suppression: enhanced,
+        voice_buffer_ms: 95,
+        ..RAW
+    };
+    assert_eq!(buffer(&at(true)), 10);
+    assert_eq!(buffer(&at(false)), LOOKAHEAD);
+    let off = AudioProcessing {
+        noise_suppression: false,
+        ..at(true)
+    };
+    assert_eq!(buffer(&off), LOOKAHEAD);
+}
+
+/// The setting reaches the voice's delay when the processing starts, when it
+/// changes, and when the gate is another one.
+#[test]
+fn the_voice_buffer_is_the_delay_behind_the_gate() {
+    let strong = AudioProcessing {
+        noise_suppression: true,
+        enhanced_suppression: true,
+        voice_buffer_ms: 200,
+        sensitivity: Sensitivity::Manual(50),
+        ..RAW
+    };
+    let mut rig = Rig::new(strong);
+    let mut depth = |settings: Option<AudioProcessing>| {
+        if let Some(settings) = settings {
+            rig.shared.set(settings);
+            rig.run(1, 0.1);
+        }
+        rig.stage.gated.as_ref().unwrap().late.depth()
+    };
+    assert_eq!(depth(None), 20);
+    let longer = AudioProcessing {
+        voice_buffer_ms: 300,
+        ..strong
+    };
+    assert_eq!(depth(Some(longer)), 30);
+    let other_gate = AudioProcessing {
+        sensitivity: Sensitivity::Auto,
+        ..longer
+    };
+    assert_eq!(depth(Some(other_gate)), 30);
+    let normal = AudioProcessing {
+        enhanced_suppression: false,
+        ..other_gate
+    };
+    assert_eq!(depth(Some(normal)), LOOKAHEAD);
+}
+
+/// The microphone test: the user's own voice from the speakers is not taken
+/// out as an echo, and push-to-talk needs no key.
+#[test]
+fn whoever_hears_themselves_is_heard_without_a_key_or_an_echo_canceller() {
+    let mut rig = Rig::new(AudioProcessing {
+        echo_cancellation: true,
+        ..RAW
+    });
+    let up = TalkGate::Released { delay_ms: 0 };
+    rig.shared.set_talk(up);
+    assert_eq!(rig.run(20, 0.2).0, Some(false), "the key is up");
+    rig.shared.set_hears_self(true);
+    let mut level = 0.0;
+    for n in 0..300 {
+        // What they say plays at once.
+        let mut frame = rig.noise(0.2);
+        for s in frame {
+            rig.played.push(s).ok();
+        }
+        assert_eq!(rig.stage.process(&mut frame), None);
+        if n >= 200 {
+            level += rms(&frame) / 100.0;
+        }
+    }
+    assert!(level > 0.05, "{level}");
+    rig.shared.set_hears_self(false);
+    assert_eq!(rig.run(20, 0.2).0, Some(false));
 }

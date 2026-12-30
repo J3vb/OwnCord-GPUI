@@ -13,7 +13,7 @@ use super::{ViewModels, ended};
 use crate::call::channel::{VoiceModeration, voice_moderation};
 use crate::call::controls::{Moderation, VoiceControl};
 use crate::call::dm_calls::DmCallView;
-use crate::call::grid::{CallPerson, CallViewChoices};
+use crate::call::grid::{Attendance, CallPerson, CallViewChoices};
 use crate::call::room_info::{RoomInfo, room_info};
 
 impl ViewModels {
@@ -116,7 +116,8 @@ impl ViewModels {
     /// Takes who is in the call, and what of them, into the call view. The
     /// user's own camera and microphone are as this client has them: the
     /// server's row comes later.
-    pub(super) fn refresh_call_grid(&self, cx: &mut App) {
+    pub fn refresh_call_grid(&self, cx: &mut App) {
+        let wanted = self.wanted_in_call(cx);
         let voice = self.voice.read(cx);
         let place = voice.place();
         let own_camera = voice.camera() != CameraState::Off;
@@ -137,6 +138,10 @@ impl ViewModels {
                         user: r.user_id,
                         name: member.map_or_else(|| Arc::from(""), |m| m.name.clone()),
                         avatar: member.and_then(|m| m.row.avatar.clone()),
+                        there: Attendance::Here,
+                        game: member
+                            .and_then(|m| m.presence.activity.as_ref())
+                            .map(|g| Arc::clone(&g.name)),
                         me: own,
                         speaking: speaking.contains(&r.user_id),
                         muted: if own {
@@ -159,9 +164,13 @@ impl ViewModels {
         });
         let others = voice.others_watching();
         let was = self.call_grid.read(cx).place();
+        let direct = place.is_some_and(|(s, c)| self.direct.read(cx).is_dm(s, c));
         let ended = self.call_grid.update(cx, |g, cx| {
             let before = g.endings();
-            if g.set_people(place, people) | g.set_others(others) {
+            let changed = g.set_people(place, people) | g.set_others(others) | g.set_wanted(wanted);
+            // A DM's call is in its panel: the window of the call before it
+            // does not go along.
+            if changed | (direct && g.set_out(false)) {
                 cx.notify();
             }
             before + 1..=g.endings()
@@ -186,11 +195,13 @@ impl ViewModels {
             || (self.call_grid.read(cx).choices().chat && self.voice_chat_on(session, channel, cx))
     }
 
-    /// Nothing is being read in a chat that does not show.
+    /// Nothing is being read in a chat that does not show. The member list
+    /// makes room for the call.
     pub fn refresh_chat_shown(&self, cx: &mut App) {
         let hidden = !self.chat_shown(cx);
+        let aside = self.call_open(cx) && !self.navigator.read(cx).moderation_open();
         self.navigator.update(cx, |n, cx| {
-            if n.set_chat_hidden(hidden) {
+            if n.set_chat_hidden(hidden) | n.set_members_aside(aside) {
                 cx.notify();
             }
         });
@@ -270,8 +281,30 @@ impl ViewModels {
         }
     }
 
-    /// Opens the call in the main pane, or brings its own window to the
-    /// front. Does nothing without one.
+    /// Shows the channel's chat in the main pane instead of the call, which
+    /// goes on; one that is in a window of its own has it there already.
+    pub fn close_call(&self, cx: &mut App) {
+        if self.call_open(cx) {
+            self.set_call_closed(true, cx);
+        }
+    }
+
+    fn set_call_closed(&self, closed: bool, cx: &mut App) {
+        let changed = self.call_grid.update(cx, |g, cx| {
+            let changed = g.set_closed(closed);
+            if changed {
+                cx.notify();
+            }
+            changed
+        });
+        if changed {
+            self.refresh_chat_shown(cx);
+            self.navigator.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Opens the call in the main pane, with the panel of a DM's call unfolded,
+    /// or brings its own window to the front. Does nothing without one.
     pub fn open_call(&self, cx: &mut App) {
         let Some((session, channel)) = self.voice.read(cx).place() else {
             return;
@@ -286,6 +319,12 @@ impl ViewModels {
                 return;
             }
         }
+        self.set_call_closed(false, cx);
+        self.call_grid.update(cx, |g, cx| {
+            if g.set_folded(false) {
+                cx.notify();
+            }
+        });
         self.navigator.update(cx, |n, cx| {
             if n.open_channel(session, channel) {
                 cx.notify();
@@ -293,9 +332,8 @@ impl ViewModels {
         });
     }
 
-    /// Whether the main pane shows the call. One of a DM does so only while
-    /// somebody shows video or shares music: without, the DM's own call panel
-    /// has it (UI-63).
+    /// Whether the main pane shows the call. One of a DM has its own panel
+    /// above the messages (UI-63, [`Self::dm_tiles`]).
     pub fn call_open(&self, cx: &App) -> bool {
         let n = self.navigator.read(cx);
         let Some((session, channel)) = n.session().zip(n.main_channel()) else {
@@ -303,8 +341,9 @@ impl ViewModels {
         };
         let grid = self.call_grid.read(cx);
         !grid.out()
+            && !grid.closed()
             && self.voice.read(cx).place() == Some((session, channel))
-            && (grid.anything_shared() || !self.direct.read(cx).is_dm(session, channel))
+            && !self.direct.read(cx).is_dm(session, channel)
     }
 
     /// Forgets a ring that never went out once the user left that call or

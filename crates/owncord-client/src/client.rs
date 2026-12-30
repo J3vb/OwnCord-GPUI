@@ -20,6 +20,7 @@ mod forums;
 mod forward;
 mod identity_key;
 mod messages;
+mod microphone;
 mod moderation;
 mod polls;
 mod profile;
@@ -30,6 +31,9 @@ mod text;
 mod unsent;
 mod voice;
 mod woke;
+
+use microphone::MicPreviews;
+pub use microphone::{MicTest, MicWatch};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -62,10 +66,10 @@ use owncord_transport::{
     Broker, Failure, ImageRef, MediaKind, MediaReply, ServerAddr, Transport, TransportError,
 };
 use owncord_voice_api::{
-    AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
-    PictureSize, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenSource, ShareableScreen,
-    SharedSound, SoundApp, SoundShareProblem, SoundSource, SoundTarget, VideoSettings,
-    VoiceDirective, VoiceEngine, VoiceError, VoiceOutputKind, VoiceOutputReceiver,
+    AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, MicPreview,
+    PeerVolume, PictureSize, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenSource,
+    ShareableScreen, SharedSound, SoundApp, SoundShareProblem, SoundSource, SoundTarget,
+    VideoSettings, VoiceDirective, VoiceEngine, VoiceError, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -379,35 +383,6 @@ impl Registry {
     }
 }
 
-/// Shows what the microphone hears ([`ClientHandle::watch_microphone`]);
-/// dropping the last one closes a microphone no call uses.
-#[must_use = "dropping it stops watching"]
-pub struct MicWatch {
-    inner: Arc<Inner>,
-}
-
-impl MicWatch {
-    /// The loudest level since the last reading; `None` while the
-    /// microphone is not open. Quick: made for a timer on the UI thread.
-    pub fn level(&self) -> Option<owncord_voice_api::MicLevel> {
-        self.inner.engine.mic_level()
-    }
-}
-
-impl std::fmt::Debug for MicWatch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MicWatch").finish_non_exhaustive()
-    }
-}
-
-impl Drop for MicWatch {
-    fn drop(&mut self) {
-        self.inner
-            .mic_watchers
-            .send_modify(|n| *n = n.saturating_sub(1));
-    }
-}
-
 struct Inner {
     /// The runtime the client started on.
     runtime: tokio::runtime::Handle,
@@ -416,8 +391,7 @@ struct Inner {
     voice: Arc<VoiceOrchestrator>,
     engine: Arc<dyn VoiceEngine>,
     settings: Arc<SettingsStore>,
-    /// How many [`MicWatch`]es live.
-    mic_watchers: watch::Sender<usize>,
+    mic_previews: watch::Sender<MicPreviews>,
     panes: watch::Sender<VisiblePanes>,
     timings: ClientTimings,
     root: CancellationToken,
@@ -561,7 +535,7 @@ impl Client {
             voice: Arc::clone(&voice),
             engine,
             settings,
-            mic_watchers: watch::Sender::new(0),
+            mic_previews: watch::Sender::default(),
             panes: watch::Sender::new(VisiblePanes::default()),
             timings,
             root: root.clone(),
@@ -590,7 +564,7 @@ impl Client {
             inner.settings.subscribe_voice(),
             inner.settings.subscribe_processing(),
             inner.settings.subscribe_video(),
-            inner.mic_watchers.subscribe(),
+            inner.mic_previews.subscribe(),
             root.clone(),
         ));
         let settings = Arc::clone(&inner.settings);
@@ -677,13 +651,13 @@ async fn follow_voice_settings(
     mut devices: watch::Receiver<DeviceSelection>,
     mut processing: watch::Receiver<AudioProcessing>,
     mut video: watch::Receiver<VideoSettings>,
-    mut mic_watchers: watch::Receiver<usize>,
+    mut mic_previews: watch::Receiver<MicPreviews>,
     stop: CancellationToken,
 ) {
     let mut told_devices = DeviceSelection::default();
     let mut told_processing = AudioProcessing::default();
     let mut told_video = VideoSettings::default();
-    let mut told_watch = false;
+    let mut told_preview = MicPreview::Off;
     loop {
         let (d, p) = (
             devices.borrow_and_update().clone(),
@@ -710,10 +684,10 @@ async fn follow_voice_settings(
             }
         }
         // After the devices, so that it opens on the chosen one.
-        let watched = *mic_watchers.borrow_and_update() > 0;
-        if watched != told_watch {
-            match engine.submit(VoiceDirective::WatchMicrophone(watched)) {
-                Ok(()) => told_watch = watched,
+        let preview = mic_previews.borrow_and_update().wanted();
+        if preview != told_preview {
+            match engine.submit(VoiceDirective::PreviewMicrophone(preview)) {
+                Ok(()) => told_preview = preview,
                 Err(EngineBusy) => busy = true,
             }
         }
@@ -725,7 +699,7 @@ async fn follow_voice_settings(
             r = devices.changed() => if r.is_err() { return },
             r = processing.changed() => if r.is_err() { return },
             r = video.changed() => if r.is_err() { return },
-            r = mic_watchers.changed() => if r.is_err() { return },
+            r = mic_previews.changed() => if r.is_err() { return },
             () = tokio::time::sleep(ENGINE_RETRY_MAX), if busy => {}
         }
     }
@@ -820,16 +794,6 @@ impl ClientHandle {
     /// later ones; a mute stays a mute. Takes effect at once. Any thread.
     pub fn set_talk(&self, gate: owncord_voice_api::TalkGate) {
         self.inner.engine.set_talk(gate);
-    }
-
-    /// Keeps the microphone open for its level until the result is dropped,
-    /// in a call or not. Nothing is sent, and in a muted call the
-    /// microphone stays closed.
-    pub fn watch_microphone(&self) -> MicWatch {
-        self.inner.mic_watchers.send_modify(|n| *n += 1);
-        MicWatch {
-            inner: Arc::clone(&self.inner),
-        }
     }
 
     /// Removes the pictures kept on disk: those of the live sessions, whose

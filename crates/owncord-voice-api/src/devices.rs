@@ -65,6 +65,10 @@ pub struct AudioProcessing {
     /// Filter out keyboards, pets and other sounds that are not a voice, on
     /// top of [`Self::noise_suppression`] (without which it does nothing).
     pub enhanced_suppression: bool,
+    /// How far the sent voice runs behind the voice gate with
+    /// [`Self::enhanced_suppression`], in milliseconds: the start of a short
+    /// word comes along, and everything is heard that much later.
+    pub voice_buffer_ms: u16,
     /// Keep the voice at an even level.
     pub auto_gain: bool,
     /// The microphone's volume.
@@ -81,6 +85,7 @@ impl Default for AudioProcessing {
             echo_cancellation: true,
             noise_suppression: true,
             enhanced_suppression: false,
+            voice_buffer_ms: 100,
             auto_gain: true,
             input_volume: PeerVolume::DEFAULT,
             output_volume: PeerVolume::DEFAULT,
@@ -99,6 +104,19 @@ pub struct MicLevel {
     pub threshold_db: Option<f32>,
     /// The gate is open: this would be sent.
     pub open: bool,
+}
+
+/// What the settings do with the microphone outside a call; a call ends it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MicPreview {
+    /// Nothing: the microphone is closed.
+    #[default]
+    Off,
+    /// It is open for [`crate::VoiceEngine::mic_level`] only.
+    Level,
+    /// The user hears themselves as others would, on the chosen output. In a
+    /// call it is no more than [`Self::Level`], also after that call.
+    Hear,
 }
 
 /// Push-to-talk: whether the microphone sends

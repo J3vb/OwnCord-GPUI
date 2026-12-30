@@ -1,7 +1,8 @@
 //! The call view (UI-68, layout A): the bar with Stage, Grid and View on
 //! top, the tiles in the middle, the call's buttons below. What is shown
 //! and where comes from the view models' `CallGrid`; this view opens a
-//! [`Surface`] for each video that plays and draws them.
+//! [`Surface`] for each video that plays and draws them. The panel of a DM's
+//! call has the tiles without the bars.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -14,9 +15,11 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId, VideoKind, VideoSource};
-use owncord_ui::{RowFocus, Theme};
+use owncord_ui::RowFocus;
 use owncord_viewmodel::{CallGrid, StreamEnded, TileKey, ViewModels};
 
+use super::dm_tiles_shown;
+use super::dock::DOCK;
 use super::full_screen::Full;
 use super::surface::{Shape, Surface, open_source};
 use super::tile::tile_id;
@@ -67,6 +70,8 @@ pub struct CallView {
     pub(super) full: Option<Full>,
     /// The video the last single click was on.
     clicked: Option<VideoSource>,
+    /// The last press on a tile was the second of a double click.
+    pub(super) twice: bool,
     idle: Option<Task<()>>,
     pub(super) focus: FocusHandle,
     /// The tiles with the keyboard (D-510).
@@ -115,6 +120,8 @@ impl CallView {
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx);
             }),
+            // A DM's panel may have no room for the tiles any more.
+            cx.observe_window_bounds(window, |this, window, cx| this.sync(window, cx)),
             // The buttons show the user's own controls and the call's state.
             cx.observe(&voice, |_, _, cx| cx.notify()),
             // Its volume changed, here or in another window.
@@ -140,6 +147,7 @@ impl CallView {
             menu: None,
             full: None,
             clicked: None,
+            twice: false,
             idle: None,
             tiles: RowFocus::around(focus.clone()),
             people: RowFocus::around(focus.clone()),
@@ -172,6 +180,7 @@ impl CallView {
         let grid = m.call_grid.read(cx);
         let shown = match self.at {
             PreviewPlace::CallWindow => grid.out(),
+            PreviewPlace::DmPanel => dm_tiles_shown(m, window, cx),
             _ => m.call_open(cx) && m.navigator.read(cx).settings().is_none(),
         };
         let place = grid.place();
@@ -194,10 +203,8 @@ impl CallView {
                 let view = self.actions.videos().open(session, source);
                 let own = (&self.actions, self.shares.downgrade());
                 let surface = open_source(view, source, &self.models, own, window, cx);
-                let corners = Theme::of(cx).radius.md;
                 let screen = source.kind == VideoKind::Screen;
                 surface.update(cx, |s, cx| {
-                    s.set_corners(corners);
                     s.allow_zoom(screen, self.focus.clone(), cx);
                     if screen {
                         s.count(cx);
@@ -221,9 +228,17 @@ impl CallView {
         }
         // Under a tile over the whole screen the others are not seen.
         let full = self.full_screen();
+        let stage = self.grid(cx).stage();
         for (source, (surface, _)) in &self.surfaces {
             let hidden = !shown || full.is_some_and(|on| on != *source);
-            surface.update(cx, |s, cx| s.set_hidden(hidden, cx));
+            let corners = self.corners(*source, cx);
+            // A small camera has no bars beside it.
+            let large = full == Some(*source) || stage == Some(*source);
+            surface.update(cx, |s, cx| {
+                s.set_corners(corners);
+                s.set_fills(source.kind == VideoKind::Camera && !large);
+                s.set_hidden(hidden, cx);
+            });
         }
         self.sync_volumes(window, cx);
         // The preview above this view's button goes with it, and so does the
@@ -404,7 +419,8 @@ impl Render for CallView {
         self.tiles.begin();
         self.people.begin();
         let full = self.full.map(|f| self.full_layer(f.on, window, cx));
-        let bars = full.is_none();
+        let tiles = full.is_none();
+        let bars = tiles && self.at != PreviewPlace::DmPanel;
         let view = div()
             .id("call-view")
             .debug_selector(|| "call-view".into())
@@ -418,17 +434,16 @@ impl Render for CallView {
             .size_full()
             .flex()
             .flex_col()
+            .when(bars, |d| d.child(self.top_bar(cx)))
+            .when(tiles, |d| d.child(self.stage(cx)))
             .when(bars, |d| {
-                d.child(self.top_bar(cx))
-                    .child(self.stage(cx))
-                    .child(self.dock(cx))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(10.))
-                            .bottom(px(80.))
-                            .child(self.above.clone()),
-                    )
+                d.child(self.dock(cx)).child(
+                    div()
+                        .absolute()
+                        .left(px(12.))
+                        .bottom(px(DOCK + 8.))
+                        .child(self.above.clone()),
+                )
             })
             .children(full);
         let stage = self.grid(cx).stage().map(TileKey::Video);

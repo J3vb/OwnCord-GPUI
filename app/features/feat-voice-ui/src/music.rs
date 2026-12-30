@@ -26,7 +26,8 @@ use owncord_viewmodel::{CallExtra, TileKey, ViewModels};
 
 use crate::actions::CallActions;
 use crate::view::call_view::CallView;
-use crate::view::tile::{shown_name, tile_id};
+use crate::view::plate::shown_name;
+use crate::view::tile::tile_id;
 use crate::view::watching::names;
 use picker::MusicPicker;
 
