@@ -19,8 +19,8 @@ use owncord_viewmodel::ViewModels;
 
 use crate::actions::{OpenSettings, SHORTCUTS_CONTEXT, ShowShortcuts};
 use crate::keybinds::{GROUPS, chips};
-use crate::pages::key_chip;
 use crate::{SettingsActions, voice_keys};
+use owncord_ui::kit::key_chip;
 
 /// How far an arrow key scrolls.
 const LINE: f32 = 40.;

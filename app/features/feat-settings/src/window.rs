@@ -269,7 +269,7 @@ impl SettingsWindow {
                 if open && navigator.update(cx, |n, _| n.take_close_request()) {
                     this.close(window, cx);
                 }
-                this.follow_microphone(cx);
+                this.follow_microphone(window, cx);
                 this.follow_devices(cx);
                 this.follow_camera(cx);
                 let shown = this.shown_tab(cx);
@@ -386,7 +386,7 @@ impl SettingsWindow {
             this.opened(window, cx);
             this.sync_pages(window, cx);
             this.load_privacy_if_shown(cx);
-            this.follow_microphone(cx);
+            this.follow_microphone(window, cx);
             this.follow_devices(cx);
         }
         this
@@ -446,12 +446,13 @@ impl SettingsWindow {
     }
 
     /// Starts and stops the microphone part with its page.
-    fn follow_microphone(&mut self, cx: &mut Context<Self>) {
+    fn follow_microphone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shown_tab(cx) != Some(SettingsTab::VoiceVideo) {
             self.microphone = None;
         } else if self.microphone.is_none() {
             let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-            self.microphone = Some(cx.new(|cx| MicrophoneSettings::new(models, actions, cx)));
+            self.microphone =
+                Some(cx.new(|cx| MicrophoneSettings::new(models, actions, window, cx)));
         }
     }
 
@@ -924,7 +925,7 @@ impl SettingsWindow {
                     self.search_box(cx)
                         .w(px(if narrow(cx) { 190. } else { 240. })),
                 )
-                .child(pages::key_chip("ESC", cx))
+                .child(owncord_ui::kit::key_chip("ESC", cx))
         } else if self.search_open || !self.query.is_empty() {
             bar.child(self.search_box(cx).flex_1().min_w_0())
         } else {
@@ -1311,7 +1312,7 @@ pub(crate) fn shortcut_rows(group: &keybinds::ShortcutGroup, cx: &App) -> Vec<An
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .children(chips.into_iter().map(|k| pages::key_chip(k, cx)));
+                .children(chips.into_iter().map(|k| owncord_ui::kit::key_chip(k, cx)));
             let note = r.note.map(|n| Text::new(n).resolve());
             Some(row(r.label, note, control, cx))
         })

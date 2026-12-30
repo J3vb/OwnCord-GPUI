@@ -137,17 +137,19 @@ impl VoiceOrchestrator {
         self.release(st);
     }
 
-    /// Turns the camera on in the call of `channel`, which is held or being
-    /// joined; when neither, it does nothing. Another join takes it back.
-    pub fn camera_in(&self, session: SessionId, channel: ChannelId) {
+    /// Whether the user joined the call of `channel` with the camera `on`. It
+    /// goes on once a call that is being joined is there, or at once in the
+    /// one that is held; that one keeps a camera that is on. For another call
+    /// it does nothing, and another join takes it back.
+    pub fn camera_in(&self, session: SessionId, channel: ChannelId, on: bool) {
         let mut st = self.lock();
         let joining = (st.sessions.get(&session))
             .and_then(|s| s.outstanding)
             .is_some_and(|o| o.channel == channel);
         let held = (st.held).filter(|o| o.session_id == session && o.channel == channel);
         if joining {
-            st.videos.camera_back = true;
-        } else if let Some(owner) = held {
+            st.videos.camera_back = on;
+        } else if let Some(owner) = held.filter(|_| on) {
             self.submit(&mut st, VoiceDirective::SetCamera { owner, on: true });
         }
         self.release(st);

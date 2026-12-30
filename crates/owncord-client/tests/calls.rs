@@ -357,3 +357,33 @@ async fn a_video_call_starts_with_the_camera_and_rings() {
     assert_eq!(h.rings(), 1);
     h.handle.shutdown().await;
 }
+
+/// Edge case: the user thinks better of the camera while the call is still
+/// being joined, by its button or with a plain answer.
+#[tokio::test(start_paused = true)]
+async fn the_camera_can_be_taken_back_before_the_call_is_there() {
+    for by_button in [true, false] {
+        let h = Harness::connected().await;
+        let (sid, dm) = (h.session, ch(h.dm));
+        h.handle.answer_dm_video_call(sid, dm).unwrap();
+        let shown = |on| {
+            matches!(&*h.handle.call_status().borrow(),
+                CallStatus::Joining { resumes, .. } if resumes.camera == on)
+        };
+        assert!(shown(true), "it shows as on its way");
+        if by_button {
+            h.handle.set_voice_camera(false);
+        } else {
+            h.handle.answer_dm_call(sid, dm).unwrap();
+        }
+        assert!(shown(false));
+        h.held().await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(h.cameras(), Vec::<bool>::new(), "{by_button}");
+        // In the call a plain answer leaves a camera that is on alone.
+        h.handle.answer_dm_video_call(sid, dm).unwrap();
+        h.handle.answer_dm_call(sid, dm).unwrap();
+        until("the camera", || h.cameras() == [true]).await;
+        h.handle.shutdown().await;
+    }
+}

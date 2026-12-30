@@ -120,6 +120,57 @@ fn a_microphone_the_system_keeps_from_the_app_is_told_as_refused() {
     until_blocking("open", || open_input(&rig).as_deref() == Some("mic-2"));
 }
 
+/// The user asks for the microphone once more: it opens at once, and the
+/// failure that was told is taken back. In a call where one works, the ask
+/// changes nothing.
+#[test]
+fn a_microphone_that_was_kept_away_opens_when_asked_for_again() {
+    let rig = rig();
+    rig.lock().unwrap().kept_away = true;
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    a.start_call(1);
+    a.attach_microphone(Some(Arc::new(Frames::default())));
+    let mut told = Vec::new();
+    until_blocking("the refusal", || {
+        told.extend(events.try_recv());
+        !told.is_empty()
+    });
+    // By itself it opens a whole REFUSE_EXPIRY after a refusal: only an ask
+    // makes three of them fit in one.
+    let refused = Instant::now();
+    let tries = || rig.lock().unwrap().tried.len();
+    for _ in 0..2 {
+        let before = tries();
+        a.retry_microphone();
+        until_blocking("another try", || tries() > before);
+    }
+    rig.lock().unwrap().kept_away = false;
+    a.retry_microphone();
+    until_blocking("open", || open_input(&rig).as_deref() == Some("mic-1"));
+    assert!(refused.elapsed() < REFUSE_EXPIRY * 2, "not by itself");
+    until_blocking("working", || {
+        speak(&rig, FRAME, 0.25);
+        // The user's own ring is told here too.
+        let device = |e: &AudioEvent| matches!(e, AudioEvent::Device { .. });
+        told.extend(events.try_recv().ok().filter(device));
+        told.len() == 2
+    });
+    let of = |status| AudioEvent::Device {
+        call: 1,
+        report: DeviceReport {
+            kind: DeviceKind::AudioInput,
+            status,
+        },
+    };
+    let want = [DeviceStatus::Refused, DeviceStatus::Working].map(of);
+    assert_eq!(told, want);
+    let tried = rig.lock().unwrap().tried.len();
+    a.retry_microphone();
+    nap(CHECK_EVERY * 2);
+    assert_eq!(rig.lock().unwrap().tried.len(), tried, "one works");
+}
+
 /// The only microphone takes the stream and sends nothing, until its start is
 /// given up: the call is heard meanwhile, the failure is told, and another
 /// microphone that is chosen then opens.

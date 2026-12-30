@@ -10,14 +10,15 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, AppContext as _, AsyncWindowContext, Bounds, Context, Corners, Entity, EventEmitter,
     FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
-    Render, RenderImage, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, size,
+    Render, RenderImage, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::images::picture_frame;
 use owncord_client::types::{Arrived, PictureSize, VideoKind, VideoSource, VideoState, VideoView};
 use owncord_viewmodel::{CallGrid, ViewModels};
 
 use self::own_screen::OwnScreen;
+use super::fit::{filling, fitted};
 use super::stream_info::StreamChip;
 use super::zoom::{Zoom, Zooming};
 use crate::{CallActions, ScreenShares};
@@ -37,9 +38,6 @@ const UNSEEN: Duration = Duration::from_secs(1);
 
 /// How often the pictures that arrive are counted.
 const COUNT_EVERY: Duration = Duration::from_secs(1);
-
-/// A bar up to this share of the surface is filled with the picture.
-const SLIVER: f32 = 0.04;
 
 /// The pictures of a surface have another shape: width and height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +76,7 @@ pub struct Surface {
     /// Since when it has a picture that was not drawn.
     undrawn: Cell<Option<Instant>>,
     corners: Pixels,
+    fills: bool,
     /// How it is zoomed; `None` where that is not possible.
     pub(crate) zooming: Option<Zooming>,
     /// It shows the user's own shared screen.
@@ -142,6 +141,7 @@ impl Surface {
             asks: Cell::new(false),
             undrawn: Cell::new(None),
             corners: px(0.),
+            fills: false,
             zooming: None,
             own_screen: None,
             quality: None,
@@ -190,6 +190,11 @@ impl Surface {
     /// The radius of its corners.
     pub fn set_corners(&mut self, corners: Pixels) {
         self.corners = corners;
+    }
+
+    /// Whether the picture fills the space, its edges cut off, or is whole.
+    pub(crate) fn set_fills(&mut self, fills: bool) {
+        self.fills = fills;
     }
 
     /// Lets the user zoom into it, with a `map` or without; `keys` has the
@@ -343,30 +348,11 @@ fn rate(now: u64, before: u64, time: Duration) -> Option<u32> {
     (time > 0.).then(|| (f64::from(new) / time).round() as u32)
 }
 
-/// Where a picture of `shape` goes in `bounds`: whole, in the middle.
-pub(crate) fn fitted(bounds: Bounds<Pixels>, shape: Shape) -> Bounds<Pixels> {
-    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    #[expect(clippy::cast_precision_loss, reason = "picture sizes are small")]
-    let (pw, ph) = (shape.0.max(1) as f32, shape.1.max(1) as f32);
-    let k = (w / pw).min(h / ph);
-    let (fw, fh) = (pw * k, ph * k);
-    // A sliver is the tile's frame and rounding, not another shape.
-    let fw = if w - fw < w * SLIVER { w } else { fw };
-    let fh = if h - fh < h * SLIVER { h } else { fh };
-    Bounds {
-        origin: point(
-            bounds.origin.x + px((w - fw) / 2.),
-            bounds.origin.y + px((h - fh) / 2.),
-        ),
-        size: size(px(fw), px(fh)),
-    }
-}
-
 impl Render for Surface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let me = cx.entity();
         let image = self.image.clone().zip(self.shape);
-        let corners = self.corners;
+        let (corners, fills) = (self.corners, self.fills);
         let zoom = self.zooming.as_ref().map_or(Zoom::default(), Zooming::zoom);
         let map = self.zoom_map(window, cx);
         let painted = me.clone();
@@ -383,10 +369,16 @@ impl Render for Surface {
                 let Some((image, shape)) = image else {
                     return;
                 };
-                let at = fitted(zoom.place(bounds), shape);
-                let radius = if at == bounds { corners } else { px(0.) };
+                let space = zoom.place(bounds);
+                let (cut, at) = if fills {
+                    (space, filling(space, shape))
+                } else {
+                    let at = fitted(space, shape);
+                    (at, at)
+                };
+                let radius = if cut == bounds { corners } else { px(0.) };
                 window
-                    .paint_image(at, at, Corners::all(radius), image, 0, false)
+                    .paint_image(cut, at, Corners::all(radius), image, 0, false)
                     .ok();
             },
         );
@@ -457,13 +449,6 @@ fn open(view: VideoView, window: &mut Window, cx: &mut App) -> Entity<Surface> {
 mod tests {
     use super::*;
 
-    fn at(w: f32, h: f32) -> Bounds<Pixels> {
-        Bounds {
-            origin: point(px(10.), px(20.)),
-            size: size(px(w), px(h)),
-        }
-    }
-
     #[test]
     fn a_rate_is_of_the_time_that_passed() {
         let half = Duration::from_millis(500);
@@ -471,15 +456,5 @@ mod tests {
         assert_eq!(rate(60, 60, half), Some(0));
         assert_eq!(rate(3, 60, half), None, "another feed");
         assert_eq!(rate(90, 60, Duration::ZERO), None);
-    }
-
-    #[test]
-    fn a_picture_is_whole_and_in_the_middle() {
-        assert_eq!(fitted(at(320., 180.), Shape(1280, 720)), at(320., 180.));
-        let tall = fitted(at(320., 180.), Shape(720, 1280));
-        assert_eq!(tall.size, size(px(101.25), px(180.)));
-        assert_eq!(tall.origin.x, px(10. + (320. - 101.25) / 2.));
-        // Rounding of the copy's size leaves no bar.
-        assert_eq!(fitted(at(320., 180.), Shape(320, 179)), at(320., 180.));
     }
 }

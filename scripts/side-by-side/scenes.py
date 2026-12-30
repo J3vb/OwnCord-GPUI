@@ -13,6 +13,7 @@ a client puts it; a step with coordinates is for icons, which have none.
                            right or the bottom edge
   ("wheel", x, y, n)       n notches down, negative is up
   ("see", text[, area])    wait for the text
+  ("others", what, ...)    other people do something in a call (others.py)
 """
 
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ class Scene:
     see: str = ""
     rust: tuple = None
     rust_see: str = None
+    after: tuple = ()
     rust_after: tuple = ()
 
     def steps_for(self, client):
@@ -52,6 +54,9 @@ def settings(name, page, see, rust_see=None):
     steps = (("key", "ctrl+comma"), ("see", "Privacy"), ("=on", page))
     return Scene(f"settings-{name}", steps, see, rust_see=rust_see)
 
+
+CALL = (("=on", "General", LEFT), ("see", "Secured"), ("=on", "General", LEFT))
+CHAT = (("others", "leave"),)
 
 SCENES = (
     Scene("main", see="general"),
@@ -92,8 +97,21 @@ SCENES = (
     # The Rust client keeps the results open until they are closed.
     Scene("search", (("key", "ctrl+f"), ("type", "pizza"), ("key", "Return")), "pizza",
           rust_after=(("click", 1240, 98),)),
+    Scene("ring", (("others", "ring", "bob"),), "Accept", after=(("others", "leave"),)),
+    # The conversation in the main pane.
+    Scene("dm-ring", (("others", "ring", "bob"), *go("bob")), "Join with video", after=CHAT),
+    Scene("dm-live", (("others", "join", "alice", "bob"), *go("bob")), "Call in progress"),
+    # The Join of the line in the chat: that of the panel reads badly.
+    Scene("dm-call", (*go("bob"), ("=on", "Join", (300, 330, 900, 660))), "Secured", after=CHAT),
+    Scene("dm-call-alone", go("bob"), "left the call"),
     # Last: the call stays up until the client is closed.
     Scene("voice", (("=on", "General", LEFT),), "Secured"),
+    # The second click on the channel of the call opens it.
+    Scene("call-alone", CALL, "Pop out call", after=CHAT),
+    Scene("call-people", (("others", "join", "General", "bob", "carol", "dave"), *CALL), "Pop out call",
+          after=CHAT),
+    Scene("call-video", (("others", "join", "General", "bob", "carol", "dave"), ("others", "camera", "bob"),
+                         ("others", "screen", "carol"), *CALL), "Pop out call", after=CHAT),
 )
 
 # Seen on the way in; they cannot be reached again once signed in.

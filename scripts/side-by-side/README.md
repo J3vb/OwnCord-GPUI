@@ -38,6 +38,8 @@ sudo apt-get install xvfb openbox xdotool dbus gnome-keyring pulseaudio \
 can (`("on", "Privacy")`): it works wherever a client puts it. Icons need
 coordinates, so a screen that moves may need new ones. When this client gets a
 screen's layout from the current one, drop that scene's `rust=` steps.
+A step `("others", "join", "General", "bob")` lets other test people ring or join
+a call; `others.py` says what they can do.
 
 ## Words
 

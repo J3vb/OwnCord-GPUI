@@ -772,7 +772,7 @@ impl VoiceKeys {
             .child(if picking {
                 Text::new(Key::VoiceKeyPress).resolve().into_any_element()
             } else if self.key(slot).is_some() {
-                crate::pages::key_chip(self.combo(slot, cx), cx)
+                owncord_ui::kit::key_chip(self.combo(slot, cx), cx)
             } else {
                 Text::new(Key::VoiceKeyNotSet).resolve().into_any_element()
             })

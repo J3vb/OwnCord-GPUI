@@ -1,5 +1,8 @@
-//! The call view's top bar (UI-68): who is live, Stage or Grid, Chat and
-//! View.
+//! The strip over the call's tiles (UI-221): who is live, Stage or Grid,
+//! Chat, View and the way to a window of its own.
+//!
+//! The look follows J3vb/OwnCord `Client/src/styles/app/deck-stage.css` and
+//! `Client/src/features/voice/videoGrid/callStrip.ts` (AGPL-3.0).
 
 use std::rc::Rc;
 
@@ -13,7 +16,7 @@ use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, MenuSide, Text, Theme, UserText, pressable};
-use owncord_viewmodel::{CallGrid, CallViewChoices};
+use owncord_viewmodel::{CallGrid, CallViewChoices, ViewModels};
 
 use super::call_view::CallView;
 use crate::actions::CallActions;
@@ -46,62 +49,92 @@ pub fn live_line(grid: &CallGrid) -> Option<SharedString> {
 /// The View menu's rows: each choice, ticked while it is on.
 pub fn view_items(choices: CallViewChoices, actions: &Rc<dyn CallActions>) -> Vec<MenuItem> {
     [
-        (Key::CallViewPeople, registry::CALL_PEOPLE, choices.people),
+        (
+            Key::CallViewPeople,
+            IconName::User,
+            registry::CALL_PEOPLE,
+            choices.people,
+        ),
         (
             Key::CallViewSelf,
+            IconName::SquareUser,
             registry::CALL_SELF_CAMERA,
             choices.self_camera,
         ),
-        (Key::CallViewStrip, registry::CALL_STRIP, choices.strip),
+        (
+            Key::CallViewStrip,
+            IconName::LayoutGrid,
+            registry::CALL_STRIP,
+            choices.strip,
+        ),
     ]
     .into_iter()
-    .map(|(label, key, on)| {
+    .map(|(label, glyph, key, on)| {
         let actions = Rc::clone(actions);
-        MenuItem::new(Text::new(label), move |_, _| set_choice(&actions, key, !on)).checked(on)
+        MenuItem::new(Text::new(label), move |_, _| set_choice(&actions, key, !on))
+            .icon(glyph)
+            .checked(on)
     })
     .collect()
 }
 
-/// Narrower than this the call's bars show icons only.
-const COMPACT: f32 = 480.;
-/// What the People button takes with its name and gap.
-const PEOPLE_BUTTON: f32 = 72.;
+/// What the strip takes above the tiles, and its buttons of that.
+const STRIP: (f32, f32) = (38., 30.);
+/// An icon in the strip.
+const GLYPH: f32 = 14.;
+/// Narrower than this the button of the call's own window has only its icon.
+const NARROW: f32 = 560.;
 
 impl CallView {
-    /// Whether the bars have little room.
-    pub(super) fn compact(&self, cx: &App) -> bool {
-        let width = self.width();
-        let people = if self.strip_works(cx) {
-            PEOPLE_BUTTON
-        } else {
-            0.
-        };
-        width > 0. && width < COMPACT + people
+    /// Whether the call's chat can take its place: the call is in the main
+    /// window and its channel has one.
+    fn chat_there(&self, cx: &App) -> bool {
+        let place = self.grid(cx).place();
+        self.at != PreviewPlace::CallWindow
+            && place.is_some_and(|(s, ch)| self.models.read(cx).voice_chat_on(s, ch, cx))
+    }
+
+    /// The View menu: the choices, the call's own window and the chat.
+    fn view_menu(&self, cx: &App) -> Vec<MenuItem> {
+        let mut items = view_items(self.grid(cx).choices(), &self.actions);
+        let windowed = self.at == PreviewPlace::CallWindow;
+        let (label, glyph) = out_words(windowed);
+        let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
+        items.push(MenuItem::separator());
+        items.push(
+            MenuItem::new(Text::new(label), move |_, cx| {
+                move_call(windowed, &models, &actions, cx);
+            })
+            .icon(glyph),
+        );
+        if self.chat_there(cx) {
+            let models = self.models.clone();
+            let show = move |_: &mut gpui::Window, cx: &mut App| {
+                models.update(cx, |m, cx| m.close_call(cx));
+            };
+            items.push(
+                MenuItem::new(Text::new(Key::CallShowChat), show).icon(IconName::MessageSquare),
+            );
+        }
+        items
     }
 
     /// Who is live on the left; Stage or Grid, Chat and View on the right.
     pub(crate) fn top_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let grid = self.grid(cx);
-        let line = live_line(grid);
-        let compact = self.compact(cx);
-        let video = grid.videos().next().is_some();
-        let choices = grid.choices();
-        let chat = grid
-            .place()
-            .is_some_and(|(s, ch)| self.models.read(cx).voice_chat_on(s, ch, cx));
-        let modes = video.then(|| self.modes(cx));
-        let (chat_actions, view_actions) = (Rc::clone(&self.actions), Rc::clone(&self.actions));
-        let models = self.models.clone();
+        let line = live_line(self.grid(cx));
+        let modes = self.modes(cx);
         let windowed = self.at == PreviewPlace::CallWindow;
-        let chat = chat && !windowed;
+        let chat = self.chat_there(cx);
+        let me = cx.entity().downgrade();
         let bar = div()
             .id("call-top-bar")
             .debug_selector(|| "call-top-bar".into())
             .flex_none()
-            .h(px(44.))
-            .px(px(10.))
+            .h(px(STRIP.0))
+            .pt(px(STRIP.0 - STRIP.1))
+            .px(t.space.s3)
             .flex()
             .items_center()
             .gap(t.space.s2)
@@ -125,21 +158,19 @@ impl CallView {
                         )
                     }),
             )
-            .children(modes)
+            .child(modes)
             .when(chat, |d| {
                 d.child(
-                    toggle(
+                    strip_button(
                         "call-chat",
                         IconName::MessageSquare,
-                        Key::CallChat,
-                        Key::CallChat,
-                        choices.chat,
-                        compact,
+                        Some(Key::CallChat),
                         cx,
                     )
-                    .on_click(move |_, _, _| {
-                        set_choice(&chat_actions, registry::CALL_CHAT, !choices.chat);
-                    }),
+                    .tooltip(tooltip(Text::new(Key::CallShowChat).resolve()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.models.clone().update(cx, |m, cx| m.close_call(cx));
+                    })),
                 )
             })
             .child(
@@ -149,19 +180,19 @@ impl CallView {
                         ButtonKind::Secondary,
                         Text::new(Key::CallView),
                     )
-                    .small()
+                    .boxed(STRIP.1, c.bg_secondary, cx)
                     .caret()
                     .with_menu_at(
                         MenuSide::BelowEnd,
                         move |cx| {
-                            let choices = models.read(cx).call_grid.read(cx).choices();
-                            view_items(choices, &view_actions)
+                            me.read_with(cx, |v, cx| v.view_menu(cx))
+                                .unwrap_or_default()
                         },
                         |_, _, _| {},
                     ),
                 ),
             )
-            .child(self.out_button(windowed, compact, cx));
+            .child(self.out_button(windowed, cx));
         if windowed {
             // The window has no title bar: this one moves it.
             return movable(bar, &self.actions, &self.press)
@@ -172,32 +203,21 @@ impl CallView {
     }
 
     /// Moves the call to a window of its own, or back.
-    fn out_button(
-        &self,
-        windowed: bool,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let (id, glyph, label) = if windowed {
-            (
-                "call-bring-back",
-                IconName::PictureInPicture2,
-                Key::CallBringBackAll,
-            )
+    fn out_button(&self, windowed: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let id = if windowed {
+            "call-bring-back"
         } else {
-            ("call-pop-out", IconName::ExternalLink, Key::CallPopOutAll)
+            "call-pop-out"
         };
-        toggle(id, glyph, label, label, true, compact, cx)
+        let (label, glyph) = out_words(windowed);
+        let word = (self.width() > NARROW).then_some(label);
+        strip_button(id, glyph, word, cx)
+            .when(word.is_none(), |d| {
+                d.tooltip(tooltip(Text::new(label).resolve()))
+            })
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
-                let (models, actions) = (this.models.clone(), Rc::clone(&this.actions));
-                // This view's window may close with it.
-                cx.defer(move |cx| {
-                    if windowed {
-                        actions.show_main_window(cx);
-                    }
-                    models.update(cx, |m, cx| m.pop_out_call(!windowed, cx));
-                });
+                move_call(windowed, &this.models, &this.actions, cx);
             }))
     }
 
@@ -219,30 +239,33 @@ impl CallView {
 
     /// Stage or Grid: the one in use is marked.
     fn modes(&self, cx: &mut Context<Self>) -> AnyElement {
-        let compact = self.compact(cx);
+        let t = *Theme::of(cx);
+        let c = t.colors;
         let grid = self.grid(cx);
         let staged = grid.stage().is_some();
         let candidate = grid.stage_candidate();
         let blocked = !staged && candidate.is_none();
         div()
+            .debug_selector(|| "call-modes".into())
             .flex_none()
             .flex()
+            .overflow_hidden()
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(c.border_control)
+            .bg(c.bg_secondary)
             .child(
-                toggle(
+                mode(
                     "call-stage",
-                    IconName::Maximize,
-                    Key::CallStage,
-                    if blocked {
-                        Key::CallStageHint
-                    } else {
-                        Key::CallStage
-                    },
+                    (IconName::Maximize, Key::CallStage),
                     staged,
-                    compact,
                     cx,
                 )
-                .when(staged, |d| d.child(in_use(cx)))
-                .when(blocked, |d| d.opacity(0.5).cursor_default())
+                .when(blocked, |d| {
+                    d.opacity(0.5)
+                        .cursor_default()
+                        .tooltip(tooltip(Text::new(Key::CallStageHint).resolve()))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !staged && candidate.is_some() {
                         this.with_grid(cx, |g| g.set_stage(candidate));
@@ -250,23 +273,47 @@ impl CallView {
                 })),
             )
             .child(
-                toggle(
+                mode(
                     "call-grid",
-                    IconName::LayoutGrid,
-                    Key::CallGrid,
-                    Key::CallGrid,
+                    (IconName::LayoutGrid, Key::CallGrid),
                     !staged,
-                    compact,
                     cx,
                 )
-                .when(!staged, |d| d.child(in_use(cx)))
+                .border_l_1()
+                .border_color(c.border_control)
                 .on_click(cx.listener(|this, _, _, cx| this.with_grid(cx, |g| g.set_stage(None)))),
             )
             .into_any_element()
     }
 }
 
-/// The accent line under the mode in use.
+/// What the button that moves the call to a window of its own, or back, says.
+fn out_words(windowed: bool) -> (Key, IconName) {
+    if windowed {
+        (Key::CallBringBackAll, IconName::SquareArrowDownLeft)
+    } else {
+        (Key::CallPopOutAll, IconName::ExternalLink)
+    }
+}
+
+/// Moves the call to a window of its own, or back from it.
+fn move_call(
+    windowed: bool,
+    models: &gpui::Entity<ViewModels>,
+    actions: &Rc<dyn CallActions>,
+    cx: &mut App,
+) {
+    let (models, actions) = (models.clone(), Rc::clone(actions));
+    // The view's window may close with it.
+    cx.defer(move |cx| {
+        if windowed {
+            actions.show_main_window(cx);
+        }
+        models.update(cx, |m, cx| m.pop_out_call(!windowed, cx));
+    });
+}
+
+/// The accent line under what is in use.
 pub(crate) fn in_use(cx: &App) -> impl IntoElement + use<> {
     div()
         .absolute()
@@ -277,14 +324,11 @@ pub(crate) fn in_use(cx: &App) -> impl IntoElement + use<> {
         .bg(Theme::of(cx).colors.accent)
 }
 
-/// A bordered button of the top bar that is on or off.
-fn toggle(
+/// One of the two layouts.
+fn mode(
     id: &'static str,
-    glyph: IconName,
-    label: Key,
-    hint: Key,
+    (glyph, label): (IconName, Key),
     on: bool,
-    compact: bool,
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
     let t = Theme::of(cx);
@@ -293,22 +337,50 @@ fn toggle(
         .debug_selector(move || id.into())
         .relative()
         .overflow_hidden()
+        .h(px(STRIP.1 - 2.))
+        .px(px(11.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(t.text.sm)
+        .text_color(c.text_muted)
+        .cursor_pointer()
+        .when(on, |d| {
+            d.bg(c.bg_active)
+                .text_color(c.header_primary)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+        })
+        .child(icon(glyph).size(px(GLYPH)))
+        .child(Text::new(label).resolve())
+        .when(on, |d| d.child(in_use(cx)))
+}
+
+/// A bordered button of the strip; without a `label` only its icon.
+fn strip_button(
+    id: &'static str,
+    glyph: IconName,
+    label: Option<Key>,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    pressable(div().id(id), cx)
+        .debug_selector(move || id.into())
         .flex_none()
-        .h(px(26.))
-        .px(px(9.))
+        .h(px(STRIP.1))
+        .px(px(10.))
         .flex()
         .items_center()
         .gap(px(6.))
         .rounded(t.radius.sm)
         .border_1()
-        .border_color(if on { c.border_strong } else { c.border })
-        .bg(if on { c.bg_active } else { c.bg_input })
+        .border_color(c.border_control)
+        .bg(c.bg_secondary)
         .text_size(t.text.sm)
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(if on { c.header_primary } else { c.text_muted })
+        .text_color(c.text_normal)
         .cursor_pointer()
-        .hover(move |s| s.bg(c.bg_active))
-        .child(icon(glyph).size(px(14.)))
-        .tooltip(tooltip(Text::new(hint).resolve()))
-        .when(!compact, |d| d.child(Text::new(label).resolve()))
+        .hover(move |s| s.bg(c.bg_tertiary))
+        .child(icon(glyph).size(px(GLYPH)))
+        .children(label.map(|l| Text::new(l).resolve()))
 }

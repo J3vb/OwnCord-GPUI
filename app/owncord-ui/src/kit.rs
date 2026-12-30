@@ -5,6 +5,8 @@
 mod bare_field;
 mod button;
 mod button_ring;
+mod calling;
+mod key_chip;
 mod menu_entries;
 mod menu_head;
 mod menu_mark;
@@ -35,6 +37,8 @@ use crate::theme::{Theme, ThemeTokens};
 mod paste;
 mod popover;
 
+pub use calling::calling;
+pub use key_chip::{key_chip, key_hint};
 use menu_entries::{browser_entry, detailed_row, header_row, keyed_entry, red_entry, server_entry};
 pub use menu_head::MenuTile;
 pub use menu_mark::MenuMark;
@@ -44,7 +48,7 @@ pub use gpui_kit::assets::IconName;
 pub use gpui_kit::base::input::Paste;
 pub use gpui_kit::base::{FocusTrapElement, Root};
 pub use menu_wrap::MenuWrap;
-pub use over_picture::on_dark_fill;
+pub use over_picture::{on_dark_fill, scrim, scrim_strong};
 pub use paste::Pasting;
 
 mod menu_slider;
@@ -179,7 +183,9 @@ gpui_kit::assets::icon_assets!(
         UserCheck,
         CloudOff,
         QrCode,
-        Smartphone
+        Smartphone,
+        SquareUser,
+        SquareArrowDownLeft
     ]
 );
 

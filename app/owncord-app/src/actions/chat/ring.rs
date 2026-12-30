@@ -105,13 +105,13 @@ pub fn rang(
 
 /// Where the user is: the server on screen and their call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Place {
+pub(crate) struct Place {
     session: Option<SessionId>,
     call: Option<(SessionId, ChannelId)>,
 }
 
 impl Place {
-    fn now(models: &ViewModels, cx: &App) -> Self {
+    pub(crate) fn now(models: &ViewModels, cx: &App) -> Self {
         Self {
             session: models.navigator.read(cx).session(),
             call: models.voice.read(cx).place(),
@@ -120,7 +120,7 @@ impl Place {
 
     /// Whether what the user asked for here still holds at `now`: they
     /// neither went to another server nor joined another call.
-    fn holds(self, now: Self) -> bool {
+    pub(crate) fn holds(self, now: Self) -> bool {
         now.session == self.session && (now.call.is_none() || now.call == self.call)
     }
 }

@@ -23,8 +23,8 @@ use crate::key_bindings::ToggleFullScreen;
 use crate::music::Music;
 use crate::people::shared_volumes::Volume;
 use crate::view::call_view::CONTROLS_IDLE;
+use crate::view::plate::shown_name;
 use crate::view::surface::{Shape, Surface, open_source};
-use crate::view::tile::shown_name;
 use crate::view::watching::{chips, ended_cover, stream, volume_strip};
 
 /// One video in a window of its own: only the picture, and its buttons while
@@ -182,9 +182,9 @@ impl PopOut {
         let live = self.source.kind == VideoKind::Screen && ended.is_none();
         let full = window.is_fullscreen();
         let (glyph, label) = if full {
-            (IconName::Minimize, Key::CallExitFullScreen)
+            (IconName::Minimize, Key::CallMenuExitFullScreen)
         } else {
-            (IconName::Maximize, Key::CallFullScreen)
+            (IconName::Maximize, Key::CallMenuFullScreen)
         };
         let me = cx.entity().downgrade();
         let shade = linear_gradient(
@@ -289,7 +289,7 @@ impl Render for PopOut {
         let header = controls.then(|| self.header(window, cx));
         let ended = ended_cover(self.models.read(cx).call_grid.read(cx), self.source, cx);
         let volume = (self.volume.as_ref().filter(|_| controls && ended.is_none()))
-            .map(|v| volume_strip(v.line(&self.music, cx), cx));
+            .map(|v| volume_strip(v.pill(&self.music, cx), 6., cx));
         let refused = self.surface.read(cx).state() == VideoState::Refused;
         let picture = div()
             .id("pop-out")

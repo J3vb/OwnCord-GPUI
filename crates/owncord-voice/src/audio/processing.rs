@@ -1,7 +1,7 @@
 //! How the microphone is processed, as the control side sets it and the
 //! sender threads follow it.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,8 @@ pub(crate) struct Processing {
     /// the millisecond of `clock` at which the microphone closes. Read for
     /// every frame.
     talk: AtomicU64,
+    /// The user hears themselves ([`Self::set_hears_self`]).
+    hears_self: AtomicBool,
     /// Milliseconds since some moment.
     pub(super) clock: Clock,
 }
@@ -71,6 +73,7 @@ impl Processing {
             learned: AtomicU32::new(f32::NAN.to_bits()),
             heard: Mutex::new(None),
             talk: AtomicU64::new(TALK_OFF),
+            hears_self: AtomicBool::new(false),
             clock,
         }
     }
@@ -93,7 +96,21 @@ impl Processing {
     }
 
     pub(super) fn talk(&self) -> u64 {
-        self.talk.load(Ordering::Acquire)
+        match self.talk.load(Ordering::Acquire) {
+            TALK_OFF => TALK_OFF,
+            _ if self.hears_self() => TALK_HELD,
+            talk => talk,
+        }
+    }
+
+    /// The microphone test: what plays is the user's own voice, which the
+    /// echo canceller must not take out, and push-to-talk needs no key.
+    pub(super) fn set_hears_self(&self, on: bool) {
+        self.hears_self.store(on, Ordering::Release);
+    }
+
+    pub(super) fn hears_self(&self) -> bool {
+        self.hears_self.load(Ordering::Acquire)
     }
 
     pub(crate) fn set(&self, settings: AudioProcessing) {

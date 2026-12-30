@@ -42,6 +42,7 @@ mod apply;
 mod audience;
 mod call;
 mod channels_of_calls;
+mod dm_call;
 mod ended;
 mod levels;
 mod on_screen;
@@ -57,6 +58,7 @@ mod windows;
 mod zone;
 
 pub use audience::Audience;
+pub use dm_call::DmPane;
 pub use ended::ENDED_COVER;
 pub use pump::start_pump;
 
@@ -259,7 +261,7 @@ impl ViewModels {
         });
         let shown = cx.observe(&navigator, move |navigator, cx| {
             let nav = navigator.read(cx);
-            let hidden = !nav.members_open();
+            let hidden = !nav.members_wanted();
             let shown = nav.session().and_then(|s| servers.read(cx).entry(s));
             let shown = shown.map(|e| Arc::clone(&e.key));
             let tabs: Vec<_> = nav
