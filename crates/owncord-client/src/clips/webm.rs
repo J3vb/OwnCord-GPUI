@@ -5,19 +5,19 @@
 use super::decode::ClipError;
 
 /// What every EBML file starts with, the ID of its header.
-const EBML: u32 = 0x1A45_DFA3;
-const SEGMENT: u32 = 0x1853_8067;
-const INFO: u32 = 0x1549_A966;
-const TRACKS: u32 = 0x1654_AE6B;
-const CLUSTER: u32 = 0x1F43_B675;
+pub(crate) const EBML: u32 = 0x1A45_DFA3;
+pub(crate) const SEGMENT: u32 = 0x1853_8067;
+pub(crate) const INFO: u32 = 0x1549_A966;
+pub(crate) const TRACKS: u32 = 0x1654_AE6B;
+pub(crate) const CLUSTER: u32 = 0x1F43_B675;
 
 /// The head of a segment that ends where the file does.
-const OPEN_SEGMENT: [u8; 12] = [
+pub(crate) const OPEN_SEGMENT: [u8; 12] = [
     0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
 ];
 
 /// Whether `file` is a WebM, or a Matroska file.
-pub(super) fn is_webm(file: &[u8]) -> bool {
+pub(crate) fn is_webm(file: &[u8]) -> bool {
     file.starts_with(&EBML.to_be_bytes())
 }
 
@@ -66,18 +66,18 @@ pub(super) fn sound_only(mut file: Vec<u8>) -> Result<Vec<u8>, ClipError> {
 }
 
 /// The head of an element.
-struct Element {
-    id: u32,
+pub(crate) struct Element {
+    pub(crate) id: u32,
     /// Where its contents start.
-    data: usize,
+    pub(crate) data: usize,
     /// Where they end, unless the file leaves that open.
-    end: Option<usize>,
+    pub(crate) end: Option<usize>,
 }
 
 impl Element {
     /// The element at `at`; `None` where there is none, or not all of its
     /// head.
-    fn at(file: &[u8], at: usize) -> Option<Self> {
+    pub(crate) fn at(file: &[u8], at: usize) -> Option<Self> {
         let first = *file.get(at)?;
         let id_len = first.leading_zeros() as usize + 1;
         let size_at = at.checked_add(id_len)?;
