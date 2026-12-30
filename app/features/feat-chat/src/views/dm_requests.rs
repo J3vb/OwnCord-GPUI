@@ -20,13 +20,13 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
+    ListSizingBehavior, ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::DmError;
 use owncord_client::types::{DmRequestId, InboxState, RequestRow, SessionId};
 use owncord_ui::Avatar;
-use owncord_ui::scroll_bar::{Bar, barred_list};
+use owncord_ui::scroll_bar::{Bar, barred_fitting_list};
 use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, VirtualRows};
 use owncord_viewmodel::{ConnectionBadge, DirectTab, now_unix};
 
@@ -537,7 +537,6 @@ impl DirectDock {
         let none = self.models.read(cx).requests.read(cx).count(session) == 0;
         div()
             .debug_selector(|| "dm-requests".into())
-            .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
@@ -581,9 +580,14 @@ impl DirectDock {
                             .child(Text::new(Key::RequestsEmpty).resolve()),
                     )
                 } else {
-                    let rows = self.requests_list(session, now, window, cx);
-                    let list = barred_list(rows, &self.requests_ui.list.list(), Bar::List);
-                    d.child(div().flex_1().min_h_0().child(list))
+                    let rows = self
+                        .requests_list(session, now, window, cx)
+                        .with_sizing_behavior(ListSizingBehavior::Infer);
+                    d.child(barred_fitting_list(
+                        rows,
+                        &self.requests_ui.list.list(),
+                        Bar::List,
+                    ))
                 }
             })
             .into_any_element()
@@ -673,7 +677,7 @@ fn request_buttons(i: usize, line: &RequestLine, cx: &mut Context<DirectDock>) -
                 if how == Decision::Accept {
                     ButtonKind::Primary
                 } else {
-                    ButtonKind::Secondary
+                    ButtonKind::Ghost
                 },
                 Text::new(how.label(line.busy)),
             )

@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ListSizingBehavior,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
@@ -19,7 +19,7 @@ use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
-use owncord_ui::scroll_bar::{Bar, barred_list};
+use owncord_ui::scroll_bar::{Bar, barred_fitting_list};
 use owncord_ui::{Button, Key, Stops, Text, Theme, UserText, streamer};
 use owncord_viewmodel::{Member, ViewModels};
 
@@ -335,11 +335,10 @@ impl DirectDock {
                 });
                 div().w_full().children(row).into_any_element()
             }),
-        );
-        let people = barred_list(people, &self.people.rows.list(), Bar::List)
-            .id("dm-people-list")
-            .flex_1()
-            .min_h_0();
+        )
+        .with_sizing_behavior(ListSizingBehavior::Infer);
+        let people =
+            barred_fitting_list(people, &self.people.rows.list(), Bar::List).id("dm-people-list");
         self.people.keys.area(people).into_any_element()
     }
 
@@ -362,7 +361,6 @@ impl DirectDock {
         let empty = rows.is_empty();
         div()
             .debug_selector(|| "dm-people".into())
-            .flex_1()
             .min_h_0()
             .flex()
             .flex_col()

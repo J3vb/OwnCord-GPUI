@@ -6,13 +6,13 @@
 
 use gpui::{
     AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
+    ListSizingBehavior, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
-use owncord_ui::scroll_bar::{Bar, barred_list};
+use owncord_ui::scroll_bar::{Bar, barred_fitting_list};
 use owncord_ui::{Key, RowFocus, Text, Theme, VirtualRows};
 use owncord_viewmodel::now_unix;
 
@@ -102,7 +102,6 @@ impl DirectDock {
             self.chat_list(session, rows, now, cx)
         };
         div()
-            .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
@@ -148,16 +147,18 @@ impl DirectDock {
             });
             div().w_full().children(row).into_any_element()
         });
+        let list = list.with_sizing_behavior(ListSizingBehavior::Infer);
         div()
             .id("direct-list")
-            .flex_1()
             .min_h_0()
+            .flex()
+            .flex_col()
             .on_key_down(cx.listener(|this, ev, window, cx| {
                 if this.chat_rows.keys.on_key(ev, window, cx) {
                     cx.stop_propagation();
                 }
             }))
-            .child(barred_list(list, &held.rows.list(), Bar::List))
+            .child(barred_fitting_list(list, &held.rows.list(), Bar::List))
             .child(held.keys.entry())
             .into_any_element()
     }

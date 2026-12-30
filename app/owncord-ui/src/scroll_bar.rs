@@ -79,6 +79,22 @@ where
         .child(scroll_bar("list-bar", state, bar))
 }
 
+/// Like [`barred_list`], for a list that is as tall as its rows
+/// (`ListSizingBehavior::Infer`) until its parent runs out of room.
+pub fn barred_fitting_list<L, H>(rows: L, state: &H, bar: Bar) -> Div
+where
+    L: Styled + IntoElement,
+    H: ScrollbarHandle + Clone,
+{
+    follow_tab(div(), state)
+        .relative()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(rows.min_h_0())
+        .child(scroll_bar("list-bar", state, bar))
+}
+
 /// A scrolling box with its bar.
 #[derive(IntoElement)]
 pub struct Barred {

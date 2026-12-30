@@ -36,7 +36,7 @@ impl DirectDock {
         let dock = cx.entity().downgrade();
         let tabs = tabs
             .count(u32::try_from(waiting).unwrap_or(u32::MAX))
-            .fill(true)
+            .raised()
             .on_pick(move |i, _, cx| {
                 let Some(&(tab, ..)) = TABS.get(i) else {
                     return;
@@ -96,14 +96,14 @@ impl DirectDock {
             .into_any_element()
     }
 
-    /// The Direct panel with the body of its tab, `height` high and with its
-    /// lower edge at `bottom`.
+    /// The Direct panel with the body of its tab: as tall as that, at most
+    /// `room`, and with its lower edge at `bottom`.
     pub(super) fn panel(
         &self,
         session: SessionId,
         now: i64,
         waiting: usize,
-        (bottom, height): (Pixels, Pixels),
+        (bottom, room): (Pixels, Pixels),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -118,7 +118,7 @@ impl DirectDock {
             .bottom(bottom)
             .right_0()
             .w(px(PANEL_W))
-            .h(height)
+            .max_h(room)
             .flex()
             .flex_col()
             .gap(px(4.))

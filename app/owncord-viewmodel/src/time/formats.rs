@@ -51,6 +51,8 @@ struct Icu {
     seconds: NoCalendarFormatter<T>,
     /// "14/12/2026".
     numeric: DateTimeFormatter<YMD>,
+    /// "14 Dec 2026".
+    medium: DateTimeFormatter<YMD>,
     /// "14 December 2026", with and without the time.
     written: DateTimeFormatter<YMD>,
     written_time: DateTimeFormatter<YMDT>,
@@ -117,6 +119,12 @@ impl TimeFormats {
             "%F",
             |f, at| f.numeric.format(at).to_string(),
         )
+    }
+
+    /// The date with its month cut short ("14 Dec 2026").
+    #[must_use]
+    pub fn medium_date(&self, local: DateTime) -> String {
+        self.write(local, "%F", |f, at| f.medium.format(at).to_string())
     }
 
     /// The label of `local` seen on `today`.
@@ -222,6 +230,7 @@ impl Icu {
             clock: time(T::hm())?,
             seconds: time(T::hms())?,
             numeric: DateTimeFormatter::try_new(prefs, numeric).ok()?,
+            medium: DateTimeFormatter::try_new(prefs, YMD::medium()).ok()?,
             written: DateTimeFormatter::try_new(prefs, YMD::long()).ok()?,
             written_time: DateTimeFormatter::try_new(prefs, YMD::long().with_time_hm()).ok()?,
             full: DateTimeFormatter::try_new(prefs, YMDE::long()).ok()?,
@@ -383,6 +392,7 @@ mod tests {
         assert_eq!(s(TimestampStyle::LongTime), "18:04:09");
         assert_eq!(s(TimestampStyle::ShortDate), "04/01/2026");
         assert_eq!(s(TimestampStyle::LongDate), "4 January 2026");
+        assert_eq!(f.medium_date(at()), "4 Jan 2026");
         assert_eq!(s(TimestampStyle::ShortDateTime), "4 January 2026 at 18:04");
         assert_eq!(
             s(TimestampStyle::LongDateTime),

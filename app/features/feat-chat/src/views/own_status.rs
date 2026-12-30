@@ -11,7 +11,7 @@ use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, ClickEvent, Context, FontWeight,
     InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
-    point, prelude::FluentBuilder as _, px,
+    point, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{PresenceChange, SessionId, UserStatus};
 use owncord_services::avatars::{Spot, member_picture};
@@ -490,6 +490,7 @@ pub(super) fn status_menu(
                     .max_h(room)
                     .overflow_y_scroll()
                     .text_size(t.text.sm)
+                    .line_height(relative(1.2))
                     .on_mouse_down_out(cx.listener(ServerShell::press_outside_status))
                     .child(header(shell, &own, clears, cx))
                     .child(custom_row(shell, cx))

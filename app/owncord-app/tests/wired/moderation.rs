@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use feat_moderation::{MemberActions, ModerationActions, NoticeActions, StandingActions};
-use feat_profiles::ProfileActions as _;
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
 use owncord_bridge::spawn_tokio;
 use owncord_client::forums::{ForumSettings, ForumTagWrite};

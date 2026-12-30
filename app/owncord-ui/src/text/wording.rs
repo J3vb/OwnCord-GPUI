@@ -156,6 +156,8 @@ const SAYS: &[(Key, &[Key])] = &[
 /// other habits than these rules (D-597).
 const AS_THERE: &[Key] = &[
     Key::CopyUserId,
+    Key::DmShowMembers,
+    Key::DmShowProfile,
     Key::EditProfile,
     Key::HeaderSearch,
     Key::MemberForceLogout,

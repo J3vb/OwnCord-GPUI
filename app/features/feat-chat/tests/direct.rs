@@ -1176,7 +1176,9 @@ fn the_direct_panel_lists_chats_and_opens_the_popup(cx: &mut TestAppContext) {
     r.click("direct-button");
     assert!(r.drawn("direct-panel"));
     let panel = r.bounds("direct-panel");
-    assert_eq!((panel.size.width, panel.size.height), (px(330.), px(420.)));
+    assert_eq!(panel.size.width, px(330.));
+    // As tall as its three chats, not the room above the bar.
+    assert_eq!(panel.size.height, px(308.));
     let button = r.bounds("direct-button");
     assert!(panel.bottom() <= button.origin.y && (panel.right() - button.right()).abs() < px(1.));
     // Row 0 is the most recent chat (DM 2).
@@ -1358,6 +1360,8 @@ mod drafts;
 mod groups;
 #[path = "direct/heading.rs"]
 mod heading;
+#[path = "direct/height.rs"]
+mod height;
 #[path = "direct/long_lists.rs"]
 mod long_lists;
 #[path = "direct/new_message.rs"]

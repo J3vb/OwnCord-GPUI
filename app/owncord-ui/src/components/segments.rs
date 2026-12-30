@@ -4,14 +4,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 
 use crate::kit::mention_pill;
 use crate::row_focus::focus_ring;
-use crate::theme::Theme;
+use crate::theme::{Theme, ThemeTokens};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -32,6 +32,7 @@ pub struct Segments {
     segments: Vec<Segment>,
     enabled: bool,
     fill: bool,
+    raised: bool,
     focus: Vec<FocusHandle>,
     on_pick: Option<OnPick>,
 }
@@ -45,6 +46,7 @@ impl Segments {
             segments: Vec::new(),
             enabled: true,
             fill: false,
+            raised: false,
             focus: Vec::new(),
             on_pick: None,
         }
@@ -82,6 +84,15 @@ impl Segments {
         self
     }
 
+    /// The tabs of a panel: equal blocks in a sunken strip with the chosen
+    /// one raised, as the Direct panel's `.deck-direct-tabs`.
+    #[must_use]
+    pub fn raised(mut self) -> Self {
+        self.fill = true;
+        self.raised = true;
+        self
+    }
+
     /// A control that is not enabled shows its value and takes no input.
     #[must_use]
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -105,11 +116,60 @@ impl Segments {
     }
 }
 
+/// The look of the block at `i`, chosen or not.
+fn dress<E: Styled + ParentElement + FluentBuilder>(
+    block: E,
+    (i, on): (usize, bool),
+    (fill, raised): (bool, bool),
+    t: &ThemeTokens,
+) -> E {
+    let c = t.colors;
+    let block = block.text_size(if raised { t.text.md } else { t.text.sm });
+    let block = if on {
+        block
+            .bg(if raised { c.bg_primary } else { c.bg_active })
+            .text_color(c.header_primary)
+    } else {
+        // Over the lines between the blocks.
+        let block = block.when(fill && !raised, |d| d.bg(c.bg_secondary));
+        block.text_color(c.text_muted)
+    };
+    let block = block.when(on || raised, |d| d.font_weight(FontWeight::SEMIBOLD));
+    if raised {
+        return block.flex_1().rounded(px(6.));
+    }
+    let block = if fill {
+        block.flex_1()
+    } else {
+        let block = block.min_w(px(52.));
+        block.when(i > 0, |d| d.border_l_1().border_color(c.border_control))
+    };
+    let under = div().absolute().left_0().right_0().bottom_0().h(px(2.));
+    block.when(on, |d| d.child(under.bg(c.text_normal)))
+}
+
+/// What the blocks stand in.
+fn strip((fill, raised): (bool, bool), t: &ThemeTokens) -> Div {
+    let c = t.colors;
+    let strip = div().flex().overflow_hidden().border_1();
+    if raised {
+        return (strip.w_full().gap(px(2.)).p(px(2.)))
+            .rounded(t.radius.md)
+            .bg(c.bg_tertiary)
+            .border_color(c.border);
+    }
+    strip
+        .rounded(t.radius.sm)
+        .border_color(c.border_control)
+        .when(fill, |d| d.w_full().flex_wrap().gap(px(1.)).bg(c.border))
+}
+
 impl RenderOnce for Segments {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (name, chosen, fill, enabled) = (self.name, self.chosen, self.fill, self.enabled);
+        let raised = self.raised;
         let count = self.segments.len();
         let mut focus = self.focus;
         for segment in self.segments.iter().skip(focus.len()) {
@@ -129,35 +189,16 @@ impl RenderOnce for Segments {
                     .debug_selector(move || selector.clone())
                     .relative()
                     .h(px(28.))
-                    .px(px(10.))
+                    .px(px(if raised { 8. } else { 10. }))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.))
-                    .text_size(t.text.sm);
-                let block = if on {
-                    block
-                        .bg(c.bg_active)
-                        .text_color(c.header_primary)
-                        .font_weight(FontWeight::SEMIBOLD)
-                } else {
-                    // Over the lines between the blocks.
-                    let block = block.when(fill, |d| d.bg(c.bg_secondary));
-                    block.text_color(c.text_muted)
-                };
-                let block = if fill {
-                    block.flex_1()
-                } else {
-                    let block = block.min_w(px(52.));
-                    block.when(i > 0, |d| d.border_l_1().border_color(c.border_control))
-                };
-                let under = div().absolute().left_0().right_0().bottom_0().h(px(2.));
-                let block = block
+                    .gap(px(6.));
+                let block = dress(block, (i, on), (fill, raised), &t)
                     .child(segment.label)
                     .when(segment.count > 0, |d| {
                         d.child(mention_pill(segment.count, cx))
-                    })
-                    .when(on, |d| d.child(under.bg(c.text_normal)));
+                    });
                 if !enabled {
                     return block.opacity(0.5);
                 }
@@ -195,14 +236,7 @@ impl RenderOnce for Segments {
                     })
             })
             .collect();
-        div()
-            .flex()
-            .overflow_hidden()
-            .rounded(t.radius.sm)
-            .border_1()
-            .border_color(c.border_control)
-            .when(fill, |d| d.w_full().flex_wrap().gap(px(1.)).bg(c.border))
-            .children(blocks)
+        strip((fill, raised), &t).children(blocks)
     }
 }
 

@@ -26,8 +26,8 @@ use super::call_panel::CallPanel;
 use super::conversation::PaneShared;
 use super::dm_bar::width_probe;
 use super::dm_data::{
-    ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, NARROW_BELOW, PANEL_H, PANEL_W, chat_line,
-    direct_width, tab_right, tabs_fit,
+    ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, NARROW_BELOW, PANEL_W, chat_line, direct_width,
+    tab_right, tabs_fit,
 };
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
@@ -655,8 +655,7 @@ impl Render for DirectDock {
         let button = session.map(|_| self.direct_button((direct_w, small), number, ringing, cx));
         let panel = session.filter(|_| direct_open).map(|session| {
             // A low or zoomed window has less room than the panel's height.
-            let height = self.popup_room(0., window, cx).h.min(PANEL_H);
-            let place = (bottom, px(height));
+            let place = (bottom, px(self.popup_room(0., window, cx).h));
             self.panel(session, now, waiting, place, window, cx)
         });
         if let Some(right) = popup_right {

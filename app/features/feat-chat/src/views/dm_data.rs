@@ -30,7 +30,6 @@ pub(super) const MORE_W: f32 = 56.;
 /// than it needs.
 pub(super) const DIRECT_ICON_W: f32 = 38.;
 pub(super) const PANEL_W: f32 = 330.;
-pub(super) const PANEL_H: f32 = 420.;
 pub(super) const MORE_MENU_W: f32 = 300.;
 
 /// How many of `tabs` tabs fit in a dock `avail` px wide: all of them when
