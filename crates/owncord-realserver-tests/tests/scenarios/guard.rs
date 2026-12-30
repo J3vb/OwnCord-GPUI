@@ -48,6 +48,10 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "resume_after_certificate",
     // The connection test calls it.
     "ping",
+    // The microphone of the PC, for its test and the level in the settings.
+    "retry_microphone",
+    "test_microphone",
+    "watch_microphone",
     // They read what this client holds, or what its PC tells it.
     "unsent_unwritten",
     "lacks_identity_key",

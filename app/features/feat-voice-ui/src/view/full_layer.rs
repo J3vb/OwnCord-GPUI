@@ -9,13 +9,13 @@ use gpui::{
 use owncord_client::types::{ScreenShareState, SoundShareState, VideoSource};
 use owncord_ui::kit::{FocusTrapElement as _, IconName, icon, on_dark_fill, tooltip};
 use owncord_ui::voice::{extra_text, voice_buttons};
-use owncord_ui::{Button, ButtonKind, Key, MenuSide, Text, Theme, pressable};
+use owncord_ui::{Button, Key, MenuSide, Text, Theme, pressable};
 use owncord_viewmodel::{CallExtra, TileKey};
 
 use super::call_view::CallView;
 use crate::follow::camera_on;
 use crate::view::dock::Look;
-use crate::view::tile::dark;
+use crate::view::tile::{Room, Seat};
 use crate::view::tile_menu::menu_of;
 
 /// How wide a round button is.
@@ -84,6 +84,11 @@ impl CallView {
         let size = window.viewport_size();
         let key = TileKey::Video(on);
         let low = bottom(size.width.into());
+        let room = Room {
+            seat: Seat::Full,
+            width: size.width.into(),
+            height: size.height.into(),
+        };
         let bar = (self.controls_shown(key)).then(|| self.full_bar(on, low, cx));
         // The camera's preview and the share card, over the bar.
         let cards = div()
@@ -103,32 +108,11 @@ impl CallView {
                     .w(size.width)
                     .h(size.height)
                     .bg(gpui::black())
-                    .child(self.tile(key, false, bar, cx))
+                    .child(self.tile(key, room, bar, cx))
                     .child(cards)
                     .focus_trap("call-full-screen", &self.layer),
             ),
         )
-    }
-
-    /// Ends it, at the top right.
-    pub(crate) fn exit_full_screen(&self, on: VideoSource, cx: &mut Context<Self>) -> AnyElement {
-        let me = cx.entity().downgrade();
-        dark(cx)
-            .debug_selector(|| "tile-full".into())
-            .child(
-                Button::new(
-                    "full",
-                    ButtonKind::Ghost,
-                    Text::new(Key::CallMenuExitFullScreen),
-                )
-                .leading_icon(IconName::Minimize)
-                .on_dark(cx)
-                .on_click(move |window, cx| {
-                    me.update(cx, |v, cx| v.toggle_full_screen(on, window, cx))
-                        .ok();
-                }),
-            )
-            .into_any_element()
     }
 
     /// The call's buttons, `low` over the bottom.
@@ -198,9 +182,12 @@ impl CallView {
             round(id, glyph, extra_text(what, on, off), look, cx)
                 .when(off.is_some(), |d| d.opacity(0.5).cursor_default())
         };
-        let camera = button("full-camera", IconName::Video, CallExtra::Camera, camera);
+        let glyph = |on, now, else_| if on { now } else { else_ };
+        let lens = glyph(camera, IconName::CameraOff, IconName::Camera);
+        let camera = button("full-camera", lens, CallExtra::Camera, camera);
+        let pane = glyph(screen, IconName::MonitorOff, IconName::Monitor);
         let screen = (self.actions.can_share_screens())
-            .then(|| button("full-share", IconName::Monitor, CallExtra::Screen, screen));
+            .then(|| button("full-share", pane, CallExtra::Screen, screen));
         let music = button("full-music", IconName::Music, CallExtra::Music, music);
         let mut all = vec![camera.on_click(cx.listener(|this, _, _, cx| this.press_camera(cx)))];
         all.extend(

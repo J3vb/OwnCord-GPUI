@@ -7,7 +7,7 @@ use gpui::{
 };
 use owncord_client::types::{SessionId, SharedSound, SoundSource, UserId};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, SliderField, Text, Theme};
+use owncord_ui::{Button, Key, SliderField, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use crate::music::Music;
@@ -44,6 +44,35 @@ impl Volume {
     pub(crate) fn follow(&self, music: &Entity<Music>, window: &mut Window, cx: &mut App) {
         let now = music.read(cx).volume(self.of, cx);
         self.slider.set_value(i64::from(now), window, cx);
+    }
+
+    /// The same on a dark pill over a picture, with a button that mutes it.
+    pub(crate) fn pill(&self, music: &Entity<Music>, cx: &App) -> Div {
+        let (of, now) = (self.of, music.read(cx).volume(self.of, cx));
+        let percent = Text::new(Key::Percent).arg("percent", now.to_string());
+        let (glyph, label) = if now == 0 {
+            (IconName::VolumeX, Key::TileUnmuteStream)
+        } else {
+            (IconName::Volume2, Key::TileMuteStream)
+        };
+        let music = music.clone();
+        let face = icon(glyph).size(px(16.));
+        let mute = Button::on_scrim("stream-mute", Text::new(label), face, 24., cx)
+            .on_click(move |_, cx| music.update(cx, |m, cx| m.set_muted(of, now != 0, cx)));
+        div()
+            .p(px(2.))
+            .pr(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().debug_selector(|| "stream-mute".into()).child(mute))
+            .child(div().w(px(80.)).child(self.slider.render()))
+            .child(
+                div()
+                    .w(px(32.))
+                    .text_size(Theme::of(cx).text.xs)
+                    .child(percent.resolve()),
+            )
     }
 
     /// The slider with its sign and percentage.

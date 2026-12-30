@@ -8,6 +8,8 @@ keys! {
     ShareButtonOn = "Screen share: quality, source, stop";
     /// The share button's short name.
     CallScreen = "Share";
+    /// The same while a screen is shared.
+    CallScreenStop = "Stop";
     /// The picker's title.
     ShareTitle = "Choose what to share";
     /// Who will see it.

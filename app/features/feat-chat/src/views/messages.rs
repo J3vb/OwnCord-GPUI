@@ -58,7 +58,12 @@ fn delivery(state: &RowState) -> Delivery {
 pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Opened>>>;
 
 /// Uncovers something of message `key`.
-fn reveal(ctx: &RowContext, key: MessageKey, window: &mut Window, open: impl FnOnce(&mut Opened)) {
+pub(super) fn reveal(
+    ctx: &RowContext,
+    key: MessageKey,
+    window: &mut Window,
+    open: impl FnOnce(&mut Opened),
+) {
     open(ctx.revealed.borrow_mut().entry(key).or_default());
     window.refresh();
 }
@@ -742,7 +747,7 @@ fn message(
         cx,
     );
     let place = (r.row.server_id()).map(|id| (ctx.window.read(cx).key().0, id));
-    let files = super::files::cards(ctx.session, place, ix, &stored, &cover, cx);
+    let files = super::files::cards(ctx, (key, place), ix, &stored, &cover, cx);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
         (models.read(cx).servers.read(cx))
@@ -950,7 +955,7 @@ pub(super) fn row_element(key: MessageKey) -> ElementId {
 
 /// A row's place among the texts a selection covers: messages by id, then
 /// the echoes that have none yet by row.
-fn place_in_text(key: MessageKey, ix: usize) -> u64 {
+pub(super) fn place_in_text(key: MessageKey, ix: usize) -> u64 {
     // Times the block orders of one body, this stays inside a u64.
     const ECHOES: u64 = 1 << 50;
     match key {

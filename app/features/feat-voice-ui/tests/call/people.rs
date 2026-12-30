@@ -63,8 +63,8 @@ fn people_in_a_call_open_their_profile(cx: &mut TestAppContext) {
     c.vcx.run_until_parked();
 
     right_click(&mut c, "tile-camera-2");
-    // Under the mute of their voice.
-    c.vcx.simulate_keystrokes("down down enter");
+    // It is the first entry.
+    c.vcx.simulate_keystrokes("down enter");
     c.vcx.run_until_parked();
     assert_eq!(opened.cards.borrow_mut().pop().unwrap().0, who(2));
 }

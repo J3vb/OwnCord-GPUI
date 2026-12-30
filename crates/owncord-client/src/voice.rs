@@ -908,7 +908,11 @@ impl VoiceOrchestrator {
                         session: *id,
                         channel: o.channel,
                         moved: o.moved,
-                        resumes: Resumes::default(),
+                        // The camera of a call joined with video.
+                        resumes: Resumes {
+                            camera: st.videos.camera_back,
+                            ..Resumes::default()
+                        },
                     })
             })
             .unwrap_or_default()

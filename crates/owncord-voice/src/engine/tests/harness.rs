@@ -96,7 +96,7 @@ pub(super) enum Log {
     Attach,
     /// The input volume it was told, in percent.
     Processing(u16),
-    Watch(bool),
+    Preview(owncord_voice_api::MicPreview),
     Detach,
     AudioMuted(bool),
     /// The engine told the audio side what it learned about remote media.
@@ -644,8 +644,8 @@ impl AudioIo for FakeAudio {
         self.script
             .push(Log::Processing(processing.input_volume.percent()));
     }
-    fn watch_microphone(&self, on: bool) {
-        self.script.push(Log::Watch(on));
+    fn preview_microphone(&self, what: owncord_voice_api::MicPreview) {
+        self.script.push(Log::Preview(what));
     }
     fn set_muted(&self, muted: bool) {
         self.script.push(Log::AudioMuted(muted));

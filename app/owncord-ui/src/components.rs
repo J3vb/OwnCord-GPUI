@@ -19,6 +19,7 @@ use owncord_client::types::{Byline, UserStatus};
 use owncord_viewmodel::files::FileKind;
 
 pub use crate::clean::{body_text, label_text, line_text};
+use crate::fonts::MONO_FONT;
 use crate::kit::IconName;
 use crate::message_row::ROW_GROUP;
 use crate::row_focus::{pressable_if, stops};
@@ -306,6 +307,26 @@ pub fn opens_person(el: Stateful<gpui::Div>, on_press: OnPerson) -> Stateful<gpu
             cx.stop_propagation();
             on_press(place.get(), window, cx);
         })
+}
+
+/// A key as the current client writes it (`.kbd` in J3vb/OwnCord's
+/// `Client/src/styles/app/settings.css`): mono letters in a bordered box. A
+/// smaller place overrides its padding, size and ink.
+pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    div()
+        .flex_none()
+        .px(px(8.))
+        .py(px(4.))
+        .font_family(MONO_FONT)
+        .rounded(t.radius.sm)
+        .border_1()
+        .border_color(c.border)
+        .bg(c.bg_tertiary)
+        .text_size(t.text.xs)
+        .text_color(c.text_normal)
+        .child(text.into())
 }
 
 /// A section label, drawn in capitals (`ONLINE — 3`).

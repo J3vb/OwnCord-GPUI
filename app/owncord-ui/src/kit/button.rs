@@ -50,6 +50,57 @@ impl Button {
         self
     }
 
+    /// `height` high on `ground` with a thin line around it, as the buttons
+    /// around the tiles of a call.
+    #[must_use]
+    pub fn boxed(self, height: f32, ground: gpui::Hsla, cx: &App) -> Self {
+        let mut button = self.outlined(false, cx).high(height, cx);
+        button.inner = button.inner.bg(ground);
+        button
+    }
+
+    /// `height` high, with strong words.
+    #[must_use]
+    pub fn high(mut self, height: f32, cx: &App) -> Self {
+        let t = Theme::of(cx);
+        self.inner = self
+            .inner
+            .h(px(height))
+            .px(px(10.))
+            .rounded(t.radius.sm)
+            .font_weight(gpui::FontWeight::SEMIBOLD);
+        self
+    }
+
+    /// A small one with an icon and small words on `ground`, for in a line of
+    /// text.
+    #[must_use]
+    pub fn fine(self, ground: gpui::Hsla, cx: &App) -> Self {
+        let t = Theme::of(cx);
+        let mut button = self.tiny();
+        button.inner = button
+            .inner
+            .h(px(24.))
+            .px(t.space.s2)
+            .rounded(t.radius.sm)
+            .bg(ground);
+        button
+    }
+
+    /// `side` px of room on the left and the right of its words.
+    #[must_use]
+    pub fn roomy(mut self, side: f32) -> Self {
+        self.inner = self.inner.px(px(side));
+        self
+    }
+
+    /// `width` px wide whatever it holds.
+    #[must_use]
+    pub fn slim(mut self, width: f32) -> Self {
+        self.inner = self.inner.w(px(width)).min_w_0().p_0();
+        self
+    }
+
     /// Whether what the button switches is on: lit, with a thicker line in the
     /// colour of its icon, so it does not rest on colour alone.
     #[must_use]

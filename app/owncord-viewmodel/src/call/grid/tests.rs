@@ -16,9 +16,11 @@ fn place(channel: i64) -> Option<(SessionId, ChannelId)> {
 
 fn person(n: i64, camera: bool, live: bool) -> CallPerson {
     CallPerson {
+        there: Attendance::Here,
         user: uid(n),
         name: format!("p{n}").into(),
         avatar: None,
+        game: None,
         me: n == ME,
         speaking: false,
         muted: false,

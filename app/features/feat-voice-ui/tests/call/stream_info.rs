@@ -7,10 +7,12 @@ use super::*;
 const TILE: &str = "tile-screen-3";
 
 impl Call {
-    /// The user watches heron's screen, whose size and rate are known.
+    /// The user watches heron's screen on the stage; its size and rate are
+    /// known.
     fn measured(cx: &mut TestAppContext) -> Self {
         let mut c = Self::standard(cx);
         c.click("play-screen-3");
+        c.click(TILE);
         c.arrive();
         c.asked();
         c
@@ -51,7 +53,6 @@ fn a_press_on_the_size_shows_how_the_stream_goes(cx: &mut TestAppContext) {
     assert!(!c.shown("stream-info") && !c.reads());
     c.click("tile-quality");
     assert!(c.shown("stream-info") && c.reads());
-    assert_eq!(c.grid(CallGrid::stage), None, "no press on the tile");
     c.pass(CONTROLS_IDLE * 2);
     let away = c.center("call-line");
     c.hover(away);
@@ -82,8 +83,6 @@ fn a_press_on_the_size_shows_how_the_stream_goes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_list_opens_and_closes_with_the_keyboard(cx: &mut TestAppContext) {
     let mut c = Call::measured(cx);
-    c.click(TILE);
-    c.arrive();
     // Over the whole screen it is the first stop, and Escape closes the list
     // before it ends that.
     c.type_keys("f tab tab enter");

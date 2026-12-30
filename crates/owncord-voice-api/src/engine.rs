@@ -102,10 +102,17 @@ pub trait VoiceEngine: Send + Sync + 'static {
     }
 
     /// The microphone's level since the last reading; `None` while it is
-    /// not open (see [`VoiceDirective::WatchMicrophone`]). Quick; meant to
+    /// not open (see [`VoiceDirective::PreviewMicrophone`]). Quick; meant to
     /// be read some twenty times a second.
     fn mic_level(&self) -> Option<MicLevel> {
         None
+    }
+
+    /// The user cannot hear themselves
+    /// ([`MicPreview::Hear`](crate::MicPreview::Hear)): no device plays, or
+    /// none opens. Quick.
+    fn mic_preview_failed(&self) -> bool {
+        false
     }
 
     /// Opens or closes the microphone for push-to-talk, now and in later

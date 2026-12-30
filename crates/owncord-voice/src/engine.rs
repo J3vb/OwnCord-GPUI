@@ -186,6 +186,10 @@ impl VoiceEngine for LiveKitEngine {
         self.devices.audio.mic_level()
     }
 
+    fn mic_preview_failed(&self) -> bool {
+        self.devices.audio.preview_failed()
+    }
+
     fn set_talk(&self, gate: TalkGate) {
         self.devices.audio.set_talk(gate);
     }

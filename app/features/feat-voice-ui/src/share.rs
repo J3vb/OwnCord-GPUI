@@ -159,7 +159,8 @@ impl ScreenShares {
     pub(crate) fn button(&self, place: PreviewPlace) -> &Entity<CardButton> {
         let [panel, view, window] = &self.buttons;
         match place {
-            PreviewPlace::Panel => panel,
+            // The card shows above the voice panel for both.
+            PreviewPlace::Panel | PreviewPlace::DmPanel => panel,
             PreviewPlace::CallView => view,
             PreviewPlace::CallWindow => window,
         }

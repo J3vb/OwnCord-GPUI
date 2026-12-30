@@ -1,7 +1,9 @@
 //! File cards (UI-19): what kind of file an attachment is, for its icon,
-//! and its size as the card shows it.
+//! whether its card shows its start, and its size as the card shows it.
 
+use owncord_client::text_files::{FileType, file_type};
 use owncord_client::types::Attachment;
+use owncord_client::uploads::is_spoiler_name;
 
 use crate::time::clock;
 
@@ -37,6 +39,14 @@ const CODE: [&str; 16] = [
     "json", "js", "ts", "rs", "go", "py", "c", "h", "cpp", "cs", "java", "sh", "toml", "yaml",
     "yml", "xml",
 ];
+
+/// What `a` holds when its card shows its start: a plain text file with a
+/// known extension, not empty and not marked as a spoiler.
+pub fn preview_type(a: &Attachment) -> Option<FileType> {
+    let mime = a.mime_type.as_deref()?.split(';').next()?.trim();
+    (a.size > 0 && mime.eq_ignore_ascii_case("text/plain") && !is_spoiler_name(&a.filename))
+        .then(|| file_type(&a.filename))?
+}
 
 /// The kind of `a`.
 pub fn kind(a: &Attachment) -> FileKind {
