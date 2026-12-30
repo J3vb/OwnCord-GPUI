@@ -741,6 +741,8 @@ fn a_mention_replayed_after_the_read_that_showed_it_counts_once() {
     let mut t = ReadTracker::new();
     t.ready(&[channel(1, 0, 0, 10, 10)]);
     t.set_panes(panes(Some(1), false));
+    // Two reads found something.
+    found(&mut t, 1, &[10, 11], &[]);
     found(&mut t, 1, &[10, 11, 12], &[]);
     let replayed = message(11, 1, 2, json!({"mentions": [1]}));
     assert!(t.message(&replayed, Some(me()), true).is_some());

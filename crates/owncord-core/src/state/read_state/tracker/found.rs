@@ -37,7 +37,9 @@ impl ReadTracker {
         for id in &new {
             self.note_arrived(channel, *id);
         }
-        self.found.insert(channel, (heard, newest));
+        // From where the first of several reads began: what is replayed late
+        // may be from any of them.
+        self.found.entry(channel).or_insert((heard, newest)).1 = newest;
         let more = u32::try_from(new.len()).unwrap_or(u32::MAX);
         let next = UnreadRow {
             unread: row.unread.saturating_add(more).min(UNREAD_CAP),
