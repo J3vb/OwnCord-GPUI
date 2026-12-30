@@ -248,6 +248,10 @@ impl Walk {
             2 => (self.stays.panes).send_modify(|p| p.main_at_bottom = !p.main_at_bottom),
             _ => self.stays.show(ch(channel)),
         }
+        // It may start to read a channel before the mark made elsewhere at
+        // this very moment comes.
+        let read = self.marked_now.iter().filter(|c| self.reads(**c));
+        self.unsure.extend(read.copied().collect::<Vec<_>>());
     }
 
     fn goes_wrong(&mut self) {
