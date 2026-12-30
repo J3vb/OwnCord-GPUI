@@ -88,7 +88,9 @@ def server_binaries():
     if all(given):
         return given
     subprocess.run([REPO / "scripts/realserver.sh", "build"], check=True)
-    commit = (REPO / "crates/owncord-proto/schema/OWNCORD_COMMIT").read_text().strip()
+    # The same override realserver.sh builds by.
+    commit = os.environ.get("OWNCORD_REALSERVER_COMMIT") or (
+        REPO / "crates/owncord-proto/schema/OWNCORD_COMMIT").read_text().strip()
     out = Path(os.environ.get("OWNCORD_REALSERVER_DIR") or REPO / "target/realserver") / commit
     return str(out / "chatserver"), str(out / "livekit-server")
 
@@ -219,11 +221,18 @@ def keep_evidence(client, work, screen):
     print(f"{client} failed; see {CACHE}/last-{client}.png and .log", flush=True)
 
 
+def label_font():
+    try:
+        return ImageFont.load_default(20)
+    except TypeError:  # Pillow before 10.1 has the one small size.
+        return ImageFont.load_default()
+
+
 def side_by_side(name, left, right, labels, out):
     width, height, gap, bar = desk.WIDTH, desk.HEIGHT, 8, 34
     sheet = Image.new("RGB", (2 * width + gap, height + bar), (255, 255, 255))
     draw = ImageDraw.Draw(sheet)
-    font = ImageFont.load_default(20)
+    font = label_font()
     for at, (shot, reached), label in ((0, left, labels[0]), (width + gap, right, labels[1])):
         sheet.paste(shot, (at, bar))
         text = f"{label}   ·   {name}" + ("" if reached else "   ·   SCENE NOT REACHED")
