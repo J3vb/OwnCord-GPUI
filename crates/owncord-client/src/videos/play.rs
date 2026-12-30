@@ -400,11 +400,13 @@ impl<'a> Projector<'a> {
 
     /// Whether what is decoded next is not what is needed at `at`.
     fn is_elsewhere(&self, at: i64) -> bool {
-        if at.saturating_add(BACK) < self.screen.reel().at {
+        let last = self.screen.reel().at;
+        if at.saturating_add(BACK) < last {
             return true;
         }
+        let jumped = last.saturating_add(LOST) < at;
         self.decoded.saturating_add(LOST) < at
-            && (self.video.start_near(at)).is_some_and(|start| start > self.decoded)
+            && (self.video.start_near(at, jumped)).is_some_and(|start| start > self.decoded)
     }
 
     /// Takes over the size the pictures are shown at. Those to come have it;
@@ -430,7 +432,7 @@ impl<'a> Projector<'a> {
         self.units = self.video.pictures(at)?;
         self.decoder = Decoder::new(&self.video.codec)?;
         self.held = Held::default();
-        self.decoded = self.video.start_near(at).unwrap_or(i64::MIN);
+        self.decoded = self.video.start_near(at, false).unwrap_or(i64::MIN);
         self.over = false;
         self.screen.reel().fresh = true;
         Ok(())
@@ -455,7 +457,8 @@ impl<'a> Projector<'a> {
             let reel = self.screen.reel();
             !reel.fresh && reel.shown.elapsed() < SIGN_OF_LIFE
         };
-        let skip = unit.next <= at && (self.again == Some(at) || late && lively);
+        let early = unit.next <= 0;
+        let skip = early || unit.next <= at && (self.again == Some(at) || late && lively);
         let fit = self.fit;
         let mut painted = None;
         let done = self.decoder.decode(&unit.data, &mut |planes| {

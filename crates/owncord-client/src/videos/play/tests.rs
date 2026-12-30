@@ -49,3 +49,20 @@ fn no_earlier_picture_shows_when_the_size_changes() {
     thread.refit(at).unwrap();
     assert_eq!(due(&mut thread), 1);
 }
+
+/// Edge case: a video without an index. A jump ahead starts decoding again
+/// near its place; what is only late goes on.
+#[test]
+fn a_jump_ahead_needs_no_index() {
+    let file = include_bytes!("../../../tests/fixtures/videos/live.webm");
+    let video = Arc::new(Video::read(Arc::new(VideoFile::whole(file)), true).unwrap());
+    let sound = VideoSound::open(&video).unwrap();
+    let head = Playhead::over(long::Source::frames(&sound), long::Source::rate(&sound));
+    let screen = Screen::new(head, (96, 64));
+    let mut thread = Projector::new(video, &screen).unwrap();
+    thread.decode(0).unwrap();
+    let at = 1_900_000_000;
+    assert!(thread.is_elsewhere(at));
+    screen.reel().at = at;
+    assert!(!thread.is_elsewhere(at));
+}

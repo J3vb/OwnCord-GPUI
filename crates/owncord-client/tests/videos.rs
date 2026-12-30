@@ -100,6 +100,21 @@ fn a_video_is_shown_the_way_the_camera_was_held() {
     near("below right", color(picture, 0.75, 0.5), [0, 255, 0]);
 }
 
+/// Edge case: a video that was cut has pictures from before its start in the
+/// file. Neither its first picture nor what plays is one of those.
+#[test]
+fn what_was_cut_off_does_not_show() {
+    let first = number(&poster("cut.mp4").unwrap().picture);
+    assert!((first - 6.).abs() < 0.6, "{first}");
+    let mut player = Player::new("cut.mp4");
+    let mut seen = Vec::new();
+    player.until("a picture", |player| {
+        seen.extend(player.picture.as_ref().map(number));
+        !seen.is_empty()
+    });
+    assert!((seen[0] - 6.).abs() < 0.6, "{seen:?}");
+}
+
 /// A picture is made no larger than it is, and no smaller than asked for.
 #[test]
 fn a_picture_shrinks_in_whole_steps() {
