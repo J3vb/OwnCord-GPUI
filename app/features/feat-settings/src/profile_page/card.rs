@@ -14,6 +14,7 @@ use owncord_ui::{Avatar, Banner, Button, ButtonKind, Key, Text, Theme, UserText}
 use super::ProfilePage;
 use crate::narrow::narrow;
 use crate::pages::section;
+use crate::search::sought;
 use crate::window::window_size;
 
 /// The banner's height.
@@ -24,6 +25,15 @@ const PICTURE: f32 = 80.;
 const MENU: f32 = 224.;
 /// The window's, page's and card's edges beside the banner.
 const EDGES: f32 = 40.;
+/// The labels of the folded fields: a search for one unfolds them.
+const FIELDS: [Key; 6] = [
+    Key::ProfileDisplayName,
+    Key::ProfileAbout,
+    Key::PictureChange,
+    Key::PictureChangeBanner,
+    Key::ProfileBannerColour,
+    Key::UsernameLabel,
+];
 
 impl ProfilePage {
     /// The Profile section of the user shown as `status`; `username_row`
@@ -35,7 +45,7 @@ impl ProfilePage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let editor = self.open.then(|| {
+        let editor = (self.open || sought(&FIELDS, cx)).then(|| {
             div()
                 .px(px(16.))
                 .pb(px(8.))
