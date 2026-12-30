@@ -9,14 +9,14 @@
 )]
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use gpui::TestAppContext;
 use owncord_bridge::{RuntimeSlot, Tokio};
-use owncord_client::downloads::{FileSaver, SaveError};
+use owncord_client::downloads::{FileSaver, Progress, SaveError};
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
 use owncord_services::Downloads;
@@ -29,6 +29,8 @@ struct Saver {
     fail: AtomicBool,
     open: AtomicBool,
     waiting: Mutex<Vec<Waker>>,
+    /// The progress of the last download that started.
+    last: Mutex<Option<Arc<Progress>>>,
 }
 
 impl Saver {
@@ -48,12 +50,13 @@ impl FileSaver for Shared {
         session: SessionId,
         _: String,
         _: PathBuf,
-        progress: Arc<AtomicU64>,
+        progress: Arc<Progress>,
     ) -> BoxFuture<'static, Result<u64, SaveError>> {
         assert_eq!(session, self::session());
         let s = Arc::clone(&self.0);
         s.saves.fetch_add(1, Ordering::SeqCst);
-        progress.store(50, Ordering::SeqCst);
+        progress.add(50);
+        *s.last.lock().unwrap() = Some(Arc::clone(&progress));
         Box::pin(std::future::poll_fn(move |cx| {
             if !s.open.load(Ordering::SeqCst) {
                 s.waiting.lock().unwrap().push(cx.waker().clone());
@@ -157,6 +160,48 @@ fn a_failed_download_shows_and_can_be_tried_again(cx: &mut TestAppContext) {
     stop(cx);
 }
 
+fn cancel(cx: &mut TestAppContext) {
+    cx.update(|cx| Downloads::cancel(session(), "f1", cx));
+}
+
+/// Edge case: a stopped download says nothing, and a new try right after it
+/// is left alone when the stopped one ends.
+#[gpui::test]
+fn a_stopped_download_is_gone_and_does_not_touch_the_next_try(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let saver = start(cx);
+    assert!(save(cx));
+    cancel(cx);
+    assert!(state(cx).is_none(), "the card shows its size again");
+    assert!(save(cx), "it can start again at once");
+    cx.run_until_parked();
+    assert!(matches!(state(cx), Some(Download::Running { .. })));
+    saver.release();
+    assert!(settled(cx).is_none());
+    assert_eq!(saver.saves.load(Ordering::SeqCst), 2);
+    let said = cx.update(|cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1, "only the second try says it saved");
+    stop(cx);
+}
+
+/// Edge case: a stop that comes while the file is being put in its place is
+/// too late, and the download ends as saved.
+#[gpui::test]
+fn a_stop_that_comes_too_late_changes_nothing(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let saver = start(cx);
+    assert!(save(cx));
+    let progress = saver.last.lock().unwrap().clone().unwrap();
+    assert!(progress.finish());
+    cancel(cx);
+    assert!(matches!(state(cx), Some(Download::Running { .. })));
+    saver.release();
+    assert!(settled(cx).is_none());
+    let said = cx.update(|cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.last().map(|t| t.message.as_str()), Some("Saved x"));
+    stop(cx);
+}
+
 /// A saver that keeps opened files in a folder of its own.
 struct Opening(Arc<Saver>, PathBuf);
 
@@ -166,7 +211,7 @@ impl FileSaver for Opening {
         session: SessionId,
         id: String,
         dest: PathBuf,
-        progress: Arc<AtomicU64>,
+        progress: Arc<Progress>,
     ) -> BoxFuture<'static, Result<u64, SaveError>> {
         Shared(Arc::clone(&self.0)).save(session, id, dest, progress)
     }
