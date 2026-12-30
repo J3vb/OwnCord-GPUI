@@ -6,7 +6,6 @@ mod bare_field;
 mod button;
 mod button_ring;
 mod calling;
-mod key_chip;
 mod menu_entries;
 mod menu_head;
 mod menu_mark;
@@ -38,7 +37,6 @@ mod paste;
 mod popover;
 
 pub use calling::calling;
-pub use key_chip::{key_chip, key_hint};
 use menu_entries::{browser_entry, detailed_row, header_row, keyed_entry, red_entry, server_entry};
 pub use menu_head::MenuTile;
 pub use menu_mark::MenuMark;

@@ -925,7 +925,7 @@ impl SettingsWindow {
                     self.search_box(cx)
                         .w(px(if narrow(cx) { 190. } else { 240. })),
                 )
-                .child(owncord_ui::kit::key_chip("ESC", cx))
+                .child(pages::key_chip("ESC", cx))
         } else if self.search_open || !self.query.is_empty() {
             bar.child(self.search_box(cx).flex_1().min_w_0())
         } else {
@@ -1312,7 +1312,7 @@ pub(crate) fn shortcut_rows(group: &keybinds::ShortcutGroup, cx: &App) -> Vec<An
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .children(chips.into_iter().map(|k| owncord_ui::kit::key_chip(k, cx)));
+                .children(chips.into_iter().map(|k| pages::key_chip(k, cx)));
             let note = r.note.map(|n| Text::new(n).resolve());
             Some(row(r.label, note, control, cx))
         })

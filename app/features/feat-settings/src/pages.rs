@@ -18,6 +18,7 @@ use crate::narrow::narrow;
 use crate::search::{found_in, marked, normalized};
 
 mod setting_row;
+pub use owncord_ui::components::key_chip;
 pub use setting_row::{RowLabel, row};
 
 /// A tab's label.

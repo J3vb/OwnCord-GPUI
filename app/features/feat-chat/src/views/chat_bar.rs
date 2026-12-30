@@ -13,7 +13,7 @@ use gpui::{
 };
 use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::components::key_chip;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, Key, Text, Theme, pressable};
 
@@ -207,13 +207,12 @@ pub(super) fn key_hints(window: &Window, cx: &App) -> Option<AnyElement> {
             .items_center()
             .gap(t.space.s1)
             .child(
-                div()
+                key_chip(Text::new(keys).resolve(), cx)
                     .px(px(5.))
-                    .font_family(MONO_FONT)
-                    .rounded(t.radius.sm)
-                    .border_1()
+                    .py_0()
                     .border_color(c.border_control)
-                    .child(Text::new(keys).resolve()),
+                    .text_size(t.text.xxs)
+                    .text_color(c.text_muted),
             )
             .child(Text::new(does).resolve())
     };

@@ -9,8 +9,8 @@ use gpui::{
 };
 use owncord_client::types::{IncomingCall, SessionId, UserStatus};
 use owncord_services::{Spot, avatar_picture};
+use owncord_ui::components::key_chip;
 use owncord_ui::components::{status_color, status_label};
-use owncord_ui::kit::key_hint;
 use owncord_ui::{Avatar, AvatarPicture, Key, Text, Theme, ThemeTokens, UserText};
 use owncord_viewmodel::ViewModels;
 
@@ -170,6 +170,14 @@ pub(super) fn meta(
 pub(super) fn keys(cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     let word = |key| div().ml(px(5.)).mr(px(12.)).child(Text::new(key).resolve());
+    let chip = |key| {
+        key_chip(Text::new(key).resolve(), cx)
+            .px(px(4.))
+            .py_0()
+            .border_color(t.colors.border_control)
+            .line_height(px(14.))
+            .text_color(t.colors.text_muted)
+    };
     div()
         .px(px(12.))
         .pb(px(6.))
@@ -178,8 +186,8 @@ pub(super) fn keys(cx: &App) -> gpui::Div {
         .items_center()
         .text_size(t.text.xs)
         .text_color(t.colors.text_muted)
-        .child(key_hint(Text::new(Key::CallCardAcceptKey).resolve(), cx))
+        .child(chip(Key::CallCardAcceptKey))
         .child(word(Key::CallCardAcceptWord))
-        .child(key_hint(Text::new(Key::CallCardDeclineKey).resolve(), cx))
+        .child(chip(Key::CallCardDeclineKey))
         .child(word(Key::CallCardDeclineWord))
 }
