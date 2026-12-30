@@ -29,7 +29,8 @@ impl Com {
         });
         // SAFETY: a plain call; undone in `Drop` when it succeeded.
         let started = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        started.is_ok().then_some(Self {
+        // Not `then_some`: a `Self` that is not returned would undo a start (G-660).
+        started.is_ok().then(|| Self {
             _thread: std::marker::PhantomData,
         })
     }

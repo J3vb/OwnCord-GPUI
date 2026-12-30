@@ -6,7 +6,6 @@
 //! `Client/src-tauri/src/media_activity/win.rs`.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::Media::Control::{
@@ -15,7 +14,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 
-use super::{PlayingSong, caught_up_position_ms, ticks_ms};
+use super::{PlayingSong, Reading, caught_up_position_ms, ticks_ms};
 use crate::windows::com::Com;
 
 /// The longest a caller waits; the read itself may go on behind it.
@@ -25,22 +24,6 @@ const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
 
 /// The session manager, asked for once. A failed request is not kept.
 static MANAGER: Mutex<Option<Manager>> = Mutex::new(None);
-/// Set while a read runs, so that reads do not pile up behind a stalled one.
-static READING: AtomicBool = AtomicBool::new(false);
-
-struct Reading;
-
-impl Reading {
-    fn start() -> Option<Self> {
-        (!READING.swap(true, Ordering::AcqRel)).then_some(Self)
-    }
-}
-
-impl Drop for Reading {
-    fn drop(&mut self) {
-        READING.store(false, Ordering::Release);
-    }
-}
 
 pub(super) async fn playing_songs(skip: fn(&str) -> bool) -> Option<Vec<PlayingSong>> {
     let reading = Reading::start()?;

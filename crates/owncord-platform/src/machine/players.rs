@@ -56,6 +56,31 @@ pub async fn playing_songs(skip: fn(&str) -> bool) -> Option<Vec<PlayingSong>> {
     os::playing_songs(skip).await
 }
 
+/// Held while Windows is asked, so that reads do not pile up behind a stalled
+/// one. One at a time in the whole process.
+#[cfg(any(windows, test))]
+struct Reading;
+
+#[cfg(any(windows, test))]
+static READING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(windows, test))]
+impl Reading {
+    /// `None` while another one is held.
+    fn start() -> Option<Self> {
+        let free = !READING.swap(true, std::sync::atomic::Ordering::AcqRel);
+        // `then_some` would make one here and drop it, which frees the flag (G-660).
+        free.then(|| Self)
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Drop for Reading {
+    fn drop(&mut self) {
+        READING.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Where a song is that plays on since the player last said so: Windows only
 /// writes the position down at play, pause and seek. Both times are Windows
 /// ticks (100 ns since 1601). No such time, or one in the future, adds nothing.
@@ -91,6 +116,17 @@ mod tests {
 
     const SECOND: i64 = 10_000_000;
     const SAID: i64 = 132_000_000_000_000_000;
+
+    #[test]
+    fn a_stalled_read_keeps_every_later_one_out() {
+        let stalled = Reading::start();
+        assert!(stalled.is_some());
+        for _ in 0..3 {
+            assert!(Reading::start().is_none());
+        }
+        drop(stalled);
+        assert!(Reading::start().is_some(), "free once it is done");
+    }
 
     #[test]
     fn a_position_catches_up_with_the_time_since_it_was_said() {
