@@ -8,6 +8,7 @@
 //! one-time import from the current client maps onto. Never reuse a key for
 //! a different meaning; add a new key (and a migration if old values move).
 
+mod keys;
 mod unlisted;
 
 use std::sync::Arc;
@@ -333,12 +334,23 @@ pub const PUSH_TO_TALK_RELEASE_MS: &str = "voice.push_to_talk_release_ms";
 pub const MUTE_KEY: &str = "voice.mute_key";
 /// `voice.deafen_key`: as [`MUTE_KEY`].
 pub const DEAFEN_KEY: &str = "voice.deafen_key";
-/// `voice.disconnect_key`: as [`MUTE_KEY`], in our own window only; 0 is
-/// no key.
+/// `voice.disconnect_key`: leaves the call, in our own window only. These
+/// keys are stored as [`crate::keybinds::KeyCombo`] codes; 0 is no key.
 pub const DISCONNECT_KEY: &str = "voice.disconnect_key";
-/// `voice.streamer_key`: the key that turns streamer mode on and off with
-/// Ctrl+Shift; 0 is no key.
+/// `voice.streamer_key`: turns streamer mode on and off.
 pub const STREAMER_KEY: &str = "voice.streamer_key";
+/// `app.key_search`: searches the messages.
+pub const SEARCH_KEY: &str = "app.key_search";
+/// `app.key_upload`: chooses files to upload.
+pub const UPLOAD_KEY: &str = "app.key_upload";
+/// `app.key_emoji`: the emoji picker.
+pub const EMOJI_KEY: &str = "app.key_emoji";
+/// `app.key_gif`: the GIF picker.
+pub const GIF_KEY: &str = "app.key_gif";
+/// `app.key_camera`: the camera on or off.
+pub const CAMERA_KEY: &str = "app.key_camera";
+/// `app.key_screen_share`: shares a screen, or stops.
+pub const SCREEN_SHARE_KEY: &str = "app.key_screen_share";
 /// `voice.keys_bound`: the desktop's portal holds the voice keys, so the
 /// next start asks for them again. No page shows it.
 pub const KEYS_BOUND: &str = "voice.keys_bound";
@@ -905,20 +917,6 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Int(0x44),
                 &["shortcut", "hotkey", "keybind"],
             ),
-            def(
-                DISCONNECT_KEY,
-                Voice,
-                Int { min: 0, max: 255 },
-                SettingValue::Int(0),
-                &["shortcut", "hotkey", "hang up", "leave"],
-            ),
-            def(
-                STREAMER_KEY,
-                Voice,
-                Int { min: 0, max: 255 },
-                SettingValue::Int(0),
-                &["shortcut", "hotkey", "stream", "hide"],
-            ),
             def(KEYS_BOUND, Voice, Bool, SettingValue::Bool(false), &[]),
             def(SELF_MUTED, Voice, Bool, SettingValue::Bool(false), &[]),
             def(SELF_DEAFENED, Voice, Bool, SettingValue::Bool(false), &[]),
@@ -1069,6 +1067,7 @@ pub fn all() -> &'static [SettingDef] {
                 &["game", "playing", "activity", "status"],
             ),
         ];
+        all.extend(keys::keys());
         all.extend(unlisted::unlisted());
         all
     })
