@@ -18,6 +18,7 @@ use crate::narrow::narrow;
 use crate::search::{found_in, marked, normalized};
 
 mod setting_row;
+pub use owncord_ui::components::key_chip;
 pub use setting_row::{RowLabel, row};
 
 /// A tab's label.
@@ -349,24 +350,6 @@ pub fn section_with(
                         .child(r)
                 })),
         )
-        .into_any_element()
-}
-
-/// A key chip, as the title bar's Esc chip.
-pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let t = Theme::of(cx);
-    let c = t.colors;
-    div()
-        .flex_none()
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(t.radius.sm)
-        .border_1()
-        .border_color(c.border)
-        .bg(c.bg_tertiary)
-        .text_size(t.text.xxs)
-        .text_color(c.text_muted)
-        .child(text.into())
         .into_any_element()
 }
 
