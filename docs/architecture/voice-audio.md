@@ -37,7 +37,8 @@
   its speech probability; its output is used only with the enhanced
   suppression on. The gate opens on 3 voiced frames, closes after 50 quiet
   ones and lets the first half second through; the voice runs 5 frames
-  behind it, so the attack does not clip a word. After a pause of 15 frames
+  behind it, or what the user set for the enhanced suppression (D-641), so the
+  attack does not clip a word. After a pause 10 frames longer than that
   in an open gate it catches up and goes on without that delay, which
   comes back when the gate closes (`audio/lookahead.rs`). A closed gate sends
   digital silence. Automatic sensitivity places the threshold between the
@@ -49,6 +50,10 @@
   small lock; a level older than 250 ms reads as no microphone. The client
   counts the watchers (`MicWatch`, dropped with the screen), so an engine
   that was busy still learns the last state.
+- Microphone test (UI-220): `MicPreview::Hear` plays the frames that would be
+  sent on the chosen output, outside a call (`audio/hear_self.rs`). `MicTest`
+  asks for it while it lives; a call that starts ends it, and the test does not
+  come back after the call.
 - Publish: once the room is live, keyed and secured and the microphone is
   not muted, the engine publishes it (`TrackSource::Microphone`, bounded at
   10 s, given up when the room goes). A publication the media server took
@@ -164,6 +169,9 @@
   is left waiting on a thread of its own, at most twice on one device; the
   device opens again once a start came through. The speaker opens before the
   microphone, so the call is heard meanwhile.
+- A user without a microphone can ask for one again
+  (`VoiceDirective::RetryMicrophone`): the devices are listed anew and the
+  refused ones tried at once. What was reported stays until one works.
 - Sound-server restart (D-259): the 2 s listing notices that the
   connection is gone (or that a better backend is up), connects anew and
   opens both streams on it. A connection attempt that failed is not

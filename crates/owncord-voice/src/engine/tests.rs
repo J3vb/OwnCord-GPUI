@@ -35,10 +35,10 @@ use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_transport::{AddrPolicy, ServerAddr};
 use owncord_voice_api::{
     DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, EngineBusy,
-    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerVolume,
-    PictureSize, ShareRights, SharedSound, VOICE_QUEUE_CAPACITY, VideoKind, VideoSource,
-    VideoState, VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
-    VoiceOutputReceiver, VoiceOwner, VoiceParticipant, VoiceToken, test_security,
+    EngineState, JoinAttempt, KeyRole, MicPreview, OutboundSignal, PeerAnnounce, PeerOffer,
+    PeerVolume, PictureSize, ShareRights, SharedSound, VOICE_QUEUE_CAPACITY, VideoKind,
+    VideoSource, VideoState, VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput,
+    VoiceOutputKind, VoiceOutputReceiver, VoiceOwner, VoiceParticipant, VoiceToken, test_security,
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{mpsc, oneshot};

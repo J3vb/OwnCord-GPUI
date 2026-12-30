@@ -4,20 +4,18 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, FocusHandle, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, px,
-};
+use gpui::{AnyElement, App, FocusHandle, IntoElement, Window};
 use owncord_client::settings::registry;
 use owncord_ui::components::{Segments, section_card};
 use owncord_ui::kit::IconName;
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text};
 use owncord_viewmodel::SettingsTab;
 
 use crate::narrow::narrow;
 use crate::search::{found_in, marked, normalized};
 
 mod setting_row;
+pub use owncord_ui::components::key_chip;
 pub use setting_row::{RowLabel, field, row};
 
 /// A tab's label.
@@ -145,6 +143,8 @@ const VOICE_VIDEO: &[Setting] = {
         mic::SENSITIVITY,
         mic::NOISE,
         Setting::new(registry::ENHANCED_SUPPRESSION, Key::MicNoise),
+        crate::mic_test::TEST,
+        crate::voice_buffer::BUFFER,
         mic::ECHO,
         mic::GAIN,
         camera::DEVICE,
@@ -336,24 +336,6 @@ pub fn section_with(
 ) -> AnyElement {
     let heading = marked(Text::new(title).resolve().to_uppercase().into(), cx);
     section_card(heading, aside, rows, cx)
-}
-
-/// A key chip, as the title bar's Esc chip.
-pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let t = Theme::of(cx);
-    let c = t.colors;
-    div()
-        .flex_none()
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(t.radius.sm)
-        .border_1()
-        .border_color(c.border)
-        .bg(c.bg_tertiary)
-        .text_size(t.text.xxs)
-        .text_color(c.text_muted)
-        .child(text.into())
-        .into_any_element()
 }
 
 /// What a [`segments`] control does with the option picked.

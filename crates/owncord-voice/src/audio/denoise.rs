@@ -7,7 +7,7 @@ use owncord_voice_api::{AudioProcessing, Sensitivity};
 
 use super::frames::{FRAME, clamp_i16};
 use super::gate::{VoiceGate, slider_db};
-use super::lookahead::Lookahead;
+use super::lookahead::{LOOKAHEAD, Lookahead};
 use super::noise_floor::NoiseFloor;
 
 /// Frames whose loudest level makes one report to the noise-floor estimate.
@@ -134,6 +134,21 @@ impl Auto {
     }
 }
 
+/// The enhanced suppression runs: it works on top of the normal one.
+pub(super) fn enhances(s: &AudioProcessing) -> bool {
+    s.noise_suppression && s.enhanced_suppression
+}
+
+/// Frames the voice runs behind the gate: the user's own number with the
+/// enhanced suppression.
+pub(super) fn buffer(s: &AudioProcessing) -> usize {
+    if enhances(s) {
+        usize::from(s.voice_buffer_ms.div_ceil(10))
+    } else {
+        LOOKAHEAD
+    }
+}
+
 /// The voice gate with what runs around it.
 pub(super) struct Gated {
     pub(super) gate: VoiceGate,
@@ -146,9 +161,10 @@ pub(super) struct Gated {
 }
 
 impl Gated {
-    /// The gate `sensitivity` asks for (`None`: everything is sent). It
-    /// starts open; automatic sensitivity starts from what was `learned`.
-    pub(super) fn new(sensitivity: Sensitivity, learned: Option<f32>) -> Option<Self> {
+    /// The gate `settings` ask for (`None`: everything is sent). It starts
+    /// open; automatic sensitivity starts from what was `learned`.
+    pub(super) fn new(settings: &AudioProcessing, learned: Option<f32>) -> Option<Self> {
+        let sensitivity = settings.sensitivity;
         let auto = (sensitivity == Sensitivity::Auto).then(|| Auto::new(learned));
         let db = match (&auto, sensitivity) {
             (Some(auto), _) => auto.floor.threshold_db(),
@@ -159,7 +175,7 @@ impl Gated {
             gate: VoiceGate::new(db),
             threshold_db: db,
             auto,
-            late: Lookahead::new(),
+            late: Lookahead::new(buffer(settings)),
         })
     }
 

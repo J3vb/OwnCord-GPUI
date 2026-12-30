@@ -8,27 +8,43 @@ use std::collections::VecDeque;
 
 use super::frames::{FRAME, clamp_i16};
 
-/// Frames the voice runs behind the gate.
+/// Frames the voice runs behind the gate, unless the user set another number.
 pub(super) const LOOKAHEAD: usize = 5;
-/// A pause this long is skipped in part: the frames it leaves out, and 100 ms
-/// for the tail of the last word.
-#[expect(clippy::cast_possible_truncation, reason = "5")]
-const PAUSE: u32 = LOOKAHEAD as u32 + 10;
+/// The most the user can set.
+const MOST: usize = 30;
+/// A pause is skipped in part once it is longer than the frames that leaves
+/// out by this much (100 ms), for the tail of the last word.
+const TAIL: usize = 10;
 
 /// The voice on its way behind the gate.
 pub(super) struct Lookahead {
     late: VecDeque<[i16; FRAME]>,
-    /// How many frames it runs behind: [`LOOKAHEAD`], or none once it caught
-    /// up.
+    /// How many frames it runs behind the next time the gate opens.
+    depth: usize,
+    /// How many it runs behind now; none once it caught up.
     behind: usize,
 }
 
 impl Lookahead {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(depth: usize) -> Self {
+        let depth = depth.min(MOST);
         Self {
-            late: VecDeque::with_capacity(LOOKAHEAD + 1),
-            behind: LOOKAHEAD,
+            late: VecDeque::with_capacity(MOST + 1),
+            depth,
+            behind: depth,
         }
+    }
+
+    /// Runs `depth` frames behind the gate from its next closing on: a voice
+    /// on its way is neither held up nor cut.
+    pub(super) fn set_depth(&mut self, depth: usize) {
+        self.depth = depth.min(MOST);
+    }
+
+    /// The frames the next word runs behind the gate.
+    #[cfg(test)]
+    pub(super) fn depth(&self) -> usize {
+        self.depth
     }
 
     /// Forgets the voice on its way.
@@ -41,14 +57,17 @@ impl Lookahead {
     /// how many frames an open gate has heard nothing.
     pub(super) fn pass(&mut self, frame: &mut [i16; FRAME], open: bool, quiet: u32) {
         if !open {
-            self.behind = LOOKAHEAD;
+            self.behind = self.depth;
+            // Nobody hears these: a shorter delay leaves them out.
+            let skip = self.late.len().saturating_sub(self.behind);
+            self.late.drain(..skip);
         }
         self.late.push_back(*frame);
         let out = (self.late.len() > self.behind)
             .then(|| self.late.pop_front())
             .flatten()
             .filter(|_| open);
-        let catches_up = open && quiet >= PAUSE && self.behind > 0;
+        let catches_up = open && self.behind > 0 && pause_covers(self.behind, quiet);
         match out {
             Some(out) if catches_up => {
                 // The frames between are left out, all of them quiet.
@@ -59,6 +78,11 @@ impl Lookahead {
             out => *frame = out.unwrap_or([0; FRAME]),
         }
     }
+}
+
+/// Whether a pause of `quiet` frames is long enough to leave out `behind`.
+fn pause_covers(behind: usize, quiet: u32) -> bool {
+    usize::try_from(quiet).is_ok_and(|quiet| quiet >= behind + TAIL)
 }
 
 /// Fades from `from` to `frame` over the frame.
@@ -92,7 +116,7 @@ mod tests {
         fn new() -> Self {
             let mut rig = Self {
                 gate: VoiceGate::new(-40.0),
-                lookahead: Lookahead::new(),
+                lookahead: Lookahead::new(LOOKAHEAD),
                 next: 1,
             };
             rig.hear(60, VOICE);
@@ -136,12 +160,12 @@ mod tests {
     /// The jump over the pause does not click.
     #[test]
     fn the_frames_left_out_are_faded_over() {
-        let mut lookahead = Lookahead::new();
+        let mut lookahead = Lookahead::new(LOOKAHEAD);
         for _ in 0..LOOKAHEAD {
             lookahead.pass(&mut [1_000; FRAME], true, 0);
         }
         let mut frame = [-1_000; FRAME];
-        lookahead.pass(&mut frame, true, PAUSE);
+        lookahead.pass(&mut frame, true, 15);
         let step = frame.windows(2).map(|w| (w[1] - w[0]).abs()).max();
         assert!(frame[0] > 990 && step < Some(6), "{step:?}");
         assert_eq!(frame.last(), Some(&-1_000));
@@ -156,5 +180,26 @@ mod tests {
         let mut start = [None; 7];
         start[5..].fill(Some(5));
         assert_eq!(rig.hear(7, VOICE), start);
+    }
+
+    /// Edge case: the buffer changes in the middle of a word. That one goes
+    /// on whole, and the next one has the new delay, longer or shorter.
+    #[test]
+    fn another_depth_counts_from_the_next_word() {
+        let mut rig = Rig::new();
+        rig.lookahead.set_depth(20);
+        assert_eq!(rig.hear(7, VOICE), [Some(5); 7]);
+        rig.hear(60, PAUSED);
+        assert_eq!(rig.hear(25, VOICE).last(), Some(&Some(20)));
+        rig.lookahead.set_depth(0);
+        assert_eq!(rig.hear(7, VOICE), [Some(20); 7]);
+        // Longer again after it caught up: nothing is held up either.
+        rig.hear(35, PAUSED);
+        assert_eq!(rig.hear(2, VOICE), [Some(0); 2]);
+        rig.lookahead.set_depth(10);
+        assert_eq!(rig.hear(2, VOICE), [Some(0); 2]);
+        rig.lookahead.set_depth(2);
+        rig.hear(60, PAUSED);
+        assert_eq!(rig.hear(7, VOICE).last(), Some(&Some(2)));
     }
 }

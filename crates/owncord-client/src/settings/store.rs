@@ -159,6 +159,7 @@ fn processing_view(group: &GroupValues) -> AudioProcessing {
         echo_cancellation: group.bool(registry::ECHO_CANCELLATION),
         noise_suppression: group.bool(registry::NOISE_SUPPRESSION),
         enhanced_suppression: group.bool(registry::ENHANCED_SUPPRESSION),
+        voice_buffer_ms: u16::try_from(group.int(registry::VOICE_BUFFER_MS)).unwrap_or(100),
         auto_gain: group.bool(registry::AUTO_GAIN),
         input_volume: volume(registry::INPUT_VOLUME),
         output_volume: volume(registry::OUTPUT_VOLUME),
@@ -617,6 +618,7 @@ mod tests {
             (registry::AUTO_SENSITIVITY, SettingValue::Bool(false)),
             (registry::INPUT_VOLUME, SettingValue::Int(150)),
             (registry::ENHANCED_SUPPRESSION, SettingValue::Bool(true)),
+            (registry::VOICE_BUFFER_MS, SettingValue::Int(40)),
         ])
         .unwrap();
         assert_eq!(
@@ -625,6 +627,7 @@ mod tests {
                 sensitivity: Sensitivity::Manual(70),
                 input_volume: PeerVolume::new(150),
                 enhanced_suppression: true,
+                voice_buffer_ms: 40,
                 ..AudioProcessing::default()
             }
         );

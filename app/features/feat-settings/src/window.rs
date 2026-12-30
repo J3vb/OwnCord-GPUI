@@ -266,7 +266,7 @@ impl SettingsWindow {
                 if open && navigator.update(cx, |n, _| n.take_close_request()) {
                     this.close(window, cx);
                 }
-                this.follow_microphone(cx);
+                this.follow_microphone(window, cx);
                 this.follow_devices(cx);
                 this.follow_camera(cx);
                 let shown = this.shown_tab(cx);
@@ -375,7 +375,7 @@ impl SettingsWindow {
             this.opened(window, cx);
             this.sync_pages(window, cx);
             this.load_privacy_if_shown(cx);
-            this.follow_microphone(cx);
+            this.follow_microphone(window, cx);
             this.follow_devices(cx);
         }
         this
@@ -435,12 +435,12 @@ impl SettingsWindow {
     }
 
     /// Starts and stops the microphone part with its page.
-    fn follow_microphone(&mut self, cx: &mut Context<Self>) {
+    fn follow_microphone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shown_tab(cx) != Some(SettingsTab::VoiceVideo) {
             self.microphone = None;
         } else if self.microphone.is_none() {
             let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-            let microphone = cx.new(|cx| MicrophoneSettings::new(models, actions, cx));
+            let microphone = cx.new(|cx| MicrophoneSettings::new(models, actions, window, cx));
             // The window draws its parts, so it draws again when they change.
             cx.observe(&microphone, |_, _, cx| cx.notify()).detach();
             self.microphone = Some(microphone);
