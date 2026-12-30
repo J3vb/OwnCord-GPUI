@@ -391,7 +391,10 @@ async fn a_part_of_a_video_says_where_it_goes() {
     assert_eq!((part.start, part.total), (100, 1000));
     assert_eq!(part.bytes, [7; 100]);
     let paths = seen.lock().unwrap().clone();
-    assert_eq!(paths, [("/api/v1/files/f1.mp4".to_owned(), true)]);
+    assert_eq!(
+        paths,
+        [("/api/v1/files/f1.mp4 bytes=100-199".to_owned(), true)]
+    );
 }
 
 async fn part(
@@ -451,9 +454,9 @@ async fn a_part_is_asked_for_without_the_extension_when_that_is_refused() {
     assert_eq!(
         paths,
         [
-            "/api/v1/files/f1.mp4",
-            "/api/v1/files/f1",
-            "/api/v1/files/f1"
+            "/api/v1/files/f1.mp4 bytes=100-199",
+            "/api/v1/files/f1 bytes=100-199",
+            "/api/v1/files/f1 bytes=100-199"
         ]
     );
 }
