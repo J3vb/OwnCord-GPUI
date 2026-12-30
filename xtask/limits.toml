@@ -44,8 +44,7 @@
 "app/features/feat-settings/src/notifications.rs" = 600
 "app/features/feat-settings/src/profile_page.rs" = 600
 "app/features/feat-settings/src/standing.rs" = 750
-"app/features/feat-settings/src/voice_keys.rs" = 800
-"app/features/feat-settings/src/window.rs" = 1450
+"app/features/feat-settings/src/window.rs" = 1400
 "app/owncord-app/src/actions/chat.rs" = 900
 "app/owncord-services/src/clips.rs" = 550
 "app/owncord-ui/src/components.rs" = 900
@@ -127,7 +126,7 @@
 "app/owncord-viewmodel MessageWindow::apply_kind" = 120
 "crates/owncord-client VoiceOrchestrator::apply_signal" = 190
 "crates/owncord-client VoiceOrchestrator::keep" = 120
-"crates/owncord-client all" = 580
+"crates/owncord-client all" = 570
 "crates/owncord-client map_settings" = 230
 "crates/owncord-core DeltaAccumulator::add" = 130
 "crates/owncord-core DeltaView::apply" = 180

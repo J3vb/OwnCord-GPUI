@@ -31,8 +31,7 @@ pub use actions::{CallActions, EachPreview};
 pub use call_ui::{Build, BuildVolumes, CallUi, KeepLength, OnPress};
 pub(crate) use call_ui::{Own, Pickers, above_buttons, keep_length};
 use follow::{camera_on, follow_choices, follow_watching};
-pub use key_bindings::{CALL_CONTEXT, ToggleCamera, ToggleFullScreen, bind_keys};
-use key_bindings::{CameraOffOrPaste, paste};
+pub use key_bindings::{CALL_CONTEXT, ToggleCamera, ToggleFullScreen, bind_keys, rebind};
 pub use music::Music;
 use noise::NoiseButton;
 use people::shared_volumes::PersonVolumes;
@@ -59,35 +58,7 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
         music: music.clone(),
     };
     popout::init(models, &actions, &own, cx);
-    {
-        // Above the button that is on the screen.
-        let (models, preview) = (models.clone(), preview.clone());
-        cx.on_action(move |_: &ToggleCamera, cx| {
-            let m = models.read(cx);
-            if !m.voice.read(cx).held() {
-                // Outside a call the keys paste, which here is plain text.
-                return paste(cx);
-            }
-            let place = if m.call_grid.read(cx).out() {
-                PreviewPlace::CallWindow
-            } else if m.call_open(cx) {
-                PreviewPlace::CallView
-            } else {
-                PreviewPlace::Panel
-            };
-            preview.update(cx, |p, cx| p.press(place, cx));
-        });
-    }
-    {
-        let (models, actions) = (models.clone(), Rc::clone(&actions));
-        cx.on_action(move |_: &CameraOffOrPaste, cx| {
-            if camera_on(&models, cx) {
-                actions.set_camera(false, cx);
-            } else {
-                paste(cx);
-            }
-        });
-    }
+    key_bindings::handle(models, &actions, &preview, &shares, cx);
     let view =
         {
             let (models, actions) = (models.clone(), Rc::clone(&actions));

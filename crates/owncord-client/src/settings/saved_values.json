@@ -1,4 +1,10 @@
 {
+  "app.key_camera": [0, 6143],
+  "app.key_emoji": [0, 6143],
+  "app.key_gif": [0, 6143],
+  "app.key_screen_share": [0, 6143],
+  "app.key_search": [0, 6143],
+  "app.key_upload": [0, 6143],
   "app.close_to_tray": [true, false],
   "app.developer_mode": [true, false],
   "app.feedback": ["none", "due", "done"],
@@ -71,7 +77,7 @@
   "voice.camera_device_name": ["usb-1", ""],
   "voice.camera_quality": ["low", "medium", "high", "source"],
   "voice.deafen_key": [1, 255],
-  "voice.disconnect_key": [0, 255],
+  "voice.disconnect_key": [0, 6143],
   "voice.dm_call_height": [0, 2000],
   "voice.echo_cancellation": [true, false],
   "voice.enhanced_suppression": [true, false],
@@ -99,6 +105,6 @@
   "voice.share_fps": ["15", "30", "60"],
   "voice.share_mode": ["detail", "motion"],
   "voice.share_quality": ["low", "medium", "high", "source"],
-  "voice.streamer_key": [0, 255],
+  "voice.streamer_key": [0, 6143],
   "voice.video_format": ["auto", "vp8", "h264", "vp9"]
 }

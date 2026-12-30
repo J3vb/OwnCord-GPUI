@@ -40,6 +40,7 @@ pub mod moderation_words;
 pub mod overlay;
 pub mod popover;
 pub mod qr;
+pub mod rebind;
 mod reveal;
 pub mod rich_text;
 mod row_focus;
