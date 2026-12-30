@@ -14,9 +14,10 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, HighlightStyle, InteractiveElement as _, InteractiveText,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, UnderlineStyle, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, FontWeight, HighlightStyle, InteractiveElement as _,
+    InteractiveText, IntoElement, MouseMoveEvent, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, UnderlineStyle, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChatMessageKind, GroupEvent, MessageKind, MessageRow, UserId};
 use owncord_services::Spot;
@@ -272,7 +273,7 @@ pub(crate) fn pin_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
         *link = Some(start..text.len());
     }
     Some(KindLine {
-        icon: IconName::Pin,
+        icon: IconName::MapPin,
         text: text.into(),
         message_link,
         pins_link,
@@ -313,19 +314,41 @@ fn sentence(
         return div().min_w_0().child(line.text).into_any_element();
     }
     links.sort_by_key(|(range, _)| range.start);
-    let color = Theme::of(cx).colors.text_link;
-    let style = HighlightStyle {
-        color: Some(color),
-        underline: Some(UnderlineStyle {
-            thickness: px(1.),
-            color: Some(color),
-            wavy: false,
-        }),
-        ..HighlightStyle::default()
-    };
     let (ranges, opens): (Vec<_>, Vec<_>) = links.into_iter().unzip();
-    let text =
-        StyledText::new(line.text).with_highlights(ranges.iter().map(|r| (r.clone(), style)));
+    // Bold in the text's colour, underlined under the mouse, as the current
+    // client's `.pr-link`.
+    let over = window.use_keyed_state(
+        ElementId::NamedInteger("kind-over".into(), ix as u64),
+        cx,
+        |_, _| None::<usize>,
+    );
+    let color = Theme::of(cx).colors.text_normal;
+    let on = *over.read(cx);
+    let underline = UnderlineStyle {
+        thickness: px(1.),
+        color: Some(color),
+        wavy: false,
+    };
+    let styles = ranges.iter().enumerate().map(|(n, range)| {
+        let style = HighlightStyle {
+            color: Some(color),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            underline: (on == Some(n)).then_some(underline),
+            ..HighlightStyle::default()
+        };
+        (range.clone(), style)
+    });
+    let text = StyledText::new(line.text).with_highlights(styles);
+    let under = ranges.clone();
+    let follow = move |at: Option<usize>, _: MouseMoveEvent, _: &mut Window, cx: &mut App| {
+        let on = at.and_then(|at| under.iter().position(|r| r.contains(&at)));
+        if *over.read(cx) != on {
+            over.update(cx, |o, cx| {
+                *o = on;
+                cx.notify();
+            });
+        }
+    };
     let press: PressLink = Rc::new(move |at, window, cx| {
         if let Some(open) = opens.get(at) {
             open(window, cx);
@@ -341,6 +364,7 @@ fn sentence(
         .child(
             div().min_w_0().child(
                 InteractiveText::new(id, text)
+                    .on_hover(follow)
                     .on_click(ranges, move |at, window, cx| press(at, window, cx)),
             ),
         )
@@ -446,7 +470,9 @@ pub(crate) fn kind_row(
             div()
                 .debug_selector(move || format!("kind-text-{ix}"))
                 .min_w_0()
-                .text_size(t.text.md)
+                // A call's row keeps the larger text: smaller, a narrow list
+                // wraps it into another height when the call ends.
+                .text_size(if is_call { t.text.md } else { t.text.sm })
                 .text_color(text)
                 .child(sentence(ix, line, opens, window, cx)),
         )
@@ -589,7 +615,7 @@ mod tests {
             name_of: &|_| None,
         };
         let line = pin_line(&pin, &who(1)).unwrap();
-        assert_eq!(line.icon, IconName::Pin);
+        assert_eq!(line.icon, IconName::MapPin);
         assert_eq!(
             &*line.text,
             "fox pinned a message to this channel. See all pinned messages."
