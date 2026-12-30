@@ -385,6 +385,9 @@ keys! {
     /// Privacy & safety text.
     PrivacyDmHeading = "Direct messages";
     /// Privacy & safety text.
+    PrivacyDmDesc =
+        "Choose who can start a direct message with you. People you've already accepted or messaged first can still reach you.";
+    /// Privacy & safety text.
     PrivacyDmLoading = "Loading your direct message settings…";
     /// Privacy & safety text.
     PrivacyDmLoadFailed = "Couldn't load your direct message settings.";
@@ -403,7 +406,7 @@ keys! {
     PrivacyRequests = "Message requests";
     /// Privacy & safety text.
     PrivacyRequestsDesc =
-        "When this is off, a first message from someone you haven't accepted goes straight to your direct messages instead of Requests.";
+        "When this is off, a first message from someone you haven't accepted goes straight to your direct messages instead of Requests. A request you already ignored stays ignored.";
     /// Privacy & safety text.
     PrivacyRequestsDisabled = "Turn on direct messages from server members to change this.";
     /// Privacy & safety text.

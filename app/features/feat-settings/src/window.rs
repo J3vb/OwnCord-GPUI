@@ -21,7 +21,7 @@ use owncord_client::SettingValue;
 use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
-use owncord_client::types::{DeviceKind, SessionId, UserStatus};
+use owncord_client::types::{SessionId, UserStatus};
 use owncord_services::ThemeDesk;
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::status_label;
@@ -66,6 +66,7 @@ use sliders::page_sliders;
 mod nav;
 mod sliders;
 mod theme_tiles;
+mod voice_page;
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -437,7 +438,10 @@ impl SettingsWindow {
             self.microphone = None;
         } else if self.microphone.is_none() {
             let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-            self.microphone = Some(cx.new(|cx| MicrophoneSettings::new(models, actions, cx)));
+            let microphone = cx.new(|cx| MicrophoneSettings::new(models, actions, cx));
+            // The window draws its parts, so it draws again when they change.
+            cx.observe(&microphone, |_, _, cx| cx.notify()).detach();
+            self.microphone = Some(microphone);
         }
     }
 
@@ -1109,10 +1113,11 @@ impl SettingsWindow {
     fn page(&self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
             SettingsTab::PrivacySafety => {
-                let mut page = self.standing.update(cx, |s, cx| s.sections(cx));
+                let mut page = Vec::new();
                 if self.active_session_id(cx).is_some() {
-                    page.extend(self.privacy.update(cx, |p, cx| p.sections(window, cx)));
+                    page = self.privacy.update(cx, |p, cx| p.sections(window, cx));
                 }
+                page.extend(self.standing.update(cx, |s, cx| s.sections(cx)));
                 page.push(self.trusted_servers.clone().into_any_element());
                 page
             }
@@ -1147,31 +1152,7 @@ impl SettingsWindow {
                 page
             }
             SettingsTab::Appearance => appearance::page(self, window, cx),
-            SettingsTab::VoiceVideo => {
-                let input = self.device_picker(DeviceKind::AudioInput, cx);
-                let output = self.device_picker(DeviceKind::AudioOutput, cx);
-                let volume = |key| self.slider(key, Key::SettingPercent, None, cx);
-                let input_volume = volume(registry::INPUT_VOLUME);
-                let output_volume = volume(registry::OUTPUT_VOLUME);
-                vec![
-                    section(
-                        Key::SettingsDevices,
-                        [
-                            pages::INPUT_DEVICE.row(input, cx),
-                            pages::INPUT_VOLUME.row(input_volume, cx),
-                            pages::OUTPUT_DEVICE.row(output, cx),
-                            pages::OUTPUT_VOLUME.row(output_volume, cx),
-                        ],
-                        cx,
-                    )
-                    .into_any_element(),
-                ]
-                .into_iter()
-                .chain(self.microphone.clone().map(IntoElement::into_any_element))
-                .chain(std::iter::once(self.camera_section(window, cx)))
-                .chain((self.actions.can_share_screens()).then(|| self.share_section(window, cx)))
-                .collect()
-            }
+            SettingsTab::VoiceVideo => self.voice_page(window, cx),
             SettingsTab::About => (self.about.clone())
                 .map(IntoElement::into_any_element)
                 .into_iter()

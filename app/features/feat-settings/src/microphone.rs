@@ -14,7 +14,7 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Render, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
+    Pixels, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
     prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::platform::global_keys::KeyCode;
@@ -26,20 +26,14 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use crate::controls::{SetSwitch, on_off};
-use crate::pages::{SetSegment, Setting, section, segments};
+use crate::pages::{self, SetSegment, Setting, section, segments};
 use crate::{KeysNow, SettingsActions};
 
-pub(crate) const INPUT_MODE: Setting = Setting::noted(
-    registry::INPUT_MODE,
-    Key::MicInputMode,
-    Key::MicInputModeDesc,
-);
-pub(crate) const AUTOMATIC: Setting = Setting::new(registry::AUTO_SENSITIVITY, Key::MicSensitivity);
-pub(crate) const SENSITIVITY: Setting = Setting::noted(
-    registry::SENSITIVITY,
-    Key::MicSensitivity,
-    Key::MicSensitivityDesc,
-);
+pub(crate) const INPUT_MODE: Setting = Setting::new(registry::INPUT_MODE, Key::MicInputMode);
+pub(crate) const AUTOMATIC: Setting =
+    Setting::new(registry::AUTO_SENSITIVITY, Key::MicAutoSensitivity);
+pub(crate) const SENSITIVITY: Setting =
+    Setting::new(registry::SENSITIVITY, Key::MicSensitivityHeading);
 pub(crate) const NOISE: Setting = Setting::noted(
     registry::NOISE_SUPPRESSION,
     Key::MicNoise,
@@ -152,7 +146,6 @@ pub struct MicrophoneSettings {
     dragging: bool,
     handle: FocusHandle,
     input_focus: [FocusHandle; 2],
-    mode_focus: [FocusHandle; 2],
     noise_focus: [FocusHandle; 3],
     _tick: Task<()>,
     _keys: Option<Subscription>,
@@ -195,7 +188,6 @@ impl MicrophoneSettings {
             dragging: false,
             handle: cx.focus_handle().tab_stop(true),
             input_focus: stops(cx),
-            mode_focus: stops(cx),
             noise_focus: stops(cx),
             _tick: tick,
         }
@@ -460,8 +452,18 @@ impl MicrophoneSettings {
     }
 }
 
-impl Render for MicrophoneSettings {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+/// The microphone's parts of Voice & video. The window draws them between
+/// its device rows.
+pub(crate) struct MicParts {
+    pub(crate) input_mode: AnyElement,
+    /// What goes under the input volume; nothing while a key opens the
+    /// microphone.
+    pub(crate) sensitivity: Option<AnyElement>,
+    pub(crate) processing: AnyElement,
+}
+
+impl MicrophoneSettings {
+    pub(crate) fn parts(&mut self, window: &Window, cx: &mut Context<Self>) -> MicParts {
         let me = cx.entity().downgrade();
         let pick = |set: fn(&Self, usize)| -> SetSegment {
             let me = me.clone();
@@ -493,17 +495,17 @@ impl Render for MicrophoneSettings {
             window,
             cx,
         );
+        let flag = |name: &str, key: &'static str, cx: &mut Context<Self>| {
+            let set: SetSwitch<Self> = Rc::new(move |m, on, cx| {
+                m.set_on(key, on);
+                cx.notify();
+            });
+            on_off(name, self.on(key), true, set, cx)
+        };
         let auto = self.on(registry::AUTO_SENSITIVITY);
-        let mode = segments(
-            "sensitivity",
-            &[("auto", Key::MicAutomatic), ("manual", Key::MicManual)],
-            &self.mode_focus,
-            usize::from(!auto),
-            true,
-            pick(|m, i| m.set_on(registry::AUTO_SENSITIVITY, i == 0)),
-            window,
-            cx,
-        );
+        let automatic = flag("sensitivity", registry::AUTO_SENSITIVITY, cx);
+        let echo = flag("echo_cancellation", registry::ECHO_CANCELLATION, cx);
+        let gain = flag("auto_gain", registry::AUTO_GAIN, cx);
         let noise = segments(
             "noise",
             &[
@@ -523,15 +525,6 @@ impl Render for MicrophoneSettings {
             window,
             cx,
         );
-        let flag = |name: &str, key: &'static str, cx: &mut Context<Self>| {
-            let set: SetSwitch<Self> = Rc::new(move |m, on, cx| {
-                m.set_on(key, on);
-                cx.notify();
-            });
-            on_off(name, self.on(key), true, set, cx)
-        };
-        let echo = flag("echo_cancellation", registry::ECHO_CANCELLATION, cx);
-        let gain = flag("auto_gain", registry::AUTO_GAIN, cx);
         // Only a key that works takes the sensitivity's place.
         let by_key = talk && problem.is_none();
         let bar = self.level_bar(
@@ -543,7 +536,6 @@ impl Render for MicrophoneSettings {
             window,
             cx,
         );
-        let input = INPUT_MODE.row(input, cx);
         let t = *Theme::of(cx);
         let problem = problem.map(|why| {
             div()
@@ -554,21 +546,25 @@ impl Render for MicrophoneSettings {
                 .child(Text::new(why).resolve())
                 .into_any_element()
         });
-        let (first, second) = if by_key {
+        let input = div().py(px(8.)).flex().child(input).into_any_element();
+        let (mode_rows, sensitivity) = if by_key {
             (vec![input, bar], None)
         } else {
-            let first = std::iter::once(input).chain(problem).collect();
-            let sensitivity = SENSITIVITY.row(mode, cx);
-            (first, Some([sensitivity, bar]))
+            let rows = std::iter::once(input).chain(problem).collect();
+            let automatic = AUTOMATIC.row(automatic, cx);
+            let under = div().child(automatic).child(bar);
+            let field = pages::field(SENSITIVITY.label, under, cx);
+            (rows, Some(field))
         };
-        div()
-            .child(section(Key::MicInputMode, first, cx))
-            .children(second.map(|rows| section(Key::MicSensitivityHeading, rows, cx)))
-            .child(section(
+        MicParts {
+            input_mode: section(Key::MicInputMode, mode_rows, cx),
+            sensitivity,
+            processing: section(
                 Key::MicProcessingHeading,
                 [NOISE.row(noise, cx), ECHO.row(echo, cx), GAIN.row(gain, cx)],
                 cx,
-            ))
+            ),
+        }
     }
 }
 

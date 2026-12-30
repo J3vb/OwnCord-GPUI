@@ -73,7 +73,7 @@ fn others(tab: SettingsTab) -> &'static [&'static str] {
             "settings-camera-device",
             "settings-input_mode-key",
             "settings-noise-strong",
-            "settings-sensitivity-manual",
+            "settings-sensitivity-off",
             "mic-bar",
             "settings-camera-preview",
             "settings-camera-preview-button",

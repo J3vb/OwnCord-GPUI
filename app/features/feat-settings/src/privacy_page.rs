@@ -206,6 +206,17 @@ impl PrivacyPage {
         .detach();
     }
 
+    /// The quiet line that says what a section is for.
+    fn note(key: Key, cx: &App) -> AnyElement {
+        let t = Theme::of(cx);
+        div()
+            .py(px(6.))
+            .text_size(t.text.xs)
+            .text_color(t.colors.text_muted)
+            .child(marked(Text::new(key).resolve(), cx))
+            .into_any_element()
+    }
+
     fn status_line(key: Key, color: gpui::Hsla, cx: &App) -> AnyElement {
         div()
             .py(px(6.))
@@ -241,7 +252,7 @@ impl PrivacyPage {
 
     fn dm_section(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = Theme::of(cx).colors;
-        let rows: Vec<AnyElement> = match &self.state.dm {
+        let mut rows: Vec<AnyElement> = match &self.state.dm {
             Load::Unavailable => return None,
             Load::Idle | Load::Loading => {
                 vec![Self::status_line(Key::PrivacyDmLoading, c.text_muted, cx)]
@@ -290,6 +301,7 @@ impl PrivacyPage {
                 rows
             }
         };
+        rows.insert(0, Self::note(Key::PrivacyDmDesc, cx));
         Some(section(Key::PrivacyDmHeading, rows, cx))
     }
 
@@ -412,14 +424,7 @@ impl PrivacyPage {
                 rows
             }
         };
-        let mut all = vec![
-            div()
-                .py(px(6.))
-                .text_size(t.text.xs)
-                .text_color(c.text_muted)
-                .child(marked(Text::new(Key::PrivacyBlockedDesc).resolve(), cx))
-                .into_any_element(),
-        ];
+        let mut all = vec![Self::note(Key::PrivacyBlockedDesc, cx)];
         all.extend(rows);
         Some(section(Key::PrivacyBlockedHeading, all, cx))
     }

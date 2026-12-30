@@ -26,10 +26,12 @@ keys! {
         "Push to talk is not working, so your microphone opens when you speak. Look in Settings > Keybinds.";
     /// The deafen button under a moderator's deafen.
     DeafenedByModerator = "You were deafened by a moderator";
+    /// The card of the input device.
+    VoiceMicrophone = "Microphone";
+    /// The card of the output device.
+    VoiceSpeakers = "Speakers";
     /// What opens the microphone: speaking or a key.
     MicInputMode = "Input mode";
-    /// What the two input modes do.
-    MicInputModeDesc = "Send when you speak, or only while you hold a key";
     /// The input mode that opens the microphone on speech.
     MicModeVoice = "Voice activity";
     /// Push-to-talk is on without a key.
@@ -41,13 +43,7 @@ keys! {
     /// The microphone settings' first heading (UI-60).
     MicSensitivityHeading = "Input sensitivity";
     /// When the microphone opens.
-    MicSensitivity = "Sensitivity";
-    /// Its explanation.
-    MicSensitivityDesc = "Automatic learns your room, Manual uses the handle";
-    /// The client finds the level itself.
-    MicAutomatic = "Automatic";
-    /// The user sets the level.
-    MicManual = "Manual";
+    MicAutoSensitivity = "Automatically determine input sensitivity";
     /// A refused join: the channel has no room.
     VoiceChannelFull = "That voice channel is full.";
     /// A refused join: the user may not join.

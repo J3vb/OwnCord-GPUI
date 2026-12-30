@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, px,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry::{self, SettingKind};
@@ -111,6 +111,18 @@ impl SettingsWindow {
         shown: Option<i64>,
         cx: &App,
     ) -> AnyElement {
+        self.slider_in(key, label, shown, false, cx)
+    }
+
+    /// A [`slider`](Self::slider), over the whole width if `wide`.
+    pub(crate) fn slider_in(
+        &self,
+        key: &'static str,
+        label: Key,
+        shown: Option<i64>,
+        wide: bool,
+        cx: &App,
+    ) -> AnyElement {
         let name = short_name(key);
         let value = shown.unwrap_or_else(|| self.actions.store().int(key));
         div()
@@ -120,7 +132,10 @@ impl SettingsWindow {
             .children(self.sliders.get(key).map(|s| {
                 div()
                     .debug_selector(move || format!("settings-{name}-slider"))
-                    .w(px(180.))
+                    .map(|d| match wide {
+                        true => d.flex_1().min_w_0(),
+                        false => d.w(px(180.)),
+                    })
                     .child(s.render())
             }))
             .child(self.value(name, label, value, cx))

@@ -1166,7 +1166,7 @@ fn the_input_mode_shows_what_opens_the_microphone(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     let mode = || fake.store.get(registry::INPUT_MODE);
-    let manual = "settings-sensitivity-manual";
+    let manual = "settings-sensitivity-off";
     assert!(vcx.debug_bounds(manual).is_some());
     click(&mut vcx, "settings-input_mode-key");
     assert_eq!(
@@ -1222,7 +1222,7 @@ fn the_microphone_choices_are_saved(cx: &mut TestAppContext) {
     };
     press(&mut vcx, 0.2);
     assert_eq!(int(registry::SENSITIVITY), Some(50), "automatic");
-    click(&mut vcx, "settings-sensitivity-manual");
+    click(&mut vcx, "settings-sensitivity-off");
     assert_eq!(on(registry::AUTO_SENSITIVITY), Some(false));
     press(&mut vcx, 0.2);
     assert_eq!(int(registry::SENSITIVITY), Some(80));
