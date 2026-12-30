@@ -40,26 +40,26 @@ fn bar(width: f32, height: Pixels, cx: &App) -> Div {
 
 /// A category and its channels.
 pub(super) fn channel_rows(cx: &App) -> Div {
-    let t = Theme::of(cx);
     let row = |width| {
         div()
-            .mx(t.space.s2)
-            .my(px(1.))
-            .px(t.space.s2)
-            .h(px(32.))
+            .ml(px(12.))
+            .pl(px(14.))
+            .pr(px(6.))
+            .h(px(24.))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .child(bar(18., px(18.), cx).flex_none())
+            .gap(px(6.))
+            .child(bar(16., px(16.), cx).flex_none())
             .child(bar(width, px(10.), cx))
     };
     div()
         .debug_selector(|| "channel-skeleton".into())
         .child(
             div()
-                .pt(t.space.s4)
-                .pb(t.space.s1)
-                .pl(t.space.s4)
+                .h(px(24.))
+                .pl(px(24.))
+                .flex()
+                .items_center()
                 .child(bar(84., px(8.), cx)),
         )
         .children([104., 72., 128., 90., 116.].map(row))
@@ -70,21 +70,26 @@ pub(super) fn member_rows(cx: &App) -> Div {
     let t = Theme::of(cx);
     let row = |width| {
         div()
-            .mx(t.space.s2)
+            .h(px(40.))
+            .mx(t.space.s1)
+            .my(px(1.))
             .px(t.space.s2)
-            .py(px(6.))
             .flex()
             .items_center()
-            .gap(t.space.s3)
+            .gap(t.space.s2)
             .child(bar(32., px(32.), cx).flex_none())
             .child(bar(width, px(10.), cx))
     };
     div()
         .debug_selector(|| "member-skeleton".into())
+        .pt(px(8.))
         .child(
             div()
-                .pb(t.space.s1)
-                .pl(t.space.s4)
+                .h(px(28.))
+                .flex()
+                .items_end()
+                .pb(px(8.))
+                .pl(t.space.s3)
                 .child(bar(70., px(8.), cx)),
         )
         .children([96., 74., 120., 88., 104., 80.].map(row))

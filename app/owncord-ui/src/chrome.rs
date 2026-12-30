@@ -1,4 +1,4 @@
-//! Window chrome for the custom top bar (option D, D-27), over gpui-kit's
+//! Window chrome for the custom top bar (D-598), over gpui-kit's
 //! `TitleBar` and `WindowBorder`: dragging, double-click maximise, the
 //! platform's window-button layout (Linux reads the desktop's), the Linux
 //! window menu, resize edges and the client-side shadow. Remaining details
@@ -65,6 +65,7 @@ pub fn in_top_bar(cx: &App) -> Option<AnyView> {
 #[derive(IntoElement)]
 pub struct TopBar {
     inner: TitleBar,
+    second_row: Option<AnyElement>,
 }
 
 impl Default for TopBar {
@@ -78,7 +79,15 @@ impl TopBar {
     pub fn new() -> Self {
         Self {
             inner: TitleBar::new(),
+            second_row: None,
         }
+    }
+
+    /// A row of its own under the drag area and the window buttons.
+    #[must_use]
+    pub fn second_row(mut self, row: Option<impl IntoElement>) -> Self {
+        self.second_row = row.map(IntoElement::into_any_element);
+        self
     }
 }
 
@@ -103,6 +112,7 @@ impl RenderOnce for TopBar {
             .flex()
             .flex_col()
             .child(self.inner)
+            .children(self.second_row)
             .children(under.unwrap_or_default())
     }
 }

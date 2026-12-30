@@ -385,7 +385,7 @@ impl Render for CameraPreview {
                             Button::new(
                                 "camera-confirm",
                                 ButtonKind::Primary,
-                                Text::new(Key::CallCameraOn),
+                                Text::new(Key::CallCameraConfirm),
                             )
                             .disabled(!usable)
                             .on_click(move |_, cx| {

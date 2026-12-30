@@ -1,14 +1,16 @@
 //! Message search and "Jump to".
 
 keys! {
-    /// The search field's placeholder (UI-09).
+    /// The search field's placeholder while it jumps (UI-09).
     SearchJumpPlaceholder = "Jump to a channel or server (Ctrl+K)";
     /// "Jump to" results heading.
     SearchJumpTo = "Jump to";
     /// No result matched.
     SearchNoResults = "No matches";
-    /// The search field's placeholder in message search mode (UI-09).
-    SearchMessagesPlaceholder = "Search messages (Ctrl+F)";
+    /// The search field's placeholder (UI-09).
+    SearchMessagesPlaceholder = "Search messages";
+    /// The box in the channel's header that opens it.
+    HeaderSearch = "Search...";
     /// Heading of the part under "Jump to" that searches messages.
     SearchMessagesHeading = "Search messages";
     /// Beside the words in its row.

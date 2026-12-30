@@ -20,8 +20,8 @@ pub(in super::super) fn of(
     may.then(|| id(row.id).into())
 }
 
-/// How many lines the status of voice channel `row` takes: a second one has
-/// the hint while it is being written.
+/// How many lines the status of voice channel `row` takes: a second one says
+/// that what is being written is too long.
 pub(in super::super) fn lines(
     shell: &ServerShell,
     session: SessionId,
@@ -29,17 +29,12 @@ pub(in super::super) fn lines(
     cx: &App,
 ) -> usize {
     let info = shell.room_info(session, row, cx);
-    if info.can_set_status && shell.rooms.writes(row.id) {
+    let long = (shell.rooms.editing.as_ref())
+        .is_some_and(|e| e.channel == row.id && e.session == session && e.too_long(cx));
+    if info.can_set_status && long {
         return 2;
     }
     usize::from(info.can_set_status || !info.status.is_empty())
-}
-
-impl super::Rooms {
-    /// Whether the status of `channel` is being written.
-    pub(in super::super) fn writes(&self, channel: ChannelId) -> bool {
-        self.editing.as_ref().is_some_and(|e| e.channel == channel)
-    }
 }
 
 pub(super) fn id(channel: ChannelId) -> (&'static str, u64) {

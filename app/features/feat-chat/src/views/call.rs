@@ -39,8 +39,6 @@ pub type BuildView = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 pub type BuildVolumes = Rc<dyn Fn(SessionId, UserId, &mut Window, &mut App) -> AnyView>;
 /// Keeps a length in pixels.
 pub type KeepLength = Rc<dyn Fn(u32, &mut App)>;
-/// Builds a small piece of a view, each time it is drawn.
-pub type Piece = Rc<dyn Fn() -> AnyElement>;
 /// A button's handler.
 pub type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -54,8 +52,6 @@ pub struct CallParts {
     pub preview: BuildView,
     /// The voice panel's camera button.
     pub camera: Press,
-    /// The arrow on that button, which lists the cameras.
-    pub camera_arrow: Piece,
     /// The voice panel's share button; `None` where no screen can be shared.
     pub screen: Option<Press>,
     /// The voice panel's music button.
@@ -63,6 +59,8 @@ pub struct CallParts {
     /// Whose music the user listens to, in the voice panel; it draws nothing
     /// while they listen to nobody.
     pub listening: BuildView,
+    /// The voice panel's switch of strong noise suppression.
+    pub noise: BuildView,
     /// The pickers of a screen and of an app with sound, over the whole
     /// window; it draws nothing while both are closed.
     pub picker: BuildView,
@@ -117,10 +115,10 @@ impl ServerShell {
     pub fn set_call(&mut self, parts: CallParts, window: &mut Window, cx: &mut Context<Self>) {
         let calls = CallButtons {
             camera: Rc::clone(&parts.camera),
-            arrow: Rc::clone(&parts.camera_arrow),
             screen: parts.screen.clone(),
             music: Rc::clone(&parts.music),
             listening: (parts.listening)(window, cx),
+            noise: (parts.noise)(window, cx),
         };
         for held in [&self.voice_panel, &self.voice_strip] {
             held.update(cx, |p, cx| p.set_call_buttons(calls.clone(), cx));

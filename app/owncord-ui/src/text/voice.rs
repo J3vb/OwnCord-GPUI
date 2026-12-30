@@ -184,15 +184,13 @@ keys! {
     /// Call quality "Bad".
     QualityBad = "Bad";
     /// The voice panel's ping, which opens the connection card (UI-66).
-    LinkOpen = "Connection details";
+    LinkOpen = "Connection quality";
     /// The connection card's title.
     LinkTitle = "Connection";
     /// After the big ping.
     LinkPing = "ms ping";
-    /// The graph's left edge under a minute: `{count}`.
-    LinkSecondsAgo = "{count} s ago";
-    /// The graph's left edge from a minute on: `{count}`.
-    LinkMinutesAgo = "{count} min ago";
+    /// The graph's left edge.
+    LinkHistory = "Last 2 minutes";
     /// The graph's right edge.
     LinkNow = "now";
     /// What this client sends.
@@ -260,8 +258,8 @@ keys! {
     ParticipantDeafenedByModerator = "Deafened by a moderator";
     /// A voice participant who deafened themselves.
     ParticipantDeafened = "Deafened";
-    /// "Voice connected" (voice panel row 1, UI-11).
-    VoiceConnected = "Voice connected";
+    /// "Voice Connected" (voice panel row 1, UI-11).
+    VoiceConnected = "Voice Connected";
     /// "Connecting…": the join or the room is on its way.
     VoiceConnecting = "Connecting\u{2026}";
     /// Joining, and whoever holds the call's key does not answer: `{name}`.
@@ -270,6 +268,8 @@ keys! {
     VoiceSecuring = "Securing\u{2026}";
     /// "Reconnecting…".
     VoiceReconnecting = "Reconnecting\u{2026}";
+    /// The same in the voice panel.
+    VoicePanelReconnecting = "Reconnecting voice\u{2026}";
     /// The room could not be joined.
     VoiceJoinFailed = "Couldn't join voice. Check your connection and try again.";
     /// The room was lost and could not be joined again.
@@ -284,10 +284,14 @@ keys! {
     VoiceSecuredTooltip = "End-to-end encrypted";
     /// "{ms} ms" (the ping).
     VoicePing = "{ms} ms";
-    /// "Camera".
-    VoiceCamera = "Camera";
-    /// "Leave call" (the panel's leave button).
+    /// The ping in the voice panel.
+    VoicePanelPing = "{ms}ms";
+    /// The switch of strong noise suppression in the voice panel.
+    VoicePanelNoise = "Enhanced Noise Suppression";
+    /// "Leave call" (the button that leaves, outside the voice panel).
     VoiceLeave = "Leave call";
+    /// The voice panel's button that leaves.
+    VoicePanelLeave = "Disconnect";
     /// "Unknown user": a voice participant the member list lacks.
     VoiceUnknownMember = "Unknown user";
     /// A voice room is close to the server's limit: `{name}`, `{users}`,

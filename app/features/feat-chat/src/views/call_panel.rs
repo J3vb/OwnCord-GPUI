@@ -897,8 +897,9 @@ impl Render for CallPanel {
             .map(SharedString::from);
         let caption = caption(&s);
         let least = LEAST_H + if caption.is_some() { CAPTION_H } else { 0. };
-        let bars = t.layout.top_bar_height + t.layout.bottom_bar_height;
-        let room = f32::from(window.viewport_size().height - bars) - CHAT_H;
+        let size = window.viewport_size();
+        let bars = t.layout.above_panels(size) + t.layout.below_panels();
+        let room = f32::from(size.height - bars) - CHAT_H;
         let folds = matches!(
             s.view,
             DmCallView::Outgoing { .. } | DmCallView::Connected { .. }

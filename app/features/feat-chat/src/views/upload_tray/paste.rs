@@ -16,7 +16,7 @@ use super::{UploadTray, gate, take};
 impl UploadTray {
     /// Takes the files or the picture of a paste; `false` leaves it to the
     /// message box.
-    pub(super) fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+    pub(in crate::views) fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         let desk = UploadDesk::get(cx).is_some() && !self.locked();
         let Some(at) = self.at.filter(|_| desk) else {
             return false;
@@ -35,7 +35,11 @@ impl UploadTray {
     }
 
     /// Attaches a picture another program is still handing over.
-    pub(super) fn paste_coming(&self, picture: OfferedImage, cx: &mut Context<Self>) -> bool {
+    pub(in crate::views) fn paste_coming(
+        &self,
+        picture: OfferedImage,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(at) = self.at.filter(|_| UploadDesk::get(cx).is_some()) else {
             return false;
         };

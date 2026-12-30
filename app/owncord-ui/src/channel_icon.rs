@@ -51,15 +51,15 @@ impl ChannelIcon {
                             .under(div())
                             .debug_selector(|| "channel-private".into())
                             .absolute()
-                            .right(px(size * -0.3))
-                            .bottom(px(size * -0.35))
-                            .size(px(size * 0.78))
+                            .right(px(size * -0.15))
+                            .bottom(px(size * -0.2))
+                            .size(px(size * 0.7))
                             .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_color(ink)
-                            .child(icon(IconName::Lock).size(px(size * 0.62))),
+                            .child(icon(IconName::Lock).size(px(size * 0.56))),
                     )
             })
     }

@@ -1,5 +1,9 @@
 //! What the share button shows while a screen is shared (UI-157): what the
 //! others see, how it is sent, another source, and Stop.
+//!
+//! Its look is that of J3vb/OwnCord (AGPL-3.0)
+//! `Client/src/features/voice/voiceWidget/streamCard.ts` and
+//! `Client/src/styles/app/voice-widget.css`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -12,9 +16,8 @@ use gpui::{
 use owncord_client::types::{
     ScreenShareState, ScreenSource, SoundShareState, VideoKind, VideoSource,
 };
-use owncord_ui::components::live_badge;
-use owncord_ui::kit::IconName;
-use owncord_ui::{Button, ButtonKind, Key, Theme, Toggle};
+use owncord_ui::kit::{IconName, icon};
+use owncord_ui::{Key, Theme, Toggle};
 use owncord_viewmodel::ViewModels;
 
 use super::{
@@ -24,6 +27,10 @@ use super::{
 use crate::actions::CallActions;
 use crate::view::focus::Back;
 use crate::view::surface::{Surface, open_source};
+
+const WIDTH: Pixels = px(360.);
+/// The picture's height: 16:9 of what the card leaves it.
+const PREVIEW: Pixels = px(186.);
 
 /// The card.
 pub struct ShareCard {
@@ -92,7 +99,7 @@ impl ShareCard {
                 let view = self.actions.videos().open(session, source);
                 let own = (&self.actions, self.shares.clone());
                 let surface = open_source(view, source, &self.models, own, window, cx);
-                let corners = Theme::of(cx).radius.md;
+                let corners = Theme::of(cx).radius.sm;
                 surface.update(cx, |s, _| s.set_corners(corners));
                 let changed = cx.observe(&surface, |_, _, cx| cx.notify());
                 (surface, changed)
@@ -116,132 +123,172 @@ impl ShareCard {
         } else {
             Key::ShareShowPreview
         };
-        let button = owncord_ui::pressable(div().id("share-preview-toggle"), cx)
+        let over = move || {
+            div()
+                .absolute()
+                .px(px(7.))
+                .py(px(3.))
+                .rounded(t.radius.sm)
+                .bg(gpui::black().opacity(0.7))
+                .text_size(t.text.xxs)
+                .text_color(gpui::white())
+        };
+        let button = owncord_ui::pressable(over().id("share-preview-toggle"), cx)
             .debug_selector(|| "share-preview-toggle".into())
-            .px(t.space.s2)
-            .py(px(3.))
-            .rounded(t.radius.sm)
-            .bg(gpui::black().opacity(0.7))
+            .top(px(6.))
+            .right(px(6.))
             .hover(|s| s.bg(gpui::black()))
-            .text_size(t.text.sm)
-            .text_color(gpui::white())
             .cursor_pointer()
             .child(words(label))
             .on_click(move |_, window, cx| {
                 me.update(cx, |this, cx| this.show_picture(!shown, window, cx))
                     .ok();
             });
+        let frame = div()
+            .relative()
+            .mt(px(10.))
+            .w_full()
+            .rounded(t.radius.sm)
+            .overflow_hidden()
+            .border_1()
+            .border_color(c.border)
+            .bg(c.bg_tertiary);
         let Some((surface, _)) = &self.picture else {
-            return div().flex().child(button).into_any_element();
+            return frame
+                .flex_none()
+                .h(px(34.))
+                .child(button)
+                .into_any_element();
         };
         let state = self.models.read(cx).voice.read(cx).screen();
         let waits = waits_for(state, surface.read(cx).has_picture());
-        div()
+        frame
             .debug_selector(|| "share-preview".into())
-            .relative()
-            .w_full()
-            .h(px(172.))
+            .h(PREVIEW)
             // In a low window it gives way before the rest has to scroll.
             .min_h(px(96.))
-            .rounded(t.radius.md)
-            .overflow_hidden()
-            .bg(c.bg_tertiary)
             .child(surface.clone())
             .child(
-                div()
-                    .absolute()
-                    .top(px(6.))
-                    .left(px(6.))
-                    .px(t.space.s2)
-                    .py(px(2.))
-                    .rounded(t.radius.sm)
-                    .bg(gpui::black().opacity(0.7))
-                    .text_size(t.text.sm)
-                    .text_color(gpui::white())
+                over()
+                    .left(px(8.))
+                    .bottom(px(8.))
                     .child(words(waits.unwrap_or(Key::ShareWhatOthersSee))),
             )
-            .child(div().absolute().bottom(px(6.)).right(px(6.)).child(button))
+            .child(button)
             .into_any_element()
     }
 
     /// Another source, and Stop.
     fn buttons(&self, cx: &App) -> gpui::Div {
-        let t = Theme::of(cx);
+        let c = Theme::of(cx).colors;
+        let (change, stop) = (self.shares.clone(), self.shares.clone());
         div()
             .flex_none()
-            .mt(t.space.s1)
+            .mt(px(12.))
             .flex()
-            .gap(t.space.s2)
+            .gap(px(8.))
             .child(
-                div()
-                    .debug_selector(|| "share-change".into())
-                    .flex_1()
-                    .child(
-                        Button::new(
-                            "share-change",
-                            ButtonKind::Secondary,
-                            owncord_ui::Text::new(Key::ShareChange),
-                        )
-                        .leading_icon(IconName::Monitor)
-                        .full_width()
-                        .on_click({
-                            let shares = self.shares.clone();
-                            move |window, cx| {
-                                shares.update(cx, |s, cx| s.pick(true, window, cx)).ok();
-                            }
-                        }),
-                    ),
+                button(("share-change", IconName::Monitor, px(15.)), c.bg_input, cx)
+                    .border_color(c.border_strong)
+                    .text_color(c.text_normal)
+                    .hover(move |s| s.bg(c.bg_active))
+                    .child(words(Key::ShareChange))
+                    .on_click(move |_, window, cx| {
+                        change.update(cx, |s, cx| s.pick(true, window, cx)).ok();
+                    }),
             )
             .child(
-                div().debug_selector(|| "share-stop".into()).flex_1().child(
-                    Button::new(
-                        "share-stop",
-                        ButtonKind::Danger,
-                        owncord_ui::Text::new(Key::ShareStop),
-                    )
-                    .leading_icon(IconName::Square)
-                    .full_width()
-                    .on_click({
-                        let shares = self.shares.clone();
-                        move |_, cx| {
-                            shares.update(cx, |s, cx| s.stop(cx)).ok();
-                        }
+                button(("share-stop", IconName::Square, px(13.)), c.danger_fill, cx)
+                    .border_color(gpui::transparent_black())
+                    .text_color(c.on_fill)
+                    .hover(move |s| s.bg(c.danger_fill_hover))
+                    .child(words(Key::ShareStop))
+                    .on_click(move |_, _, cx| {
+                        stop.update(cx, |s, cx| s.stop(cx)).ok();
                     }),
-                ),
             )
     }
+}
+
+/// A button under the card, with its name in tests, its icon and the icon's
+/// size.
+fn button(
+    (id, glyph, size): (&'static str, IconName, Pixels),
+    fill: gpui::Hsla,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    owncord_ui::pressable(div().id(id), cx)
+        .debug_selector(move || id.into())
+        .flex_1()
+        .min_w_0()
+        .min_h(px(32.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .rounded(Theme::of(cx).radius.sm)
+        .border_1()
+        .bg(fill)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .child(icon(glyph).size(size))
 }
 
 fn pill(text: SharedString, good: bool, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     let c = t.colors;
-    let ink = if good { c.text_positive } else { c.text_normal };
     div()
         .px(t.space.s2)
-        .py(px(1.))
-        .rounded(t.radius.sm)
+        .py(px(3.))
+        .rounded_full()
+        .bg(c.bg_input)
         .border_1()
         .border_color(if good {
-            ink.opacity(0.5)
+            c.text_positive.opacity(0.45)
         } else {
-            c.border_strong
+            c.border
         })
-        .text_size(t.text.sm)
-        .text_color(ink)
+        .text_size(t.text.xxs)
+        .text_color(if good { c.text_positive } else { c.text_normal })
         .child(text)
 }
 
-fn heading(key: Key, cx: &App) -> gpui::Div {
+fn eyebrow(key: Key, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     div()
-        .text_size(t.text.between(11.))
+        .flex_none()
+        .text_size(t.text.xxs)
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(t.colors.text_muted)
         .child(words(key).to_uppercase())
 }
 
-/// What is shared, and whether it is on its way or the desktop still asks what
-/// to share.
+/// The name of a row of choices under it.
+fn heading(key: Key, cx: &App) -> gpui::Div {
+    eyebrow(key, cx).mt(px(12.)).mb(px(6.))
+}
+
+/// LIVE, a red pill with a white dot.
+fn live_pill(cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    div()
+        .debug_selector(|| "share-card-live".into())
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .px(px(6.))
+        .py(px(2.))
+        .rounded(t.radius.sm)
+        .bg(t.colors.danger_fill)
+        .text_size(t.text.xxs)
+        .font_weight(gpui::FontWeight::EXTRA_BOLD)
+        .text_color(t.colors.on_fill)
+        .child(div().size(px(6.)).rounded_full().bg(t.colors.on_fill))
+        .child(words(Key::Live))
+}
+
+/// Whether the share is on its way or the desktop still asks what to share,
+/// and under that what is shared.
 fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     let what = match source {
@@ -249,22 +296,24 @@ fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
         ScreenSource::Desktop { .. } => Key::ShareCardAny,
         _ => Key::ShareCardWindow,
     };
-    div()
-        .debug_selector(|| "share-card-title".into())
-        .flex_none()
+    let head = div()
         .flex()
         .items_center()
         .gap(t.space.s2)
         .child(if live {
-            div()
-                .debug_selector(|| "share-card-live".into())
-                .child(live_badge(cx))
+            live_pill(cx)
         } else {
             pill(words(Key::ShareStarting), false, cx)
                 .debug_selector(|| "share-card-starting".into())
         })
+        .child(eyebrow(Key::ShareHeading, cx));
+    div()
+        .debug_selector(|| "share-card-title".into())
+        .flex_none()
+        .child(head)
         .child(
             div()
+                .mt(t.space.s2)
                 .text_size(t.text.md)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(t.colors.header_primary)
@@ -322,7 +371,7 @@ impl Render for ShareCard {
         );
         let quality = segments(
             "share-card-quality",
-            qualities(choice, false),
+            qualities(choice, true),
             choice.quality,
             {
                 let set = set.clone();
@@ -338,14 +387,12 @@ impl Render for ShareCard {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(t.space.s2)
             .when(!shared.name.is_empty(), |d| {
                 d.child(
                     div()
                         .debug_selector(|| "share-card-name".into())
                         .flex_none()
                         .truncate()
-                        .text_size(t.text.sm)
                         .text_color(c.text_muted)
                         .child(shared.name.clone()),
                 )
@@ -353,6 +400,8 @@ impl Render for ShareCard {
             .child(self.view(cx))
             .child(
                 div()
+                    .flex_none()
+                    .mt(px(10.))
                     .flex()
                     .gap(px(6.))
                     .child(pill(size_text(choice.quality), false, cx))
@@ -368,10 +417,11 @@ impl Render for ShareCard {
                 |d| {
                     d.child(
                         div()
+                            .flex_none()
+                            .mt(px(10.))
                             .flex()
                             .items_center()
                             .justify_between()
-                            .text_size(t.text.sm)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(c.text_normal)
                             .child(words(Key::ShareAllSound))
@@ -398,14 +448,14 @@ impl Render for ShareCard {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.with(cx, ScreenShares::clicked_outside);
             }))
-            .w(px(330.))
+            .w(WIDTH)
             .when_some(self.bottom.get(), |d, bottom| d.max_h(bottom - t.space.s2))
             .overflow_y_scroll()
-            .p(t.space.s3)
+            .p(px(14.))
             .flex()
             .flex_col()
-            .gap(t.space.s2)
-            .rounded(t.radius.lg)
+            .text_size(t.text.xs)
+            .rounded(px(10.))
             .bg(c.bg_secondary)
             .border_1()
             .border_color(c.border_strong)

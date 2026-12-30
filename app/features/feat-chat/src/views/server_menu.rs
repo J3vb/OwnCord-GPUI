@@ -22,8 +22,8 @@ use owncord_ui::{
 };
 use owncord_viewmodel::{ComeBack, OnConnect, Right, SettingsTab, ViewModels};
 
-use super::server_buttons::open_admin_panel;
 use super::server_folders::place_rows;
+use super::server_tree::open_admin_panel;
 use super::shell::ServerShell;
 use crate::ChatActions;
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
@@ -39,7 +39,7 @@ fn go_to_connect(models: &Entity<ViewModels>, to: OnConnect, cx: &mut App) {
 
 /// The rows of the + menu: the saved servers without a tab, then the two
 /// ways to a new one.
-fn add_items(
+pub(super) fn add_items(
     models: &Entity<ViewModels>,
     chat: &Rc<dyn ChatActions>,
     shell: &WeakEntity<ServerShell>,
@@ -93,8 +93,15 @@ pub(super) fn add_button(
         .top_bar_control()
         .flex_none()
         .child(
-            Button::icon("server-add", IconName::Plus, Text::new(Key::AddMenu))
-                .with_menu_from(move |cx| add_items(&models, &chat, &me, cx)),
+            Button::tool(
+                "server-add",
+                IconName::Plus,
+                Text::new(Key::AddMenu),
+                (26., 16.),
+                cx,
+            )
+            .outlined(true, cx)
+            .with_menu_from(move |cx| add_items(&models, &chat, &me, cx)),
         )
 }
 

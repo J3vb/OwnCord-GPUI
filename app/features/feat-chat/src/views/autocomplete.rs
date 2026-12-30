@@ -350,7 +350,7 @@ pub(crate) fn kind_label(kind: ChannelKind) -> (IconName, Key) {
     match kind {
         ChannelKind::Voice => (IconName::Volume2, Key::KindVoice),
         ChannelKind::Announcement => (IconName::Megaphone, Key::KindAnnouncement),
-        ChannelKind::Forum => (IconName::MessageSquare, Key::KindForum),
+        ChannelKind::Forum => (IconName::MessagesSquare, Key::KindForum),
         ChannelKind::Text | ChannelKind::Unknown => (IconName::Hash, Key::KindText),
     }
 }

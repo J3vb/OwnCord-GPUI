@@ -59,7 +59,7 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
   is a draft until it is ready to merge: drafts run the short checks only
   (D-390, also on stacked PRs).
 - A visual or layout choice gets drawn mockup options and an owner pick before
-  it is built. The main window layout is option D (D-27).
+  it is built. The main window has the layout of the current client (D-598).
 - Before code beyond a one-line fix, write the pre-flight of the PR template.
 - Every decision, problem and screen of a PR is a file of its own
   (`docs/decisions/README.md`), in the same PR; search the gotchas first.

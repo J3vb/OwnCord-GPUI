@@ -40,23 +40,19 @@ pub(super) fn hold(
 #[gpui::test]
 fn the_admin_panel_is_offered_by_right(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    let row = |vcx: &mut VisualTestContext| vcx.debug_bounds("server-buttons");
-    let header = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| owncord_ui::Theme::of(cx).layout.header_height)
-            + bounds(vcx, "sidebar").top()
-    };
+    let row = |vcx: &mut VisualTestContext| vcx.debug_bounds("server-audit-log");
     let tree = |vcx: &mut VisualTestContext| bounds(vcx, "category-cat:1").top();
     let plain = tree(&mut vcx);
-    assert!(row(&mut vcx).is_none(), "nobody without a right sees a row");
-    assert!(plain >= header(&mut vcx));
+    assert!(row(&mut vcx).is_none(), "nobody without a right sees one");
 
     hold(&models, &mut vcx, 70, &[Right::MANAGE_MESSAGES]);
     assert!(row(&mut vcx).is_none(), "another right shows nothing");
 
     hold(&models, &mut vcx, 71, &[Right::VIEW_AUDIT_LOG]);
-    assert!(row(&mut vcx).unwrap().bottom() <= tree(&mut vcx));
-    assert!(tree(&mut vcx) > plain, "the row stands over the channels");
-    click(&mut vcx, "server-buttons");
+    let strip = bounds(&mut vcx, "server-strip");
+    assert!(strip.contains(&row(&mut vcx).unwrap().center()));
+    assert_eq!(tree(&mut vcx), plain, "nothing moves for it");
+    click(&mut vcx, "server-audit-log");
     assert_eq!(
         vcx.opened_url().as_deref(),
         Some("https://chat.example:8443/admin#audit")

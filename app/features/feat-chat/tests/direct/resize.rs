@@ -142,9 +142,9 @@ fn dragging_the_corner_grows_the_popup_within_the_page(cx: &mut TestAppContext) 
         max.origin.y >= top_bar.bottom(),
         "under the top bar: {max:?}"
     );
-    // The page less both bars and 8 px: 720 - 40 - 52 - 8.
+    // The page less the bars, their gaps and 8 px: 720 - 74 - 52 - 8.
     assert!(
-        (f32::from(max.size.height) - 620.).abs() < 1.5,
+        (f32::from(max.size.height) - 586.).abs() < 1.5,
         "the page less both bars and 8 px: {max:?}"
     );
 

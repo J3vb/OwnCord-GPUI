@@ -260,7 +260,7 @@ fn what_is_done_to_a_message_draws_the_messages(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_member_search_draws_the_member_list(cx: &mut TestAppContext) {
     let mut p = Parts::open(cx);
-    click(&mut p.vcx, "member-search-open");
+    click(&mut p.vcx, "member-search");
     p.vcx.simulate_input("H");
     let typed = p.changed(|p| p.vcx.simulate_input("ER"));
     assert_eq!(typed, MEMBERS);
@@ -287,7 +287,7 @@ fn the_time_on_a_thread_chip_moves_on(cx: &mut TestAppContext) {
 }
 
 /// The viewer's timeout ends by itself: the voice channels can be joined again,
-/// the messages take reactions and the member list offers "Join".
+/// and the messages take reactions.
 #[expect(
     clippy::disallowed_methods,
     reason = "a timeout ends on the real clock"
@@ -302,7 +302,7 @@ fn the_end_of_a_timeout_draws_what_was_off(cx: &mut TestAppContext) {
         std::thread::sleep(lasts);
         p.vcx.executor().advance_clock(lasts);
     });
-    assert_eq!(over, [true, true, true]);
+    assert_eq!(over, [true, false, true]);
 }
 
 /// Who speaks in the call of the sample user.

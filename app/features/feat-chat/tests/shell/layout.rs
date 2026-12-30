@@ -8,18 +8,20 @@ fn check_layout(cx: &mut TestAppContext, w: f32, h: f32) {
     let wide = w >= 1280.;
     let narrow = w < 900.;
     let (w, h) = (px(w), px(h));
-    let gap = px(8.);
+    let gap = px(6.);
     let top = bounds(&mut vcx, "top-bar");
     let main = bounds(&mut vcx, "main-pane");
     let user = bounds(&mut vcx, "user-bar");
     let composer = bounds(&mut vcx, "composer");
 
-    // One top bar across the window, 40 px high.
+    // The top bar across the window, 36 px high, with the 32 px row of the
+    // server tabs under it unless the window is too small for one.
+    let high = if w <= px(640.) { 36. } else { 68. };
     assert_eq!(
         (top.origin.y, top.size.width, top.size.height),
-        (px(0.), w, px(40.))
+        (px(0.), w, px(high))
     );
-    // Sidebar | main | members, each a card with 8 px gaps; below 1280 px
+    // Sidebar | main | members, each a panel with 6 px gaps; below 1280 px
     // the member list leaves the layout, below 900 px the sidebar too
     // (UI-10).
     if narrow {
@@ -34,8 +36,8 @@ fn check_layout(cx: &mut TestAppContext, w: f32, h: f32) {
     } else {
         let sidebar = bounds(&mut vcx, "sidebar");
         let voice = bounds(&mut vcx, "voice-panel-slot");
-        assert_eq!((sidebar.origin.x, sidebar.size.width), (gap, px(240.)));
-        assert_eq!(sidebar.origin.y, top.bottom());
+        assert_eq!((sidebar.origin.x, sidebar.size.width), (gap, px(260.)));
+        assert_eq!(sidebar.origin.y, top.bottom() + gap);
         assert_eq!(main.origin.x, sidebar.right() + gap);
         assert_eq!(main.size.height, sidebar.size.height);
         // The voice panel slot is the bottom of the sidebar.
@@ -54,12 +56,12 @@ fn check_layout(cx: &mut TestAppContext, w: f32, h: f32) {
     // The composer sits at the bottom of the main pane.
     assert!(main.contains(&composer.origin) && composer.bottom() <= main.bottom());
     // Bottom bar: the user bar at the left.
-    assert_eq!((user.origin.x, user.size.width), (gap, px(240.)));
-    assert_eq!(user.bottom(), h - gap);
+    assert_eq!((user.origin.x, user.bottom()), (gap, h));
+    assert!(user.size.width <= px(300.));
     assert!(user.origin.y >= main.bottom());
     // The Direct button sits to the right of the user bar (UI-12).
     let direct = bounds(&mut vcx, "direct-button");
-    assert!(direct.origin.x >= user.right() && direct.bottom() <= h - gap + px(1.));
+    assert!(direct.origin.x >= user.right() && direct.bottom() <= h);
 }
 
 #[gpui::test]
@@ -102,7 +104,7 @@ fn folded_panels_open_as_overlays(cx: &mut TestAppContext) {
     vcx.dispatch_action(feat_chat::actions::ToggleMembers);
     vcx.run_until_parked();
     let members = bounds(&mut vcx, "member-overlay");
-    assert_eq!(members.right(), px(640. - 8.));
+    assert_eq!(members.right(), px(640. - 6.));
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("member-overlay").is_none());
@@ -388,7 +390,7 @@ fn lists_to_come_are_grey_rows(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(shown(&mut vcx), [true, true, false]);
-    bounds(&mut vcx, "server-icon");
+    bounds(&mut vcx, "server-root");
 
     // The channels it had last time, while the server does not answer.
     let state = ConnectionState::Reconnecting {

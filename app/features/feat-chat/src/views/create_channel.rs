@@ -310,7 +310,7 @@ impl CreateChannel {
 }
 
 /// The "+" on the header of the group `key`, whose id is `id`.
-pub(super) fn plus(source: &MenuSource, key: &GroupKey, id: &str) -> AnyElement {
+pub(super) fn plus(source: &MenuSource, key: &GroupKey, id: &str, cx: &App) -> AnyElement {
     let (source, key) = (source.clone(), key.clone());
     let id = format!("create-channel-{id}");
     let selector = id.clone();
@@ -319,12 +319,13 @@ pub(super) fn plus(source: &MenuSource, key: &GroupKey, id: &str) -> AnyElement 
         // The header folds on a click, and is dragged.
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
-            Button::icon(
+            Button::tool(
                 SharedString::from(id),
                 IconName::Plus,
                 Text::new(Key::ChannelCreateMenu),
+                (20., 14.),
+                cx,
             )
-            .small()
             .on_click(move |window, cx| {
                 cx.stop_propagation();
                 source.create_channel(Some(&key), window, cx);
@@ -404,9 +405,10 @@ fn draft_row(draft: &ChannelDraft, cx: &App) -> AnyElement {
     };
     div()
         .debug_selector(|| "channel-preview-new".into())
-        .mx(t.space.s2)
-        .px(t.space.s2)
-        .py(px(5.))
+        .ml(px(12.))
+        .pl(px(14.))
+        .pr(px(6.))
+        .min_h(px(24.))
         .flex()
         .items_center()
         .gap(px(6.))
@@ -415,12 +417,12 @@ fn draft_row(draft: &ChannelDraft, cx: &App) -> AnyElement {
         .border_dashed()
         .border_color(c.accent)
         .bg(c.accent.opacity(0.12))
-        .text_size(t.text.lg)
+        .text_size(t.text.md)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.header_primary)
         .child(
             div()
-                .w(px(20.))
+                .w(px(16.))
                 .flex()
                 .justify_center()
                 .child(mark.mark(16.)),

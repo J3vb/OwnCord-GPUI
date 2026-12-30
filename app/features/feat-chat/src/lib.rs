@@ -1,4 +1,4 @@
-//! `feat-chat` (L5): the option-D server shell (D-27, section 10.1): top
+//! `feat-chat` (L5): the server shell (D-598, section 10.1): top
 //! bar, channel tree with voice participants, voice panel slot, the message
 //! list (`owncord_ui::MessageList`) with history paging, composer, member list, user bar, DM tabs
 //! and the Direct button.

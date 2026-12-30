@@ -42,13 +42,19 @@ fn the_channel_list_is_one_stop_for_tab(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
     tab_to_rows(&shell, &mut vcx);
     press(&mut vcx, "down down tab");
-    assert!(!on_row(&shell, &mut vcx));
+    assert!(
+        !on_row(&shell, &mut vcx),
+        "on the first button of the header"
+    );
+    press(&mut vcx, "shift-tab");
+    assert!(on_row(&shell, &mut vcx));
     // From the message box, Shift+Tab picks a message first (UI-143).
+    click(&mut vcx, "composer");
     press(&mut vcx, "shift-tab");
     assert!(vcx.read_entity(&shell, |s, _| s.picked_message().is_some()));
     press(&mut vcx, "shift-tab");
-    assert!(on_row(&shell, &mut vcx));
     assert!(vcx.read_entity(&shell, |s, _| s.picked_message().is_none()));
+    tab_to_rows(&shell, &mut vcx);
     press(&mut vcx, "enter");
     assert_eq!(opened(&shell, &mut vcx), 3);
     // Another channel opened with the mouse is where Tab stops next.
@@ -74,7 +80,7 @@ fn the_list_scrolls_to_the_row_with_the_keyboard(cx: &mut TestAppContext) {
     press(&mut vcx, "end");
     let bottom = |vcx: &mut VisualTestContext| bounds(vcx, "channel-11").bottom();
     assert!(bottom(&mut vcx) <= below, "{:?}", bottom(&mut vcx));
-    let header = bounds(&mut vcx, "server-menu").bottom();
+    let header = bounds(&mut vcx, "server-strip").bottom();
     press(&mut vcx, "home");
     assert!(bounds(&mut vcx, "category-cat:1").top() >= header);
 }

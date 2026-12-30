@@ -520,7 +520,7 @@ pub fn all() -> &'static [SettingDef] {
                 DENSITY,
                 Appearance,
                 Choice(&["cosy", "compact", "log"]),
-                text("cosy"),
+                text("log"),
                 &["compact", "spacing", "messages"],
             ),
             def(

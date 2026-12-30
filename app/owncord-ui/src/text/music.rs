@@ -51,6 +51,8 @@ keys! {
     MusicListen = "Listen to music";
     /// Ends it.
     MusicStopListening = "Stop listening";
+    /// Ends it, on the bar in the voice panel.
+    MusicBarStop = "Stop";
     /// How loud it plays.
     MusicLevel = "Music \u{b7} {percent}%";
     /// Who listens.

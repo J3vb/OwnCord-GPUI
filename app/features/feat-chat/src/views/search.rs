@@ -1,10 +1,10 @@
-//! The top bar's search field (`docs/design/UI-09.md`): Ctrl+K focuses it,
+//! The top bar's search field (`docs/design/UI-09.md`). It searches the
+//! messages (`search_panel`); Ctrl+K makes it jump until it loses the focus:
 //! the JUMP TO list under it holds the open server's channels, the user's
 //! DMs there and the other servers, all of them until the user types; typing
 //! also finds people. Up and Down pick, Enter opens (a voice channel is
 //! joined), Escape leaves. Under the list a row searches the messages for
-//! what is typed (`search_start`). Ctrl+F focuses the field for message
-//! search instead (`search_panel`).
+//! what is typed (`search_start`).
 //!
 //! What the list holds and marks follows the current client's
 //! `features/navigation/QuickSwitcher.ts` (J3vb/OwnCord, AGPL-3.0).
@@ -329,12 +329,10 @@ impl ServerShell {
     }
 
     /// Escape in message-search mode: the focus goes back to the composer;
-    /// the words stay in the field and the panel stays open. With results
-    /// open the field stays for messages, so a click into it edits them.
+    /// the panel stays open and the field keeps its words, so a click into
+    /// it edits them. Without results they go.
     fn leave_message_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search_panel.is_none() {
-            self.set_search_mode(SearchMode::Jump, window, cx);
-        }
+        self.rest_search(window, cx);
         self.focus_composer(window, cx);
         cx.notify();
     }
@@ -342,7 +340,7 @@ impl ServerShell {
     /// Clears the field and gives the focus back to the composer.
     pub(crate) fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_pick = 0;
-        self.search.set_value("", window, cx);
+        self.rest_search(window, cx);
         self.focus_composer(window, cx);
         cx.notify();
     }
@@ -478,14 +476,15 @@ pub fn search_field(
     let t = *Theme::of(cx);
     let c = t.colors;
     let focused = shell.search.is_focused(window, cx);
-    // UI-10: below 900 px the field is an icon until it has the focus.
-    let folded = !focused && ServerShell::fold(window) == super::shell::Fold::Narrow;
+    // A small window has room for an icon only, until the field has the focus.
+    let folded = !focused && super::chrome::small(window);
     let jumping = shell.search_mode == SearchMode::Jump;
-    // A field that lost the focus with no results open is for jumping again.
-    if !focused && !jumping && shell.search_panel.is_none() {
+    // A field that lost the focus is for messages again.
+    if !focused && jumping {
         cx.defer_in(window, |this, window, cx| {
-            if !this.search.is_focused(window, cx) && this.search_panel.is_none() {
-                this.set_search_mode(SearchMode::Jump, window, cx);
+            if this.search_mode == SearchMode::Jump && !this.search.is_focused(window, cx) {
+                this.rest_search(window, cx);
+                cx.notify();
             }
         });
     }
@@ -553,18 +552,17 @@ pub fn search_field(
         .relative()
         .map(|d| {
             if folded {
-                d.tooltip(tooltip(Text::new(Key::SearchJumpPlaceholder).resolve()))
+                d.tooltip(tooltip(Text::new(Key::SearchMessagesPlaceholder).resolve()))
                     .w(px(28.))
                     .flex_none()
                     .overflow_hidden()
                     .pl(px(6.))
                     .cursor_pointer()
             } else {
-                d.w(px(360.)).flex_shrink(1.).min_w(px(120.)).pl(t.space.s3)
+                d.w(px(420.)).flex_shrink(1.).min_w(px(160.)).px(t.space.s2)
             }
         })
         .on_click(cx.listener(|this, _, window, cx| {
-            // A click into the words of a message search edits them.
             if this.search_mode == SearchMode::Messages {
                 this.focus_message_search(window, cx);
             } else {
@@ -574,12 +572,12 @@ pub fn search_field(
         .h(px(28.))
         .flex()
         .items_center()
-        .gap(t.space.s1)
+        .gap(px(6.))
         .rounded(t.radius.sm)
         .bg(c.bg_input)
         .border_1()
         .border_color(if focused { c.accent } else { c.border_control })
-        .text_size(t.text.sm)
+        .text_size(t.text.xs)
         .capture_key_down(cx.listener(ServerShell::search_key))
         .child(
             icon(IconName::Search)

@@ -112,7 +112,9 @@ keys! {
     /// The camera button while it is on.
     CallCameraOff = "Turn off camera";
     /// "Turn on camera".
-    CallCameraOn = "Turn on camera";
+    CallCameraOn = "Turn on camera (the call can see you)";
+    /// The button of the preview that turns the camera on.
+    CallCameraConfirm = "Turn on camera";
     /// The user's own tile until its first picture.
     CallCameraStarting = "Turning on your camera\u{2026}";
     /// The arrow on the camera button.

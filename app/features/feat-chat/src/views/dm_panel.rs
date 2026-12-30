@@ -132,7 +132,7 @@ impl DirectDock {
             .h(height)
             .flex()
             .flex_col()
-            .rounded(t.radius.lg)
+            .rounded(t.radius.panel)
             .bg(c.bg_secondary)
             .border_1()
             .border_color(c.border)

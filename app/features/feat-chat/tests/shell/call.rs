@@ -2,7 +2,7 @@
 //! it. The call view itself is a plain box here (`feat-voice-ui` tests it).
 
 use feat_chat::CallParts;
-use gpui::{AnyView, IntoElement as _, Render, point};
+use gpui::{AnyView, Render, point};
 use owncord_client::types::{
     CallStatus, DeltaGroup, DeltaKind, Rev, RosterCounts, ScreenShareState, ServerPolicies,
     SoundShareState, VoiceOwner,
@@ -81,12 +81,12 @@ fn parts(pressed: &Rc<Pressed>) -> CallParts {
         view: Rc::new(|_, cx| AnyView::from(cx.new(|_| Plain("the-call")))),
         preview: Rc::new(|_, cx| AnyView::from(cx.new(|_| Preview))),
         camera: Rc::new(move |_, _| camera.camera.set(camera.camera.get() + 1)),
-        camera_arrow: Rc::new(|| gpui::div().into_any_element()),
         screen: Some(Rc::new(move |_, _| {
             screen.screen.set(screen.screen.get() + 1);
         })),
         music: Rc::new(move |_, _| music.music.set(music.music.get() + 1)),
         listening: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
+        noise: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
         picker: Rc::new(|_, cx| AnyView::from(cx.new(|_| Picker))),
         mini: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
         volumes: Rc::new(|_, user, _, cx| {

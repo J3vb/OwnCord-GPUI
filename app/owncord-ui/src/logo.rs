@@ -5,7 +5,10 @@
 
 use std::sync::{Arc, OnceLock};
 
-use gpui::{App, Image, ImageFormat, IntoElement, RenderOnce, Styled as _, Window, img, px};
+use gpui::{
+    App, Image, ImageFormat, IntoElement, ParentElement as _, RenderOnce, Styled as _, Window, div,
+    img, px, rgb,
+};
 
 static LOGO_PNG: &[u8] = include_bytes!("../assets/oc-logo.png");
 /// KLIPY's own mark for pictures, as the current client has it
@@ -68,5 +71,33 @@ impl RenderOnce for OcLogo {
             .w(width)
             .flex_none()
             .min_w(px(0.))
+    }
+}
+
+/// The app's icon: the monogram on its dark tile (`createAppIcon`), `size`
+/// wide.
+#[derive(IntoElement)]
+pub struct AppIcon {
+    size: gpui::Pixels,
+}
+
+impl AppIcon {
+    /// The icon at `size`.
+    pub fn new(size: gpui::Pixels) -> Self {
+        Self { size }
+    }
+}
+
+impl RenderOnce for AppIcon {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        div()
+            .flex_none()
+            .size(self.size)
+            .rounded(self.size * 0.2)
+            .bg(rgb(0x1a1a2e))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(OcLogo::new(self.size * 0.42))
     }
 }

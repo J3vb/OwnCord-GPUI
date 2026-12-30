@@ -1081,14 +1081,14 @@ fn tabs_close_with_a_middle_click_and_from_the_keyboard(cx: &mut TestAppContext)
 /// the newest tab and shows its popup; "Close these tabs" closes the rest.
 #[gpui::test]
 fn tabs_that_do_not_fit_go_behind_a_plus_n_menu(cx: &mut TestAppContext) {
-    let mut r = open(cx, size(px(1000.), px(720.)), 8);
+    let mut r = open(cx, size(px(1100.), px(720.)), 8);
     for n in 0..8 {
         r.open_tab(n);
     }
     r.nav(|n| n.minimise_dm());
     r.vcx.run_until_parked();
-    // 1000 px: 8 + 240 + 8 for the user bar, 116 + 48 + gaps for the
-    // buttons; three 170 px tabs fit.
+    // 1100 px: 6 + 300 + 6 for the user bar, and the buttons with their
+    // gaps; three 200 px tabs fit.
     let names = [
         "dm-tab-0", "dm-tab-1", "dm-tab-2", "dm-tab-3", "dm-tab-4", "dm-tab-5", "dm-tab-6",
         "dm-tab-7",
@@ -1258,23 +1258,23 @@ fn narrowing_the_window_folds_the_popup(cx: &mut TestAppContext) {
     assert!(!r.drawn("dm-popup") && !r.drawn("dm-tab-0"));
 }
 
-/// The Direct button: a red count for mentions, a dot for unread without.
+/// The Direct button counts the conversations' unread messages.
 #[gpui::test]
-fn the_direct_button_shows_mentions_or_a_dot(cx: &mut TestAppContext) {
+fn the_direct_button_counts_what_is_unread(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 2);
-    assert!(!r.drawn("direct-badge") && !r.drawn("direct-dot"));
+    assert!(!r.drawn("direct-badge"));
     r.vcx.update(|_, cx| {
         let m = r.models.clone();
         fixtures::set_unread(&m, session(), DM, 2, 0, cx);
     });
     r.vcx.run_until_parked();
-    assert!(r.drawn("direct-dot") && !r.drawn("direct-badge"));
+    assert!(r.drawn("direct-badge"), "without a mention too");
     r.vcx.update(|_, cx| {
         let m = r.models.clone();
         fixtures::set_unread(&m, session(), DM + 1, 1, 3, cx);
     });
     r.vcx.run_until_parked();
-    assert!(r.drawn("direct-badge") && !r.drawn("direct-dot"));
+    assert!(r.drawn("direct-badge"));
 }
 
 /// A tab's second line is "typing…" while someone types, else the last

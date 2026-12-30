@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use owncord_client::types::{
-    Delta, DeltaKind, MemberRow, PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId, UserStatus,
+    Delta, DeltaKind, GameActivity, ListeningActivity, MemberRow, PresenceRow, Rev, RoleId,
+    RoleRow, SessionId, UserId, UserStatus,
 };
 
-use super::{GroupKind, MemberGroup};
+use super::MemberGroup;
 use crate::MemberList;
 
 fn rid(n: i64) -> RoleId {
@@ -59,13 +60,7 @@ fn shape(l: &MemberList) -> Vec<(String, Vec<Row>)> {
     l.groups()
         .iter()
         .map(|g: &MemberGroup| {
-            let label = match &g.kind {
-                GroupKind::Role(_) | GroupKind::Unlisted(_) => {
-                    g.name.as_deref().unwrap().to_owned()
-                }
-                GroupKind::Online => "ONLINE".into(),
-                GroupKind::Offline => "OFFLINE".into(),
-            };
+            let label = g.kind.id().trim_start_matches("members:").to_owned();
             let rows = g
                 .entries
                 .iter()
@@ -85,9 +80,18 @@ fn s(v: &str) -> String {
     v.to_owned()
 }
 
+/// A game counts before the status, except for who is offline, and the song
+/// somebody listens to counts for nothing. The hoisted roles make no group,
+/// and the names keep their colours.
 #[test]
-fn hoisted_roles_then_online_then_offline_with_colours_kept() {
+fn the_groups_are_what_people_do() {
     use UserStatus::*;
+    let playing = |mut m: (Arc<MemberRow>, Arc<PresenceRow>)| {
+        Arc::make_mut(&mut m.1).activity = GameActivity::new("Chess", 0);
+        m
+    };
+    let mut listener = member(17, "gus", &[4], "everyone", Online);
+    Arc::make_mut(&mut listener.1).listening = ListeningActivity::new("Song", "", "Player", 0, 0);
     let l = list(
         vec![
             role(1, "Owner", 100, true, Some("#e74c3c")),
@@ -97,35 +101,39 @@ fn hoisted_roles_then_online_then_offline_with_colours_kept() {
         ],
         vec![
             member(10, "zoe", &[1, 4], "owner", Online),
-            // Two hoisted roles: the higher wins; colour from the highest coloured role.
+            // The colour comes from the highest role that has one.
             member(11, "amy", &[2, 3, 4], "mod", Idle),
             member(12, "bob", &[3, 4], "gamer", Dnd),
-            member(13, "cat", &[4], "everyone", Online),
-            member(14, "dan", &[1], "owner", Offline),
+            playing(member(13, "cat", &[4], "everyone", Dnd)),
+            playing(member(14, "dan", &[1], "owner", Offline)),
             member(15, "eve", &[2], "mod", Invisible),
+            playing(member(16, "ben", &[4], "everyone", Online)),
+            listener,
         ],
     );
     assert_eq!(
         shape(&l),
         vec![
-            (s("Owner"), vec![(s("zoe"), Some(s("#e74c3c")))]),
-            (s("Mod"), vec![(s("amy"), Some(s("#00ff00")))]),
+            (s("game"), vec![(s("ben"), None), (s("cat"), None)]),
             (
-                s("ONLINE"),
-                vec![(s("bob"), Some(s("#00ff00"))), (s("cat"), None)]
+                s("online"),
+                vec![(s("gus"), None), (s("zoe"), Some(s("#e74c3c")))]
             ),
+            (s("away"), vec![(s("amy"), Some(s("#00ff00")))]),
+            (s("dnd"), vec![(s("bob"), Some(s("#00ff00")))]),
             (
-                s("OFFLINE"),
+                s("offline"),
                 vec![(s("dan"), Some(s("#e74c3c"))), (s("eve"), None)]
             ),
         ]
     );
+    assert_eq!(l.online(), 6);
 }
 
 /// Edge case: a member whose role ids are unknown (an older server, or a
-/// role deleted mid-session) falls back to the row's top role name.
+/// role deleted mid-session) takes the colour of the row's top role name.
 #[test]
-fn rows_without_known_role_ids_group_by_top_role_name() {
+fn rows_without_known_role_ids_take_the_colour_of_the_top_role() {
     use UserStatus::*;
     let l = list(
         vec![role(1, "Admin", 10, true, Some("#f39c12"))],
@@ -137,16 +145,19 @@ fn rows_without_known_role_ids_group_by_top_role_name() {
     );
     assert_eq!(
         shape(&l),
-        vec![
-            (s("Admin"), vec![(s("ann"), Some(s("#f39c12")))]),
-            (s("ghosts"), vec![(s("ben"), None)]),
-            (s("ONLINE"), vec![(s("cid"), None)]),
-        ]
+        vec![(
+            s("online"),
+            vec![
+                (s("ann"), Some(s("#f39c12"))),
+                (s("ben"), None),
+                (s("cid"), None)
+            ]
+        )]
     );
 }
 
-/// Edge case: a presence change moves a member between groups, and a new
-/// role list regroups everyone.
+/// Edge case: a presence change moves a member between groups, and so does a
+/// game that starts; a new role list colours the names again.
 #[test]
 fn presence_and_role_changes_regroup() {
     use UserStatus::*;
@@ -160,19 +171,26 @@ fn presence_and_role_changes_regroup() {
         rev: Rev(2),
         kind,
     };
-    assert!(l.apply(&d(DeltaKind::PresenceChanged {
-        user: UserId::new(1).unwrap(),
-        presence: Arc::new(PresenceRow::new(Offline)),
-    })));
-    assert_eq!(shape(&l), vec![(s("OFFLINE"), vec![(s("ann"), None)])]);
-    assert!(l.apply(&d(DeltaKind::PresenceChanged {
-        user: UserId::new(1).unwrap(),
-        presence: Arc::new(PresenceRow::new(Online)),
-    })));
+    let is = |presence| {
+        d(DeltaKind::PresenceChanged {
+            user: UserId::new(1).unwrap(),
+            presence: Arc::new(presence),
+        })
+    };
+    assert!(l.apply(&is(PresenceRow::new(Offline))));
+    assert_eq!(shape(&l), vec![(s("offline"), vec![(s("ann"), None)])]);
+    let mut game = PresenceRow::new(Online);
+    game.activity = GameActivity::new("Chess", 0);
+    assert!(l.apply(&is(game)));
+    assert_eq!(shape(&l), vec![(s("game"), vec![(s("ann"), None)])]);
+    assert!(l.apply(&is(PresenceRow::new(Online))));
     assert!(l.apply(&d(DeltaKind::RolesChanged {
-        roles: Arc::from([role(1, "Owner", 100, false, None)]),
+        roles: Arc::from([role(1, "Owner", 100, false, Some("#00ff00"))]),
     })));
-    assert_eq!(shape(&l), vec![(s("ONLINE"), vec![(s("ann"), None)])]);
+    assert_eq!(
+        shape(&l),
+        vec![(s("online"), vec![(s("ann"), Some(s("#00ff00")))])]
+    );
     assert!(l.apply(&d(DeltaKind::SessionEnded)));
     assert!(l.groups().is_empty());
 }
