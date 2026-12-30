@@ -52,6 +52,7 @@ pub mod sign_in;
 mod span_tips;
 pub mod status_end;
 pub mod streamer;
+pub mod tabs;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod text;

@@ -9,7 +9,8 @@
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, InteractiveElement as _,
     IntoElement as _, List, ListState, MouseDownEvent, ParentElement as _, Pixels, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_ui::kit::{IconName, icon, menu_focused};
 use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
@@ -21,7 +22,7 @@ use super::pins::PinLine;
 use super::shell::ServerShell;
 use super::thread_list::ThreadLine;
 
-const WIDTH: f32 = 560.;
+pub(super) const WIDTH: f32 = 560.;
 /// The most height: this share of the window, and never more than `HEIGHT`.
 const SHARE: f32 = 0.8;
 const HEIGHT: f32 = 720.;
@@ -104,6 +105,39 @@ pub(super) struct Frame {
     pub count: Option<usize>,
 }
 
+/// The card a pop-out lies on, at the top right under the channel's header.
+pub(super) fn card(
+    shell: &ServerShell,
+    id: &'static str,
+    window: &Window,
+    cx: &mut Context<ServerShell>,
+) -> Stateful<Div> {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let size = window.viewport_size();
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .track_focus(&shell.popout_focus)
+        .absolute()
+        .top(under_header(shell, window, cx))
+        .right(t.layout.frame_gap + px(1.))
+        .w(px(WIDTH).min(size.width - t.layout.frame_gap * 2.))
+        .occlude()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(t.radius.md)
+        .bg(c.bg_primary)
+        .border_1()
+        .border_color(c.border)
+        .text_color(c.text_normal)
+        .shadow_lg()
+        .on_mouse_down_out(cx.listener(|s, ev, window, cx| {
+            s.press_outside_popout(ev, window, cx);
+        }))
+}
+
 /// The card with its header around `body`, which scrolls.
 pub(super) fn popout(
     shell: &ServerShell,
@@ -115,7 +149,6 @@ pub(super) fn popout(
     let t = *Theme::of(cx);
     let c = t.colors;
     let Frame { id, title, .. } = frame;
-    let size = window.viewport_size();
     let height = most_height(window, cx);
     let me = cx.entity().downgrade();
     let close = div().debug_selector(move || format!("{id}-close")).child(
@@ -125,30 +158,11 @@ pub(super) fn popout(
                 drop(me.update(cx, |s, cx| s.close_popout(cx)));
             }),
     );
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .track_focus(&shell.popout_focus)
-        .absolute()
-        .top(under_header(shell, window, cx))
-        .right(t.layout.frame_gap + px(1.))
-        .w(px(WIDTH).min(size.width - t.layout.frame_gap * 2.))
+    card(shell, id, window, cx)
         .map(|d| match body {
             Body::Whole(_) => d.max_h(height),
             Body::InView(_) => d.h(height),
         })
-        .occlude()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .rounded(t.radius.md)
-        .bg(c.bg_primary)
-        .border_1()
-        .border_color(c.border)
-        .shadow_lg()
-        .on_mouse_down_out(cx.listener(|s, ev, window, cx| {
-            s.press_outside_popout(ev, window, cx);
-        }))
         .child(
             div()
                 .flex()
@@ -259,6 +273,7 @@ impl ServerShell {
             || self.overlay.read(cx).depth() > 0
             || menu_focused(window, cx)
             || on_card(ev.position, cx)
+            || self.open_media().is_some_and(|m| m.read(cx).choosing(cx))
         {
             return;
         }

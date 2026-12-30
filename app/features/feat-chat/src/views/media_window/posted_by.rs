@@ -81,6 +81,11 @@ impl PostedBy {
         })
     }
 
+    /// Whether the list of people is open.
+    pub(super) fn choosing(&self) -> bool {
+        self.open
+    }
+
     /// Reads the rows again.
     fn list(&mut self, cx: &App) {
         let query = self.search.value(cx).trim().to_lowercase();
@@ -258,7 +263,7 @@ impl Render for PostedBy {
         let (me, panel) = (cx.weak_entity(), cx.weak_entity());
         let name = UserText::new(self.shown(cx));
         let button = Button::user("media-from", ButtonKind::Secondary, name)
-            .full_width()
+            .small()
             .caret()
             .with_popover(
                 self.open,

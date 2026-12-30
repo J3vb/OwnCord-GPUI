@@ -74,7 +74,6 @@ pub(super) fn channel_tools(
         });
         div().debug_selector(move || id.into()).child(button)
     };
-    let me = cx.entity().downgrade();
     let buttons = div()
         .relative()
         .flex_none()
@@ -91,12 +90,8 @@ pub(super) fn channel_tools(
             d.child(popout(Popout::Threads, id, IconName::MessageSquare, label))
         })
         .when(!shell.asks_age(), |d| {
-            let (id, on) = ("toggle-media", shell.open_media().is_some());
-            let button = tool(id, IconName::Image, Key::MediaLabel, on);
-            let button = button.on_click(move |window, cx| {
-                me.update(cx, |s, cx| s.toggle_media(window, cx)).ok();
-            });
-            d.child(div().debug_selector(move || id.into()).child(button))
+            let (id, label) = ("toggle-media", Key::MediaLabel);
+            d.child(popout(Popout::Media, id, IconName::Image, label))
         });
     div()
         .min_w_0()
