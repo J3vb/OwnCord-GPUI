@@ -590,7 +590,10 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         reason = "clamped to a small range and rounded"
     )]
     let int = |n: f64| SettingValue::Int(n as i64);
-    let dm_call_height = number("dmCallHeight", 0.0, 2000.0).map(int);
+    let whole = |name: &str, low: f64, high: f64| number(name, low, high).map(int);
+    let dm_call_height = whole("dmCallHeight", 0.0, 2000.0);
+    let call_chat_width = whole("callChatWidth", 280.0, 640.0);
+    let voice_buffer = whole("sileroBufferMs", 0.0, 300.0);
     // A key that can go with Ctrl+Shift here too; its codes are the same.
     let shortcut_key = |name: &str| {
         let vk = i32::try_from(pref(name)?.as_i64()?).ok()?;
@@ -676,10 +679,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
         ("appearance.accent", accent),
-        (
-            "appearance.font_size",
-            number("fontSize", 12.0, 20.0).map(int),
-        ),
+        ("appearance.font_size", whole("fontSize", 12.0, 20.0)),
         (
             "appearance.zoom",
             // Anything that is not exactly a level reads as 100 there.
@@ -717,14 +717,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("text_images.gif_button", flag("composerShowGif")),
         ("text_images.poll_button", flag("composerShowPoll")),
         ("text_images.voice_button", flag("composerShowVoice")),
-        (
-            "voice.input_volume",
-            number("inputVolume", 0.0, 200.0).map(int),
-        ),
-        (
-            "voice.output_volume",
-            number("outputVolume", 0.0, 200.0).map(int),
-        ),
+        ("voice.input_volume", whole("inputVolume", 0.0, 200.0)),
+        ("voice.output_volume", whole("outputVolume", 0.0, 200.0)),
         ("voice.auto_sensitivity", auto),
         ("voice.sensitivity", sensitivity.map(int)),
         ("voice.echo_cancellation", flag("echoCancellation")),
@@ -733,6 +727,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "voice.enhanced_suppression",
             flag("enhancedNoiseSuppression"),
         ),
+        ("voice.voice_buffer_ms", voice_buffer),
         ("voice.auto_gain", flag("autoGainControl")),
         ("voice.input_mode", input_mode.map(text)),
         (
@@ -741,7 +736,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ),
         (
             "voice.push_to_talk_release_ms",
-            number("pttReleaseDelayMs", 0.0, 2000.0).map(int),
+            whole("pttReleaseDelayMs", 0.0, 2000.0),
         ),
         ("voice.mute_key", shortcut_key("globalMuteVk")),
         ("voice.deafen_key", shortcut_key("globalDeafenVk")),
@@ -757,6 +752,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.call_self_camera", flag("callShowSelfCamera")),
         ("voice.call_strip", flag("callShowStrip")),
         ("voice.call_chat", flag("callChatOpen")),
+        ("voice.call_chat_width", call_chat_width),
         ("voice.dm_call_height", dm_call_height),
         ("voice.camera_quality", word("streamQuality")),
         ("voice.share_mode", share.mode.map(|m| text(&m))),
@@ -776,7 +772,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("notifications.suppress_everyone", flag("suppressEveryone")),
         (
             "notifications.sound_volume",
-            number("appSoundsVolume", 0.0, 100.0).map(int),
+            whole("appSoundsVolume", 0.0, 100.0),
         ),
         (
             "notifications.sound_style",
@@ -1755,11 +1751,18 @@ mod tests {
     }
 
     #[test]
-    fn the_height_of_a_dms_call_comes_along() {
-        for (theirs, ours) in [("311", 311), ("0", 0), ("90000", 2000)] {
-            let prefs = BTreeMap::from([(format!("{PREF}dmCallHeight"), theirs.to_owned())]);
-            let expected = (registry::DM_CALL_HEIGHT, SettingValue::Int(ours));
-            assert_eq!(map_settings(&prefs), [expected]);
+    fn a_calls_sizes_come_along() {
+        for (name, key, theirs, ours) in [
+            ("dmCallHeight", registry::DM_CALL_HEIGHT, "311", 311),
+            ("dmCallHeight", registry::DM_CALL_HEIGHT, "0", 0),
+            ("dmCallHeight", registry::DM_CALL_HEIGHT, "90000", 2000),
+            ("callChatWidth", registry::CALL_CHAT_WIDTH, "412", 412),
+            ("callChatWidth", registry::CALL_CHAT_WIDTH, "90000", 640),
+            ("sileroBufferMs", registry::VOICE_BUFFER_MS, "40", 40),
+            ("sileroBufferMs", registry::VOICE_BUFFER_MS, "900", 300),
+        ] {
+            let prefs = BTreeMap::from([(format!("{PREF}{name}"), theirs.to_owned())]);
+            assert_eq!(map_settings(&prefs), [(key, SettingValue::Int(ours))]);
         }
     }
 

@@ -1,42 +1,73 @@
-//! A message's files (UI-19): a 420 px card per file with its type icon,
-//! the name (a click saves it), the size and a download button. An audio
-//! clip's card adds a player row: play or pause, the time, a seek bar, a
-//! mute toggle and a volume bar. A video shows as a 16:9 poster with a round
+//! A message's files (UI-19): a card per file with its icon, the name (a
+//! click saves it), the size and a download button. A text or code file's
+//! card shows its start too (`file_preview`, UI-210). An audio clip's card
+//! has a player row instead of the icon: play or pause, the time, a seek bar,
+//! a mute toggle and a volume bar. A video shows as a 16:9 poster with a round
 //! play button that opens it in the system's player (O-05, D-157) and a name
 //! and size label; there is no decoder for a real frame. A
 //! video marked as a spoiler stays under a cover until the reader clicks it;
 //! the card of any other marked file says so (D-492). A voice message has a
 //! card of its own (`voice_message`).
 
+mod file_preview;
+
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, relative,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    relative,
 };
 use owncord_client::clips::voice_clip;
 use owncord_client::downloads::shown_file_name;
-use owncord_client::types::{Attachment, SessionId};
+use owncord_client::text_files::{TextFile, TextFileState};
+use owncord_client::types::{Attachment, MessageKey, SessionId};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{
-    Button, Key, Text, Theme, UserText, file_icon, over_picture, over_picture_button,
-};
-use owncord_viewmodel::files::{clip_time, is_video, kind, plays_inline, size_text};
+use owncord_ui::{Button, Key, Text, Theme, UserText, over_picture, over_picture_button};
+use owncord_viewmodel::files::{clip_time, is_video, plays_inline, preview_type, size_text};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 
+use super::messages::{RowContext, place_in_text, reveal};
 use super::pictures::{Reveal, spoiler_cover};
 use super::press_bar::press_bar;
 use super::voice_message;
 use owncord_services::clips::{ClipPlace, ClipView, Clips, Rest};
 use owncord_services::downloads::{Download, Downloads, failure_text};
+use owncord_services::text_file;
+
+/// The widest card of a file (`.msg-file`).
+const CARD_WIDTH: f32 = 400.;
+
+/// Whether the reader unfolded a file's preview, and how to change that.
+struct PreviewFold {
+    /// Where the unfolded preview is scrolled to; `None` while folded.
+    unfolded: Option<ScrollHandle>,
+    toggle: Reveal,
+    /// The message's place among the window's selectable texts.
+    place: u64,
+}
+
+/// The fold of the file `id` in message `key`, drawn as row `ix`.
+fn preview_fold(ctx: &Rc<RowContext>, key: MessageKey, ix: usize, id: &str) -> PreviewFold {
+    let unfolded = ctx.revealed.borrow().get(&key).and_then(|o| o.unfolded(id));
+    let (ctx, id) = (Rc::clone(ctx), id.to_owned());
+    PreviewFold {
+        unfolded,
+        toggle: Rc::new(move |window: &mut Window, _: &mut App| {
+            reveal(&ctx, key, window, |o| o.toggle_fold(&id));
+        }),
+        place: place_in_text(key, ix),
+    }
+}
 
 /// The file cards of a row, or `None` when it has only pictures or none.
 /// `cover` gives what reveals a file while it is a covered spoiler.
-pub(crate) fn cards(
-    session: SessionId,
-    place: Option<ClipPlace>,
+pub(super) fn cards(
+    ctx: &Rc<RowContext>,
+    (key, place): (MessageKey, Option<ClipPlace>),
     row: usize,
     attachments: &Arc<[Attachment]>,
     cover: &dyn Fn(&Attachment) -> Option<Reveal>,
@@ -49,12 +80,14 @@ pub(crate) fn cards(
     if files.is_empty() {
         return None;
     }
+    let session = ctx.session;
+    let fold = |id: &str| preview_fold(ctx, key, row, id);
     let mut out = div().flex().flex_col().gap(px(4.)).mt(px(4.));
     for (ix, a) in files.into_iter().enumerate() {
         out = out.child(if let Some(clip) = voice_clip(a) {
             voice_message::card((session, place), a, &clip, (row, ix), cx)
         } else if !is_video(a) {
-            card((session, place), a, (row, ix), cx)
+            card((session, place), a, (row, ix), &fold, cx)
         } else if let Some(reveal) = cover(a) {
             covered_poster((row, ix), reveal, cx)
         } else {
@@ -64,12 +97,58 @@ pub(crate) fn cards(
     Some(out.into_any_element())
 }
 
+/// A file's card: with its start when it is a text file that has arrived,
+/// else its name, size and download, and a player for an audio clip.
 fn card(
     (session, place): (SessionId, Option<ClipPlace>),
     a: &Attachment,
-    (row, ix): (usize, usize),
+    at: (usize, usize),
+    fold: &dyn Fn(&str) -> PreviewFold,
     cx: &mut App,
 ) -> AnyElement {
+    if let Some(file) = preview_type(a) {
+        match text_file(session, &a.id, a.size, file, cx) {
+            Some(TextFileState::Loading) => return file_preview::loading(session, a, at, cx),
+            Some(TextFileState::Ready(TextFile::Text(preview))) => {
+                return file_preview::card(session, a, file, &preview, fold(&a.id), at, cx);
+            }
+            _ => {}
+        }
+    }
+    let t = *Theme::of(cx);
+    let clip = plays_inline(a).then(|| player((session, place), a, at, cx));
+    let (row, ix) = at;
+    frame(cx)
+        .debug_selector(move || format!("file-card-{row}-{ix}"))
+        .max_w(px(CARD_WIDTH))
+        .child(head(session, a, at, clip.is_none(), cx))
+        .children(clip.map(|clip| div().px(t.space.s3).pb(t.space.s3).child(clip)))
+        .into_any_element()
+}
+
+/// The box of a file's card.
+fn frame(cx: &App) -> Div {
+    let t = *Theme::of(cx);
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .bg(t.colors.bg_secondary)
+        .border_1()
+        .border_color(t.colors.border)
+        .rounded(t.radius.md)
+        .overflow_hidden()
+}
+
+/// A card's first row: the icon when `boxed`, the name, the size or how the
+/// download stands, and the download button.
+fn head(
+    session: SessionId,
+    a: &Attachment,
+    (row, ix): (usize, usize),
+    boxed: bool,
+    cx: &mut App,
+) -> Div {
     let t = *Theme::of(cx);
     let c = t.colors;
     let state = Downloads::state(session, &a.id, cx);
@@ -89,29 +168,40 @@ fn card(
     let id = |part: &str| ElementId::NamedInteger(format!("file-{part}-{ix}").into(), row as u64);
     let on_name = a.clone();
     let on_button = a.clone();
-    let head = div()
+    let icon_box = boxed.then(|| {
+        div()
+            .flex_none()
+            .size(px(36.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(t.radius.sm)
+            .bg(c.accent)
+            .child(
+                icon(IconName::FileText)
+                    .size(px(20.))
+                    .text_color(c.on_accent),
+            )
+    });
+    div()
         .w_full()
         .flex()
         .items_center()
         .gap(t.space.s3)
-        .child(
-            icon(file_icon(kind(a)))
-                .size(px(28.))
-                .text_color(c.text_link),
-        )
+        .p(t.space.s3)
+        .children(icon_box)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
+                .line_height(relative(1.2))
                 .child(
                     div()
                         .id(id("name"))
                         .debug_selector(move || format!("file-name-{row}-{ix}"))
-                        // The end says what kind of file it is.
-                        .truncate()
-                        .text_ellipsis_middle()
+                        .text_size(t.text.sm)
                         .text_color(c.text_link)
                         .cursor_pointer()
                         .hover(|s| s.underline())
@@ -130,24 +220,7 @@ fn card(
             Button::icon(id("download"), IconName::Download, Text::new(Key::Download))
                 .loading(running)
                 .on_click(move |_, cx| Downloads::save(session, &on_button, cx)),
-        );
-    let player = plays_inline(a).then(|| player((session, place), a, (row, ix), cx));
-    div()
-        .debug_selector(move || format!("file-card-{row}-{ix}"))
-        .w_full()
-        .max_w(px(MAX_WIDTH))
-        .flex()
-        .flex_col()
-        .gap(t.space.s2)
-        .px(t.space.s3)
-        .py(px(10.))
-        .bg(c.bg_secondary)
-        .border_1()
-        .border_color(c.border)
-        .rounded(t.radius.md)
-        .child(head)
-        .children(player)
-        .into_any_element()
+        )
 }
 
 /// The 16:9 box of a video.

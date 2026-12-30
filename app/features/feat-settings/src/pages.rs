@@ -4,20 +4,18 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, FocusHandle, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, px,
-};
+use gpui::{AnyElement, App, FocusHandle, IntoElement, Window};
 use owncord_client::settings::registry;
 use owncord_ui::components::{Segments, section_card};
 use owncord_ui::kit::IconName;
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text};
 use owncord_viewmodel::SettingsTab;
 
 use crate::narrow::narrow;
 use crate::search::{found_in, marked, normalized};
 
 mod setting_row;
+pub use owncord_ui::components::key_chip;
 pub use setting_row::{RowLabel, field, row};
 
 /// A tab's label.
@@ -145,6 +143,8 @@ const VOICE_VIDEO: &[Setting] = {
         mic::SENSITIVITY,
         mic::NOISE,
         Setting::new(registry::ENHANCED_SUPPRESSION, Key::MicNoise),
+        crate::mic_test::TEST,
+        crate::voice_buffer::BUFFER,
         mic::ECHO,
         mic::GAIN,
         camera::DEVICE,
@@ -210,6 +210,8 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
     let texts: &[Key] = match tab {
         SettingsTab::Account => &[
             Key::AccountSecurityHeading,
+            Key::AccountTwoFactorAbout,
+            Key::AccountKitAbout,
             Key::StatusHeading,
             Key::StatusShowMeAsNote,
             Key::RetentionHeading,
@@ -336,24 +338,6 @@ pub fn section_with(
     section_card(heading, aside, rows, cx)
 }
 
-/// A key chip, as the title bar's Esc chip.
-pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let t = Theme::of(cx);
-    let c = t.colors;
-    div()
-        .flex_none()
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(t.radius.sm)
-        .border_1()
-        .border_color(c.border)
-        .bg(c.bg_tertiary)
-        .text_size(t.text.xxs)
-        .text_color(c.text_muted)
-        .child(text.into())
-        .into_any_element()
-}
-
 /// What a [`segments`] control does with the option picked.
 pub type SetSegment = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -370,16 +354,27 @@ pub fn segments(
     _: &Window,
     cx: &App,
 ) -> AnyElement {
+    segments_control(name, options, focus, chosen, enabled, set, cx).into_any_element()
+}
+
+/// [`segments`] before it is an element, for a caller that styles it.
+pub fn segments_control(
+    name: &str,
+    options: &[(&'static str, Key)],
+    focus: &[FocusHandle],
+    chosen: usize,
+    enabled: bool,
+    set: SetSegment,
+    cx: &App,
+) -> Segments {
     let control = Segments::new(format!("settings-{name}"), chosen)
         .enabled(enabled)
         .fill(narrow(cx))
         .focus(focus)
         .on_pick(move |i, window, cx| set(i, window, cx));
-    (options.iter())
-        .fold(control, |control, &(suffix, label)| {
-            control.segment(suffix, Text::new(label).resolve())
-        })
-        .into_any_element()
+    (options.iter()).fold(control, |control, &(suffix, label)| {
+        control.segment(suffix, Text::new(label).resolve())
+    })
 }
 
 #[cfg(test)]

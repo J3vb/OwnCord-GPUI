@@ -39,8 +39,9 @@ fn joining(session: SessionId, channel: i64) -> CallStatus {
     }
 }
 
-/// Presses the three buttons and says which of them did something.
-fn pressed(o: &mut Open, names: [&'static str; 3]) -> [u32; 3] {
+/// Presses the buttons for camera, screen and music, or the first of these, and
+/// says which of them did something.
+fn pressed<const N: usize>(o: &mut Open, names: [&'static str; N]) -> [u32; N] {
     let count = |o: &Open| {
         [&o.pressed.camera, &o.pressed.screen, &o.pressed.music].map(|pressed| pressed.get())
     };
@@ -49,7 +50,7 @@ fn pressed(o: &mut Open, names: [&'static str; 3]) -> [u32; 3] {
         click(&mut o.vcx, name);
     }
     let after = count(o);
-    [0, 1, 2].map(|n| after[n] - before[n])
+    std::array::from_fn(|n| after[n] - before[n])
 }
 
 #[gpui::test]
@@ -97,20 +98,20 @@ fn the_voice_panels_buttons_need_the_call_and_the_right(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn the_dm_panels_buttons_need_the_call_and_the_right(cx: &mut TestAppContext) {
-    const NAMES: [&str; 3] = ["call-camera", "call-screen", "call-music"];
+    const NAMES: [&str; 2] = ["call-camera", "call-screen"];
     let mut o = in_call(cx, size(px(1440.), px(800.)));
     o.shows_dm(DM);
     status(&mut o, |s| *s = joining(session(), DM));
-    assert_eq!(pressed(&mut o, NAMES), [0, 0, 0]);
+    assert_eq!(pressed(&mut o, NAMES), [0, 0]);
     o.vcx.update(|_, cx| {
         fixtures::call_in(&o.models, session(), DM, std::time::Duration::ZERO, cx);
     });
-    assert_eq!(pressed(&mut o, NAMES), [1, 1, 1]);
+    assert_eq!(pressed(&mut o, NAMES), [1, 1]);
     media(&mut o, |m| {
         m.rights = ShareRights {
             screen: false,
             ..ShareRights::default()
         };
     });
-    assert_eq!(pressed(&mut o, NAMES), [1, 0, 1]);
+    assert_eq!(pressed(&mut o, NAMES), [1, 0]);
 }

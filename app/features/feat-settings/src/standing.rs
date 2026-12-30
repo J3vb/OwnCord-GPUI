@@ -251,14 +251,14 @@ impl Standing {
                 Text::new(Key::StandTimedOut).arg("time", time),
             ),
             None => (
-                IconName::Check,
+                IconName::CircleCheck,
                 t.colors.text_positive,
                 Text::new(Key::StandGood),
             ),
         };
         div()
             .debug_selector(move || {
-                let state = if face == IconName::Check {
+                let state = if face == IconName::CircleCheck {
                     "good"
                 } else {
                     "timed-out"
@@ -269,12 +269,13 @@ impl Standing {
             .flex()
             .items_center()
             .gap(t.space.s2)
-            .child(icon(face).size(px(16.)).text_color(color))
+            .child(icon(face).size(px(18.)).text_color(color))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(t.text.sm)
+                    .text_size(t.text.md)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_normal)
                     .child(text.resolve()),
             )

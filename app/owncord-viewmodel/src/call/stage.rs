@@ -83,6 +83,8 @@ pub struct CallLayout {
     pub tiles: Vec<(TileKey, PackRect)>,
     /// The people without video that are not among the tiles.
     pub people: PeoplePlace,
+    /// The tile on the stage stands over the others.
+    pub staged: bool,
     /// A strip is possible here, open or not: the People button works.
     pub strip_works: bool,
 }
@@ -125,6 +127,7 @@ impl CallGrid {
                     0 => PeoplePlace::Hidden,
                     _ => PeoplePlace::Cards,
                 },
+                staged: false,
                 strip_works: false,
             };
         }
@@ -177,6 +180,7 @@ impl CallGrid {
                 return CallLayout {
                     tiles: keys.into_iter().zip(rects).collect(),
                     people: PeoplePlace::Hidden,
+                    staged: true,
                     strip_works: true,
                 };
             }
@@ -199,12 +203,13 @@ impl CallGrid {
             }
             (PeoplePlace::Hidden, width, height)
         };
-        let rects = staged(&keys)
-            .and_then(|stage| stage_layout(w, h, &tiles, stage))
-            .unwrap_or_else(|| pack_tiles(w, h, &tiles));
+        let over = staged(&keys).and_then(|stage| stage_layout(w, h, &tiles, stage));
+        let staged = over.is_some();
+        let rects = over.unwrap_or_else(|| pack_tiles(w, h, &tiles));
         CallLayout {
             tiles: keys.into_iter().zip(rects).collect(),
             people,
+            staged,
             strip_works,
         }
     }

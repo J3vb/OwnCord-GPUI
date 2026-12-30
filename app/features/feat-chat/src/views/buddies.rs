@@ -7,7 +7,7 @@
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, SharedString, Styled as _, Window, div, px,
+    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_ui::components::MemberLine;
 use owncord_ui::{Key, Text, Theme, streamer};
@@ -159,7 +159,7 @@ pub(super) fn column(
         Key::MembersNotLoaded
     };
     let list = match rows {
-        Some(rows) => rows.into_any_element(),
+        Some(rows) => div().size_full().pt(px(8.)).child(rows).into_any_element(),
         None if to_come => super::placeholders::member_rows(cx).into_any_element(),
         None => div()
             .debug_selector(|| "member-list-empty".into())
@@ -190,6 +190,9 @@ pub(super) fn column(
                 .child(list),
         )
         .children(shell.contents.under_members())
-        .child(shell.room_info.clone())
+        // The call says all of it itself.
+        .when(!shell.models.read(cx).call_open(cx), |d| {
+            d.child(shell.room_info.clone())
+        })
         .into_any_element()
 }

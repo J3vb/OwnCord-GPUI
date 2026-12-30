@@ -75,7 +75,8 @@ fn the_volumes_take_the_keyboard(cx: &mut TestAppContext) {
     // Past the last one is the menu again.
     c.press("tab tab right");
     assert_eq!((c.voice(3).0, c.music.volume_of(stream(3))), (105, 95));
-    c.press("tab down enter");
+    // Under the profile and the message.
+    c.press("tab down down down enter");
     assert_eq!(c.voice(3), (105, true));
     assert!(!c.shown("menu-volume-heron's voice"), "closed by an entry");
 
@@ -85,10 +86,10 @@ fn the_volumes_take_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(c.voice(3), (110, false));
     c.press("escape");
     right_click(&mut c, "tile-screen-3");
-    c.press("down down enter");
+    c.press("down down down down enter");
     assert_eq!(c.music.volume_of(stream(3)), 0);
     right_click(&mut c, "tile-screen-3");
-    c.press("down down enter");
+    c.press("down down down down enter");
     assert_eq!(c.music.volume_of(stream(3)), 100);
 }
 

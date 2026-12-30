@@ -1,9 +1,9 @@
 //! `owncord-services` (L4): what the screens of every feature share and
-//! that fetches or saves: pictures (people's too), downloads, audio clips,
-//! YouTube videos, uploads, GIFs to pick, the microphone for voice messages,
-//! updates of the app, the consent for content from other sites, the trusted
-//! sites, the look at the running programs, the shared game and song, and
-//! opening someone's profile or menu from any screen. The app starts each one once (`init_*`); features read
+//! that fetches or saves: pictures (people's too), downloads, text files,
+//! audio clips, YouTube videos, uploads, GIFs to pick, the microphone for
+//! voice messages, updates of the app, the consent for content from other
+//! sites, the trusted sites, the look at the running programs, the shared game
+//! and song, and opening someone's profile or menu from any screen. The app starts each one once (`init_*`); features read
 //! them from GPUI. [`follow_settings`] keeps a place in step with the user's
 //! settings.
 //!
@@ -28,6 +28,7 @@ pub mod recording;
 mod settings;
 mod sharing;
 pub mod support;
+pub mod text_files;
 pub mod themes;
 pub mod trusted;
 pub mod updates;
@@ -60,6 +61,7 @@ pub use recording::{
 pub use settings::follow_settings;
 pub use sharing::Now;
 pub use support::{SupportDesk, init_support};
+pub use text_files::{init_text_files, text_file};
 pub use themes::{ThemeDesk, init_themes};
 pub use trusted::{
     TrustedServer, TrustedServers, init_trusted_servers, init_trusted_sites, trusted_servers,

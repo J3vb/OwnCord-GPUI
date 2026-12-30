@@ -101,5 +101,6 @@
   "voice.share_mode": ["detail", "motion"],
   "voice.share_quality": ["low", "medium", "high", "source"],
   "voice.streamer_key": [0, 255],
-  "voice.video_format": ["auto", "vp8", "h264", "vp9"]
+  "voice.video_format": ["auto", "vp8", "h264", "vp9"],
+  "voice.voice_buffer_ms": [0, 300]
 }

@@ -94,7 +94,8 @@ impl RenderOnce for Toggle {
         // Inside the track, in the knob's colour: it shows on both fills.
         let keyboard = focus.is_focused(window) && window.last_input_was_keyboard();
         let (click, keys) = (self.on_change.clone(), self.on_change);
-        track
+        // Tab brings it into view.
+        gpui_kit::base::revealed(track)
             .track_focus(&focus)
             .when(keyboard, |d| d.shadow(focus_ring_in(c.on_fill)))
             .cursor_pointer()

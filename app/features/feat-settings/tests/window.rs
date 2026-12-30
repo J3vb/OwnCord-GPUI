@@ -871,6 +871,8 @@ fn message_retention_shows_once_the_server_said_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_call_volumes_save_at_once(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
+    // Both sliders in view.
+    vcx.simulate_resize(size(px(1280.), px(1600.)));
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     for (name, key) in [
         ("settings-input_volume-slider", registry::INPUT_VOLUME),

@@ -97,6 +97,12 @@ impl ProfilePage {
         cx.notify();
     }
 
+    /// Shows the fields and leaves the keyboard where it is.
+    pub(crate) fn unfold(&mut self, cx: &mut Context<Self>) {
+        self.open = true;
+        cx.notify();
+    }
+
     /// Folds Edit profile; what was typed stays.
     pub(crate) fn close_editor(&mut self) {
         self.open = false;
@@ -128,6 +134,8 @@ impl ProfilePage {
         let who = (session, user);
         if self.editor.loaded_for != Some(who) {
             self.editor.take_draft(who, window, cx);
+            // Edits that came back are shown.
+            self.open |= self.editor.loaded_for == Some(who);
         }
         let fresh = self.editor.loaded_for != Some(who);
         if fresh || (!self.editor.dirty(cx) && self.editor.saved != values) {

@@ -1,4 +1,8 @@
 //! New messages that only a read of the channel shows.
+//!
+//! They count on top of the row and stay apart from it: the read may have
+//! overtaken the socket, and then the frames that are still to come tell of
+//! the same messages, or carry counters from before them.
 
 use super::*;
 
@@ -24,45 +28,56 @@ impl ReadTracker {
         if heard.is_none() && self.threads.contains(&channel) {
             return None;
         }
-        let mut new = Vec::new();
+        let mut new = BTreeSet::new();
         for (id, mine) in rows.filter(|(id, _)| Some(*id) > heard) {
             // The server reads a channel for who writes in it.
             if mine {
                 new.clear();
             } else {
-                new.push(id);
+                new.insert(id);
             }
         }
-        let newest = *new.last()?;
-        for id in &new {
-            self.note_arrived(channel, *id);
+        let before = self.get(channel);
+        self.found.remove(&channel);
+        if !new.is_empty() {
+            self.found.insert(channel, new);
         }
-        // From where the first of several reads began: what is replayed late
-        // may be from any of them.
-        self.found.entry(channel).or_insert((heard, newest)).1 = newest;
-        let more = u32::try_from(new.len()).unwrap_or(u32::MAX);
-        let next = UnreadRow {
-            unread: row.unread.saturating_add(more).min(UNREAD_CAP),
-            last_message: Some(newest),
-            ..row
-        };
-        self.set(channel, next)
+        let now = self.get(channel).filter(|_| self.get(channel) != before)?;
+        Some(delta(channel, now))
     }
 
-    /// `id`, a replayed message that mentions the viewer, comes after the
-    /// read that [`Self::found`] it: its mention still counts, once.
-    pub(super) fn mentioned_in_found(
-        &mut self,
-        channel: ChannelId,
-        id: MessageId,
-    ) -> Option<DeltaKind> {
-        let (heard, newest) = *self.found.get(&channel)?;
-        let row = self.rows.get(&channel).copied()?;
-        let new = heard < Some(id) && id <= newest && row.last_read < Some(id);
-        if !new || !self.counted.entry(channel).or_default().insert(id) {
-            return None;
+    /// `row` of `channel` with what was found.
+    pub(super) fn with_found(&self, channel: ChannelId, row: UnreadRow) -> UnreadRow {
+        let Some(found) = self.found.get(&channel) else {
+            return row;
+        };
+        let more = u32::try_from(found.len()).unwrap_or(u32::MAX);
+        UnreadRow {
+            unread: row.unread.saturating_add(more).min(UNREAD_CAP),
+            last_message: newer(row.last_message, found.last().copied()),
+            ..row
         }
-        let mentions = row.mentions.saturating_add(1);
-        self.set(channel, UnreadRow { mentions, ..row })
+    }
+
+    /// Makes what was found in `channel` before message `until` (all of it,
+    /// without one) part of its row: no frame tells of it any more. The
+    /// counters look the same.
+    pub(super) fn settle_found(&mut self, channel: ChannelId, until: Option<MessageId>) {
+        let Some(mut found) = self.found.remove(&channel) else {
+            return;
+        };
+        let later = until.map_or_else(BTreeSet::new, |id| found.split_off(&id));
+        for id in &found {
+            self.note_arrived(channel, *id);
+        }
+        self.found.insert(channel, found);
+        if let Some(row) = self.rows.get(&channel).copied() {
+            let row = self.with_found(channel, row);
+            self.rows.insert(channel, row);
+        }
+        self.found.remove(&channel);
+        if !later.is_empty() {
+            self.found.insert(channel, later);
+        }
     }
 }

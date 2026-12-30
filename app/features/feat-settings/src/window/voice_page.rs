@@ -13,13 +13,14 @@ impl SettingsWindow {
     pub(super) fn voice_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mic =
             (self.microphone.clone()).map(|mic| mic.update(cx, |mic, cx| mic.parts(window, cx)));
-        let (input_mode, sensitivity, processing) = match mic {
+        let (input_mode, sensitivity, test, processing) = match mic {
             Some(parts) => (
                 Some(parts.input_mode),
                 parts.sensitivity,
+                Some(parts.test),
                 Some(parts.processing),
             ),
-            None => (None, None, None),
+            None => (None, None, None, None),
         };
         let mut microphone = self.device_fields(
             DeviceKind::AudioInput,
@@ -27,6 +28,7 @@ impl SettingsWindow {
             cx,
         );
         microphone.extend(sensitivity);
+        microphone.extend(test);
         let speakers = self.device_fields(
             DeviceKind::AudioOutput,
             [pages::OUTPUT_DEVICE, pages::OUTPUT_VOLUME],
