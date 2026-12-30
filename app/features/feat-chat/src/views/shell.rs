@@ -1295,10 +1295,9 @@ impl ServerShell {
     }
 
     /// Whether the column on the right shows, docked or over the chat.
-    pub(super) fn right_column_shown(&self, window: &Window, cx: &App) -> bool {
+    pub(super) fn right_column_shown(&self, fold: Fold, cx: &App) -> bool {
         let open = self.models.read(cx).navigator.read(cx).members_open();
-        self.members_overlay
-            || (Self::members_docked(Self::fold(window), open) && self.search_panel.is_none())
+        self.members_overlay || (Self::members_docked(fold, open) && self.search_panel.is_none())
     }
 
     /// The fold for `window`'s width now.

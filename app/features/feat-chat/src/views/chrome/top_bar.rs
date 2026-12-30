@@ -126,7 +126,7 @@ fn members_button(shell: &ServerShell, fold: Fold, cx: &Context<ServerShell>) ->
     } else {
         Key::MemberListToggle
     };
-    let on = shell.right_column_shown(window, cx);
+    let on = shell.right_column_shown(fold, cx);
     let me = cx.entity().downgrade();
     let glyph = IconName::Users;
     div()

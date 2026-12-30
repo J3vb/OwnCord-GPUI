@@ -64,6 +64,8 @@ struct Sent(
     RefCell<Vec<ChannelId>>,
     /// People called, in order.
     RefCell<Vec<UserId>>,
+    /// Video calls asked for, in order.
+    RefCell<Vec<ChannelId>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -120,6 +122,10 @@ impl ChatActions for Chat {
     fn answer_call(&self, session: SessionId, channel: ChannelId, _: &mut App) {
         fixtures::here(session);
         self.0.18.borrow_mut().push(channel);
+    }
+    fn start_video_call(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
+        self.0.20.borrow_mut().push(channel);
     }
     fn call_person(&self, session: SessionId, user: UserId, _: &mut App) {
         fixtures::here(session);

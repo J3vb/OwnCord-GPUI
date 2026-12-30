@@ -40,12 +40,6 @@ keys! {
     DmFind = "Find a conversation";
     /// The Chats tab when no conversation answers to the search.
     DmFindNone = "No conversation found";
-    /// The heading over the pinned conversations.
-    DmPinned = "Pinned";
-    /// The heading over the others.
-    DmRecent = "Recent";
-    /// The tooltip of the mark on a conversation that has a tab.
-    DmHasTab = "Has a tab";
     /// The DM menu's entry that pins a conversation.
     DmPin = "Pin conversation";
     /// The DM menu's entry that unpins it.
@@ -88,8 +82,6 @@ keys! {
     DmPeopleNone = "No one else is on this server yet.";
     /// Its "Online" chip when no one else is there.
     DmPeopleNoneOnline = "No one else is online right now.";
-    /// A person's "Message" button.
-    DmMessage = "Message";
     /// The tooltip of the popup's resize handles.
     DmResize = "Resize chat";
     /// The viewer's own name in a group row and the member panel: "You".

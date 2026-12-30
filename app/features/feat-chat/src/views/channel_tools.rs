@@ -13,6 +13,7 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::Popout;
 
+use super::call_panel::{HeaderCall, call_header_button};
 use super::dm_bar::probe;
 use super::shell::ServerShell;
 use crate::actions::ToggleMembers;
@@ -70,7 +71,7 @@ fn dm_button(
         }
     };
     let me = cx.entity().downgrade();
-    let on = shell.right_column_shown(window, cx);
+    let on = shell.right_column_shown(ServerShell::fold(window), cx);
     let button = Button::tool(id, IconName::User, Text::new(label), TOOL, cx)
         .lit(on, cx)
         .on_click(move |window, cx| {
@@ -80,11 +81,10 @@ fn dm_button(
     Some(div().debug_selector(move || id.into()).child(button))
 }
 
-/// The end of the header; `call` is the button that calls the other person
-/// of a direct message. Threads is there only where the channel has them.
+/// The end of the header. A direct message has the buttons that call;
+/// Threads is there only where the channel has them.
 pub(super) fn channel_tools(
     shell: &ServerShell,
-    call: Option<AnyElement>,
     window: &Window,
     cx: &Context<ServerShell>,
 ) -> Div {
@@ -95,6 +95,12 @@ pub(super) fn channel_tools(
     let group = shell.open.as_ref().and_then(|o| {
         let entry = m.direct.read(cx).entry(o.session, o.channel)?;
         Some(entry.row.is_group)
+    });
+    let calls = group.and(shell.open.as_ref()).map(|o| {
+        [HeaderCall::Main, HeaderCall::Video].map(|which| {
+            let dm = (o.session, o.channel);
+            call_header_button(which, &shell.models, &shell.chat, dm, cx)
+        })
     });
     let tool = |id: &'static str, glyph: IconName, label: Key, on: bool| {
         Button::tool(id, glyph, Text::new(label), TOOL, cx).lit(on, cx)
@@ -141,6 +147,6 @@ pub(super) fn channel_tools(
         .items_center()
         .gap(px(4.))
         .child(search_box(cx))
-        .children(call.map(|call| div().flex_none().child(call)))
+        .children(calls.into_iter().flatten())
         .when(open, |d| d.child(buttons))
 }

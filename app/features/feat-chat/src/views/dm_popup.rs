@@ -15,6 +15,7 @@ use owncord_ui::message_row::RowLook;
 use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
 use owncord_viewmodel::DraftKey;
 
+use super::call_panel::{HeaderCall, call_header_button};
 use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
 use super::direct::DirectDock;
 use super::dm_heading::DmHeading;
@@ -321,6 +322,73 @@ impl DirectDock {
         }
     }
 
+    /// The popup's top row: who it is with and its buttons.
+    fn popup_header(&self, open: &PopupWindow, cx: &mut Context<Self>) -> Div {
+        let c = Theme::of(cx).colors;
+        let heading = DmHeading::of(
+            self.models.read(cx),
+            open.session,
+            open.channel,
+            &self.names.borrow(),
+            cx,
+        )
+        .map(|h| {
+            let group = h.is_group();
+            (group, h.compact("dm-popup-title", self.shell.clone(), cx))
+        });
+        let group = heading.as_ref().is_some_and(|(group, _)| *group);
+        let call = (!group).then(|| {
+            let dm = (open.session, open.channel);
+            call_header_button(HeaderCall::Popup, &self.models, &self.chat, dm, cx)
+        });
+        let (main, min, close) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+        );
+        div()
+            .debug_selector(|| "dm-popup-header".into())
+            .flex_none()
+            .py(px(6.))
+            .pl(px(10.))
+            .pr(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .border_b_1()
+            .border_color(c.border)
+            .bg(c.bg_secondary)
+            .children(heading.map(|(_, heading)| heading))
+            .children(call)
+            .child(header_tool(
+                "dm-popup-main",
+                IconName::Maximize,
+                Key::DmOpenMain,
+                move |window, cx| {
+                    main.update(cx, |d, cx| d.move_to_main(window, cx)).ok();
+                },
+                cx,
+            ))
+            .child(header_tool(
+                "dm-popup-minimise",
+                IconName::ChevronDown,
+                Key::DmMinimise,
+                move |_, cx| {
+                    min.update(cx, |d, cx| d.minimise(cx)).ok();
+                },
+                cx,
+            ))
+            .child(header_tool(
+                "dm-popup-close",
+                IconName::X,
+                Key::Close,
+                move |_, cx| {
+                    close.update(cx, |d, cx| d.close_popup(cx)).ok();
+                },
+                cx,
+            ))
+    }
+
     /// The popup, `right` px from the dock's right edge and `bottom` px
     /// above its bottom edge; `None` when none is open.
     pub(super) fn popup(
@@ -334,35 +402,6 @@ impl DirectDock {
         let size = self.popup_size_now(cx);
         let t = *Theme::of(cx);
         let c = t.colors;
-        let heading = DmHeading::of(
-            self.models.read(cx),
-            open.session,
-            open.channel,
-            &self.names.borrow(),
-            cx,
-        )
-        .map(|h| {
-            (
-                h.is_group(),
-                h.compact("dm-popup-title", self.shell.clone(), cx),
-            )
-        });
-        let group = heading.as_ref().is_some_and(|(group, _)| *group);
-        let call = (!group).then(|| {
-            super::call_panel::call_header_button(
-                "dm-popup-call",
-                &self.models,
-                &self.chat,
-                (open.session, open.channel),
-                16.,
-                cx,
-            )
-        });
-        let (main, min, close) = (
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-        );
         Some(
             div()
                 .id("dm-popup")
@@ -386,49 +425,7 @@ impl DirectDock {
                 .on_mouse_down_out(cx.listener(|this, ev, window, cx| {
                     this.press_outside_popup(ev, window, cx);
                 }))
-                .child(
-                    div()
-                        .debug_selector(|| "dm-popup-header".into())
-                        .flex_none()
-                        .py(px(6.))
-                        .pl(px(10.))
-                        .pr(px(6.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .border_b_1()
-                        .border_color(c.border)
-                        .bg(c.bg_secondary)
-                        .children(heading.map(|(_, heading)| heading))
-                        .children(call)
-                        .child(header_tool(
-                            "dm-popup-main",
-                            IconName::Maximize,
-                            Key::DmOpenMain,
-                            move |window, cx| {
-                                main.update(cx, |d, cx| d.move_to_main(window, cx)).ok();
-                            },
-                            cx,
-                        ))
-                        .child(header_tool(
-                            "dm-popup-minimise",
-                            IconName::ChevronDown,
-                            Key::DmMinimise,
-                            move |_, cx| {
-                                min.update(cx, |d, cx| d.minimise(cx)).ok();
-                            },
-                            cx,
-                        ))
-                        .child(header_tool(
-                            "dm-popup-close",
-                            IconName::X,
-                            Key::Close,
-                            move |_, cx| {
-                                close.update(cx, |d, cx| d.close_popup(cx)).ok();
-                            },
-                            cx,
-                        )),
-                )
+                .child(self.popup_header(open, cx))
                 .child(self.call.clone())
                 .child(
                     div()

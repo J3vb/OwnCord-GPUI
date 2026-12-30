@@ -1259,19 +1259,6 @@ pub fn main_pane(
                     .map(|t| owncord_ui::streamer::written(t, cx)),
             )
         });
-    let call_button = (shell.models.read(cx).navigator.read(cx).session())
-        .zip(shell.open_channel())
-        .filter(|_| dm.is_some())
-        .map(|dm| {
-            super::call_panel::call_header_button(
-                "main-call",
-                &shell.models,
-                &shell.chat,
-                dm,
-                18.,
-                cx,
-            )
-        });
     // In place of a chat or beside a direct message it would be out of place.
     let welcome = (dm.is_none() && content.is_none())
         .then(|| super::welcome::bar(&shell.models, cx))
@@ -1322,12 +1309,7 @@ pub fn main_pane(
                     Some(heading) => d.children(heading),
                     None => d.children(channel_heading(name, topic, (mark, locked), cx)),
                 })
-                .child(super::channel_tools::channel_tools(
-                    shell,
-                    call_button,
-                    window,
-                    cx,
-                ))
+                .child(super::channel_tools::channel_tools(shell, window, cx))
         }))
         .children(welcome)
         .child(body)

@@ -74,7 +74,7 @@ fn the_menu_follows_the_sign_in(cx: &mut TestAppContext) {
         panic!("Status opens a menu");
     };
     let labels: Vec<_> = statuses.iter().map(|i| i.label.as_str()).collect();
-    assert_eq!(labels, ["Online", "Idle", "Do not disturb", "Invisible"]);
+    assert_eq!(labels, ["Online", "Idle", "Do Not Disturb", "Invisible"]);
     assert_eq!(grey(cx), ["Status", "Mute / unmute", "Deafen / undeafen"]);
     cx.update(|cx| fixtures::load(&models, session(1), 5, cx));
     cx.run_until_parked();

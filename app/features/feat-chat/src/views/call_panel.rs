@@ -31,6 +31,7 @@ use owncord_viewmodel::{
     call_channel, format_call_timer, now_unix_ms,
 };
 
+pub(super) use self::header::{HeaderCall, call_header_button};
 use self::height::Edge;
 use super::chrome::{VoiceButton, VoiceButtons};
 use super::identity::{not_decrypted_mark, shield_mark};
@@ -40,6 +41,7 @@ use super::voice_rooms::each_second;
 use crate::ChatActions;
 
 mod fit;
+mod header;
 mod height;
 mod words;
 
@@ -396,61 +398,6 @@ fn caption(s: &Shown) -> Option<[SharedString; 2]> {
         ]),
         _ => None,
     }
-}
-
-/// The Call button of a DM's header: calls, or joins a call that runs. It is
-/// green and does nothing while the user is in the call.
-pub(super) fn call_header_button(
-    id: &'static str,
-    models: &Entity<ViewModels>,
-    chat: &Rc<dyn ChatActions>,
-    (session, dm): (SessionId, ChannelId),
-    glyph: f32,
-    cx: &App,
-) -> AnyElement {
-    let m = models.read(cx);
-    let view = m.dm_call(session, dm, cx);
-    let (label, look, start) = match view {
-        DmCallView::None => (Key::CallStart, Look::Bare, true),
-        DmCallView::Live { .. } => (Key::CallJoin, Look::Bare, false),
-        DmCallView::Incoming(_) => (Key::CallAcceptLong, Look::Bare, false),
-        _ => (Key::CallRunning, Look::Running, false),
-    };
-    let ready = super::call_card::may_join(m, session, dm, cx);
-    let label = match view {
-        DmCallView::None if id == "main-call" => Key::CallStartInDm,
-        _ => label,
-    };
-    let label = Text::new(label).resolve();
-    let label = match super::dm_waiting::waits_for(m, session, dm, cx).filter(|_| start) {
-        Some(name) => Text::new(Key::DmWaitingCall)
-            .arg("action", label)
-            .arg("name", name)
-            .resolve(),
-        None => label,
-    };
-    let look = if ready || look == Look::Running {
-        look
-    } else {
-        Look::Off
-    };
-    let (models, chat) = (models.clone(), Rc::clone(chat));
-    let muted = Theme::of(cx).colors.text_muted;
-    call_face(id, label, look, 28., cx)
-        .child(icon(IconName::Phone).size(px(glyph)))
-        .when(look == Look::Bare, |d| {
-            d.text_color(muted).on_click(move |_, _, cx| {
-                if !super::call_card::may_join(models.read(cx), session, dm, cx) {
-                    return;
-                }
-                if start {
-                    chat.start_call(session, dm, cx);
-                } else {
-                    chat.answer_call(session, dm, cx);
-                }
-            })
-        })
-        .into_any_element()
 }
 
 /// How a round button of the call looks.

@@ -103,10 +103,19 @@ fn a_group_of_one_counts_one_member(cx: &mut TestAppContext) {
 fn the_header_offers_the_profile_or_the_members(cx: &mut TestAppContext) {
     let mut r = open(cx, GROUP);
     assert!(r.drawn("dm-members"));
+    assert!(r.drawn("main-video-call"));
     assert!(!r.drawn("dm-profile"));
     assert!(!r.drawn("toggle-media"));
     r.nav(|n| n.open_channel(session(), ch(1)));
     r.vcx.run_until_parked();
     assert!(!r.drawn("dm-members"));
     assert!(r.drawn("toggle-media"));
+}
+
+/// The camera button of the header asks for a call with video.
+#[gpui::test]
+fn the_header_starts_a_video_call(cx: &mut TestAppContext) {
+    let mut r = open(cx, DM);
+    r.click("main-video-call");
+    assert_eq!(*r.sent.20.borrow(), vec![ch(DM)]);
 }
