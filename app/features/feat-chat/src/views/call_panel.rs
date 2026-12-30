@@ -405,6 +405,7 @@ pub(super) fn call_header_button(
     models: &Entity<ViewModels>,
     chat: &Rc<dyn ChatActions>,
     (session, dm): (SessionId, ChannelId),
+    glyph: f32,
     cx: &App,
 ) -> AnyElement {
     let m = models.read(cx);
@@ -416,6 +417,10 @@ pub(super) fn call_header_button(
         _ => (Key::CallRunning, Look::Running, false),
     };
     let ready = super::call_card::may_join(m, session, dm, cx);
+    let label = match view {
+        DmCallView::None if id == "main-call" => Key::CallStartInDm,
+        _ => label,
+    };
     let label = Text::new(label).resolve();
     let label = match super::dm_waiting::waits_for(m, session, dm, cx).filter(|_| start) {
         Some(name) => Text::new(Key::DmWaitingCall)
@@ -430,9 +435,11 @@ pub(super) fn call_header_button(
         Look::Off
     };
     let (models, chat) = (models.clone(), Rc::clone(chat));
-    call_button(id, IconName::Phone, label, look, 32., cx)
+    let muted = Theme::of(cx).colors.text_muted;
+    call_face(id, label, look, 28., cx)
+        .child(icon(IconName::Phone).size(px(glyph)))
         .when(look == Look::Bare, |d| {
-            d.on_click(move |_, _, cx| {
+            d.text_color(muted).on_click(move |_, _, cx| {
                 if !super::call_card::may_join(models.read(cx), session, dm, cx) {
                     return;
                 }
@@ -471,6 +478,17 @@ fn call_button(
     size: f32,
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
+    call_face(id, label, look, size, cx).child(icon(glyph).size(px(size * 0.46)))
+}
+
+/// A round button of the call without its icon.
+fn call_face(
+    id: &'static str,
+    label: SharedString,
+    look: Look,
+    size: f32,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
     let t = Theme::of(cx);
     let c = t.colors;
     let (bg, hover, text) = match look {
@@ -501,7 +519,6 @@ fn call_button(
             Look::Running => d,
             _ => d.cursor_pointer().hover(move |s| s.bg(hover)),
         })
-        .child(icon(glyph).size(px(size * 0.46)))
 }
 
 /// An avatar with its ring and its mute or deafen mark, `surface` behind it.

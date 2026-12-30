@@ -28,10 +28,10 @@ fn lines(name: &str, below: &str) -> Option<(String, String)> {
     Some((name.to_owned(), below.to_owned()))
 }
 
-/// The lower line follows the person's presence and game; a channel has
-/// none.
+/// The status line follows the person's presence, their game left out; a
+/// channel has none.
 #[gpui::test]
-fn a_dm_shows_the_presence_and_the_game(cx: &mut TestAppContext) {
+fn a_dm_shows_the_presence(cx: &mut TestAppContext) {
     let mut r = open(cx, DM);
     assert_eq!(heading(&r), lines("Annie Vale", "Online"));
     let mut playing = PresenceRow::new(UserStatus::Dnd);
@@ -41,10 +41,7 @@ fn a_dm_shows_the_presence_and_the_game(cx: &mut TestAppContext) {
         presence: Arc::new(p),
     };
     apply(&mut r, 50, vec![presence(playing)]);
-    assert_eq!(
-        heading(&r),
-        lines("Annie Vale", "Do Not Disturb · Playing Factorio")
-    );
+    assert_eq!(heading(&r), lines("Annie Vale", "Do Not Disturb"));
     apply(
         &mut r,
         51,
@@ -75,7 +72,9 @@ fn a_group_lists_its_people_and_its_name_renames_it(cx: &mut TestAppContext) {
         n.open_dm_popup(ch(GROUP));
     });
     r.vcx.run_until_parked();
-    assert!(r.drawn("dm-popup-title-below"));
+    assert!(r.drawn("dm-popup-title"));
+    assert!(!r.drawn("dm-popup-title-below"));
+    assert!(!r.drawn("dm-popup-call"));
     r.click("dm-popup-title");
     assert!(r.rename().is_some());
     r.vcx.simulate_keystrokes("escape");
@@ -96,4 +95,18 @@ fn a_group_of_one_counts_one_member(cx: &mut TestAppContext) {
     r.nav(|n| n.open_channel(session(), ch(GROUP)));
     r.vcx.run_until_parked();
     assert_eq!(heading(&r), lines("Trip", "1 member: You"));
+}
+
+/// The header of a direct message has the button for the column beside it,
+/// and none for the channel's media.
+#[gpui::test]
+fn the_header_offers_the_profile_or_the_members(cx: &mut TestAppContext) {
+    let mut r = open(cx, GROUP);
+    assert!(r.drawn("dm-members"));
+    assert!(!r.drawn("dm-profile"));
+    assert!(!r.drawn("toggle-media"));
+    r.nav(|n| n.open_channel(session(), ch(1)));
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-members"));
+    assert!(r.drawn("toggle-media"));
 }

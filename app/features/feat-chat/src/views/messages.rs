@@ -1245,7 +1245,7 @@ pub fn main_pane(
     // A DM moved to the main pane is no channel of the tree.
     let dm = shell
         .dm_heading(cx)
-        .map(|h| h.render("main-title", cx.entity().downgrade(), cx));
+        .map(|h| h.parts("main-title", cx.entity().downgrade(), cx));
     let locked = channel.as_ref().is_some_and(|c| c.voice.locked);
     let mark = (channel.as_ref()).map_or_else(|| ChannelGlyph::Text.into(), |c| glyph(c));
     let (name, topic): (SharedString, Option<SharedString>) =
@@ -1263,7 +1263,14 @@ pub fn main_pane(
         .zip(shell.open_channel())
         .filter(|_| dm.is_some())
         .map(|dm| {
-            super::call_panel::call_header_button("main-call", &shell.models, &shell.chat, dm, cx)
+            super::call_panel::call_header_button(
+                "main-call",
+                &shell.models,
+                &shell.chat,
+                dm,
+                18.,
+                cx,
+            )
         });
     // In place of a chat or beside a direct message it would be out of place.
     let welcome = (dm.is_none() && content.is_none())
@@ -1312,10 +1319,15 @@ pub fn main_pane(
                 .border_color(gpui::black().opacity(0.2))
                 .children(menu)
                 .map(|d| match dm {
-                    Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
+                    Some(heading) => d.children(heading),
                     None => d.children(channel_heading(name, topic, (mark, locked), cx)),
                 })
-                .child(super::channel_tools::channel_tools(shell, call_button, cx))
+                .child(super::channel_tools::channel_tools(
+                    shell,
+                    call_button,
+                    window,
+                    cx,
+                ))
         }))
         .children(welcome)
         .child(body)

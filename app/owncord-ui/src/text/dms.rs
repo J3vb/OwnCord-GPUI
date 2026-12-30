@@ -116,6 +116,10 @@ keys! {
     DmHeadingMembers = "{n} members: {names}";
     /// The same for a group with only the user in it.
     DmHeadingMember = "1 member: {names}";
+    /// The header's button that shows the other person's profile.
+    DmShowProfile = "Show User Profile";
+    /// The header's button that shows a group's members.
+    DmShowMembers = "Show Member List";
     /// The member panel's heading, "Members: {count}".
     GroupMembersHeading = "Members: {count}";
     /// The member panel's "Add people" button.
