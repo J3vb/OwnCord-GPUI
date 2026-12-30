@@ -69,6 +69,7 @@ pub mod types;
 mod unsent;
 pub mod updater;
 pub mod uploads;
+pub mod videos;
 pub mod voice;
 pub mod voice_identity;
 mod voice_trust;

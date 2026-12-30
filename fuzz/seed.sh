@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Writes the seeds of each target into corpus/<target>/: the frames of the
-# protocol transcripts, the sample pictures and sounds, and a few links, pages
+# protocol transcripts, the sample pictures, sounds and videos, and a few links, pages
 # and themes.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-mkdir -p "$here"/corpus/{frames,images,clip,page,theme,deep_link}
+mkdir -p "$here"/corpus/{frames,images,clip,video,page,theme,deep_link}
 cp "$here"/seeds/images/* "$here/corpus/images/"
 cp "$here"/seeds/clip/* "$here/corpus/clip/"
+cp "$here"/../crates/owncord-client/tests/fixtures/videos/*.{mp4,mov,mkv,webm} "$here/corpus/video/"
 cat > "$here/corpus/page/seed-html" <<'EOF'
 <html><head><title>A page</title><!-- <title>no</title> -->
 <meta property="og:title" content="A &amp; B"><meta content="x" name="description">
