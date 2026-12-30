@@ -116,9 +116,9 @@ pub struct ReadTracker {
     counted: BTreeMap<ChannelId, BTreeSet<MessageId>>,
     /// The messages counted as unread last, a few of each channel.
     arrived: BTreeMap<ChannelId, VecDeque<MessageId>>,
-    /// The messages of each channel that a read brought first: after the
-    /// one id (all, without one), up to the other.
-    found: BTreeMap<ChannelId, (Option<MessageId>, MessageId)>,
+    /// Messages of each channel that only a read showed so far, all newer
+    /// than what its row knows ([`found`]).
+    found: BTreeMap<ChannelId, BTreeSet<MessageId>>,
     /// Mentions the server's total counted for a channel not live, before
     /// the message itself was heard of.
     ahead: BTreeMap<ChannelId, u32>,
@@ -163,23 +163,32 @@ impl ReadTracker {
 
     /// A channel's counters, if it has any.
     pub fn get(&self, channel: ChannelId) -> Option<UnreadRow> {
-        self.rows.get(&channel).copied()
+        let row = self.rows.get(&channel).copied()?;
+        Some(self.with_found(channel, row))
     }
 
-    /// Sets a row and returns its delta when it changed.
+    /// Sets a row and returns its delta when it changed. What it knows of or
+    /// reads is not [`Self::found`] any more.
     fn set(&mut self, channel: ChannelId, row: UnreadRow) -> Option<DeltaKind> {
-        let old = self.rows.insert(channel, row);
+        let old = self.get(channel);
+        self.rows.insert(channel, row);
+        if let Some(found) = self.found.get_mut(&channel) {
+            let known = row.last_message.max(row.last_read);
+            found.retain(|id| Some(*id) > known);
+        }
+        let row = self.with_found(channel, row);
         (old != Some(row)).then(|| delta(channel, row))
     }
 
     /// The newest message the counter of `channel` heard of.
     pub fn last_message(&self, channel: ChannelId) -> Option<MessageId> {
-        self.rows.get(&channel).and_then(|r| r.last_message)
+        self.get(channel).and_then(|r| r.last_message)
     }
 
     /// Every counter, as a change.
     pub fn everything(&self) -> impl Iterator<Item = DeltaKind> {
-        self.rows.iter().map(|(channel, row)| delta(*channel, *row))
+        let shown = |(c, row): (&ChannelId, &UnreadRow)| delta(*c, self.with_found(*c, *row));
+        self.rows.iter().map(shown)
     }
 
     /// `ready`: the server's counters for every channel that has them. A
@@ -196,6 +205,9 @@ impl ReadTracker {
         dms: &[(ChannelId, UnreadRow)],
     ) -> Vec<DeltaKind> {
         let mut out = Vec::new();
+        for c in self.found.keys().copied().collect::<Vec<_>>() {
+            self.settle_found(c, None);
+        }
         let mut keep = self.threads.clone();
         for (c, row) in dms {
             keep.insert(*c);
@@ -236,7 +248,6 @@ impl ReadTracker {
         self.held.retain(|c, _| keep.contains(c));
         self.counted.clear();
         self.arrived.clear();
-        self.found.clear();
         self.ahead.clear();
         self.before_follow.clear();
         out
@@ -246,6 +257,7 @@ impl ReadTracker {
     /// a fresh DM list).
     pub fn seed(&mut self, channel: ChannelId, row: UnreadRow) -> Option<DeltaKind> {
         self.told(channel, row.last_read);
+        self.settle_found(channel, None);
         self.set(channel, capped(row))
     }
 
@@ -276,6 +288,7 @@ impl ReadTracker {
     ) -> Option<DeltaKind> {
         let c = m.channel_id;
         let mine = me == Some(m.user.id);
+        self.settle_found(c, Some(m.id));
         let Some(row) = self.rows.get(&c).copied() else {
             self.note_before_follow(c, |row| {
                 if one_more(row, m.id) && mine {
@@ -285,10 +298,10 @@ impl ReadTracker {
             return None;
         };
         if row.last_message >= Some(m.id) {
-            return match (mine, mention) {
-                (true, _) => self.wrote_before(row, m),
-                (_, true) => self.mentioned_in_found(c, m.id),
-                _ => None,
+            return if mine {
+                self.wrote_before(row, m)
+            } else {
+                None
             };
         }
         if mine {
@@ -337,6 +350,11 @@ impl ReadTracker {
     /// keeps no badge.
     pub fn read_state(&mut self, r: &ReadState) -> Vec<DeltaKind> {
         let c = r.channel_id;
+        // Counters with something unread may count what was found. Without
+        // anything they are from before that.
+        if r.unread_count > 0 {
+            self.settle_found(c, None);
+        }
         let Some(row) = self.rows.get(&c).copied() else {
             if let Some(row) = self.before_follow.get_mut(&c) {
                 *row = UnreadRow {
@@ -349,7 +367,6 @@ impl ReadTracker {
             return Vec::new();
         };
         self.counted.remove(&c);
-        self.found.remove(&c);
         self.ahead.remove(&c);
         let last_read = r.last_read();
         // A pointer moved back was marked unread on another device: an
@@ -393,7 +410,6 @@ impl ReadTracker {
             return Vec::new();
         }
         self.counted.remove(&channel);
-        self.found.remove(&channel);
         let rise = count.saturating_sub(row.mentions);
         if rise > 0 && !self.panes.is_live(channel) {
             let ahead = self.ahead.entry(channel).or_default();
@@ -421,6 +437,7 @@ impl ReadTracker {
         let mut out = Vec::new();
         for e in entries {
             let c = e.channel_id;
+            self.settle_found(c, Some(e.message_id));
             if self.reads(c) {
                 continue;
             }
@@ -447,6 +464,7 @@ impl ReadTracker {
     /// The channel was removed; its `ChannelRemoved` tells the views.
     pub fn channel_gone(&mut self, channel: ChannelId) {
         self.rows.remove(&channel);
+        self.found.remove(&channel);
         self.behind.remove(&channel);
         self.furthest.remove(&channel);
         self.gone.remove(&channel);

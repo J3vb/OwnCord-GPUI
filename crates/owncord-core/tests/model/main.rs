@@ -319,6 +319,30 @@ fn rare_orders_end_right() {
             ],
         ),
         (
+            "a channel is opened and left while messages come",
+            Parts {
+                channels: true,
+                sends: true,
+                drops: true,
+                threads: true,
+                ..Parts::default()
+            },
+            1,
+            vec![
+                wait(100),
+                post(0, 0),
+                Step::View(View::Dm(true)),
+                Step::Net(Net::Answer(36)),
+                post(0, 11),
+                Step::Net(Net::Read(1)),
+                post(108, 0),
+                Step::View(View::Main(29)),
+                Step::Net(Net::Answer(20)),
+                Step::View(View::Main(74)),
+                Step::Net(Net::Answer(103)),
+            ],
+        ),
+        (
             "all that was heard of is deleted, and older messages come",
             drops,
             5,

@@ -433,10 +433,9 @@ impl Server {
         }
     }
 
-    /// A channel is on screen. Its hints go out first: for what is open the
-    /// server sends none.
+    /// A channel is on screen. A hint of it that still waits is left out,
+    /// if it is open by then too (G-940).
     fn opened(&mut self, ch: Option<i64>) {
-        self.send_hints();
         if let Some(ch) = ch
             && self.hinted.remove(&ch)
         {

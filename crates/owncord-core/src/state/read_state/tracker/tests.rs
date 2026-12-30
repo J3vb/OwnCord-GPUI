@@ -748,9 +748,36 @@ fn a_mention_replayed_after_the_read_that_showed_it_counts_once() {
     assert!(t.message(&replayed, Some(me()), true).is_some());
     assert!(t.message(&replayed, Some(me()), true).is_none());
     assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (2, 1));
-    // The server's total says it all, also about what was found.
-    t.mention_count(c(1), 2);
     let other = message(12, 1, 2, json!({"mentions": [1]}));
-    assert!(t.message(&other, Some(me()), true).is_none());
-    assert_eq!(row(&t, 1).mentions, 2);
+    assert!(t.message(&other, Some(me()), true).is_some());
+    assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (2, 2));
+}
+
+/// Edge case: the read of the channel overtakes the socket, whose counters
+/// and messages are from before it.
+#[test]
+fn what_the_socket_says_late_does_not_undo_what_a_read_found() {
+    let told = |last_read, unread_count| ReadState {
+        channel_id: c(1),
+        last_read_message_id: last_read,
+        unread_count,
+        mention_count: 0,
+    };
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    t.set_panes(panes(Some(1), false));
+    found(&mut t, 1, &[10, 11, 12], &[11]);
+    assert_eq!(row(&t, 1).unread, 1);
+    // The viewer wrote 11 on another device, before 12 came.
+    t.read_state(&told(11, 0));
+    assert_eq!(row(&t, 1).unread, 1);
+    for (id, user) in [(11, 1), (12, 2)] {
+        assert!((t.message(&message(id, 1, user, json!({})), Some(me()), false)).is_none());
+    }
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(12)));
+    // Counters that say something is unread are the server's word.
+    found(&mut t, 1, &[12, 13], &[]);
+    assert_eq!(row(&t, 1).unread, 2);
+    t.read_state(&told(12, 1));
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(13)));
 }
