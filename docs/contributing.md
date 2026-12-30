@@ -21,6 +21,9 @@ Changes go through a pull request to `main`. The rules for them are in
 - **Local server:** `scripts/realserver.sh build` builds the OwnCord server at
   the pinned commit and `scripts/realserver.sh test` runs the scenarios against
   it, one fresh server and LiveKit per test (D-32).
+- **Looks against the current client:** `scripts/side-by-side/run.py` writes
+  pictures of both clients, scene by scene (its
+  [README](../scripts/side-by-side/README.md), D-597).
 - **No plain HTTP for local work:** a local server is reached over HTTPS like
   any other (NET-2); the app asks about its own certificate once.
 - **Checks** before a push: `cargo fmt --all -- --check`, `cargo clippy
