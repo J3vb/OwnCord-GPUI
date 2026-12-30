@@ -85,7 +85,6 @@ fn card(
         None => size_text(a.size).into(),
     };
     let failed = matches!(state, Some(Download::Failed(_)));
-    let running = matches!(state, Some(Download::Running { .. }));
     let id = |part: &str| ElementId::NamedInteger(format!("file-{part}-{ix}").into(), row as u64);
     let on_name = a.clone();
     let on_button = a.clone();
@@ -126,11 +125,12 @@ fn card(
                         .child(detail),
                 ),
         )
-        .child(
-            Button::icon(id("download"), IconName::Download, Text::new(Key::Download))
-                .loading(running)
-                .on_click(move |_, cx| Downloads::save(session, &on_button, cx)),
-        );
+        .child(download_button(
+            (id("download"), Key::Download),
+            (session, &a.id),
+            state.as_ref(),
+            move |cx| Downloads::save(session, &on_button, cx),
+        ));
     let player = plays_inline(a).then(|| player((session, place), a, (row, ix), cx));
     div()
         .debug_selector(move || format!("file-card-{row}-{ix}"))
@@ -148,6 +148,31 @@ fn card(
         .child(head)
         .children(player)
         .into_any_element()
+}
+
+/// A file's download button. While the file downloads it stops that
+/// instead (D-691); a fetch that cannot be stopped only spins.
+pub(crate) fn download_button(
+    (id, label): (impl Into<ElementId>, Key),
+    (session, file): (SessionId, &str),
+    state: Option<&Download>,
+    save: impl Fn(&mut App) + 'static,
+) -> Div {
+    let file: Arc<str> = Arc::from(file);
+    let stoppable = matches!(state, Some(Download::Running { task: Some(_), .. }));
+    let button = if stoppable {
+        let file = Arc::clone(&file);
+        Button::icon(id, IconName::X, Text::new(Key::DownloadStop))
+            .on_click(move |_, cx| Downloads::cancel(session, &file, cx))
+    } else {
+        Button::icon(id, IconName::Download, Text::new(label))
+            .loading(matches!(state, Some(Download::Running { .. })))
+            .on_click(move |_, cx| save(cx))
+    };
+    let mark = if stoppable { "stop" } else { "save" };
+    div()
+        .debug_selector(move || format!("download-{mark}-{file}"))
+        .child(button)
 }
 
 /// The 16:9 box of a video.
@@ -239,10 +264,16 @@ fn poster(
                 ),
         )
         .child(
-            div().absolute().top(px(6.)).right(px(6.)).child(
-                Button::icon(id("save"), IconName::Download, Text::new(Key::Download))
-                    .on_click(move |_, cx| Downloads::save(session, &on_save, cx)),
-            ),
+            div()
+                .absolute()
+                .top(px(6.))
+                .right(px(6.))
+                .child(download_button(
+                    (id("save"), Key::Download),
+                    (session, &a.id),
+                    state.as_ref(),
+                    move |cx| Downloads::save(session, &on_save, cx),
+                )),
         )
         .child(
             div()

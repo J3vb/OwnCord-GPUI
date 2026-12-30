@@ -5,7 +5,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use owncord_persist::{PartFile, is_part_file};
 use owncord_proto::SessionId;
@@ -15,6 +14,9 @@ use crate::images::{BoxFuture, ImageFormat, ImageSource, sniff};
 
 pub use owncord_persist::downloads_dir;
 pub use owncord_text::file_name::clean_file_name;
+pub use progress::Progress;
+
+mod progress;
 
 /// The name of a message's file as its card, the viewer and the save window
 /// show it: cleaned, without its spoiler mark.
@@ -46,6 +48,9 @@ pub enum SaveError {
     /// The file could not be written (a full disk, no permission).
     #[error("the file could not be written")]
     Disk,
+    /// The user stopped it.
+    #[error("the download was stopped")]
+    Stopped,
 }
 
 impl From<TransportError> for SaveError {
@@ -69,7 +74,7 @@ pub trait FileSaver: Send + Sync + 'static {
         session: SessionId,
         id: String,
         dest: PathBuf,
-        progress: Arc<AtomicU64>,
+        progress: Arc<Progress>,
     ) -> BoxFuture<'static, Result<u64, SaveError>>;
 
     /// Where files of `session` opened in another app are kept: a folder in
@@ -107,7 +112,7 @@ pub fn fetch_for_opening(
     dir: PathBuf,
     dest: PathBuf,
     size: u64,
-    progress: Arc<AtomicU64>,
+    progress: Arc<Progress>,
 ) -> BoxFuture<'static, Result<u64, SaveError>> {
     Box::pin(async move {
         let probe = dest.clone();
@@ -117,7 +122,7 @@ pub fn fetch_for_opening(
         .await
         .unwrap_or(false);
         if whole {
-            progress.store(size, Ordering::Relaxed);
+            progress.add(size);
             return Ok(size);
         }
         ready_open_dir(dir, dest.clone()).await?;
@@ -176,7 +181,7 @@ impl Pieces for MediaDownload {
 pub fn save_bytes(
     bytes: Arc<Vec<u8>>,
     dest: PathBuf,
-    progress: Arc<AtomicU64>,
+    progress: Arc<Progress>,
 ) -> BoxFuture<'static, Result<u64, SaveError>> {
     struct Once(Option<Arc<Vec<u8>>>);
     impl Pieces for Once {
@@ -242,11 +247,12 @@ pub fn file_path(id: &str) -> Result<String, SaveError> {
 /// # Errors
 ///
 /// [`SaveError::Network`] or [`SaveError::TooLarge`] from the body,
-/// [`SaveError::Disk`] from the folder.
+/// [`SaveError::Disk`] from the folder, [`SaveError::Stopped`] when
+/// `progress` was stopped before the file was put in its place.
 pub async fn write_pieces(
     pieces: &mut dyn Pieces,
     dest: &Path,
-    progress: &AtomicU64,
+    progress: &Progress,
 ) -> Result<u64, SaveError> {
     let target = dest.to_path_buf();
     let mut part = blocking(move || PartFile::create(&target)).await?;
@@ -261,13 +267,16 @@ pub async fn write_pieces(
             let bytes = std::mem::take(&mut batch);
             let n = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
             part = blocking(move || part.write(&bytes).map(|()| part)).await?;
-            progress.fetch_add(n, Ordering::Relaxed);
+            progress.add(n);
         }
         if done {
             break;
         }
     }
     let total = part.written();
+    if !progress.finish() {
+        return Err(SaveError::Stopped);
+    }
     blocking(move || part.commit()).await?;
     Ok(total)
 }
@@ -348,6 +357,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stopped_download_leaves_the_folder_as_it_was() {
+        let d = dir("stopped");
+        let dest = d.join("kept.txt");
+        std::fs::write(&dest, b"old").unwrap();
+        let progress = Progress::default();
+        assert!(progress.stop());
+        let mut body = Fake(vec![Ok(b"new".to_vec())]);
+        let done = write_pieces(&mut body, &dest, &progress).await;
+        assert_eq!(done, Err(SaveError::Stopped));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
     async fn the_open_folder_keeps_the_newest_few() {
         let d = dir("open").join("videos");
         std::fs::create_dir_all(&d).unwrap();
@@ -418,9 +442,9 @@ mod tests {
         assert_eq!(image_file_name("view.php", &jpeg), "image.jpg");
         assert_eq!(image_file_name("i.example.net", b"?"), "image.png");
         let dest = d.join("cat.jpg");
-        let done = Arc::new(AtomicU64::new(0));
+        let done = Arc::<Progress>::default();
         let n = save_bytes(Arc::clone(&jpeg), dest.clone(), Arc::clone(&done)).await;
-        assert_eq!((n.unwrap(), done.load(Ordering::Relaxed)), (4, 4));
+        assert_eq!((n.unwrap(), done.done()), (4, 4));
         assert_eq!(std::fs::read(&dest).unwrap(), *jpeg);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -431,12 +455,12 @@ mod tests {
         let dest = d.join("backup.zip");
         let big = vec![1u8; WRITE_BATCH + 10];
         let mut body = Fake(vec![Ok(big.clone()), Ok(b"end".to_vec())]);
-        let progress = AtomicU64::new(0);
+        let progress = Progress::default();
         let n = write_pieces(&mut body, &dest, &progress).await.unwrap();
         let mut want = big;
         want.extend_from_slice(b"end");
         assert_eq!(n, u64::try_from(want.len()).unwrap());
-        assert_eq!(progress.load(Ordering::Relaxed), n);
+        assert_eq!(progress.done(), n);
         assert_eq!(std::fs::read(&dest).unwrap(), want);
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&d);
@@ -453,7 +477,7 @@ mod tests {
             Ok(vec![2u8; WRITE_BATCH + 1]),
             Err(TransportError::Timeout(owncord_transport::Phase::Body)),
         ]);
-        let err = write_pieces(&mut body, &dest, &AtomicU64::new(0))
+        let err = write_pieces(&mut body, &dest, &Progress::default())
             .await
             .unwrap_err();
         assert_eq!(err, SaveError::Network(None));

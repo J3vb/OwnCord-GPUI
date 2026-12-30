@@ -19,10 +19,11 @@ use owncord_client::types::{Attachment, SessionId};
 use owncord_services::clips::{ClipPlace, ClipView, Clips, VoiceView};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 use owncord_ui::kit::{IconName, icon, spinner_of, tooltip};
-use owncord_ui::{Button, Key, Text, Theme, pressable};
+use owncord_ui::{Key, Text, Theme, pressable};
 use owncord_viewmodel::files::clip_time;
 use owncord_viewmodel::media_layout::MAX_WIDTH;
 
+use super::files::download_button;
 use super::press_bar::press_bar;
 
 const WAVE_H: f32 = 32.;
@@ -153,11 +154,12 @@ pub(crate) fn card(
                         })),
                 ),
         )
-        .child(
-            Button::icon(id("save"), IconName::Download, Text::new(Key::Download))
-                .loading(matches!(saving, Some(Download::Running { .. })))
-                .on_click(move |_, cx| Downloads::save(session, &on_save, cx)),
-        )
+        .child(download_button(
+            (id("save"), Key::Download),
+            (session, &a.id),
+            saving.as_ref(),
+            move |cx| Downloads::save(session, &on_save, cx),
+        ))
         .into_any_element()
 }
 

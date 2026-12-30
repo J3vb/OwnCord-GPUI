@@ -4,7 +4,6 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 
 use owncord_client::types::{
     ActionOutcome, MessageAction, MessageSticker, PicturePlace, PresenceChange, ReplyTo,
@@ -496,12 +495,7 @@ async fn files_up_and_down() {
     let dest: PathBuf = std::env::temp_dir().join(format!("owncord-{}.txt", attachment.id));
     let written = h
         .file_saver()
-        .save(
-            sid,
-            attachment.id.clone(),
-            dest.clone(),
-            Arc::new(AtomicU64::new(0)),
-        )
+        .save(sid, attachment.id.clone(), dest.clone(), Arc::default())
         .await
         .unwrap();
     assert_eq!(written, bytes.len() as u64);

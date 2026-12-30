@@ -1779,7 +1779,7 @@ impl crate::downloads::FileSaver for SessionMedia {
         session: SessionId,
         id: String,
         dest: PathBuf,
-        progress: Arc<std::sync::atomic::AtomicU64>,
+        progress: Arc<crate::downloads::Progress>,
     ) -> crate::images::store::BoxFuture<'static, Result<u64, crate::downloads::SaveError>> {
         use crate::downloads::{MAX_DOWNLOAD_BYTES, SaveError, file_path, write_pieces};
         let found = self.inner.upgrade().and_then(|inner| {

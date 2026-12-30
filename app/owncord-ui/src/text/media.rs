@@ -19,6 +19,8 @@ keys! {
     RetryImage = "Retry image";
     /// "Download" (a file card's button and name, UI-19).
     Download = "Download";
+    /// "Stop download": a download button while its file downloads.
+    DownloadStop = "Stop download";
     /// "Downloading {percent}%".
     Downloading = "Downloading {percent}%";
     /// "Couldn't download the file. Try again.".
@@ -129,8 +131,6 @@ keys! {
     ViewerFit = "Fit to window";
     /// "Copy image".
     ViewerCopy = "Copy image";
-    /// "Copy link": the viewer's Copy where the clipboard takes no images.
-    ViewerCopyLink = "Copy link";
     /// "Save".
     ViewerSave = "Save";
     /// "Open original in browser".

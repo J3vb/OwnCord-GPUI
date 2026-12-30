@@ -1,6 +1,5 @@
-//! A picture's right-click menu, in a message and in the viewer: Copy Image
-//! (where the clipboard takes images, G-455), Copy Link and Open Link for a
-//! picture from another site, Save Image. Ported from the current client
+//! A picture's right-click menu, in a message and in the viewer: Copy Image,
+//! Copy Link and Open Link for a picture from another site, Save Image. Ported from the current client
 //! (J3vb/OwnCord, `Client/src/features/messaging/message-list/imageMenu.ts`).
 
 use std::sync::Arc;
@@ -12,7 +11,7 @@ use owncord_client::types::SessionId;
 use owncord_ui::kit::MenuItem;
 use owncord_ui::{Key, Text, Toast, ToastKind};
 
-use super::viewer::{CopyAction, IMAGE_CLIPBOARD, Item, Target, copy_action};
+use super::viewer::{Item, Target};
 
 /// The largest side of a copied picture whose size is not known.
 const COPY_SIDE: u32 = 4096;
@@ -22,17 +21,10 @@ const COPY_TRIES: u32 = 600;
 
 /// The menu of `item`.
 pub(super) fn items(session: SessionId, item: &Item) -> Vec<MenuItem> {
-    entries(IMAGE_CLIPBOARD, session, item)
-}
-
-fn entries(images: bool, session: SessionId, item: &Item) -> Vec<MenuItem> {
-    let mut out = Vec::new();
-    if copy_action(images, &item.target) == Some(CopyAction::Image) {
-        let item = item.clone();
-        out.push(MenuItem::new(Text::new(Key::PictureCopy), move |_, cx| {
-            copy(session, &item, cx)
-        }));
-    }
+    let copied = item.clone();
+    let mut out = vec![MenuItem::new(Text::new(Key::PictureCopy), move |_, cx| {
+        copy(session, &copied, cx)
+    })];
     if let Target::External(url) = &item.target {
         let (copied, opened) = (Arc::clone(url), Arc::clone(url));
         out.push(MenuItem::new(
@@ -118,16 +110,15 @@ mod tests {
             small: (1, 1),
             preview: false,
         };
-        let labels = |images, target| -> Vec<String> {
-            let list = entries(images, session, &item(target));
+        let labels = |target| -> Vec<String> {
+            let list = items(session, &item(target));
             list.iter().map(|m| m.label().to_owned()).collect()
         };
         let own = Target::Attachment("a1".into());
         let linked = Target::External("https://i.example.net/cat.png".into());
-        assert_eq!(labels(true, own.clone()), ["Copy image", "Save image"]);
-        assert_eq!(labels(false, own), ["Save image"]);
+        assert_eq!(labels(own), ["Copy image", "Save image"]);
         assert_eq!(
-            labels(true, linked),
+            labels(linked),
             ["Copy image", "Copy link", "Open link", "Save image"]
         );
     }
