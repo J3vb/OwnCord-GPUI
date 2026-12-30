@@ -36,7 +36,7 @@ mod paste;
 mod popover;
 
 use menu_entries::{browser_entry, detailed_row, keyed_entry, red_entry, server_entry};
-pub use menu_head::MenuTile;
+pub use menu_head::{MenuTile, TileInk};
 pub use menu_mark::MenuMark;
 pub(crate) use popover::swatch_popover;
 

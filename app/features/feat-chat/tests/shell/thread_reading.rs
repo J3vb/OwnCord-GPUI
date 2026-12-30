@@ -117,9 +117,9 @@ fn the_viewers_own_reply_scrolls_into_view(cx: &mut TestAppContext) {
     assert!(r.reading(), "after a text");
 
     r.scroll_up();
-    // Under "Create a poll": this test has no uploads.
+    // Beside "Poll": this test has no uploads.
     click(&mut r.vcx, "thread-plus");
-    r.vcx.simulate_keystrokes("down down enter");
+    r.vcx.simulate_keystrokes("down right enter");
     r.vcx.run_until_parked();
     click(&mut r.vcx, "pick-sticker-0");
     assert_eq!(r.sent.stickers.borrow()[0].0, ch(THREAD));
