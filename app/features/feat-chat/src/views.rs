@@ -133,6 +133,7 @@ pub mod thread_panel;
 mod thread_resize;
 pub(crate) mod upload_strip;
 pub mod upload_tray;
+mod video;
 mod video_full_screen;
 pub(crate) mod viewer;
 pub mod voice;

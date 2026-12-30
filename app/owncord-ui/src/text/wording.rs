@@ -287,6 +287,7 @@ const AS_THERE: &[Key] = &[
     Key::ShareSetWindowsPickerDesc,
     Key::ShareSmooth,
     Key::StatusDnd,
+    Key::VideoFormatUnknown,
     Key::VoiceConnected,
     Key::VoicePanelNoise,
     Key::YourGamesDesc,

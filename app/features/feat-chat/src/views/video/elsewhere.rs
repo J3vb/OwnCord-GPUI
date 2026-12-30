@@ -1,9 +1,10 @@
-//! A video's card: a poster in the clip's shape, or the cover over one
-//! marked as a spoiler.
+//! A video this client does not play (D-703): a black box of its shape with a
+//! round play button that opens it in the system's player (D-157), and its
+//! name and size.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use owncord_client::downloads::shown_file_name;
@@ -12,47 +13,18 @@ use owncord_services::downloads::{Download, Downloads, failure_text};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, UserText, over_picture, over_picture_button};
 use owncord_viewmodel::files::size_text;
-use owncord_viewmodel::media_layout;
 
-use super::download_button;
-use crate::views::pictures::{Reveal, spoiler_cover};
-
-/// The 16:9 box of a video.
-fn poster_box(a: &Attachment, cx: &App) -> Div {
-    let t = *Theme::of(cx);
-    let (width, height) = media_layout::video_box(a.width.zip(a.height));
-    div()
-        .relative()
-        .w(px(width))
-        .max_w_full()
-        .aspect_ratio(width / height)
-        // Black in every theme, as around a playing picture.
-        .bg(gpui::black())
-        .rounded(t.radius.md)
-        .overflow_hidden()
-}
-
-/// The cover over a video marked as a spoiler, its name included.
-pub(super) fn covered_poster(
-    a: &Attachment,
-    (row, ix): (usize, usize),
-    reveal: Reveal,
-    cx: &App,
-) -> AnyElement {
-    let id = ElementId::NamedInteger(format!("video-spoiler-{ix}").into(), row as u64);
-    let cover = poster_box(a, cx)
-        .id(id)
-        .debug_selector(move || format!("video-spoiler-{row}-{ix}"));
-    spoiler_cover(cover, reveal, cx)
-}
+use super::{Shown, save_button};
 
 /// A video's poster: the play button opens it in the system's player
 /// (downloading it into the account's cache first), a button at the top
-/// right saves it and shows under the pointer or on focus.
+/// right saves it and shows under the pointer or on focus. `unknown`: this
+/// client tried, and does not know its format.
 pub(super) fn poster(
     session: SessionId,
     a: &Attachment,
     (row, ix): (usize, usize),
+    unknown: bool,
     cx: &mut App,
 ) -> AnyElement {
     let t = *Theme::of(cx);
@@ -79,17 +51,17 @@ pub(super) fn poster(
     let failed = match &state {
         Some(Download::Failed(why)) if saving => Some(failure_text(*why)),
         Some(Download::Failed(_)) => Some(Text::new(Key::VideoFailed)),
-        _ => None,
+        _ => unknown.then(|| Text::new(Key::VideoFormatUnknown)),
     };
     let on_play = a.clone();
     let group: SharedString = format!("video-{row}-{ix}").into();
-    poster_box(a, cx)
+    super::sized(super::size_of(session, a, cx), cx)
         .group(group.clone())
         .debug_selector(move || format!("video-poster-{row}-{ix}"))
         .child(
             div()
                 .absolute()
-                .size_full()
+                .inset_0()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -113,14 +85,7 @@ pub(super) fn poster(
                         .child(center),
                 ),
         )
-        .child(save_button(
-            session,
-            a,
-            (row, ix),
-            state.as_ref(),
-            group,
-            cx,
-        ))
+        .child(save_button(session, a, id("save"), Shown::Under(group), cx))
         .child(
             div()
                 .absolute()
@@ -153,43 +118,4 @@ pub(super) fn poster(
                 }),
         )
         .into_any_element()
-}
-
-/// The poster's download button: seen under the pointer on the poster
-/// `group` or with the focus on it, and always while the file downloads, when
-/// it stops that.
-fn save_button(
-    session: SessionId,
-    a: &Attachment,
-    (row, ix): (usize, usize),
-    state: Option<&Download>,
-    group: SharedString,
-    cx: &App,
-) -> AnyElement {
-    let id = ElementId::NamedInteger(format!("video-save-{ix}").into(), row as u64);
-    let corner = div().absolute().top(px(8.)).right(px(8.));
-    let on_save = a.clone();
-    if matches!(state, Some(Download::Running { .. })) {
-        let button = download_button((id, Key::Download), (session, &a.id), state, move |cx| {
-            Downloads::save(session, &on_save, cx);
-        });
-        return corner.child(button).into_any_element();
-    }
-    let ring = owncord_ui::focus_ring(cx);
-    let file = a.id.clone();
-    let button = over_picture_button(div().id(id), cx)
-        .debug_selector(move || format!("download-save-{file}"))
-        .size(px(28.))
-        .rounded(Theme::of(cx).radius.sm)
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .opacity(0.)
-        .group_hover(group, |s| s.opacity(1.))
-        .focus_visible(move |s| s.opacity(1.).shadow(ring))
-        .tooltip(owncord_ui::kit::tooltip(Text::new(Key::Download).resolve()))
-        .on_click(move |_, _, cx| Downloads::save(session, &on_save, cx))
-        .child(icon(IconName::Download).size(px(16.)));
-    corner.child(button).into_any_element()
 }

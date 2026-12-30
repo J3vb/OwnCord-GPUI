@@ -2,22 +2,18 @@
 //! click saves it), the size and a download button. A text or code file's
 //! card shows its start too (`file_preview`, UI-210). An audio clip's card
 //! has a player row instead of the icon: play or pause, the time, a seek bar,
-//! a mute toggle and a volume bar. A video shows as a black poster of its shape
-//! with a round play button that opens it in the system's player (O-05,
-//! D-157) and a name and size label, with no frame of the clip on it. A
-//! video marked as a spoiler stays under a cover until the reader clicks it;
+//! a mute toggle and a volume bar. A video plays in its message ([`video`]).
+//! One marked as a spoiler stays under a cover until the reader clicks it;
 //! the card of any other marked file says so (D-492). A voice message has a
 //! card of its own (`voice_message`).
 
 mod download_button;
 mod file_preview;
-mod video;
 
 pub(crate) use download_button::download_button;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -35,8 +31,8 @@ use owncord_viewmodel::media_layout;
 
 use super::messages::{RowContext, place_in_text, reveal};
 use super::pictures::Reveal;
-use super::press_bar::press_bar;
-use super::voice_message;
+use super::press_bar::{BarColors, bar};
+use super::{video, voice_message};
 use owncord_services::clips::{ClipPlace, ClipView, Clips, Rest};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 use owncord_services::text_file;
@@ -91,10 +87,8 @@ pub(super) fn cards(
             voice_message::card((session, place), a, &clip, (row, ix), cx)
         } else if !is_video(a) {
             card((session, place), a, (row, ix), &fold, cx)
-        } else if let Some(reveal) = cover(a) {
-            video::covered_poster(a, (row, ix), reveal, cx)
         } else {
-            video::poster(session, a, (row, ix), cx)
+            video::card((session, place), a, (row, ix), cover(a), cx)
         });
     }
     Some(out.into_any_element())
@@ -302,62 +296,45 @@ fn seek_bar(
 ) -> AnyElement {
     let clip: Arc<str> = Arc::from(id);
     let seek = move |f: f32, cx: &mut App| Clips::seek(session, &clip, f, cx);
-    track("seek", fraction, (row, ix), active.then_some(seek), cx)
-        .flex_1()
-        .min_w(px(40.))
-        .into_any_element()
+    bar(
+        name("seek", (row, ix)),
+        fraction,
+        own(cx),
+        active.then_some(seek),
+    )
+    .flex_1()
+    .min_w(px(40.))
+    .into_any_element()
 }
 
 /// How loud clips play: a click or a drag sets it.
 fn volume_bar(at: (usize, usize), cx: &App) -> AnyElement {
-    let set = |f: f32, cx: &mut App| {
-        // The last pixels are silence: the very edge is hard to hit.
-        Clips::set_volume(if f < 0.04 { 0. } else { f }, cx);
-    };
-    track("volume", Clips::volume(cx), at, Some(set), cx)
-        .flex_none()
-        .w(px(56.))
-        .into_any_element()
+    bar(
+        name("volume", at),
+        Clips::volume(cx),
+        own(cx),
+        Some(set_volume),
+    )
+    .flex_none()
+    .w(px(56.))
+    .into_any_element()
 }
 
-/// A thin bar filled up to `fraction`. A press on it, or a drag along it,
-/// calls `set` with the place, 0 to 1.
-fn track(
-    name: &'static str,
-    fraction: f32,
-    (row, ix): (usize, usize),
-    set: Option<impl Fn(f32, &mut App) + 'static>,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    div()
-        .id(ElementId::NamedInteger(
-            format!("clip-{name}-{ix}").into(),
-            row as u64,
-        ))
-        .debug_selector(move || format!("clip-{name}-{row}-{ix}"))
-        .relative()
-        .h(px(16.))
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(4.))
-                .rounded(px(2.))
-                .bg(c.bg_active)
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .h_full()
-                        .w(relative(fraction.clamp(0., 1.)))
-                        .rounded(px(2.))
-                        .bg(c.accent),
-                ),
-        )
-        .when_some(set, |d, set| d.cursor_pointer().child(press_bar(set)))
+/// Plays clips as loud as a press on a bar asks.
+pub(super) fn set_volume(volume: f32, cx: &mut App) {
+    // The last pixels are silence: the very edge is hard to hit.
+    Clips::set_volume(if volume < 0.04 { 0. } else { volume }, cx);
+}
+
+fn name(part: &str, (row, ix): (usize, usize)) -> String {
+    format!("clip-{part}-{row}-{ix}")
+}
+
+/// The colors of a bar on a card.
+fn own(cx: &App) -> BarColors {
+    let c = Theme::of(cx).colors;
+    BarColors {
+        all: c.bg_active,
+        done: c.accent,
+    }
 }

@@ -28,6 +28,7 @@ use owncord_ui::{
 use owncord_viewmodel::{Date, ShownAgain, ViewModels};
 
 use super::conversation::{Conversation, PaneShared};
+use super::keys::pane_has_keyboard;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::Names;
@@ -87,7 +88,7 @@ pub struct ThreadPanel {
     starter: Starter,
     _subs: Vec<Subscription>,
     /// The panel has the focus after a press on it: typing is for its box.
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
 }
 
 /// The starter message read on its own, while the parent's rows do not hold
@@ -241,12 +242,12 @@ impl ThreadPanel {
     /// The box a letter typed with the panel focused goes to.
     pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
         let writes = self.open.is_some() && !self.posting.locked() && self.may_write(cx);
-        (self.focus.is_focused(window) && writes).then(|| self.message_box.clone())
+        (pane_has_keyboard(&self.focus, window, cx) && writes).then(|| self.message_box.clone())
     }
 
-    /// Whether the panel itself has the focus.
-    pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
+    /// Whether the panel itself or a video in it has the focus.
+    pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        pane_has_keyboard(&self.focus, window, cx)
     }
 
     /// Whether the keyboard is anywhere in the panel.

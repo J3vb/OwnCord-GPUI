@@ -100,6 +100,21 @@ fn a_video_is_shown_the_way_the_camera_was_held() {
     near("below right", color(picture, 0.75, 0.5), [0, 255, 0]);
 }
 
+/// Edge case: a video that was cut has pictures from before its start in the
+/// file. Neither its first picture nor what plays is one of those.
+#[test]
+fn what_was_cut_off_does_not_show() {
+    let first = number(&poster("cut.mp4").unwrap().picture);
+    assert!((first - 6.).abs() < 0.6, "{first}");
+    let mut player = Player::new("cut.mp4");
+    let mut seen = Vec::new();
+    player.until("a picture", |player| {
+        seen.extend(player.picture.as_ref().map(number));
+        !seen.is_empty()
+    });
+    assert!((seen[0] - 6.).abs() < 0.6, "{seen:?}");
+}
+
 /// A picture is made no larger than it is, and no smaller than asked for.
 #[test]
 fn a_picture_shrinks_in_whole_steps() {
@@ -134,6 +149,8 @@ struct Player {
     name: &'static str,
     showing: Showing,
     fill: Fill,
+    /// The last picture it showed.
+    picture: Option<Picture>,
 }
 
 impl Player {
@@ -144,6 +161,7 @@ impl Player {
             name,
             showing,
             fill,
+            picture: None,
         }
     }
 
@@ -164,12 +182,16 @@ impl Player {
 
     fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
         let began = Instant::now();
-        while !done(self) {
+        loop {
+            self.picture = self.showing.take_picture().or(self.picture.take());
+            if done(self) {
+                return;
+            }
             let name = self.name;
             assert!(
                 began.elapsed() < Duration::from_secs(20),
                 "{name}: {what}, not {:?} at {:?}",
-                self.showing.picture().map(|p| number(&p)),
+                self.picture.as_ref().map(number),
                 self.showing.head().position()
             );
             owncord_testutil::nap(Duration::from_millis(1));
@@ -179,8 +201,8 @@ impl Player {
     /// Waits for picture `wanted`.
     fn sees(&mut self, wanted: f32) {
         self.until(&format!("picture {wanted}"), |player| {
-            let picture = player.showing.picture();
-            picture.is_some_and(|p| (number(&p) - wanted).abs() < 0.6)
+            let picture = player.picture.as_ref();
+            picture.is_some_and(|p| (number(p) - wanted).abs() < 0.6)
         });
     }
 }
@@ -236,6 +258,27 @@ fn a_jump_shows_the_picture_of_its_place_while_paused() {
         let sound = player.hear(OUT_RATE as usize / 10);
         assert_eq!(loudest(&sound) > 0.3, sounds, "{name}: the tone");
     }
+}
+
+/// Paused, the picture is made again when it is shown smaller; no other one
+/// shows meanwhile.
+#[test]
+fn a_paused_picture_follows_the_size_it_is_shown_at() {
+    let mut player = Player::new("h264.mp4");
+    let length = player.showing.length().as_secs_f32();
+    player.showing.seek_to(20.5 / 15. / length);
+    player.sees(20.);
+    let large = player.picture.as_ref().unwrap().width;
+    player.showing.set_fit((48, 32));
+    let mut seen = Vec::new();
+    player.until("the smaller picture", |player| {
+        let picture = player.picture.as_ref().unwrap();
+        seen.push(number(picture));
+        picture.width < large
+    });
+    let last = *seen.last().unwrap();
+    assert!((last - 20.).abs() < 0.6, "{last}");
+    assert!(seen.iter().all(|n| (n - 20.).abs() < 0.6), "{seen:?}");
 }
 
 /// Edge case: a jump to between two pictures that are far apart, or to where

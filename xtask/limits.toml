@@ -44,7 +44,6 @@
 "app/features/feat-settings/src/standing.rs" = 750
 "app/features/feat-settings/src/window.rs" = 1350
 "app/owncord-app/src/actions/chat.rs" = 900
-"app/owncord-services/src/clips.rs" = 550
 "app/owncord-ui/src/components.rs" = 900
 "app/owncord-ui/src/kit.rs" = 1900
 "app/owncord-ui/src/message_list.rs" = 1000

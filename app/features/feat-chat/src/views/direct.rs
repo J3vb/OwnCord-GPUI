@@ -32,6 +32,7 @@ use super::dm_data::{
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
 use super::dm_waiting::WaitingNotice;
+use super::keys::pane_has_keyboard;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::{Names, TypingLine};
@@ -269,9 +270,10 @@ impl DirectDock {
     }
 
     /// The box a letter typed with the popup focused goes to.
-    pub(super) fn typing_box(&self, window: &Window) -> Option<Entity<MessageBox>> {
+    pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
         let writes = self.popup.is_some() && !self.posting.locked();
-        (self.popup_focus.is_focused(window) && writes).then(|| self.message_box.clone())
+        (pane_has_keyboard(&self.popup_focus, window, cx) && writes)
+            .then(|| self.message_box.clone())
     }
 
     /// The popup's composer (tests).
