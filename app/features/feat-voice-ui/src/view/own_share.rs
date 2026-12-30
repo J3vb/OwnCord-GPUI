@@ -15,7 +15,6 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{SessionId, StreamCopy, StreamInfo, StreamLimit, VideoSource};
-use owncord_ui::components::live_badge;
 use owncord_ui::kit::tooltip;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
@@ -23,7 +22,8 @@ use owncord_viewmodel::ViewModels;
 use super::call_view::CallView;
 use super::stream_info::Reading;
 use super::watching::height_text;
-use crate::share::{ScreenShares, pill, rate_text, sound_words, what_text, words};
+use crate::OnPress;
+use crate::share::{ScreenShares, live_pill, pill, rate_text, sound_words, what_text, words};
 
 /// In a tile narrower than this only the title, the chips and the buttons
 /// stay.
@@ -46,7 +46,7 @@ struct OwnShare {
     reading: Reading,
     small: Rc<Cell<bool>>,
     keyed: bool,
-    hide: Rc<dyn Fn(&mut Window, &mut App)>,
+    hide: OnPress,
     _subscriptions: [Subscription; 2],
 }
 
@@ -211,7 +211,7 @@ impl OwnShare {
 
     fn chips(&self, info: &StreamInfo, cx: &App) -> impl IntoElement + use<> {
         let sound = self.models.read(cx).voice.read(cx).share_sound();
-        let (sound, on) = sound_words(sound);
+        let (sound, _) = sound_words(sound);
         let size = info.size.map(|size| height_text(size, None));
         let rate = info.fps.filter(|_| size.is_some()).map(rate_text);
         div()
@@ -219,7 +219,7 @@ impl OwnShare {
             .gap(px(6.))
             .children(size.map(|size| pill(size, false, cx)))
             .children(rate.map(|rate| pill(rate, false, cx)))
-            .child(pill(sound, on, cx))
+            .child(pill(sound, false, cx))
     }
 }
 
@@ -252,7 +252,7 @@ impl Render for OwnShare {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(live_badge(cx))
+            .child(live_pill(cx))
             .child(
                 div()
                     .debug_selector(|| "own-share-title".into())

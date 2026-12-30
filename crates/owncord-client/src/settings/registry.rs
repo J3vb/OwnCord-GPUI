@@ -468,6 +468,12 @@ const fn def(
     }
 }
 
+/// A switch of Voice & Video.
+const fn switch(key: &'static str, on: bool, keywords: &'static [&'static str]) -> SettingDef {
+    let on = SettingValue::Bool(on);
+    def(key, SettingGroup::Voice, SettingKind::Bool, on, keywords)
+}
+
 /// The switch of a sound (UI-37).
 const fn sound(key: &'static str, on: bool, keywords: &'static [&'static str]) -> SettingDef {
     let (group, on) = (SettingGroup::Notifications, SettingValue::Bool(on));
@@ -684,32 +690,24 @@ pub fn all() -> &'static [SettingDef] {
                 text("30"),
                 &["screen", "share", "stream", "smooth", "motion"],
             ),
-            def(
+            switch(
                 SHARE_CURSOR,
-                Voice,
-                Bool,
-                SettingValue::Bool(true),
+                true,
                 &["screen", "share", "stream", "mouse", "pointer"],
             ),
-            def(
+            switch(
                 SHARE_COPY,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
+                false,
                 &["screen", "share", "stream", "simulcast", "slow"],
             ),
-            def(
+            switch(
                 SHARE_WINDOWS_PICKER,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
+                false,
                 &["screen", "share", "stream", "source"],
             ),
-            def(
+            switch(
                 REMEMBER_MUTED_STREAMS,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
+                false,
                 &["screen", "share", "volume", "silent"],
             ),
             def(
@@ -719,13 +717,7 @@ pub fn all() -> &'static [SettingDef] {
                 text("auto"),
                 &["codec", "encoder", "camera"],
             ),
-            def(
-                AUTO_PLAY_CAMERAS,
-                Voice,
-                Bool,
-                SettingValue::Bool(true),
-                &["webcam", "video", "data"],
-            ),
+            switch(AUTO_PLAY_CAMERAS, true, &["webcam", "video", "data"]),
             def(
                 MIRROR_CAMERA,
                 Voice,

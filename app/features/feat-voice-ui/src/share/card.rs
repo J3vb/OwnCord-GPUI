@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
     ScreenShareState, ScreenSource, SoundShareState, VideoKind, VideoSource,
@@ -20,6 +20,7 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{ArrowInk, CardButton, Key, Theme, Toggle};
 use owncord_viewmodel::ViewModels;
 
+use super::marks::{live_pill, pill, sharing, sound_words};
 use super::{
     ScreenShares, ShareChoice, modes, qualities, rate_text, segments, sending, size_text,
     waits_for, words,
@@ -240,25 +241,6 @@ fn button(
         .child(icon(glyph).size(size))
 }
 
-pub(crate) fn pill(text: SharedString, good: bool, cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    let c = t.colors;
-    div()
-        .px(t.space.s2)
-        .py(px(3.))
-        .rounded_full()
-        .bg(c.bg_input)
-        .border_1()
-        .border_color(if good {
-            c.text_positive.opacity(0.45)
-        } else {
-            c.border
-        })
-        .text_size(t.text.xxs)
-        .text_color(if good { c.text_positive } else { c.text_normal })
-        .child(text)
-}
-
 fn eyebrow(key: Key, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     div()
@@ -274,52 +256,6 @@ fn heading(key: Key, cx: &App) -> gpui::Div {
     eyebrow(key, cx).mt(px(12.)).mb(px(6.))
 }
 
-/// LIVE, a red pill with a white dot.
-fn live_pill(cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    div()
-        .debug_selector(|| "share-card-live".into())
-        .flex()
-        .items_center()
-        .gap(px(5.))
-        .px(px(6.))
-        .py(px(2.))
-        .rounded(t.radius.sm)
-        .bg(t.colors.danger_fill)
-        .text_size(t.text.xxs)
-        .font_weight(gpui::FontWeight::EXTRA_BOLD)
-        .text_color(t.colors.on_fill)
-        .child(div().size(px(6.)).rounded_full().bg(t.colors.on_fill))
-        .child(words(Key::Live))
-}
-
-/// "You're sharing a window".
-fn sharing(source: ScreenSource) -> SharedString {
-    words(match source {
-        ScreenSource::Screen { .. } => Key::ShareCardScreen,
-        ScreenSource::Desktop { .. } => Key::ShareCardAny,
-        _ => Key::ShareCardWindow,
-    })
-}
-
-/// What the user shares, in words, and its name where that is known.
-pub(crate) fn what_text(shares: &ScreenShares) -> (SharedString, SharedString) {
-    match &shares.shared {
-        Some(shared) => (sharing(shared.share.source), shared.name.clone()),
-        None => (words(Key::ShareCardAny), SharedString::default()),
-    }
-}
-
-/// Whether the sound goes along, in words, and whether it does.
-pub(crate) fn sound_words(sound: SoundShareState) -> (SharedString, bool) {
-    let key = match sound {
-        SoundShareState::On => Key::ShareSoundOn,
-        SoundShareState::Starting => Key::ShareSoundStarting,
-        _ => Key::ShareSoundOff,
-    };
-    (words(key), sound == SoundShareState::On)
-}
-
 /// Whether the share is on its way or the desktop still asks what to share,
 /// and under that what is shared.
 fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
@@ -329,7 +265,7 @@ fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
         .items_center()
         .gap(t.space.s2)
         .child(if live {
-            live_pill(cx)
+            live_pill(cx).debug_selector(|| "share-card-live".into())
         } else {
             pill(words(Key::ShareStarting), false, cx)
                 .debug_selector(|| "share-card-starting".into())
@@ -349,12 +285,11 @@ fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
         )
 }
 
-impl Render for ShareCard {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
+impl ShareCard {
+    /// What the card is in: it measures the room that has.
+    fn slot(&self, cx: &Context<Self>) -> gpui::Div {
         let (me, bottom) = (cx.entity().downgrade(), Rc::clone(&self.bottom));
-        let (tight, edge) = (Rc::clone(&self.tight), t.space.s2);
+        let (tight, edge) = (Rc::clone(&self.tight), Theme::of(cx).space.s2);
         let measured = move |bounds: Vec<Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
             let now = bounds.first().map(Bounds::bottom);
             let fills = (bounds.first()).is_some_and(|b| b.top() <= edge + px(0.5));
@@ -365,7 +300,15 @@ impl Render for ShareCard {
                 });
             }
         };
-        let slot = div().relative().on_children_prepainted(measured);
+        div().relative().on_children_prepainted(measured)
+    }
+}
+
+impl Render for ShareCard {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let slot = self.slot(cx);
         let body = div().id("share-card").track_focus(&self.focus).occlude();
         let shared = self
             .shares

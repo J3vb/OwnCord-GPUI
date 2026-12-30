@@ -2447,13 +2447,7 @@ impl VoiceOrchestrator {
                 self.set_others_watching(st, session, held_here, watching);
             }
             VoiceSignal::VideoRules { cap, repair } => {
-                let rules = VideoRules { cap, repair };
-                if let Some(s) = st.sessions.get_mut(&session) {
-                    s.video_rules = rules;
-                }
-                if let Some(owner) = held_here {
-                    self.submit(st, VoiceDirective::SetVideoRules { owner, rules });
-                }
+                self.set_video_rules(st, session, held_here, VideoRules { cap, repair });
             }
             VoiceSignal::VideoRefused {
                 video,

@@ -7,6 +7,7 @@
 
 mod card;
 mod choice;
+mod marks;
 mod picker;
 mod running;
 mod sending;
@@ -31,9 +32,9 @@ use owncord_viewmodel::{CallExtra, ViewModels};
 use crate::actions::CallActions;
 use crate::preview::{PreviewPlace, PreviewSlot};
 use card::ShareCard;
-pub(crate) use card::{pill, sound_words, what_text};
 pub use choice::ShareChoice;
 use choice::{MODES, QUALITIES, RATES};
+pub(crate) use marks::{live_pill, pill, sound_words, what_text};
 pub use picker::SharePicker;
 
 /// What this client shares, as the user asked for it.

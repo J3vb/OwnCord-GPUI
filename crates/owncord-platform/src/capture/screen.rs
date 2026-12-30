@@ -86,9 +86,8 @@ impl SourceId {
     )]
     fn ask() -> Self {
         static ASKED: AtomicU32 = AtomicU32::new(0);
-        Self::Portal {
-            ask: ASKED.fetch_add(1, Ordering::Relaxed),
-        }
+        let ask = ASKED.fetch_add(1, Ordering::Relaxed);
+        Self::Portal { ask }
     }
 }
 

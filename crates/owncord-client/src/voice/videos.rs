@@ -8,9 +8,9 @@
 //! starts with neither. The sound of a shared screen comes and goes with it.
 
 use owncord_core::{OwnVideo, VoiceFrame, new_request_id};
-use owncord_proto::{RequestId, WsErrorCode};
+use owncord_proto::{RequestId, SessionId, WsErrorCode};
 use owncord_voice_api::{
-    CameraState, ScreenShare, ScreenShareState, ScreenSource, SharedSound, SoundTarget,
+    CameraState, ScreenShare, ScreenShareState, ScreenSource, SharedSound, SoundTarget, VideoRules,
     VoiceDirective, VoiceOwner,
 };
 use tokio::time::Instant;
@@ -171,6 +171,23 @@ impl VoiceOrchestrator {
         share.ended = !runs;
         let sound = share.sound.clone().filter(|_| runs);
         self.set_shared(st, SharedSound::Stream, sound);
+    }
+
+    /// What the server of `session` says of the video in its calls, for the
+    /// call that is held there and the next ones.
+    pub(super) fn set_video_rules(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        held_here: Option<VoiceOwner>,
+        rules: VideoRules,
+    ) {
+        if let Some(s) = st.sessions.get_mut(&session) {
+            s.video_rules = rules;
+        }
+        if let Some(owner) = held_here {
+            self.submit(st, VoiceDirective::SetVideoRules { owner, rules });
+        }
     }
 
     /// The engine goes on with the source `kept`, as nothing came of the one

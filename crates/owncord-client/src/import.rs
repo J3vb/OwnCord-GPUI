@@ -755,12 +755,6 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "voice.share_fps",
             share.fps.map(|fps| text(&fps.to_string())),
         ),
-        ("voice.share_cursor", flag("screenShareCursor")),
-        ("voice.share_copy", flag("screenShareBackupLayer")),
-        (
-            "voice.share_windows_picker",
-            flag("screenShareWindowsPicker"),
-        ),
         ("voice.video_format", word("videoCodec")),
         ("notifications.desktop", flag("desktopNotifications")),
         (
@@ -794,7 +788,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         let (group, own) = s.in_current_client();
         (s.key(), sound(group, own))
     });
-    (candidates.into_iter().chain(sounds))
+    let shares = share::SWITCHES.map(|(ours, theirs)| (ours, flag(theirs)));
+    (candidates.into_iter().chain(shares).chain(sounds))
         .filter_map(|(key, value)| {
             let def = registry::find(key)?;
             Some((def.key, def.check(value?)?))
