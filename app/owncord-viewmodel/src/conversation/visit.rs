@@ -274,6 +274,13 @@ impl Visit {
         self.line
     }
 
+    /// How many messages were unread when the visit began, or from the one
+    /// marked unread on; capped as the server does.
+    #[must_use]
+    pub fn opened_unread(&self) -> u32 {
+        self.unread
+    }
+
     /// Whether the window reaches the newest message.
     #[must_use]
     pub fn attached(&self) -> bool {

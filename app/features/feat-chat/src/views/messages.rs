@@ -19,19 +19,20 @@ use owncord_client::types::{
 };
 use owncord_services::{Person, Spot, open_profile, opens_profile};
 use owncord_ui::components::{AuthorTag, ChannelGlyph, Chip, Delivery, ReactionChips};
-use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
+use owncord_ui::message_row::{DAY_SEPARATOR, MessageRowView, ReplyLine, ReplyQuote, RowLook};
 use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{
     JUMBO, Key, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText, is_jumbo,
     time_text,
 };
 use owncord_viewmodel::{
-    Date, DayLabel, Fold, MainContent, MemberList, MessageWindow, ViewModels, WindowRow,
-    call_channel, local_time, now_unix, parse_rfc3339,
+    Date, DayLabel, Fold, MainContent, MemberList, MessageWindow, TimeFormats, ViewModels,
+    WindowRow, call_channel, local_time, now_unix, parse_rfc3339,
 };
 
 use super::blocked_run::blocked_line;
 use super::chat_bar::Place;
+use super::conversation::bars::count_text;
 use super::memo::Memo;
 use super::panels::glyph;
 use super::plain::{SayTime, one_line, say_time, worded};
@@ -469,9 +470,12 @@ fn row(
         return div().into_any_element();
     }
     let today = ctx.today.get();
-    let new_line = ctx.line.get().is_some() && ctx.line.get() == r.row.server_id();
+    // How many the NEW line counts, on the row it stands above.
+    let new_line = (ctx.line.get())
+        .filter(|(id, _)| Some(*id) == r.row.server_id())
+        .map(|(_, count)| SharedString::from(count_text(count)));
     // Under the NEW line a message names its author again.
-    let starts_group = r.starts_group || new_line;
+    let starts_group = r.starts_group || new_line.is_some();
     let look = ctx.look.get();
     let times = ctx.models.read(cx).times.read(cx);
     let time = match (starts_group, r.local_time) {
@@ -482,7 +486,7 @@ fn row(
     let day = r
         .local_time
         .filter(|_| r.starts_day)
-        .map(|local| day_text(times.day_label(local.date(), today)));
+        .map(|local| day_line(times, local.date(), today, look));
     let Fold::Head { count, open } = fold else {
         return message(r, ix, (day, new_line, starts_group, time), ctx, window, cx);
     };
@@ -493,7 +497,7 @@ fn row(
         let el = div().id(("blocked-line", ix)).child(line);
         return super::message_pick::picked_look(el, picked.as_ref(), cx).into_any_element();
     }
-    let first = message(r, ix, (None, false, true, time), ctx, window, cx);
+    let first = message(r, ix, (None, None, true, time), ctx, window, cx);
     let around = (picked.is_some().then(|| ctx.shell.upgrade()).flatten())
         .and_then(|s| s.read(cx).around_pick().cloned());
     div()
@@ -522,12 +526,37 @@ fn tinted<E: gpui::Styled + ParentElement>(
     )
 }
 
+/// What stands over a message: the day's label and the NEW line's count,
+/// then whether it names its author and the time it shows.
+type Dividers = (
+    Option<SharedString>,
+    Option<SharedString>,
+    bool,
+    SharedString,
+);
+
+/// The label of the day divider of `date`; the Log looks write the short
+/// date after the word for today and yesterday.
+fn day_line(times: &TimeFormats, date: Date, today: Date, look: RowLook) -> SharedString {
+    let day = times.day_label(date, today);
+    if !look.is_log() {
+        return day_text(day);
+    }
+    let short = times.short_day(date, today);
+    match day {
+        DayLabel::Other(_) => short.into(),
+        word => [day_text(word).as_ref(), DAY_SEPARATOR, &short]
+            .concat()
+            .into(),
+    }
+}
+
 /// The message of row `ix`, or its line when the server wrote it, under its
 /// `day` and the NEW line.
 fn message(
     r: &WindowRow,
     ix: usize,
-    (day, new_line, starts_group, time): (Option<SharedString>, bool, bool, SharedString),
+    (day, new_line, starts_group, time): Dividers,
     ctx: &Rc<RowContext>,
     window: &mut Window,
     cx: &mut App,
@@ -1375,9 +1404,10 @@ mod tests {
     use owncord_client::types::{
         Delta, DeltaKind, MemberRow, PresenceRow, Rev, SessionId, UserId, UserStatus,
     };
-    use owncord_viewmodel::MemberList;
+    use owncord_ui::message_row::RowLook;
+    use owncord_viewmodel::{ClockCycle, Date, DateOrder, MemberList, TimeFormats};
 
-    use super::typing_text;
+    use super::{day_line, typing_text};
 
     fn u(n: i64) -> UserId {
         UserId::new(n).unwrap()
@@ -1589,5 +1619,16 @@ mod tests {
         );
         // A typist the member list does not hold yet.
         assert_eq!(t(&[u(9)]).as_deref(), Some("Someone is typing…"));
+    }
+
+    #[test]
+    fn the_log_day_line_writes_the_date_after_today() {
+        let times = TimeFormats::new(Some("en-GB"), DateOrder::Region, ClockCycle::Region);
+        let date = |day| Date::new(2026, 1, day).unwrap();
+        let today = date(4);
+        let line = |day, look| day_line(&times, day, today, look);
+        assert_eq!(line(today, RowLook::Cosy), "Today");
+        assert_eq!(line(today, RowLook::Log), "Today \u{b7} Sun 4 Jan");
+        assert_eq!(line(date(2), RowLook::LogTight), "Fri 2 Jan");
     }
 }

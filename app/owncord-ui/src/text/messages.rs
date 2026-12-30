@@ -154,6 +154,10 @@ keys! {
     SendDelete = "Delete";
     /// The label on the line above the first unread message (UI-51).
     NewLine = "NEW";
+    /// The key the NEW line names.
+    NewLineKey = "Esc";
+    /// What that key does.
+    NewLineHint = "mark read";
     /// The unread bar: "{count} new messages since {time}".
     UnreadSince = "{count} new messages since {time}";
     /// The same, for one message: "1 new message since {time}".

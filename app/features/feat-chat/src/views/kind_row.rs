@@ -401,7 +401,7 @@ pub(crate) fn kind_row(
     (ix, names): (usize, &NameIndex),
     (line, opens): (KindLine, Opens),
     (time, full): (SharedString, Option<SharedString>),
-    (day, new_line, look): (Option<SharedString>, bool, RowLook),
+    (day, new_line, look): (Option<SharedString>, Option<SharedString>, RowLook),
     button: Option<AnyElement>,
     window: &mut Window,
     cx: &mut App,
@@ -461,7 +461,7 @@ pub(crate) fn kind_row(
                 .when_some(full, |d, full| d.tooltip(owncord_ui::kit::tooltip(full)))
                 .child(time),
         );
-    under_dividers(row, day, new_line, look, &t)
+    under_dividers(row, day, new_line.as_deref(), look, cx)
 }
 
 #[cfg(test)]
