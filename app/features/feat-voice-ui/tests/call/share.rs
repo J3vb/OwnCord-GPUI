@@ -662,3 +662,33 @@ fn the_pointer_and_the_copy_follow_the_settings(cx: &mut TestAppContext) {
     c.sharing(ScreenShareState::Off, SoundShareState::Off);
     assert_eq!(set(&mut c, registry::SHARE_CURSOR, true), []);
 }
+
+/// The picked screen share key opens the picker and stops what is shared.
+/// Under the settings it only stops.
+#[gpui::test]
+fn the_screen_share_key_picks_and_stops(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    let pick = owncord_client::keybinds::KeyCombo {
+        key: owncord_client::platform::global_keys::KeyCode::from_key_name("l").unwrap(),
+        ctrl: false,
+        shift: false,
+        alt: true,
+    };
+    let key = owncord_client::SettingValue::Int(pick.code());
+    c.store
+        .set(owncord_client::settings::registry::SCREEN_SHARE_KEY, key)
+        .unwrap();
+    let store = Arc::clone(&c.store);
+    c.vcx.update(|w, cx| {
+        w.activate_window();
+        let keys = owncord_client::keybinds::Keys::load(&store);
+        feat_voice_ui::rebind(&keys, cx);
+    });
+    c.keys("alt-l");
+    assert!(c.shown("share-picker"));
+    c.click("share-go");
+    c.asked();
+    c.sharing(ScreenShareState::On, SoundShareState::Off);
+    c.keys("alt-l");
+    assert_eq!(c.asked(), [Asked::Share(None, false)]);
+}

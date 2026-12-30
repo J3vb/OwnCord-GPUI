@@ -412,3 +412,13 @@ fn the_graphics_card_row_is_found_by_what_it_is_about(cx: &mut TestAppContext) {
     search(&mut vcx, "graphics card");
     assert!(hit(&mut vcx, "Graphics card for video").is_some());
 }
+
+/// A search for a field of the folded profile editor shows the fields.
+#[gpui::test]
+fn searching_for_a_folded_field_shows_it(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    assert!(vcx.debug_bounds("settings-banner-6c5fc7").is_none());
+    search(&mut vcx, "banner col");
+    assert!(vcx.debug_bounds("settings-banner-6c5fc7").is_some());
+}

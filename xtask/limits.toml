@@ -42,7 +42,6 @@
 "app/features/feat-settings/src/my_uploads.rs" = 650
 "app/features/feat-settings/src/notifications.rs" = 600
 "app/features/feat-settings/src/standing.rs" = 750
-"app/features/feat-settings/src/voice_keys.rs" = 800
 "app/features/feat-settings/src/window.rs" = 1350
 "app/owncord-app/src/actions/chat.rs" = 900
 "app/owncord-services/src/clips.rs" = 550

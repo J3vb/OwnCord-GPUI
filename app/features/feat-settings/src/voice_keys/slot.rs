@@ -1,45 +1,62 @@
-//! The voice keys: the setting, the name and the first key of each.
+//! A key the page lets the user pick: its setting, its name and what it is
+//! called.
 
-use owncord_client::platform::global_keys::KeyCode;
+use gpui::SharedString;
+use owncord_client::keybinds::{KeyAction, KeyCombo, Keys};
+use owncord_client::platform::global_keys::{Backend, KeysStatus};
 use owncord_client::settings::registry;
-use owncord_ui::Key;
+use owncord_ui::{Key, Text};
 
-/// One of the voice keys.
+/// One of the keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Slot {
+pub(crate) enum Slot {
     Talk,
     Mute,
     Deafen,
-    Disconnect,
-    Streamer,
+    Action(KeyAction),
 }
 
 impl Slot {
-    pub(super) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Talk,
         Self::Mute,
         Self::Deafen,
-        Self::Disconnect,
-        Self::Streamer,
+        Self::Action(KeyAction::Camera),
+        Self::Action(KeyAction::ScreenShare),
+        Self::Action(KeyAction::Disconnect),
+        Self::Action(KeyAction::Streamer),
+        Self::Action(KeyAction::Search),
+        Self::Action(KeyAction::Upload),
+        Self::Action(KeyAction::Emoji),
+        Self::Action(KeyAction::Gif),
     ];
+
+    pub(super) fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
 
     pub(super) fn setting(self) -> &'static str {
         match self {
             Self::Talk => registry::PUSH_TO_TALK_KEY,
             Self::Mute => registry::MUTE_KEY,
             Self::Deafen => registry::DEAFEN_KEY,
-            Self::Disconnect => registry::DISCONNECT_KEY,
-            Self::Streamer => registry::STREAMER_KEY,
+            Self::Action(action) => action.setting(),
         }
     }
 
     pub(super) fn label(self) -> Key {
         match self {
             Self::Talk => Key::VoiceKeyTalk,
-            Self::Mute => Key::Mute,
-            Self::Deafen => Key::Deafen,
-            Self::Disconnect => Key::VoiceKeyDisconnect,
-            Self::Streamer => Key::StreamerKey,
+            Self::Mute => Key::KeybindsToggleMute,
+            Self::Deafen => Key::KeybindsToggleDeafen,
+            Self::Action(KeyAction::Camera) => Key::KeybindsToggleCamera,
+            Self::Action(KeyAction::ScreenShare) => Key::KeybindsToggleScreenShare,
+            Self::Action(KeyAction::Disconnect) => Key::KeybindsDisconnect,
+            Self::Action(KeyAction::Streamer) => Key::StreamerKey,
+            Self::Action(KeyAction::Search) => Key::KeybindsSearchMessages,
+            Self::Action(KeyAction::Upload) => Key::KeybindsAttachFiles,
+            Self::Action(KeyAction::Emoji) => Key::KeybindsEmoji,
+            Self::Action(KeyAction::Gif) => Key::KeybindsGifPicker,
         }
     }
 
@@ -49,29 +66,41 @@ impl Slot {
             Self::Talk => "talk",
             Self::Mute => "mute",
             Self::Deafen => "deafen",
-            Self::Disconnect => "disconnect",
-            Self::Streamer => "streamer",
+            Self::Action(KeyAction::Camera) => "camera",
+            Self::Action(KeyAction::ScreenShare) => "screen-share",
+            Self::Action(KeyAction::Disconnect) => "disconnect",
+            Self::Action(KeyAction::Streamer) => "streamer",
+            Self::Action(KeyAction::Search) => "search",
+            Self::Action(KeyAction::Upload) => "upload",
+            Self::Action(KeyAction::Emoji) => "emoji",
+            Self::Action(KeyAction::Gif) => "gif",
         }
     }
+}
 
-    /// Works only while the app is in front, and has no key at first.
-    pub(super) const fn here_only(self) -> bool {
-        matches!(self, Self::Disconnect | Self::Streamer)
-    }
-
-    /// The code it has at first; 0 is no key.
-    pub(super) fn default_code(self) -> i64 {
-        registry::find(self.setting())
-            .and_then(|d| d.default.as_int())
-            .unwrap_or(0)
-    }
-
-    /// The key of a stored code, if it can be this one.
-    pub(super) fn key(self, code: i64) -> Option<KeyCode> {
-        let code = i32::try_from(code).ok()?;
-        match self {
-            Self::Talk => KeyCode::push_to_talk(code),
-            _ => KeyCode::shortcut(code),
+/// What the key of `slot` is called: by the desktop where it holds it, else
+/// by the saved key. `None` without one.
+pub(crate) fn named(slot: Slot, keys: &Keys, status: &KeysStatus) -> Option<SharedString> {
+    if status.backend == Backend::Portal {
+        let theirs = match slot {
+            Slot::Talk => &status.triggers.push_to_talk,
+            Slot::Mute => &status.triggers.mute,
+            Slot::Deafen => &status.triggers.deafen,
+            Slot::Action(_) => &None,
+        };
+        if let Some(name) = theirs {
+            return Some(SharedString::from(name.to_string()));
+        }
+        if status.unnamed && matches!(slot, Slot::Mute | Slot::Deafen) {
+            return Some(Text::new(Key::KeybindsSetInDesktop).resolve());
         }
     }
+    let voice = |key| KeyCombo::ctrl_shift(key).label();
+    match slot {
+        Slot::Talk => keys.talk.map(|k| k.name()),
+        Slot::Mute => keys.mute.map(voice),
+        Slot::Deafen => keys.deafen.map(voice),
+        Slot::Action(action) => keys.of(action).map(KeyCombo::label),
+    }
+    .map(SharedString::from)
 }

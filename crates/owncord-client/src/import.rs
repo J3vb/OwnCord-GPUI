@@ -15,6 +15,7 @@
 mod choices;
 mod consent;
 mod drafts;
+mod keys;
 mod layout;
 mod share;
 
@@ -600,15 +601,6 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
         Some(SettingValue::Int(i64::from(key.vk())))
     };
-    // Its other combinations have no place here.
-    let binding = |action: &str| {
-        let keybinds = pref("keybinds")?;
-        let combo = keybinds.get("bindings")?.get(action)?;
-        let on = |name: &str| combo.get(name).and_then(|m| m.as_bool()) == Some(true);
-        let vk = i32::try_from(combo.get("vk")?.as_i64()?).ok()?;
-        let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
-        (on("ctrl") && on("shift") && !on("alt")).then(|| SettingValue::Int(i64::from(key.vk())))
-    };
     // A saved key without a saved mode means push-to-talk there.
     let talk_key = pref("pttVk")
         .and_then(|v| i32::try_from(v.as_i64()?).ok())
@@ -740,8 +732,6 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ),
         ("voice.mute_key", shortcut_key("globalMuteVk")),
         ("voice.deafen_key", shortcut_key("globalDeafenVk")),
-        ("voice.disconnect_key", binding("disconnect")),
-        ("voice.streamer_key", binding("toggleStreamerMode")),
         ("voice.self_muted", flag("localMuted")),
         ("voice.self_deafened", flag("localDeafened")),
         ("voice.muted_before_deafen", flag("mutedBeforeDeafen")),
@@ -793,11 +783,13 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("app.share_game", flag("shareGameActivity")),
         ("app.share_music", flag("shareMusicActivity")),
     ];
+    let picked = keys::map(pref("keybinds"));
     let sounds = SoundSwitch::ALL.map(|s| {
         let (group, own) = s.in_current_client();
         (s.key(), sound(group, own))
     });
-    (candidates.into_iter().chain(sounds))
+    let picked = picked.into_iter().map(|(key, value)| (key, Some(value)));
+    (candidates.into_iter().chain(picked).chain(sounds))
         .filter_map(|(key, value)| {
             let def = registry::find(key)?;
             Some((def.key, def.check(value?)?))
@@ -1630,7 +1622,7 @@ mod tests {
             ("owncord:settings:globalDeafenVk", "119"),
             (
                 "owncord:settings:keybinds",
-                r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false},"toggleStreamerMode":{"vk":72,"ctrl":true,"shift":true}}}"#,
+                r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false},"toggleStreamerMode":{"vk":72,"ctrl":true,"shift":true,"alt":false},"search":null,"emojiPicker":{"vk":49,"ctrl":true,"shift":true,"alt":false},"gifPicker":{"vk":71,"ctrl":true}}}"#,
             ),
             ("owncord:settings:streamQuality", "\"high\""),
             ("owncord:settings:videoCodec", "\"h265\""),
@@ -1657,8 +1649,6 @@ mod tests {
                 ("voice.push_to_talk_key", SettingValue::Int(5)),
                 ("voice.push_to_talk_release_ms", SettingValue::Int(2000)),
                 ("voice.deafen_key", SettingValue::Int(119)),
-                ("voice.disconnect_key", SettingValue::Int(76)),
-                ("voice.streamer_key", SettingValue::Int(72)),
                 (
                     "voice.camera_quality",
                     SettingValue::Text(Arc::from("high"))
@@ -1673,6 +1663,12 @@ mod tests {
                 ("app.streamer_on_obs", SettingValue::Bool(false)),
                 ("app.share_game", SettingValue::Bool(false)),
                 ("app.share_music", SettingValue::Bool(false)),
+                (
+                    "voice.disconnect_key",
+                    SettingValue::Int(0x1000 + 0x300 + 76)
+                ),
+                ("voice.streamer_key", SettingValue::Int(0x1000 + 0x300 + 72)),
+                ("app.key_search", SettingValue::Int(0)),
             ]
         );
         let zoom = BTreeMap::from([(format!("{PREF}zoomLevel"), "125".to_owned())]);
