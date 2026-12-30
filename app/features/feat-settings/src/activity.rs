@@ -6,7 +6,7 @@
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::games::SEES_GAMES;
 use owncord_services::Now;
