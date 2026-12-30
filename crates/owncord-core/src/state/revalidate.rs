@@ -210,11 +210,18 @@ impl DomainState {
         let unchanged = before.is_some_and(|(rows, older, newer, stale)| {
             (older, newer, stale) == (win.older, win.newer, win.stale) && rows == win.rows
         });
-        if live && !pages.is_empty() {
-            let read = &mut self.read;
-            Self::note_gone(read, ticket.window, win, ticket.heard, newest_fetched);
-        }
         let mut out = Vec::new();
+        if live && !pages.is_empty() {
+            let (read, me, w) = (&mut self.read, self.me.as_ref(), ticket.window);
+            out.extend(Self::end_was_read(
+                read,
+                me,
+                w,
+                win,
+                ticket.heard,
+                newest_fetched,
+            ));
+        }
         if !unchanged {
             out.extend([self.snapshot(ticket.window, rev), edges]);
         }

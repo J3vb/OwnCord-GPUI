@@ -198,7 +198,7 @@ impl ChannelList {
                 .into_any_element()
         });
         // No space above: a list leaves that out of where it says a row is
-        // (G-940).
+        // (G-941).
         let (room, look) = bar_room::beside(self.rows.list(), cx);
         let list = list.pb(px(2.)).pr(room);
         vec![
