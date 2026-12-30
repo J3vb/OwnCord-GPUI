@@ -28,12 +28,16 @@ use crate::theme::{Colors, Theme, ThemeTokens};
 mod channel_glyph;
 mod channel_row;
 mod member_row;
+mod segments;
+mod setting;
 mod tree;
 mod voice_row;
 
 pub use channel_glyph::ChannelGlyph;
 pub use channel_row::{CategoryHeader, ChannelRowView, ClickHandler};
 pub use member_row::{MemberLine, MemberRowView};
+pub use segments::Segments;
+pub use setting::{section_card, setting_row};
 pub use tree::{in_group, tree_line, under_channel};
 pub use voice_row::{ParticipantMark, VoiceParticipantRow, live_badge};
 

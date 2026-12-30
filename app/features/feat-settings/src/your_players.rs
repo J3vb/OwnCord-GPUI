@@ -5,15 +5,15 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Entity, Subscription, Window};
+use gpui::{AnyElement, App, Context, Entity, Subscription};
 use owncord_client::players::PlayerRow;
 use owncord_client::settings::registry;
 use owncord_services::MusicDesk;
 use owncord_ui::{Key, Text};
 
-use crate::activity::{ShowSwitches, ShownRow, note, now_note, take_up};
+use crate::activity::{ShownRow, list_head, now_note, take_up};
 use crate::controls::SetSwitch;
-use crate::pages::{Setting, section};
+use crate::pages::Setting;
 
 /// Sharing the song.
 pub(crate) const SHARE: Setting =
@@ -23,19 +23,17 @@ pub(crate) const SHARE: Setting =
 #[derive(Default)]
 pub struct YourPlayers {
     desk: Option<Entity<MusicDesk>>,
-    switches: ShowSwitches,
     changes: Option<Subscription>,
 }
 
 impl YourPlayers {
-    /// What plays, for under the share switch, and the list.
+    /// What plays, for under the share switch, and the rows of the list.
     pub(crate) fn parts(
         &mut self,
-        window: &Window,
         cx: &mut Context<Self>,
-    ) -> (Option<AnyElement>, Option<AnyElement>) {
+    ) -> (Option<AnyElement>, Vec<AnyElement>) {
         take_up(&mut self.desk, &mut self.changes, MusicDesk::get, cx);
-        (self.now(cx), self.list(window, cx))
+        (self.now(cx), self.list(cx))
     }
 
     fn now(&self, cx: &App) -> Option<AnyElement> {
@@ -47,19 +45,18 @@ impl YourPlayers {
         now_note("music", now, Key::SongNone, Key::SongServerOff, cx)
     }
 
-    fn list(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let players = self.desk.as_ref()?.read(cx).store().rows();
-        let mut rows = vec![note(Text::new(Key::YourPlayersDesc), cx)];
-        if players.is_empty() {
-            rows.push(note(Text::new(Key::YourPlayersEmpty), cx));
-        }
-        for player in players {
-            rows.push(self.row(player, window, cx));
-        }
-        Some(section(Key::YourPlayers, rows, cx))
+    fn list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(desk) = &self.desk else {
+            return Vec::new();
+        };
+        let players = desk.read(cx).store().rows();
+        let empty = players.is_empty().then_some(Key::YourPlayersEmpty);
+        let head = list_head(Key::YourPlayers, Key::YourPlayersDesc, empty, cx);
+        let rows = players.into_iter().map(|player| Self::row(player, cx));
+        std::iter::once(head).chain(rows).collect()
     }
 
-    fn row(&mut self, row: PlayerRow, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(row: PlayerRow, cx: &mut Context<Self>) -> AnyElement {
         let id = row.id.clone();
         let show: SetSwitch<Self> = Rc::new(move |this, on, cx| {
             if let Some(desk) = &this.desk {
@@ -72,8 +69,8 @@ impl YourPlayers {
             title: row.name,
             about: None,
             shown: !row.hidden,
-            buttons: Vec::new(),
+            buttons: [None, None],
         };
-        row.draw(&mut self.switches, show, window, cx)
+        row.draw(show, cx)
     }
 }

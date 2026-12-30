@@ -27,10 +27,9 @@ use owncord_ui::color_field::ColorField;
 use owncord_ui::components::status_label;
 use owncord_ui::kit::{FocusTrapElement as _, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Question, RowFocus,
-    SliderField, Text, TextField, Theme, ThemeTokens, Toast, ToastKind, retention_text,
+    SliderField, Text, TextField, Theme, Toast, ToastKind, retention_text,
 };
 use owncord_viewmodel::{ServerEntry, SettingsGroup, SettingsTab, ViewModels};
 
@@ -63,11 +62,10 @@ use crate::trusted_sites::TrustedSitesList;
 use crate::voice_keys::VoiceKeys;
 use crate::{accessibility, appearance, text_images};
 use sliders::page_sliders;
-use theme_swatch::theme_swatch;
 
 mod nav;
 mod sliders;
-mod theme_swatch;
+mod theme_tiles;
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -123,8 +121,6 @@ pub struct SettingsWindow {
     pub(crate) list_focus: FocusHandle,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
-    /// The On and Off segments of each on/off setting.
-    pub(crate) switch_focus: HashMap<&'static str, [FocusHandle; 2]>,
     /// The segments of each setting with a list of choices.
     pub(crate) choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
     /// The accent swatches, in the page's order.
@@ -327,14 +323,6 @@ impl SettingsWindow {
             overlay,
             devices: Devices::default(),
             privacy,
-            switch_focus: registry::all()
-                .iter()
-                .filter(|d| d.kind == SettingKind::Bool)
-                .map(|d| {
-                    let focus = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
-                    (d.key, focus)
-                })
-                .collect(),
             choice_focus: registry::all()
                 .iter()
                 .filter_map(|d| match d.kind {
@@ -1065,95 +1053,6 @@ impl SettingsWindow {
             .get(registry::THEME)
             .and_then(|v| v.as_text().map(str::to_owned))
             .unwrap_or_default()
-    }
-
-    /// One tile per theme: a small picture of its surfaces and accent over
-    /// its name; the chosen one has an accent ring (the current client's
-    /// radio cards).
-    pub(crate) fn theme_tiles(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let own = t.name == OWN_THEME;
-        let chosen = self.theme_choice();
-        let tiles = pages::THEME_TILES
-            .iter()
-            .enumerate()
-            .map(|(i, &(value, label))| {
-                let on = !own && chosen == value;
-                let focus = self.theme_focus[i].clone();
-                let id = SharedString::from(format!("settings-theme-{value}"));
-                let sel = id.to_string();
-                let art = if value == "system" {
-                    div()
-                        .size_full()
-                        .flex()
-                        .child(theme_swatch(ThemeTokens::for_setting("dark", true)))
-                        .child(theme_swatch(ThemeTokens::for_setting("light", false)))
-                } else {
-                    div()
-                        .size_full()
-                        .flex()
-                        .child(theme_swatch(ThemeTokens::for_setting(value, true)))
-                };
-                div()
-                    .id(id)
-                    .debug_selector(move || sel.clone())
-                    .map(|d| {
-                        if narrow(cx) {
-                            // As many as fit, all of the same width.
-                            d.flex_1().min_w(px(76.)).max_w(px(112.))
-                        } else {
-                            d.w(px(112.))
-                        }
-                    })
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .track_focus(&focus)
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_theme(value, cx)))
-                    .on_key_down(
-                        cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                            match ev.keystroke.key.as_str() {
-                                "left" | "up" => this.step_theme(-1, window, cx),
-                                "right" | "down" => this.step_theme(1, window, cx),
-                                _ => return,
-                            }
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .h(px(64.))
-                            .overflow_hidden()
-                            .rounded(t.radius.sm)
-                            .border_2()
-                            .border_color(if on { c.accent } else { c.border })
-                            .when(focus.is_focused(window), |d| {
-                                // Its edge is the accent, which can be the
-                                // colour of the ring.
-                                d.border_color(if on { c.header_primary } else { c.focus_ring })
-                            })
-                            .child(art),
-                    )
-                    .child(
-                        div()
-                            .text_size(t.text.sm)
-                            .text_color(if on { c.header_primary } else { c.text_normal })
-                            .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(Text::new(label).resolve()),
-                    )
-            });
-        div()
-            .py(px(10.))
-            .flex()
-            .flex_wrap()
-            .gap(px(12.))
-            .children(tiles)
     }
 
     /// The privacy page asks the server when it shows.

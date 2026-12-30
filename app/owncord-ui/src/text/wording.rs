@@ -158,6 +158,9 @@ const SAYS: &[(Key, &[Key])] = &[
 /// Texts that are, letter by letter, those of the current client, which has
 /// other habits than these rules (D-597).
 const AS_THERE: &[Key] = &[
+    Key::AppearanceAccent,
+    Key::AppearanceAccentDesc,
+    Key::AppearanceDensityDesc,
     Key::HeaderSearch,
     Key::MemberListToggle,
     Key::RoomAfkHint,
@@ -165,9 +168,11 @@ const AS_THERE: &[Key] = &[
     Key::RoomTempHint,
     Key::ServerModeration,
     Key::ShareCrisp,
+    Key::ShareMusicDesc,
     Key::ShareSmooth,
     Key::VoiceConnected,
     Key::VoicePanelNoise,
+    Key::YourPlayersDesc,
 ];
 
 /// Short marks, date patterns and formats that are capitals only.

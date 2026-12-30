@@ -28,8 +28,6 @@ pub(crate) struct PrivacyPage {
     state: PrivacyState,
     /// Counts loads, so a late reply from an earlier one is dropped.
     generation: u64,
-    /// The On and Off segments of the two DM switches.
-    switch_focus: [[FocusHandle; 2]; 2],
     /// Each blocked user's Unblock button.
     block_focus: HashMap<UserId, FocusHandle>,
 }
@@ -38,16 +36,13 @@ impl PrivacyPage {
     pub(crate) fn new(
         models: Entity<ViewModels>,
         actions: Rc<dyn SettingsActions>,
-        cx: &mut Context<Self>,
+        _: &mut Context<Self>,
     ) -> Self {
         Self {
             models,
             actions,
             state: PrivacyState::default(),
             generation: 0,
-            switch_focus: std::array::from_fn(|_| {
-                std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
-            }),
             block_focus: HashMap::new(),
         }
     }
@@ -244,7 +239,7 @@ impl PrivacyPage {
             .into_any_element()
     }
 
-    fn dm_section(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn dm_section(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = Theme::of(cx).colors;
         let rows: Vec<AnyElement> = match &self.state.dm {
             Load::Unavailable => return None,
@@ -262,15 +257,7 @@ impl PrivacyPage {
                     Rc::new(|this, on, cx| this.set_dm_switch(DmSwitch::AllowMemberDms, on, cx));
                 let requests: SetSwitch<Self> =
                     Rc::new(|this, on, cx| this.set_dm_switch(DmSwitch::MessageRequests, on, cx));
-                let allow = on_off(
-                    "allow-member-dms",
-                    &self.switch_focus[0],
-                    v.allow_member_dms,
-                    enabled,
-                    allow,
-                    window,
-                    cx,
-                );
+                let allow = on_off("allow-member-dms", v.allow_member_dms, enabled, allow, cx);
                 let requests_desc = if v.allow_member_dms {
                     Key::PrivacyRequestsDesc
                 } else {
@@ -278,11 +265,9 @@ impl PrivacyPage {
                 };
                 let requests = on_off(
                     "message-requests",
-                    &self.switch_focus[1],
                     v.message_requests,
                     enabled && v.allow_member_dms,
                     requests,
-                    window,
                     cx,
                 );
                 let mut rows = vec![

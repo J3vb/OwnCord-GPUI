@@ -16,9 +16,10 @@ use owncord_services::GameDesk;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, CappedRows, FieldEvent, Key, Text, TextField, Theme};
 
-use crate::activity::{ShowSwitches, ShownRow, note, now_note, take_up};
+use crate::activity::{ShownRow, list_head, now_note, take_up};
 use crate::controls::SetSwitch;
-use crate::pages::{Setting, section_with};
+use crate::pages::Setting;
+use crate::search::marked;
 use rename_form::rename_form;
 
 mod programs;
@@ -66,8 +67,17 @@ enum Open {
 pub struct YourGames {
     desk: Option<Entity<GameDesk>>,
     open: Option<Open>,
-    switches: ShowSwitches,
     changes: Option<Subscription>,
+}
+
+fn note(text: Text, cx: &App) -> AnyElement {
+    let t = Theme::of(cx);
+    div()
+        .py(px(10.))
+        .text_size(t.text.xs)
+        .text_color(t.colors.text_muted)
+        .child(marked(text.resolve(), cx))
+        .into_any_element()
 }
 
 impl YourGames {
@@ -75,7 +85,6 @@ impl YourGames {
         Self {
             desk: None,
             open: None,
-            switches: ShowSwitches::default(),
             changes: None,
         }
     }
@@ -194,12 +203,12 @@ impl YourGames {
         self.name_problem(Some(why), cx);
     }
 
-    /// What was found, for under the share switch, and the list.
+    /// What was found, for under the share switch, and the rows of the list.
     pub(crate) fn parts(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> (Option<AnyElement>, Option<AnyElement>) {
+    ) -> (Option<AnyElement>, Vec<AnyElement>) {
         take_up(&mut self.desk, &mut self.changes, GameDesk::get, cx);
         (self.now(cx), self.list(window, cx))
     }
@@ -210,28 +219,24 @@ impl YourGames {
         now_note("game", now, Key::GameNone, Key::GameServerOff, cx)
     }
 
-    fn list(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let store = self.desk.as_ref()?.read(cx).store().clone();
-        let games = store.rows();
-        let mut rows = vec![note(Text::new(Key::YourGamesDesc), cx)];
-        rows.extend(self.adding(window, cx));
-        if games.is_empty() {
-            rows.push(note(Text::new(Key::YourGamesEmpty), cx));
-        }
-        for game in games {
-            rows.push(self.row(game, window, cx));
-        }
+    fn list(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(desk) = &self.desk else {
+            return Vec::new();
+        };
+        let games = desk.read(cx).store().rows();
+        let empty = games.is_empty().then_some(Key::YourGamesEmpty);
+        let mut rows = vec![list_head(Key::YourGames, Key::YourGamesDesc, empty, cx)];
+        rows.extend(games.into_iter().map(|game| self.row(game, cx)));
         let me = cx.entity().downgrade();
-        let add = Button::new("game-add", ButtonKind::Secondary, Text::new(Key::GameAdd))
+        let button = Button::new("game-add", ButtonKind::Secondary, Text::new(Key::GameAdd))
             .small()
             .on_click(move |window, cx| {
                 me.update(cx, |me, cx| me.pick(window, cx)).ok();
             });
-        let aside = div()
-            .font_weight(FontWeight::NORMAL)
-            .child(named("game-add", add))
-            .into_any_element();
-        Some(section_with(Key::YourGames, Some(aside), rows, cx))
+        let add = div().py(px(8.)).flex().justify_end();
+        rows.push(add.child(named("game-add", button)).into_any_element());
+        rows.extend(self.adding(window, cx));
+        rows
     }
 
     /// The two steps of Add a game.
@@ -310,7 +315,7 @@ impl YourGames {
         Some(part.into_any_element())
     }
 
-    fn row(&mut self, row: GameRow, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&mut self, row: GameRow, cx: &mut Context<Self>) -> AnyElement {
         if let Some(Open::Rename {
             game,
             field,
@@ -356,15 +361,14 @@ impl YourGames {
                 });
             named(id("remove"), remove)
         });
-        let buttons = std::iter::once(named(id("rename"), rename)).chain(remove);
         let row = ShownRow {
             name: format!("game-{}", row.game),
             about,
             shown: !row.hidden,
-            buttons: buttons.collect(),
+            buttons: [Some(named(id("rename"), rename)), remove],
             title: row.shown,
         };
-        row.draw(&mut self.switches, show, window, cx)
+        row.draw(show, cx)
     }
 }
 

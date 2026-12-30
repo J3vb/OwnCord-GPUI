@@ -25,7 +25,8 @@ use owncord_ui::voice::mic_closed;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
-use crate::pages::{ON_OFF, SetSegment, Setting, section, segments};
+use crate::controls::{SetSwitch, on_off};
+use crate::pages::{SetSegment, Setting, section, segments};
 use crate::{KeysNow, SettingsActions};
 
 pub(crate) const INPUT_MODE: Setting = Setting::noted(
@@ -153,8 +154,6 @@ pub struct MicrophoneSettings {
     input_focus: [FocusHandle; 2],
     mode_focus: [FocusHandle; 2],
     noise_focus: [FocusHandle; 3],
-    echo_focus: [FocusHandle; 2],
-    gain_focus: [FocusHandle; 2],
     _tick: Task<()>,
     _keys: Option<Subscription>,
 }
@@ -198,8 +197,6 @@ impl MicrophoneSettings {
             input_focus: stops(cx),
             mode_focus: stops(cx),
             noise_focus: stops(cx),
-            echo_focus: stops(cx),
-            gain_focus: stops(cx),
             _tick: tick,
         }
     }
@@ -526,26 +523,15 @@ impl Render for MicrophoneSettings {
             window,
             cx,
         );
-        let echo = segments(
-            "echo_cancellation",
-            ON_OFF,
-            &self.echo_focus,
-            usize::from(!self.on(registry::ECHO_CANCELLATION)),
-            true,
-            pick(|m, i| m.set_on(registry::ECHO_CANCELLATION, i == 0)),
-            window,
-            cx,
-        );
-        let gain = segments(
-            "auto_gain",
-            ON_OFF,
-            &self.gain_focus,
-            usize::from(!self.on(registry::AUTO_GAIN)),
-            true,
-            pick(|m, i| m.set_on(registry::AUTO_GAIN, i == 0)),
-            window,
-            cx,
-        );
+        let flag = |name: &str, key: &'static str, cx: &mut Context<Self>| {
+            let set: SetSwitch<Self> = Rc::new(move |m, on, cx| {
+                m.set_on(key, on);
+                cx.notify();
+            });
+            on_off(name, self.on(key), true, set, cx)
+        };
+        let echo = flag("echo_cancellation", registry::ECHO_CANCELLATION, cx);
+        let gain = flag("auto_gain", registry::AUTO_GAIN, cx);
         // Only a key that works takes the sensitivity's place.
         let by_key = talk && problem.is_none();
         let bar = self.level_bar(
