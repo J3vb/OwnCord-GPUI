@@ -168,8 +168,8 @@ keys! {
     JumpToPresent = "Jump to present";
     /// The hover bar's React button: "React".
     ActionReact = "React";
-    /// The menu's "Add reaction", also the + chip's name.
-    MenuAddReaction = "Add reaction";
+    /// The menu's "Add Reaction", also the + chip's name.
+    MenuAddReaction = "Add Reaction";
     /// A pin row: "{author} pinned {message} to this channel. See all {pins}."
     PinRow = "{author} pinned {message} to this channel. See all {pins}.";
     /// A pin row's "a message".
@@ -178,8 +178,8 @@ keys! {
     PinRowPins = "pinned messages";
     /// The hover bar's Edit (own messages).
     ActionEdit = "Edit";
-    /// The message menu's Edit message.
-    MenuEdit = "Edit message";
+    /// The message menu's Edit Message.
+    MenuEdit = "Edit Message";
     /// The edit field's label (UI-28).
     EditLabel = "Edit message";
     /// The edit hint: "escape to" before the cancel link.
@@ -206,16 +206,22 @@ keys! {
     ActionMore = "More";
     /// A quick reaction's tooltip.
     ActionReactWith = "React with {name}";
-    /// The message menu's Copy message ID (developer mode).
-    MenuCopyId = "Copy message ID";
-    /// The message menu's Copy text.
-    MenuCopyText = "Copy text";
+    /// The message menu's Copy Message ID (developer mode).
+    MenuCopyId = "Copy Message ID";
+    /// The message menu's Copy Text.
+    MenuCopyText = "Copy Text";
     /// Message menu: copies the selected part.
     MenuCopySelection = "Copy";
     /// Message menu: makes it and later messages unread again.
-    MenuMarkUnread = "Mark as unread";
+    MenuMarkUnread = "Mark Unread";
     /// Message menu: copies the message's link.
-    MenuCopyMessageLink = "Copy message link";
+    MenuCopyMessageLink = "Copy Message Link";
+    /// The message menu's bar: what it is for.
+    MenuMessage = "Message";
+    /// The heading over Delete and Report in the message menu.
+    MenuModerate = "Moderate";
+    /// The message menu's Report Message.
+    MenuReportMessage = "Report Message";
     /// The menu entry that copies the link under the pointer.
     MenuCopyWebLink = "Copy link";
     /// The menu entry that opens the link under the pointer.

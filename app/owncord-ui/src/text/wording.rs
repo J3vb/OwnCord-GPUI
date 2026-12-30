@@ -156,7 +156,21 @@ const SAYS: &[(Key, &[Key])] = &[
 /// Texts that are, letter by letter, those of the current client, which has
 /// other habits than these rules (D-597).
 const AS_THERE: &[Key] = &[
+    Key::CopyUserId,
     Key::HeaderSearch,
+    Key::MenuCopyChannelId,
+    Key::MenuAddReaction,
+    Key::MenuCopyId,
+    Key::MenuCopyMessageLink,
+    Key::MenuCopyText,
+    Key::MenuCreateThread,
+    Key::MenuDelete,
+    Key::MenuEdit,
+    Key::MenuMarkUnread,
+    Key::MenuPin,
+    Key::MenuReportMessage,
+    Key::MenuUnpin,
+    Key::PersonCopyId,
     Key::MemberListToggle,
     Key::RoomAfkHint,
     Key::RoomCreateHint,

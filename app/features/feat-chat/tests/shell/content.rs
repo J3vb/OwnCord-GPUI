@@ -78,7 +78,7 @@ fn a_message_beside_a_forum_is_forwarded_and_reported(cx: &mut TestAppContext) {
     select(&shell, &mut vcx, IDEAS);
     assert_eq!(open_channel(&shell, &mut vcx), None);
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Report");
+    pick(&mut vcx, &menu, "Report Message");
     assert_eq!(sent.server_calls.borrow().len(), 1);
     pick(&mut vcx, &menu, "Forward");
     assert!(vcx.debug_bounds("forward").is_some());
@@ -193,7 +193,7 @@ fn a_post_beside_its_forum_works_as_a_thread(cx: &mut TestAppContext) {
     let weak = shell.downgrade();
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &own, cx));
     assert!(has(&menu, "Reply"));
-    assert!(!has(&menu, "Create thread"));
+    assert!(!has(&menu, "Create Thread"));
     vcx.update(|_, cx| {
         shell.update(cx, |s, cx| {
             s.set_pinned(ch(50), own.server_id().unwrap(), true, cx);

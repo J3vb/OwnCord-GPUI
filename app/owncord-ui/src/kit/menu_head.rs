@@ -1,5 +1,7 @@
-//! What the menu of a message starts with (UI-175): a line that says whose
-//! it is, and a row of buttons that each do their thing with one press.
+//! What a menu can start with and hold besides its entries: a bar that says
+//! what it is for, a small heading over a group, and a row of buttons that
+//! each do their thing with one press (UI-175). The sizes are those of
+//! J3vb/OwnCord (AGPL-3.0): `Client/src/styles/app/deck-menus.css`.
 //!
 //! For the arrows the row is one entry: up and down pass it, left and right
 //! go through its buttons, Enter presses one.
@@ -8,14 +10,15 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    App, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 
-use crate::components::emoji_or_text;
+use super::menu_entries::ICON_ROOM;
+use crate::components::{emoji_or_text, eyebrow};
 use crate::kit::{MenuHandler, tooltip};
 use crate::text::Text;
 use crate::theme::Theme;
@@ -25,11 +28,12 @@ use crate::{EmojiPicture, focus_ring};
 /// for their icons.
 const EDGE: f32 = 4.;
 const INNER: f32 = 8.;
-const ICON_ROOM: f32 = 16.;
-/// The width of the menu's content at least.
-const WIDTH: f32 = 230.;
-const LINE_HEIGHT: f32 = 32.;
-const TILE_HEIGHT: f32 = 34.;
+/// The width of a menu with a head at least.
+const WIDTH: f32 = 264.;
+const HEAD_HEIGHT: f32 = 30.;
+/// The most the name in the head takes before it is cut.
+const HEAD_NAME: f32 = 220.;
+const TILE_HEIGHT: f32 = 30.;
 const TILE_EMOJI: f32 = 18.;
 
 /// One button of the row.
@@ -84,41 +88,52 @@ fn to_edge(icons: bool) -> f32 {
     INNER + if icons { ICON_ROOM } else { 0. }
 }
 
-/// The line "`name` · `note`" at the top of a menu, `icons` as the kit's.
-pub(crate) fn about(name: SharedString, note: SharedString, icons: bool) -> PopupMenuItem {
+/// The bar across the top of a menu: the `kind` of thing it is for at the
+/// left and which one at the right, `icons` as the kit's.
+pub(crate) fn head(kind: SharedString, name: SharedString, icons: bool) -> PopupMenuItem {
     let line = move |_: &mut Window, cx: &mut App| {
         let t = Theme::of(cx);
         let c = t.colors;
         div()
-            .debug_selector(|| "menu-about".into())
+            .debug_selector(|| "menu-head".into())
             .flex_1()
             .min_w(px(WIDTH))
-            .h(px(LINE_HEIGHT))
+            .h(px(HEAD_HEIGHT))
             .mt(px(-EDGE))
             .mb(px(EDGE))
             .ml(px(-EDGE - to_edge(icons)))
             .mr(px(-EDGE - INNER))
-            .px(px(EDGE + INNER))
+            .px(px(10.))
             .flex()
             .items_center()
-            .gap(px(5.))
+            .justify_between()
+            .gap(px(12.))
             .rounded_t(cx.theme().radius)
             .bg(c.bg_tertiary)
             .border_b_1()
             .border_color(c.border)
-            .text_size(t.text.sm)
-            .text_color(c.text_muted)
+            .child(eyebrow(&kind, t))
             .child(
                 div()
                     .min_w_0()
+                    .max_w(px(HEAD_NAME))
                     .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c.text_normal)
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
                     .child(name.clone()),
             )
-            .when(!note.is_empty(), |d| {
-                d.child(div().flex_none().child(format!("\u{b7} {note}")))
-            })
+    };
+    PopupMenuItem::element(line).disabled(true)
+}
+
+/// A small heading over a group of entries.
+pub(crate) fn heading(label: SharedString, icons: bool) -> PopupMenuItem {
+    let line = move |_: &mut Window, cx: &mut App| {
+        eyebrow(&label, Theme::of(cx))
+            .flex_1()
+            .pt(px(6.))
+            .pb(px(2.))
+            .ml(px(if icons { -ICON_ROOM } else { 0. }))
     };
     PopupMenuItem::element(line).disabled(true)
 }
@@ -228,14 +243,27 @@ impl RenderOnce for Tiles {
                     .on_mouse_down(MouseButton::Left, move |_, _, _| pressed.tile.set(n))
                     .child(
                         div()
+                            .relative()
                             .size_full()
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded(t.radius.sm)
-                            .bg(c.bg_tertiary)
+                            .bg(if tile.on { c.bg_active } else { c.bg_tertiary })
                             .border_1()
                             .border_color(if tile.on { c.accent } else { c.border_control })
+                            // Colour is not the only sign of one that is given.
+                            .when(tile.on, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .right(px(3.))
+                                        .text_size(t.text.xxs)
+                                        .text_color(c.accent_text)
+                                        .child("\u{2713}"),
+                                )
+                            })
                             .hover(move |s| s.bg(c.bg_hover))
                             .when_some(ring.clone().filter(|_| n == here), |d, ring| d.shadow(ring))
                             .text_size(px(TILE_EMOJI))

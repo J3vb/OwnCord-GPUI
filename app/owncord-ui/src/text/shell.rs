@@ -116,8 +116,8 @@ keys! {
     StatusTimes = "Choose how long";
     /// Opens the status menu (the user bar's tooltip).
     StatusChange = "Change status";
-    /// "Copy user ID".
-    CopyUserId = "Copy user ID";
+    /// "Copy User ID".
+    CopyUserId = "Copy User ID";
     /// "Close".
     Close = "Close";
     /// "Dismiss notification" (a toast's close button).
