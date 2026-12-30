@@ -117,15 +117,8 @@ fn a_right_click_on_a_picture_opens_its_menu(cx: &mut TestAppContext) {
     };
     let copy_link = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new())));
-        // Copy Image comes first where the clipboard takes images.
-        let presses = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
-            1
-        } else {
-            2
-        };
-        for _ in 0..presses {
-            vcx.simulate_keystrokes("down");
-        }
+        // Copy Image comes first.
+        vcx.simulate_keystrokes("down down");
         vcx.simulate_keystrokes("enter");
         vcx.run_until_parked();
         vcx.update(|_, cx| cx.read_from_clipboard().and_then(|i| i.text()))

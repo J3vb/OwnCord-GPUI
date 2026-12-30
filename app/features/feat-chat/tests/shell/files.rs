@@ -1,6 +1,9 @@
 //! Marked videos, pictures that never show, and the names of files (D-492).
 
 use super::*;
+use owncord_client::downloads::{FileSaver, Progress, SaveError};
+use owncord_client::images::BoxFuture;
+use owncord_client::types::SessionId;
 
 /// A video marked as a spoiler shows neither its poster nor its name until
 /// its cover is clicked; the pictures beside it keep their own covers.
@@ -45,4 +48,43 @@ fn a_picture_that_did_not_arrive_can_be_tried_again(cx: &mut TestAppContext) {
 fn a_photo_the_server_did_not_convert_can_be_saved(cx: &mut TestAppContext) {
     let (_, mut vcx, _, _, _) = with_pictures(cx, "trip", &["photo.heic"], 1);
     assert!(drawn_soon(&mut vcx, "picture-save"));
+}
+
+/// A saver whose downloads never end; it keeps the last one's progress.
+#[derive(Default)]
+struct Endless(std::sync::Mutex<Option<Arc<Progress>>>);
+
+impl FileSaver for Endless {
+    fn save(
+        &self,
+        session: SessionId,
+        _: String,
+        _: std::path::PathBuf,
+        progress: Arc<Progress>,
+    ) -> BoxFuture<'static, Result<u64, SaveError>> {
+        fixtures::here(session);
+        *self.0.lock().unwrap() = Some(progress);
+        Box::pin(std::future::pending())
+    }
+}
+
+/// While a file downloads, its download button stops it, and the card is as
+/// before.
+#[gpui::test]
+fn a_downloading_file_has_a_button_that_stops_it(cx: &mut TestAppContext) {
+    let saver = Arc::new(Endless::default());
+    let shared = Arc::clone(&saver);
+    cx.update(|cx| owncord_services::init_downloads(shared, cx));
+    let (_, mut vcx, _, _, _) = with_pictures(cx, "trip", &["notes.zip"], 0);
+    assert!(vcx.debug_bounds("download-stop-notes-zip").is_none());
+
+    click(&mut vcx, "download-save-notes-zip");
+    vcx.simulate_new_path_selection(|_| Some("notes.zip".into()));
+    assert!(drawn_soon(&mut vcx, "download-stop-notes-zip"));
+
+    click(&mut vcx, "download-stop-notes-zip");
+    assert!(vcx.debug_bounds("download-stop-notes-zip").is_none());
+    assert!(vcx.debug_bounds("download-save-notes-zip").is_some());
+    let progress = saver.0.lock().unwrap().clone().unwrap();
+    assert!(progress.stopped());
 }
