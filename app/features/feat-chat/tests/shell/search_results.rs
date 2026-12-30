@@ -1,4 +1,4 @@
-//! What stands over the results of a message search, and the picked one.
+//! What stands over the hits of a message search, and the picked one.
 
 use super::row_keys::press as keys;
 use super::*;
@@ -25,21 +25,14 @@ fn the_hits_of_a_dm_stand_under_its_name(cx: &mut TestAppContext) {
     search_for(&mut vcx, "lobby");
     let groups = vcx.read_entity(&shell, |s, cx| s.search_groups(cx));
     let headings: Vec<_> = groups.into_iter().map(|(header, _)| header).collect();
-    assert_eq!(
-        headings,
-        [
-            "# general \u{b7} 1",
-            "heron \u{b7} 2",
-            "Direct message \u{b7} 1"
-        ]
-    );
+    assert_eq!(headings, ["#general", "@heron", "Direct message"]);
     bounds(&mut vcx, "search-group-2");
 }
 
-/// Enter on a button of the panel presses that button; on the panel itself
-/// it opens the picked hit.
+/// Enter on a button of the window presses that button; in the field it
+/// opens the picked hit.
 #[gpui::test]
-fn enter_on_a_button_of_the_panel_opens_no_hit(cx: &mut TestAppContext) {
+fn enter_on_a_button_of_the_window_opens_no_hit(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
     let page = || {
         let hits = vec![
@@ -51,17 +44,16 @@ fn enter_on_a_button_of_the_panel_opens_no_hit(cx: &mut TestAppContext) {
     script(&sent, 0, page());
     script(&sent, 0, page());
     search_for(&mut vcx, "lobby");
-    // Close, Whole server, the channel, Newest, Best.
-    click(&mut vcx, "search-count");
-    keys(&mut vcx, "tab tab tab tab tab enter");
+    // The channel, Whole server, four filters, Newest, Best.
+    keys(&mut vcx, "tab tab tab tab tab tab tab tab enter");
     assert_eq!(
         searches(&sent).last().map(|s| s.sort),
         Some(SearchSort::Relevance)
     );
     assert!(jumps(&sent).is_empty());
 
-    click(&mut vcx, "search-count");
-    keys(&mut vcx, "down enter");
+    vcx.simulate_keystrokes("ctrl-f down enter");
+    vcx.run_until_parked();
     assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(1));
     assert_eq!(jumps(&sent).len(), 1);
 }
@@ -86,7 +78,6 @@ fn load_more_keeps_the_picked_hit(cx: &mut TestAppContext) {
             s.search_hit_ids()[s.search_pick().unwrap()].get()
         })
     };
-    click(&mut vcx, "search-count");
     vcx.simulate_keystrokes("down");
     assert_eq!(picked(&mut vcx), 8);
     click(&mut vcx, "search-load-more");

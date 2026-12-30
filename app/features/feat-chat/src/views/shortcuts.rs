@@ -28,7 +28,7 @@ pub(super) fn on_actions<E: InteractiveElement>(el: E, cx: &Context<ServerShell>
         }))
         .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
             this.leave_floating(window, cx);
-            this.focus_search(window, cx);
+            this.toggle_switcher(window, cx);
         }))
         .on_action(cx.listener(|this, _: &FocusMessageSearch, window, cx| {
             this.leave_floating(window, cx);

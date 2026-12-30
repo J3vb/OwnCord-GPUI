@@ -175,8 +175,6 @@ def walk(screen, client, scene):
     screen.move(-5, -5)
     time.sleep(0.2)
     shot = screen.picture()
-    for step in scene.rust_after if client == "rust" else ():
-        do(screen, step)
     return shot, reached
 
 

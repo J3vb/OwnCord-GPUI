@@ -128,7 +128,7 @@ fn a_hit_in_a_channel_that_is_gone_says_so(cx: &mut TestAppContext) {
     assert_eq!(open_channel(&shell, &mut vcx), before);
     assert!(sent.jumps.borrow().is_empty(), "no jump asked for");
     assert_eq!(toast_texts(&mut vcx), ["That channel isn't available."]);
-    bounds(&mut vcx, "search-panel");
+    bounds(&mut vcx, "search-window");
 }
 
 /// A pasted link into a thread is a way there once the thread is known, and

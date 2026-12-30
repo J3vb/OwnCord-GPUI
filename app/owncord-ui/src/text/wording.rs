@@ -158,6 +158,9 @@ const SAYS: &[(Key, &[Key])] = &[
 const AS_THERE: &[Key] = &[
     Key::CopyUserId,
     Key::HeaderSearch,
+    Key::SearchLoadingMore,
+    Key::SearchMessagesPlaceholder,
+    Key::SearchSearching,
     Key::MenuCopyChannelId,
     Key::MenuAddReaction,
     Key::MenuCopyId,

@@ -72,12 +72,12 @@ impl ServerShell {
     /// Closes what shows messages of a channel that closed, wherever the
     /// user is: the search results and a dialog.
     fn close_age_gated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let found = self.search_panel.as_ref().is_some_and(|p| {
-            let mut hits = p.hit_channels();
-            hits.any(|c| self.is_age_gated((p.session, c), cx))
+        let found = self.search_window.as_ref().is_some_and(|p| {
+            let mut shown = p.hit_channels().chain(p.channel);
+            shown.any(|c| self.is_age_gated((p.session, c), cx))
         });
         if found {
-            self.replace_search_panel(window, cx);
+            self.close_search(window, cx);
         }
         if let Some((place, view)) = self.age_gate.dialog
             && (self.session(cx) != Some(place.0) || self.is_age_gated(place, cx))
@@ -107,7 +107,7 @@ impl ServerShell {
             self.age_gate.asked = asked;
             if asked.is_some() {
                 let closes = self.open.as_ref().map(|o| (o.session, o.channel)) == asked;
-                self.replace_search_panel(window, cx);
+                self.close_search(window, cx);
                 // Consent withdrawn elsewhere takes the focus from its own
                 // message box only, and a call view without a chat shows no
                 // question.

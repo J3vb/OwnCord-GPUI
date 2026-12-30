@@ -147,8 +147,8 @@ fn the_settings_draw_without_the_screen_behind(cx: &mut TestAppContext) {
     let (frames, parts) = s.draws(|s| s.vcx.update(|_, cx| page.update(cx, |_, cx| cx.notify())));
     assert!(frames > 0);
     assert_eq!(parts, [0; 3], "a step in the settings");
-    let (toast, bar) = (s.at("toast").unwrap(), s.at("user-bar").unwrap());
-    assert!(toast.bottom() < bar.top(), "a toast stays above the bar");
+    let toast = s.at("toast").unwrap();
+    assert_eq!(toast.bottom(), px(720. - 16.), "at the foot of the window");
 
     s.models(|m, cx| fixtures::set_typing(m, session(), GENERAL, &[], cx));
     assert!(s.at("typing-dots").is_none(), "a change of its own");

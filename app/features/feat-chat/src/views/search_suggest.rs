@@ -1,32 +1,28 @@
-//! The filter list under the message search field (`docs/design/UI-33.md`):
-//! what fits the filter being typed, then the filter words with a hint. Up
+//! The filter list in the search window (`docs/design/UI-33.md`): what fits
+//! the filter being typed, then the filter words with a hint. Up
 //! and Down move, Tab or a click completes, Enter searches the words as
 //! they are.
 
 use owncord_services::Spot;
-use owncord_ui::dialog::popup;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Context, FontWeight, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::ChannelRow;
 use owncord_ui::Avatar;
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::icon;
 use owncord_ui::{Key, Text, Theme, UserText};
-use owncord_viewmodel::MIN_QUERY_CHARS;
 use owncord_viewmodel::search_suggest::{
     CaretToken, FilterSuggestion, caret_token, filter_suggestions,
 };
 
 use super::autocomplete::kind_label;
-use super::search_panel::SearchMode;
 use super::shell::ServerShell;
 
 /// The open list.
@@ -60,16 +56,17 @@ impl ServerShell {
         )
     }
 
-    /// Makes the list for the text before the caret; there is none while
-    /// jumping, while the field holds the words the results are for, over a selection or during an input method's composition.
+    /// Makes the list for the text before the caret. There is none between
+    /// words or in a plain one, while the field holds the words the results are for, over a
+    /// selection or during an input method's composition.
     pub(crate) fn refresh_search_suggest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_suggest = None;
-        if self.search_mode != SearchMode::Messages {
+        let Some(open) = &self.search_window else {
             return;
-        }
+        };
         // The words of the results shown need no completing.
         let text = self.search.value(cx);
-        if self.shown_query() == Some(text.trim()) {
+        if open.results.query() == Some(text.trim()) {
             return;
         }
         let Some(before) = self.search.text_before_caret(window, cx) else {
@@ -84,9 +81,13 @@ impl ServerShell {
             .iter()
             .flat_map(|g| g.channels.iter().cloned())
             .collect();
+        let token = caret_token(&before);
         let rows = filter_suggestions(&before, members, &channels);
+        if token.key.is_none() && !starts_a_filter(&token, &rows) {
+            return;
+        }
         self.search_suggest = (!rows.is_empty()).then(|| FilterList {
-            token: caret_token(&before),
+            token,
             before,
             rows,
             pick: 0,
@@ -101,7 +102,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.search_mode != SearchMode::Messages || !self.search.is_focused(window, cx) {
+        if self.search_window.is_none() || !self.search.is_focused(window, cx) {
             return false;
         }
         // An input method that is composing keeps its keys; the field reports
@@ -143,6 +144,19 @@ impl ServerShell {
         self.refresh_search_suggest(window, cx);
         cx.notify();
     }
+}
+
+/// Whether the word being typed is the start of a filter word. Any other
+/// word, and no word, gets no list.
+fn starts_a_filter(token: &CaretToken, rows: &[FilterSuggestion]) -> bool {
+    let typed = &token.query;
+    !typed.is_empty()
+        && rows.iter().any(|r| match r {
+            FilterSuggestion::Word(w) => w
+                .get(..typed.len())
+                .is_some_and(|w| w.eq_ignore_ascii_case(typed)),
+            _ => false,
+        })
 }
 
 /// The child index of row `pick`: the headings come before their rows.
@@ -204,23 +218,7 @@ fn heading(text: SharedString, divided: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The line under the rows: what the keys do, or why Enter did not search.
-fn key_line(shell: &ServerShell, cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    let c = t.colors;
-    let line = div().px(t.space.s3).text_size(t.text.xs);
-    if shell.search_short {
-        let least = Text::new(Key::SearchTooShort).arg("count", MIN_QUERY_CHARS.to_string());
-        line.debug_selector(|| "search-too-short".into())
-            .text_color(c.text_warning)
-            .child(least.resolve())
-    } else {
-        line.text_color(c.text_muted)
-            .child(Text::new(Key::SuggestKeys).resolve())
-    }
-}
-
-/// The list under the field, `None` while there is none.
+/// The list, `None` while there is none.
 pub(crate) fn filter_list(
     shell: &ServerShell,
     cx: &mut Context<ServerShell>,
@@ -304,39 +302,39 @@ pub(crate) fn filter_list(
         children.push(d.into_any_element());
     }
     Some(
-        deferred(
-            anchored()
-                .position_mode(AnchoredPositionMode::Local)
-                .position(point(px(0.), px(0.)))
-                .snap_to_window()
-                .child(
-                    popup(&t)
-                        .debug_selector(|| "filter-list".into())
-                        .w(px(372.))
-                        .p(t.space.s2)
-                        .flex()
-                        .flex_col()
-                        .text_size(t.text.sm)
-                        .child(
-                            div()
-                                .id("filter-rows")
-                                .max_h(px(380.))
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .children(children)
-                                .with_bar_of(&list.scroll, Bar::List),
-                        )
-                        .child(
-                            key_line(shell, cx)
-                                .mt(t.space.s1)
-                                .pt(t.space.s2)
-                                .border_t_1()
-                                .border_color(c.border),
-                        ),
-                ),
-        )
-        .with_priority(1)
-        .into_any_element(),
+        div()
+            .id("filter-list")
+            .debug_selector(|| "filter-list".into())
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(c.border)
+            .p(t.space.s2)
+            .text_size(t.text.sm)
+            .child(
+                div()
+                    .id("filter-rows")
+                    .min_h_0()
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(children)
+                    .with_bar_of(&list.scroll, Bar::List),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .mt(t.space.s1)
+                    .pt(t.space.s2)
+                    .px(t.space.s3)
+                    .border_t_1()
+                    .border_color(c.border)
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::SuggestKeys).resolve()),
+            )
+            .into_any_element(),
     )
 }

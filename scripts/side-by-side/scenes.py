@@ -34,7 +34,6 @@ class Scene:
     see: str = ""
     rust: tuple = None
     rust_see: str = None
-    rust_after: tuple = ()
 
     def steps_for(self, client):
         return self.rust if client == "rust" and self.rust is not None else self.steps
@@ -89,9 +88,7 @@ SCENES = (
     settings("advanced", "Advanced", "Developer"),
     settings("diagnostics", "Diagnostics", "log"),
     settings("about", "About", "Version"),
-    # The Rust client keeps the results open until they are closed.
-    Scene("search", (("key", "ctrl+f"), ("type", "pizza"), ("key", "Return")), "pizza",
-          rust_after=(("click", 1240, 98),)),
+    Scene("search", (("key", "ctrl+f"), ("type", "pizza"), ("key", "Return")), "pizza"),
     # Last: the call stays up until the client is closed.
     Scene("voice", (("=on", "General", LEFT),), "Secured"),
 )
