@@ -25,7 +25,19 @@ pub use ended::StreamEnded;
 
 use crate::call::tile_pack::TileSize;
 
-/// Somebody in the call.
+/// Whether somebody is in the call. All but the first are of a DM's call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Attendance {
+    /// They are in it.
+    #[default]
+    Here,
+    /// It rings at them.
+    Ringing,
+    /// A member of the group who is not in it.
+    Absent,
+}
+
+/// Somebody in the call, or wanted in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallPerson {
     /// Their id.
@@ -34,6 +46,10 @@ pub struct CallPerson {
     pub name: Arc<str>,
     /// Their picture, as the server names it.
     pub avatar: Option<Arc<str>>,
+    /// The game they play.
+    pub game: Option<Arc<str>>,
+    /// Whether they are in it.
+    pub there: Attendance,
     /// It is this user.
     pub me: bool,
     /// They speak now.
@@ -80,7 +96,7 @@ impl Default for CallViewChoices {
             self_camera: true,
             strip: true,
             chat: true,
-            chat_width: 320,
+            chat_width: 360,
             dm_height: 0,
             auto_play: true,
             mirror: false,
@@ -101,6 +117,8 @@ pub(super) struct Focus {
 pub struct CallGrid {
     place: Option<(SessionId, ChannelId)>,
     people: Vec<CallPerson>,
+    /// Who is not in it, of a DM's call: they have a tile all the same.
+    wanted: Vec<CallPerson>,
     /// The videos in the order they came.
     videos: Vec<VideoSource>,
     sizes: HashMap<VideoSource, TileSize>,
@@ -126,6 +144,10 @@ pub struct CallGrid {
     popped: HashSet<VideoSource>,
     /// The whole call is in a window of its own.
     out: bool,
+    /// The main pane shows the channel's chat instead of the call.
+    closed: bool,
+    /// The panel of a DM's call is one row, without its tiles.
+    folded: bool,
     /// Counts the asks to bring a window to the front, and which was asked
     /// last: a video's, or that of the whole call.
     raised: (u64, Option<VideoSource>),
@@ -164,9 +186,16 @@ impl CallGrid {
         &self.people
     }
 
-    /// Who `user` is, when they are in the call.
+    /// Who `user` is, when they are in the call or wanted in it.
     pub fn person(&self, user: UserId) -> Option<&CallPerson> {
-        self.people.iter().find(|p| p.user == user)
+        (self.people.iter().chain(&self.wanted)).find(|p| p.user == user)
+    }
+
+    /// Takes who is wanted in the call and not there. Whether that changed.
+    pub fn set_wanted(&mut self, wanted: Vec<CallPerson>) -> bool {
+        let changed = self.wanted != wanted;
+        self.wanted = wanted;
+        changed
     }
 
     /// The View menu's choices.
@@ -194,6 +223,7 @@ impl CallGrid {
             *self = Self {
                 // Its window goes along to another channel.
                 out: self.out && place.is_some(),
+                folded: self.folded,
                 raised: self.raised,
                 endings: self.endings,
                 place,
@@ -391,10 +421,9 @@ impl CallGrid {
         (live().any(|p| p.me), live().filter(|p| !p.me).collect())
     }
 
-    /// The people without a video tile, in order.
+    /// The people without a video tile, in order, those who are wanted last.
     pub fn without_video(&self) -> impl Iterator<Item = &CallPerson> {
-        self.people
-            .iter()
+        (self.people.iter().chain(&self.wanted))
             .filter(|p| !self.videos().any(|v| v.user == p.user))
     }
 }

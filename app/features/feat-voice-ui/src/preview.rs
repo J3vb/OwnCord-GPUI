@@ -34,6 +34,9 @@ pub enum PreviewPlace {
     CallView,
     /// The call view's, in the call's own window.
     CallWindow,
+    /// None: the tiles in the panel of a DM's call, whose camera button is
+    /// that of the voice panel.
+    DmPanel,
 }
 
 /// The preview while it shows.

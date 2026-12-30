@@ -5,15 +5,12 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Size, Styled as _, WeakEntity, canvas, div, prelude::FluentBuilder as _, px,
+    Size, Styled as _, WeakEntity, canvas, div, px,
 };
-use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::PeoplePlace;
+use owncord_viewmodel::{PeoplePlace, TileKey};
 
 use super::call_view::CallView;
-
-/// A tile lower than this has room for one button and no words.
-const LOW_TILE: f32 = 112.;
+use super::tile::{Room, Seat};
 
 impl CallView {
     /// The tiles, each at its place.
@@ -23,9 +20,20 @@ impl CallView {
         if w <= 0. || h <= 0. {
             return Vec::new();
         }
-        let layout = self.grid(cx).layout(w, h);
+        let grid = self.grid(cx);
+        let layout = grid.layout(w, h);
+        let stage = grid.stage().filter(|_| layout.staged).map(TileKey::Video);
         let mut out: Vec<AnyElement> = Vec::new();
         for (key, rect) in layout.tiles {
+            let room = Room {
+                seat: match stage {
+                    None => Seat::Grid,
+                    Some(on) if on == key => Seat::Stage,
+                    Some(_) => Seat::Row,
+                },
+                width: rect.width,
+                height: rect.height,
+            };
             out.push(
                 div()
                     .absolute()
@@ -33,7 +41,7 @@ impl CallView {
                     .top(px(rect.y))
                     .w(px(rect.width))
                     .h(px(rect.height))
-                    .child(self.tile(key, rect.height < LOW_TILE, None, cx))
+                    .child(self.tile(key, room, None, cx))
                     .into_any_element(),
             );
         }
@@ -59,16 +67,13 @@ impl CallView {
 
     /// The space for the tiles, which reports its size.
     pub(super) fn stage(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
         let (area, me) = (Rc::clone(&self.area), cx.entity().downgrade());
         let tiles = self.placed(cx);
-        let alone = self.grid(cx).people().len() == 1 && self.grid(cx).videos().next().is_none();
         div()
             .debug_selector(|| "call-tiles".into())
             .relative()
             .flex_1()
             .min_h_0()
-            .mx(px(10.))
             .overflow_hidden()
             .child(
                 canvas(
@@ -79,18 +84,6 @@ impl CallView {
                 .inset_0(),
             )
             .children(tiles)
-            .when(alone, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom(t.space.s4)
-                        .w_full()
-                        .text_center()
-                        .text_size(t.text.sm)
-                        .text_color(t.colors.text_muted)
-                        .child(Text::new(Key::CallAlone).resolve()),
-                )
-            })
     }
 }
 

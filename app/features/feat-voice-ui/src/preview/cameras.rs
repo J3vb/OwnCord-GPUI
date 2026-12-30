@@ -6,7 +6,7 @@ use gpui::{
 };
 use owncord_client::types::DeviceKind;
 use owncord_ui::kit::IconName;
-use owncord_ui::{Button, Key, MenuItem, MenuSide, Text, UserText};
+use owncord_ui::{Button, Key, MenuItem, MenuSide, Text, Theme, UserText};
 
 use super::CameraPreview;
 
@@ -59,8 +59,13 @@ impl CameraPreview {
     }
 }
 
-/// The arrow on a camera button: lists the cameras above it.
-pub fn camera_arrow(preview: &Entity<CameraPreview>) -> AnyElement {
+/// The narrow button beside a camera button of `height`: lists the cameras
+/// above it.
+pub fn camera_arrow(
+    preview: &Entity<CameraPreview>,
+    (width, height): (f32, f32),
+    cx: &App,
+) -> AnyElement {
     let (items, reload) = (preview.downgrade(), preview.downgrade());
     div()
         .debug_selector(|| "camera-arrow".into())
@@ -70,7 +75,8 @@ pub fn camera_arrow(preview: &Entity<CameraPreview>) -> AnyElement {
                 IconName::ChevronUp,
                 Text::new(Key::CallCameraPick),
             )
-            .tiny()
+            .boxed(height, Theme::of(cx).colors.bg_input, cx)
+            .slim(width)
             .with_menu_at(
                 MenuSide::Above,
                 move |cx| {

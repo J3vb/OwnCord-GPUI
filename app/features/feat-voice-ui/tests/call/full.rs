@@ -100,8 +100,8 @@ fn the_cards_of_the_buttons_open_over_it(cx: &mut TestAppContext) {
 fn the_buttons_over_it_take_the_keyboard(cx: &mut TestAppContext) {
     let mut c = Call::full(cx, CameraState::On, LARGE);
     let mut all = Vec::new();
-    // The picture and the button that ends it come first.
-    c.type_keys("tab tab tab");
+    // The picture and its own three buttons come first.
+    c.type_keys("tab tab tab tab tab");
     c.asked();
     for _ in 0..3 {
         c.type_keys("enter tab");

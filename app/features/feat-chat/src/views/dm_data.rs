@@ -11,10 +11,6 @@ use owncord_viewmodel::{CallMark, DmEntry, Member, RelUnit, ViewModels, parse_rf
 
 use super::rich::{ChatResolve, NameIndex};
 
-/// Below this window width there are no tabs and no popup: a pick in the
-/// Direct panel opens the conversation in the main chat (as the current
-/// client).
-pub(super) const NARROW_BELOW: f32 = 800.;
 /// One tab's width.
 pub(super) const TAB_W: f32 = 200.;
 /// The gap between two tabs, and before the Direct button.
@@ -284,6 +280,24 @@ fn blocked_preview(m: &ViewModels, session: SessionId, row: &DmRow, cx: &App) ->
     }
 }
 
+/// The newest message of a DM as one line.
+pub(super) fn last_message(
+    m: &ViewModels,
+    session: SessionId,
+    entry: &DmEntry,
+    names: &NameIndex,
+    now: i64,
+    cx: &App,
+) -> SharedString {
+    if entry.row.last_at.is_empty() && entry.row.preview.text().is_empty() {
+        Text::new(Key::DmNoMessages).resolve()
+    } else if blocked_preview(m, session, &entry.row, cx) {
+        Text::new(Key::BlockedMessage).resolve()
+    } else {
+        plain_line(m, &entry.row.preview, names, now, cx)
+    }
+}
+
 /// `entry` as a line.
 pub(super) fn chat_line(
     m: &ViewModels,
@@ -300,13 +314,7 @@ pub(super) fn chat_line(
     let group = entry.row.is_group;
     let nav = m.navigator.read(cx);
     let (unread, mentions) = m.activity.read(cx).unread(session, entry.id());
-    let preview = if entry.row.last_at.is_empty() && entry.row.preview.text().is_empty() {
-        Text::new(Key::DmNoMessages).resolve()
-    } else if blocked_preview(m, session, &entry.row, cx) {
-        Text::new(Key::BlockedMessage).resolve()
-    } else {
-        plain_line(m, &entry.row.preview, names, now, cx)
-    };
+    let preview = last_message(m, session, entry, names, now, cx);
     let icon = Some(&entry.row.icon).filter(|i| group && !i.is_empty());
     let avatar = match (icon, member) {
         (Some(icon), _) => Arc::clone(icon),

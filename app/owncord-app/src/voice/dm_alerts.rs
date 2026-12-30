@@ -270,6 +270,7 @@ pub fn not_rung(
             c.set_failed(session, dm);
             cx.notify();
         });
+        models.update(cx, |m, cx| m.refresh_call_grid(cx));
     }
     let quiet = if up {
         !group

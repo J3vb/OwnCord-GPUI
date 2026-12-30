@@ -138,6 +138,7 @@ enum VoiceAsk {
     CancelJoin(SessionId, ChannelId),
     Leave(SessionId),
     Control(VoiceControl),
+    Microphone,
 }
 
 struct Chat(Rc<Sent>);
@@ -565,6 +566,9 @@ impl ChatActions for Chat {
     }
     fn leave_voice(&self, session: SessionId, _: &mut App) {
         self.voice(VoiceAsk::Leave(session));
+    }
+    fn retry_microphone(&self, _: &mut App) {
+        self.voice(VoiceAsk::Microphone);
     }
     fn set_voice_control(&self, control: VoiceControl, _: &mut App) {
         self.voice(VoiceAsk::Control(control));
@@ -1252,6 +1256,8 @@ mod editing;
 mod emoji;
 #[path = "shell/external.rs"]
 mod external;
+#[path = "shell/file_preview.rs"]
+mod file_preview;
 #[path = "shell/files.rs"]
 mod files;
 #[path = "shell/floating.rs"]
@@ -1355,6 +1361,9 @@ mod viewer;
 mod voice;
 #[path = "shell/voice_gate.rs"]
 mod voice_gate;
+
+#[path = "shell/voice_grant_mic.rs"]
+mod voice_grant_mic;
 #[path = "shell/voice_messages.rs"]
 mod voice_messages;
 #[path = "shell/voice_people.rs"]

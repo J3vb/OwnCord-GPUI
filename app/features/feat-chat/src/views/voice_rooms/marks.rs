@@ -39,10 +39,6 @@ pub(in crate::views) fn row_marks(
     if row.voice.join_to_create || row.voice.temporary {
         view = room_mark(row.voice.join_to_create, view, cx);
     }
-    let tree = shell.models.read(cx).shown_tree().read(cx);
-    if (tree.voice_participants(row.id).iter()).any(|p| p.live) {
-        view = view.trailing(live_badge(cx).into_any_element());
-    }
     if let Some((people, most)) = info.people {
         view = view.trailing(
             div()
@@ -64,6 +60,10 @@ pub(in crate::views) fn row_marks(
     }
     if let Some(timer) = shell.rooms.timers.get(&row.id) {
         view = view.trailing(timer.clone().into_any_element());
+    }
+    let tree = shell.models.read(cx).shown_tree().read(cx);
+    if (tree.voice_participants(row.id).iter()).any(|p| p.live) {
+        view = view.trailing(live_badge(cx).into_any_element());
     }
     // Last: why it cannot be joined is the row's own hover text.
     match voice_gate::join_lock(shell.models.read(cx), session, row.id, cx) {

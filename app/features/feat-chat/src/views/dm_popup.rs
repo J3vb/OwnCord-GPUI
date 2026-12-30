@@ -320,6 +320,7 @@ impl DirectDock {
     ) -> Option<AnyElement> {
         let open = self.popup.as_ref()?;
         let size = self.popup_size_now(cx);
+        self.call.read(cx).set_popup_height(size.h);
         let t = *Theme::of(cx);
         let c = t.colors;
         let heading = DmHeading::of(

@@ -17,8 +17,9 @@ use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::{StreamEnded, ViewModels};
 
+use super::dm_tiles_shown;
+use super::plate::{dark, screen_plate, shown_name};
 use super::surface::{Shape, Surface, open_in_call};
-use super::tile::{dark, screen_plate, shown_name};
 use super::watching::{ended_cover, say_ended};
 use crate::actions::CallActions;
 
@@ -62,7 +63,7 @@ pub(crate) struct MiniPlayer {
     focus: FocusHandle,
     /// What had the focus before.
     back: Option<FocusHandle>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: Vec<Subscription>,
 }
 
 /// `at`, with a player of `of` whole in a window of `room`.
@@ -85,7 +86,7 @@ impl MiniPlayer {
         let (grid, voice, navigator) = (m.call_grid.clone(), m.voice.clone(), m.navigator.clone());
         let models = models.clone();
         cx.new(|cx| {
-            let subs = [
+            let subs = vec![
                 cx.observe_in(&grid, window, |this: &mut Self, _, window, cx| {
                     this.sync(window, cx);
                 }),
@@ -99,6 +100,8 @@ impl MiniPlayer {
                     }
                 }),
                 cx.observe_in(&voice, window, |this, _, window, cx| this.sync(window, cx)),
+                // A DM's panel may have no room for the tiles any more.
+                cx.observe_window_bounds(window, |this, window, cx| this.sync(window, cx)),
                 cx.observe_in(&navigator, window, |this, _, window, cx| {
                     this.sync(window, cx);
                 }),
@@ -121,11 +124,13 @@ impl MiniPlayer {
 
     /// The screen that is to go on: the one that does, else the one on the
     /// stage, else the first that is watched.
-    fn wanted(&self, cx: &App) -> Option<(SessionId, VideoSource)> {
+    fn wanted(&self, window: &Window, cx: &App) -> Option<(SessionId, VideoSource)> {
         let m = self.models.read(cx);
         let grid = m.call_grid.read(cx);
         let (session, _) = grid.place()?;
-        if grid.out() || m.call_open(cx) || m.navigator.read(cx).settings().is_some() {
+        let chosen_away = grid.out() || grid.closed();
+        let seen = m.call_open(cx) || dm_tiles_shown(m, window, cx);
+        if chosen_away || seen || m.navigator.read(cx).settings().is_some() {
             return None;
         }
         let goes_on = |v: &VideoSource| {
@@ -141,7 +146,7 @@ impl MiniPlayer {
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.wanted(cx);
+        let wanted = self.wanted(window, cx);
         if wanted == self.playing.as_ref().map(|p| (p.session, p.source)) {
             // Their name may have changed.
             if wanted.is_some() {

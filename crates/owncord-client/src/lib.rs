@@ -28,6 +28,7 @@ pub mod diagnostics;
 pub mod downloads;
 pub mod error;
 pub mod event_log;
+mod fetched;
 mod filter_watch;
 pub mod flow;
 pub mod forums;
@@ -64,6 +65,7 @@ pub mod streamer;
 pub mod support;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod text_files;
 pub mod themes;
 pub mod trusted_sites;
 pub mod types;
@@ -82,14 +84,15 @@ pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use calls::DmCallOutcome;
 pub use channel_error::ChannelError;
 pub use client::{
-    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MessageReply, MicWatch,
-    PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,
+    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MessageReply, MicTest,
+    MicWatch, PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,
     VOICE_SIGNAL_QUEUE,
 };
 pub use consent::Consent;
 pub use error::{
     ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,
 };
+pub use fetched::Fetched;
 pub use flow::{
     Connected, FlowError, RefusalText, Registrations, Retry, SavedPassword, ServerHealth,
     SignInFlow, SignInForm, SignInNote, SignInSteps, SignIns, Step, StepFailure, StepFuture,
