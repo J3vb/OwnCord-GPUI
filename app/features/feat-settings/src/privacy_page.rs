@@ -28,8 +28,6 @@ pub(crate) struct PrivacyPage {
     state: PrivacyState,
     /// Counts loads, so a late reply from an earlier one is dropped.
     generation: u64,
-    /// The On and Off segments of the two DM switches.
-    switch_focus: [[FocusHandle; 2]; 2],
     /// Each blocked user's Unblock button.
     block_focus: HashMap<UserId, FocusHandle>,
 }
@@ -38,16 +36,13 @@ impl PrivacyPage {
     pub(crate) fn new(
         models: Entity<ViewModels>,
         actions: Rc<dyn SettingsActions>,
-        cx: &mut Context<Self>,
+        _: &mut Context<Self>,
     ) -> Self {
         Self {
             models,
             actions,
             state: PrivacyState::default(),
             generation: 0,
-            switch_focus: std::array::from_fn(|_| {
-                std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
-            }),
             block_focus: HashMap::new(),
         }
     }
@@ -211,6 +206,17 @@ impl PrivacyPage {
         .detach();
     }
 
+    /// The quiet line that says what a section is for.
+    fn note(key: Key, cx: &App) -> AnyElement {
+        let t = Theme::of(cx);
+        div()
+            .py(px(6.))
+            .text_size(t.text.xs)
+            .text_color(t.colors.text_muted)
+            .child(marked(Text::new(key).resolve(), cx))
+            .into_any_element()
+    }
+
     fn status_line(key: Key, color: gpui::Hsla, cx: &App) -> AnyElement {
         div()
             .py(px(6.))
@@ -244,9 +250,9 @@ impl PrivacyPage {
             .into_any_element()
     }
 
-    fn dm_section(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn dm_section(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = Theme::of(cx).colors;
-        let rows: Vec<AnyElement> = match &self.state.dm {
+        let mut rows: Vec<AnyElement> = match &self.state.dm {
             Load::Unavailable => return None,
             Load::Idle | Load::Loading => {
                 vec![Self::status_line(Key::PrivacyDmLoading, c.text_muted, cx)]
@@ -262,15 +268,7 @@ impl PrivacyPage {
                     Rc::new(|this, on, cx| this.set_dm_switch(DmSwitch::AllowMemberDms, on, cx));
                 let requests: SetSwitch<Self> =
                     Rc::new(|this, on, cx| this.set_dm_switch(DmSwitch::MessageRequests, on, cx));
-                let allow = on_off(
-                    "allow-member-dms",
-                    &self.switch_focus[0],
-                    v.allow_member_dms,
-                    enabled,
-                    allow,
-                    window,
-                    cx,
-                );
+                let allow = on_off("allow-member-dms", v.allow_member_dms, enabled, allow, cx);
                 let requests_desc = if v.allow_member_dms {
                     Key::PrivacyRequestsDesc
                 } else {
@@ -278,11 +276,9 @@ impl PrivacyPage {
                 };
                 let requests = on_off(
                     "message-requests",
-                    &self.switch_focus[1],
                     v.message_requests,
                     enabled && v.allow_member_dms,
                     requests,
-                    window,
                     cx,
                 );
                 let mut rows = vec![
@@ -305,6 +301,7 @@ impl PrivacyPage {
                 rows
             }
         };
+        rows.insert(0, Self::note(Key::PrivacyDmDesc, cx));
         Some(section(Key::PrivacyDmHeading, rows, cx))
     }
 
@@ -427,14 +424,7 @@ impl PrivacyPage {
                 rows
             }
         };
-        let mut all = vec![
-            div()
-                .py(px(6.))
-                .text_size(t.text.xs)
-                .text_color(c.text_muted)
-                .child(marked(Text::new(Key::PrivacyBlockedDesc).resolve(), cx))
-                .into_any_element(),
-        ];
+        let mut all = vec![Self::note(Key::PrivacyBlockedDesc, cx)];
         all.extend(rows);
         Some(section(Key::PrivacyBlockedHeading, all, cx))
     }

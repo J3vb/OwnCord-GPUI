@@ -7,6 +7,7 @@ use gpui::{
 use gpui_kit::component::menu::PopupMenuItem;
 
 use super::{IconName, MenuItem, MenuKey, ServerRow, icon, mention_pill};
+use crate::components::key_chip;
 use crate::server_marks::{Ground, ServerFace};
 use crate::theme::Theme;
 
@@ -25,21 +26,17 @@ pub(super) fn keyed_entry(item: &MenuItem, key: MenuKey) -> PopupMenuItem {
             .gap(t.space.s4)
             .child(entry_label(&label, red, cx))
             .child(
-                div()
+                key_chip(key.label(), cx)
                     .debug_selector(move || format!("menu-key-{}", key.label()))
-                    .flex_none()
                     .min_w(px(18.))
                     .px(px(4.))
+                    .py_0()
                     .flex()
                     .justify_center()
-                    .rounded(t.radius.sm)
-                    .border_1()
                     .border_color(c.border_control)
-                    .bg(c.bg_tertiary)
                     .text_size(t.text.xxs)
                     .line_height(px(16.))
-                    .text_color(c.text_muted)
-                    .child(key.label()),
+                    .text_color(c.text_muted),
             )
     })
     .accessibility_label(item.label.clone())

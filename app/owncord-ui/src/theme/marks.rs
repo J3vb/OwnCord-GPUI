@@ -79,6 +79,22 @@ impl Colors {
             .map_or(fill, from_rgb8)
     }
 
+    /// `fill` as the track of a switch: darker where the white knob would
+    /// not show on it.
+    #[must_use]
+    pub fn under_knob(&self, fill: Hsla) -> Hsla {
+        let knob = rgb8(self.on_fill);
+        let from = rgb8(fill);
+        if ratio(knob, from) >= SIGN_MIN {
+            return fill;
+        }
+        let steps = (1..=20).map(|n| mix(from, [0.; 3], f64::from(n) * 0.05));
+        steps
+            .into_iter()
+            .find(|c| ratio(knob, *c) >= SIGN_MIN)
+            .map_or(fill, from_rgb8)
+    }
+
     /// The fill of what joins or accepts, hovered.
     #[must_use]
     pub fn success_fill_hover(&self) -> Hsla {
@@ -247,8 +263,8 @@ mod tests {
         for (name, t) in themes() {
             for accent in ACCENTS.into_iter().map(Some).chain([None]) {
                 let k = t.adjusted(Adjust { accent, ..t.adjust }).colors;
-                for track in [k.accent, k.border_control] {
-                    let r = ratio(rgb8(k.on_accent), rgb8(track));
+                for track in [k.under_knob(k.green), k.under_knob(k.text_faint)] {
+                    let r = ratio(rgb8(k.on_fill), rgb8(track));
                     assert!(r >= SIGN_MIN, "{name}, {accent:06x?}: {r:.2}");
                 }
             }

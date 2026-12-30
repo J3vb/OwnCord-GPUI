@@ -74,7 +74,7 @@ struct Pressed {
     dm_height: Cell<Option<u32>>,
 }
 
-fn parts(pressed: &Rc<Pressed>) -> CallParts {
+fn parts(pressed: &Rc<Pressed>, cx: &mut App) -> CallParts {
     let (camera, width) = (Rc::clone(pressed), Rc::clone(pressed));
     let (screen, music) = (Rc::clone(pressed), Rc::clone(pressed));
     let (height, chat) = (Rc::clone(pressed), Rc::clone(pressed));
@@ -86,6 +86,7 @@ fn parts(pressed: &Rc<Pressed>) -> CallParts {
         screen: Some(Rc::new(move |_, _| {
             screen.screen.set(screen.screen.get() + 1);
         })),
+        share_button: owncord_ui::CardButton::new(cx),
         music: Rc::new(move |_, _| music.music.set(music.music.get() + 1)),
         listening: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
         noise: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
@@ -118,7 +119,7 @@ fn in_call(cx: &mut TestAppContext, window: Size<Pixels>) -> Open {
     let (shell, sent, mut vcx, models) = open_with_models(cx, window);
     let pressed = Rc::<Pressed>::default();
     vcx.update(|w, cx| {
-        let parts = parts(&pressed);
+        let parts = parts(&pressed, cx);
         shell.update(cx, |s, cx| s.set_call(parts, w, cx));
         fixtures::call(&models, session(), std::time::Duration::from_secs(5), cx);
     });
@@ -682,7 +683,7 @@ fn a_picker_keeps_the_keys(cx: &mut TestAppContext) {
     let escapes = Rc::new(Cell::new(0));
     let count = Rc::clone(&escapes);
     o.vcx.update(|w, cx| {
-        let mut parts = parts(&o.pressed);
+        let mut parts = parts(&o.pressed, cx);
         parts.picker = Rc::new(move |w, cx| {
             let focus = cx.focus_handle();
             w.focus(&focus, cx);

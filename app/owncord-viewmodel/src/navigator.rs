@@ -133,6 +133,7 @@ pub struct Navigator {
     last_settings: crate::SettingsTab,
     /// The sign-in notice asked for the devices list.
     devices_requested: bool,
+    profile_editor_requested: bool,
     settings_close_requested: bool,
     /// The user fills in the sign-in screen: a sign-in of the launch does
     /// not take it away.
@@ -170,6 +171,7 @@ impl Default for Navigator {
             before: HashMap::new(),
             last_settings: crate::SettingsTab::ALL[0],
             devices_requested: false,
+            profile_editor_requested: false,
             settings_close_requested: false,
             connect_in_use: false,
             closing: Vec::new(),

@@ -15,16 +15,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use common::{Fake, click, open, open_now, open_tab, press, session};
-use gpui::{
-    App, Entity, ScrollDelta, ScrollEvent, Task, TestAppContext, VisualTestContext, px, size,
-};
+use common::shares::{drawn, open_connected, server_shows};
+use common::{Fake, click, open_now, open_tab, press, reveal};
+use gpui::{App, Entity, ScrollDelta, ScrollEvent, Task, TestAppContext, VisualTestContext, px};
 use owncord_client::SettingValue;
 use owncord_client::games::{GameSource, GameStore, ListedProgram, PlayedGame, RunningGame};
 use owncord_client::settings::registry;
-use owncord_client::types::{
-    AttemptId, ConnectionState, DeltaGroup, DeltaKind, Rev, ServerPolicies,
-};
 use owncord_services::games::{Playground, init_games_with};
 use owncord_services::programs::{LOOK_EVERY, Seen, set_program_look};
 use owncord_viewmodel::{SettingsTab, ViewModels};
@@ -77,23 +73,14 @@ struct Page {
 impl Page {
     /// The Advanced page, connected to a server that shows games or not.
     fn open(shows: bool, cx: &mut TestAppContext) -> (Self, VisualTestContext) {
-        let (_, fake, mut vcx, models) = open(cx);
-        vcx.simulate_resize(size(px(1280.), px(1800.)));
+        let (fake, mut vcx, models) = open_connected(shows, cx);
         let page = Self {
             computer: Rc::default(),
             games: Arc::default(),
             fake,
             models,
         };
-        page.server(shows, &mut vcx);
         vcx.update(|_, cx| {
-            page.models.read(cx).servers.clone().update(cx, |s, _| {
-                let state = ConnectionState::Connected {
-                    attempt: AttemptId(1),
-                    restart_at: None,
-                };
-                s.set_state(session(), &state);
-            });
             set_program_look(|_| Task::ready(None), cx);
             init_games_with(
                 Arc::clone(&page.games),
@@ -105,19 +92,6 @@ impl Page {
         });
         open_tab(&mut vcx, &page.models, SettingsTab::Advanced);
         (page, vcx)
-    }
-
-    fn server(&self, shows: bool, vcx: &mut VisualTestContext) {
-        let mut policies = ServerPolicies::default();
-        policies.game_activity = Some(shows);
-        let kind = DeltaKind::PoliciesChanged {
-            policies: Arc::new(policies),
-        };
-        self.models.update(vcx, |m, cx| {
-            let rev = Rev(if shows { 9 } else { 10 });
-            m.apply_group(DeltaGroup::new(session(), rev, vec![kind]), cx);
-        });
-        vcx.run_until_parked();
     }
 
     /// The next look answers `game`.
@@ -132,22 +106,17 @@ impl Page {
     }
 }
 
-fn shows(vcx: &mut VisualTestContext, name: &'static str) -> bool {
-    vcx.run_until_parked();
-    vcx.debug_bounds(name).is_some()
-}
-
 #[gpui::test]
 fn the_running_game_is_shared_until_the_switch_goes_off(cx: &mut TestAppContext) {
     let (page, mut vcx) = Page::open(true, cx);
-    assert!(shows(&mut vcx, "game-none"));
+    assert!(drawn(&mut vcx, "game-none"));
     page.play(Some("Hades"), &mut vcx);
-    assert!(shows(&mut vcx, "game-playing"));
+    assert!(drawn(&mut vcx, "game-playing"));
     assert_eq!(page.told().as_deref(), Some("Hades"));
 
     click(&mut vcx, "settings-share_game-off");
     assert_eq!(page.told(), None, "taken back at once");
-    assert!(!shows(&mut vcx, "game-playing") && !shows(&mut vcx, "game-none"));
+    assert!(!drawn(&mut vcx, "game-playing") && !drawn(&mut vcx, "game-none"));
     let looks = page.computer.looks.get();
     page.play(Some("Hades"), &mut vcx);
     assert_eq!(page.computer.looks.get(), looks, "off looks at nothing");
@@ -161,9 +130,9 @@ fn the_running_game_is_shared_until_the_switch_goes_off(cx: &mut TestAppContext)
 fn a_server_that_shows_no_games_ends_the_looking(cx: &mut TestAppContext) {
     let (page, mut vcx) = Page::open(true, cx);
     page.play(Some("Hades"), &mut vcx);
-    page.server(false, &mut vcx);
+    server_shows(&page.models, false, &mut vcx);
     assert_eq!(page.told(), None);
-    assert!(shows(&mut vcx, "game-server-off"));
+    assert!(drawn(&mut vcx, "game-server-off"));
     let looks = page.computer.looks.get();
     page.play(Some("Hades"), &mut vcx);
     assert_eq!(page.computer.looks.get(), looks);
@@ -206,10 +175,10 @@ fn a_name_that_is_too_long_says_so(cx: &mut TestAppContext) {
     click(&mut vcx, "game-rename-Hades");
     vcx.simulate_input(&"x".repeat(129));
     press(&mut vcx, "enter");
-    assert!(shows(&mut vcx, "game-problem") && shows(&mut vcx, "game-rename"));
+    assert!(drawn(&mut vcx, "game-problem") && drawn(&mut vcx, "game-rename"));
     assert_eq!(page.games.shown("Hades"), "Homework");
     press(&mut vcx, "backspace");
-    assert!(!shows(&mut vcx, "game-problem"));
+    assert!(!drawn(&mut vcx, "game-problem"));
     press(&mut vcx, "enter");
     assert_eq!(page.games.shown("Hades"), "x".repeat(128));
 }
@@ -219,13 +188,13 @@ fn a_running_program_is_added_under_a_name(cx: &mut TestAppContext) {
     let (page, mut vcx) = Page::open(true, cx);
     click(&mut vcx, "game-add");
     vcx.simulate_input("TETR");
-    assert!(!shows(&mut vcx, "game-program-1"), "one is left");
+    assert!(!drawn(&mut vcx, "game-program-1"), "one is left");
     click(&mut vcx, "game-program-0");
     vcx.simulate_keystrokes("ctrl-a backspace");
     press(&mut vcx, "enter");
-    assert!(shows(&mut vcx, "game-problem"), "a name is needed");
+    assert!(drawn(&mut vcx, "game-problem"), "a name is needed");
     vcx.simulate_input("Tetris");
-    assert!(!shows(&mut vcx, "game-problem"));
+    assert!(!drawn(&mut vcx, "game-problem"));
     click(&mut vcx, "game-add-now");
     let rows = page.games.rows();
     assert_eq!(rows[0].game, "Tetris");
@@ -242,7 +211,7 @@ fn many_programs_build_the_rows_in_view(cx: &mut TestAppContext) {
     page.computer.more.set(198);
     click(&mut vcx, "game-add");
     let built = |vcx: &mut VisualTestContext| {
-        let rows = (0..200).filter(|n| shows(vcx, format!("game-program-{n}").leak()));
+        let rows = (0..200).filter(|n| drawn(vcx, format!("game-program-{n}").leak()));
         rows.collect::<Vec<_>>()
     };
     let rows = built(&mut vcx);
@@ -250,8 +219,9 @@ fn many_programs_build_the_rows_in_view(cx: &mut TestAppContext) {
     for _ in 0..70 {
         // The page scrolls too, so the box moves.
         let rows = built(&mut vcx);
-        let row = format!("game-program-{}", rows[rows.len() / 2]);
-        let position = vcx.debug_bounds(row.leak()).unwrap().center();
+        let row = format!("game-program-{}", rows[rows.len() / 2]).leak();
+        reveal(&mut vcx, row);
+        let position = vcx.debug_bounds(row).unwrap().center();
         vcx.simulate_event(ScrollEvent {
             position,
             delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-150.))),
@@ -264,5 +234,5 @@ fn many_programs_build_the_rows_in_view(cx: &mut TestAppContext) {
     vcx.simulate_input("tool-150");
     assert_eq!(built(&mut vcx), [0]);
     click(&mut vcx, "game-program-0");
-    assert!(shows(&mut vcx, "game-name"));
+    assert!(drawn(&mut vcx, "game-name"));
 }

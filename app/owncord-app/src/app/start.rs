@@ -306,6 +306,9 @@ pub(super) fn shortcuts(base: &Base, models: &Entity<ViewModels>, keep: &mut Kee
     let (changes, calls) = crate::voice::shortcuts::start(base.client.clone(), models, cx);
     keep.watchers.push(calls);
     keep.tasks.push(changes);
+    // The screens are built: their first keys are bound.
+    keep.tasks
+        .extend(crate::follow::keys::follow(&base.client.settings(), cx));
 }
 
 /// Answers later launches, and hears the shortcuts outside our windows.

@@ -45,6 +45,7 @@ fn settings(tab: SettingsTab) -> Vec<&'static str> {
 fn others(tab: SettingsTab) -> &'static [&'static str] {
     match tab {
         SettingsTab::Account => &[
+            "profile-edit-toggle",
             "settings-avatar-change",
             "settings-banner-picture-change",
             "settings-profile-name",
@@ -73,7 +74,7 @@ fn others(tab: SettingsTab) -> &'static [&'static str] {
             "settings-camera-device",
             "settings-input_mode-key",
             "settings-noise-strong",
-            "settings-sensitivity-manual",
+            "settings-sensitivity-off",
             "mic-bar",
             "settings-camera-preview",
             "settings-camera-preview-button",
@@ -84,10 +85,11 @@ fn others(tab: SettingsTab) -> &'static [&'static str] {
             "settings-sound_message-play",
         ],
         SettingsTab::Keybinds => &[
-            "voice-key-talk",
-            "voice-key-mute",
-            "voice-key-deafen",
+            "voice-key-talk-change",
+            "voice-key-mute-change",
+            "voice-key-deafen-change",
             "voice-key-release",
+            "voice-key-reset-all",
         ],
         SettingsTab::Advanced => &["settings-clear-logs", "settings-clear-all"],
         SettingsTab::Logs => &["diag-start", "help-copy", "help-folder", "help-save"],
@@ -150,6 +152,9 @@ fn every_control_has_a_place_in_a_small_window(cx: &mut TestAppContext) {
         for tab in BUILT.iter().copied() {
             open_tab(&mut vcx, &models, tab);
             assert!(vcx.debug_bounds("settings-menu").is_some(), "{tab:?}");
+            if tab == SettingsTab::Account {
+                common::open_editor(&mut vcx);
+            }
             let mut names = settings(tab);
             for name in others(tab) {
                 bounds(&mut vcx, name);
@@ -165,8 +170,8 @@ fn every_control_has_a_place_in_a_small_window(cx: &mut TestAppContext) {
     }
 }
 
-/// A row's control stands under its label, and the profile's preview under
-/// its fields; with room they stand beside them.
+/// A row's control stands under its label, and with room beside it; the
+/// profile card stays over Edit profile's fields at both sizes.
 #[gpui::test]
 fn a_row_puts_its_control_under_its_label(cx: &mut TestAppContext) {
     let (mut vcx, models) = open_at(cx, SIZES[0]);
@@ -174,16 +179,17 @@ fn a_row_puts_its_control_under_its_label(cx: &mut TestAppContext) {
         open_tab(vcx, &models, SettingsTab::Appearance);
         let date = bounds(vcx, "settings-date_order-auto");
         open_tab(vcx, &models, SettingsTab::Account);
+        common::open_editor(vcx);
         let save = bounds(vcx, "settings-profile-save");
         let preview = bounds(vcx, "settings-profile-preview");
         let page = bounds(vcx, "settings-page");
-        (date.left() - page.left(), preview.top() > save.bottom())
+        (date.left() - page.left(), preview.bottom() < save.top())
     };
     let (left, below) = under(&mut vcx);
     assert!(left < px(40.) && below, "{left:?}");
     vcx.simulate_resize(size(px(1280.), px(800.)));
     let (left, below) = under(&mut vcx);
-    assert!(left > px(200.) && !below, "{left:?}");
+    assert!(left > px(200.) && below, "{left:?}");
     assert!(vcx.debug_bounds("settings-menu").is_none());
 }
 
@@ -265,6 +271,7 @@ fn a_page_picked_in_the_list_waits_for_unsaved_edits(cx: &mut TestAppContext) {
     for at in SIZES {
         let (mut vcx, models) = open_at(cx, at);
         open_tab(&mut vcx, &models, SettingsTab::Account);
+        common::open_editor(&mut vcx);
         let page = bounds(&mut vcx, "settings-page");
         scroll_to(&mut vcx, "settings-banner-6c5fc7", page);
         let swatch = bounds(&mut vcx, "settings-banner-6c5fc7").center();
@@ -366,7 +373,7 @@ fn the_voice_keys_are_whole_at_every_width(cx: &mut TestAppContext) {
     let (mut vcx, models) = open_at(cx, (1280., 900.));
     open_tab(&mut vcx, &models, SettingsTab::Keybinds);
     let caps = |vcx: &mut VisualTestContext| {
-        ["voice-key-mute-cap", "voice-key-deafen-cap"].map(|cap| bounds(vcx, cap).size.width)
+        ["voice-key-mute-change", "voice-key-deafen-change"].map(|cap| bounds(vcx, cap).size.width)
     };
     let whole = caps(&mut vcx);
     for width in (480_u16..=1000).step_by(20) {

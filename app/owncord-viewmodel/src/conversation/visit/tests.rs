@@ -201,6 +201,9 @@ fn mark_unread_moves_the_line_until_it_is_refused() {
     mark(&mut v, 2);
     assert_eq!(v.line(), Some(id(&w, 2)));
     assert_eq!(v.bar().map(|b| b.count), Some(6));
+    // The NEW line's count stays after the bar is closed.
+    v.dismiss();
+    assert_eq!((v.bar(), v.opened_unread()), (None, 6));
     v.marked_unread(id(&w, 5), false);
     v.follow(&w, None);
     assert_eq!(v.line(), Some(id(&w, 2)));

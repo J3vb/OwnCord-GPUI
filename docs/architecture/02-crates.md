@@ -62,7 +62,7 @@ crates/                    no crate here depends on GPUI
   owncord-transport/       L1  the only crate that opens network connections
   owncord-persist/         L1  atomic files, versioned documents, paths
   owncord-platform/        L1  thin OS adapters: the only crate with unsafe and OS API crates
-  owncord-desktop/         L2  safe logic over platform adapters (notifications, tray, games, idle, ...)
+  owncord-desktop/         L2  safe logic over platform adapters (notifications, tray, games, music, idle, ...)
   owncord-core/            L2  session engine, REST API, domain state, outbox, subscriptions
   owncord-voice/           L2  implements VoiceEngine: LiveKit room, audio, video mailbox, E2EE
   owncord-client/          L3  facade: server sessions, settings store, voice orchestration, images

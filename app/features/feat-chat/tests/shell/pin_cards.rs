@@ -15,8 +15,8 @@ fn with_pin(cx: &mut TestAppContext, text: &str) -> (Rc<Sent>, VisualTestContext
 /// Where the first word of the card's text is.
 fn text(vcx: &mut VisualTestContext) -> gpui::Point<Pixels> {
     let card = bounds(vcx, "pin-card-0");
-    // Under the name and the date.
-    point(card.left() + px(24.), card.bottom() - px(20.))
+    // Right of the picture, under the name.
+    point(card.left() + px(70.), card.bottom() - px(20.))
 }
 
 fn click_at(vcx: &mut VisualTestContext, at: gpui::Point<Pixels>) {

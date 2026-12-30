@@ -57,7 +57,7 @@ fn skin_tones_and_categories_work_from_the_keyboard(cx: &mut TestAppContext) {
     let thumb = first(&shell, &mut vcx);
     assert!(thumb.starts_with('\u{1F44D}') && thumb.chars().count() == 2);
 
-    press(&mut vcx, "ctrl-a backspace tab tab right enter");
+    press(&mut vcx, "ctrl-a backspace tab tab down enter");
     let picker = picker(&shell, &mut vcx);
     let at = |vcx: &mut VisualTestContext| vcx.read_entity(&picker, |p, _| p.active());
     let there = at(&mut vcx).expect("the first emoji of the category");

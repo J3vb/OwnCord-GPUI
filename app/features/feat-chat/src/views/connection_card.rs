@@ -17,7 +17,7 @@ use gpui::{
 use owncord_client::types::Traffic;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::streamer;
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{ArrowInk, ArrowSide, Key, Text, Theme, card_arrow};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::call_link::{CallLink, count_text, meter_share, rate_text, total_text};
 
@@ -29,10 +29,6 @@ const GRAPH: Pixels = px(46.);
 pub(super) const ABOVE: Pixels = px(10.);
 /// The space kept to the window's edges.
 pub(super) const EDGE: Pixels = px(8.);
-/// Half the width and the height of the arrow: a square of 12 px on a corner.
-const ARROW: Pixels = px(8.5);
-/// How near the arrow comes to the card's corners.
-const ARROW_INSET: Pixels = px(18.);
 
 /// How wide the card is in `window`.
 pub(super) fn card_width(window: &Window) -> Pixels {
@@ -119,42 +115,6 @@ fn graph(link: &CallLink, color: Hsla) -> impl IntoElement + use<> {
     )
     .w_full()
     .h(GRAPH)
-}
-
-/// The arrow from the card down to the middle of `button`.
-fn arrow(button: Bounds<Pixels>, cx: &App) -> impl IntoElement + use<> {
-    let c = Theme::of(cx).colors;
-    canvas(
-        |_, _, _| {},
-        move |card, (), window, _| {
-            let right = (card.right() - ARROW_INSET).max(card.left() + ARROW_INSET);
-            let x = button.center().x.clamp(card.left() + ARROW_INSET, right);
-            // Over the card's own line.
-            let y = card.bottom() - px(1.);
-            let corners = [
-                point(x - ARROW, y),
-                point(x, y + ARROW),
-                point(x + ARROW, y),
-            ];
-            let (mut shape, mut edge) = (PathBuilder::fill(), PathBuilder::stroke(px(1.)));
-            for (i, corner) in corners.into_iter().enumerate() {
-                if i == 0 {
-                    shape.move_to(corner);
-                    edge.move_to(corner);
-                } else {
-                    shape.line_to(corner);
-                    edge.line_to(corner);
-                }
-            }
-            if let (Ok(shape), Ok(edge)) = (shape.build(), edge.build()) {
-                window.paint_path(shape, c.bg_secondary);
-                window.paint_path(edge, c.border_strong);
-            }
-        },
-    )
-    .absolute()
-    .size_full()
-    .inset_0()
 }
 
 /// A small heading, in capitals.
@@ -392,7 +352,11 @@ impl Render for ConnectionCard {
         div()
             .relative()
             .child(card)
-            .child(arrow(self.button.get(), cx))
+            .child(card_arrow(
+                self.button.get(),
+                ArrowSide::Bottom,
+                ArrowInk::strong(cx),
+            ))
             .into_any_element()
     }
 }

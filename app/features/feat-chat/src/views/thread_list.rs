@@ -17,13 +17,13 @@ use owncord_client::types::{ChannelId, ChannelKind, JumpLanding, SessionId, Thre
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::streamer;
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{Button, ButtonKind, Key, RowHandle, Text, Theme, relative_text};
+use owncord_ui::{Key, RowHandle, Text, Theme, pressable};
 use owncord_viewmodel::thread_pages::{PagesFoot, ThreadPages};
 use owncord_viewmodel::{Popout, now_unix, parse_rfc3339};
 
 use super::popout::{Body, Frame, most_height, popout, spaced};
 use super::shell::ServerShell;
-use super::thread_panel::replies;
+use super::thread_panel::{ago, count_label};
 
 /// A thread's row with the gap below it is higher than this: a line of text
 /// with 8 px above and below.
@@ -180,7 +180,7 @@ pub(crate) fn threads_popout(
             let line = line.and_then(|line| draw_in(&me, ix, line, cx));
             let line = line.unwrap_or_else(|| div().into_any_element());
             let edge = Theme::of(cx).space.s2;
-            spaced(ix, ix + 1 == count, edge, line, cx).into_any_element()
+            spaced(ix, ix + 1 == count, edge, px(0.), line).into_any_element()
         });
         Body::in_view(rows, &drawn.list())
     } else {
@@ -189,9 +189,11 @@ pub(crate) fn threads_popout(
         let rows = shown.into_iter();
         let rows = rows
             .filter_map(|line| draw(shell, line, place, cx))
-            .collect();
+            .collect::<Vec<_>>();
         held.keys.end(None);
-        Body::Whole(rows)
+        // One block, so that no gap comes between the rows.
+        let list = div().flex().flex_col().children(rows);
+        Body::Whole(vec![list.into_any_element()])
     };
     let frame = Frame {
         id: "threads-panel",
@@ -279,10 +281,11 @@ fn heading(title: Key, id: &'static str, cx: &App) -> AnyElement {
     div()
         .debug_selector(move || id.into())
         .flex_none()
-        .px(t.space.s2)
-        .pt(t.space.s1)
+        .px(px(8.))
+        .pt(px(6.))
+        .pb(px(4.))
         .text_size(t.text.xs)
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.colors.text_muted)
         .child(Text::new(title).resolve().to_uppercase())
         .into_any_element()
@@ -294,10 +297,10 @@ fn row(thread: &ThreadRow, place: RowHandle, cx: &Context<ServerShell>) -> AnyEl
     let c = t.colors;
     let id = thread.id;
     let last = (thread.last_message_at.as_deref()).unwrap_or(&thread.created_at);
-    let mut detail = replies(thread.replies()).to_string();
+    let mut detail = count_label(thread.replies()).to_string();
     if let Some(unix) = parse_rfc3339(last) {
         detail.push_str(" \u{b7} ");
-        detail.push_str(&relative_text(unix, now_unix()));
+        detail.push_str(&ago(unix, now_unix()));
     }
     let glyph = if thread.archived {
         IconName::Archive
@@ -308,37 +311,42 @@ fn row(thread: &ThreadRow, place: RowHandle, cx: &Context<ServerShell>) -> AnyEl
         .debug_selector(move || format!("thread-row-{id}"))
         .flex_none()
         .flex()
-        .items_center()
-        .gap(t.space.s2)
-        .px(t.space.s3)
-        .py(t.space.s2)
-        .rounded(t.radius.md)
-        .bg(c.bg_primary)
-        .border_1()
-        .border_color(c.border)
+        .gap(px(8.))
+        .px(px(8.))
+        .py(px(6.))
+        .rounded(t.radius.sm)
         .cursor_pointer()
         .hover(move |s| s.bg(c.bg_hover))
         .child(
-            icon(glyph)
+            // Beside the name, not the line under it.
+            div()
                 .flex_none()
-                .size(px(16.))
-                .text_color(c.text_muted),
+                .h(t.text.sm * 1.4)
+                .flex()
+                .items_center()
+                .child(icon(glyph).size(px(14.)).text_color(c.text_muted)),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.header_primary)
-                .child(streamer::line(&thread.name, cx).0),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(t.text.sm)
-                .text_color(c.text_muted)
-                .child(detail),
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(t.text.sm)
+                        .line_height(t.text.sm * 1.4)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.text_normal)
+                        .child(streamer::line(&thread.name, cx).0),
+                )
+                .child(
+                    div()
+                        .text_size(t.text.xs)
+                        .text_color(c.text_muted)
+                        .child(detail),
+                ),
         )
         .on_click(cx.listener(move |s, _, _, cx| s.open_listed_thread(id, cx)))
         .into_any_element()
@@ -358,33 +366,41 @@ fn foot(foot: PagesFoot, cx: &Context<ServerShell>) -> Option<AnyElement> {
         PagesFoot::End => return None,
     };
     let t = *Theme::of(cx);
+    let c = t.colors;
     let me = cx.entity().downgrade();
     Some(
         div()
             .flex_none()
             .flex()
             .flex_col()
-            .items_center()
-            .gap(t.space.s2)
-            .p(t.space.s2)
+            .items_start()
             .when_some(line, |d, (key, id)| {
                 d.child(
                     div()
                         .debug_selector(move || id.into())
-                        .text_size(t.text.sm)
-                        .text_color(t.colors.text_muted)
+                        .p(px(8.))
+                        .text_size(t.text.xs)
+                        .text_color(c.text_muted)
                         .child(Text::new(key).resolve()),
                 )
             })
             .when_some(button, |d, key| {
                 d.child(
-                    div().debug_selector(|| "threads-more".into()).child(
-                        Button::new("threads-more", ButtonKind::Secondary, Text::new(key))
-                            .small()
-                            .on_click(move |_, cx| {
-                                drop(me.update(cx, |s, cx| s.read_threads(cx)));
-                            }),
-                    ),
+                    pressable(div().id("threads-more"), cx)
+                        .debug_selector(|| "threads-more".into())
+                        .mx(px(8.))
+                        .my(px(4.))
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(t.radius.sm)
+                        .bg(c.bg_hover)
+                        .text_size(t.text.sm)
+                        .text_color(c.text_normal)
+                        .cursor_pointer()
+                        .child(Text::new(key).resolve())
+                        .on_click(move |_, _, cx| {
+                            drop(me.update(cx, |s, cx| s.read_threads(cx)));
+                        }),
                 )
             })
             .into_any_element(),

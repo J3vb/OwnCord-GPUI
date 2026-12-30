@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use super::{Link, Preview, Request, ScreenProblem, Sink, Size, Source, SourceId};
 use crate::taskbar::NativeWindow;
 
-pub(super) fn desktop_picks() -> Option<SourceId> {
+pub(super) fn desktop_picks(_wanted: bool) -> Option<SourceId> {
     None
 }
 

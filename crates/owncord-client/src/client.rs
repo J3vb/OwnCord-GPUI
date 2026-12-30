@@ -16,6 +16,7 @@
 
 mod channels;
 mod dms;
+mod file_saver;
 mod forums;
 mod forward;
 mod identity_key;
@@ -45,6 +46,7 @@ use owncord_core::ThreadQuery;
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::game::PlayedGame;
 use owncord_core::presence::PresenceChange;
+use owncord_core::song::PlayedSong;
 use owncord_core::threads::ThreadAction;
 use owncord_core::{
     AssetSource, ChannelsSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmPrivacy,
@@ -752,6 +754,11 @@ fn note_output(events: &EventLog, kind: &VoiceOutputKind) {
         VoiceOutputKind::Error(e) => events.record(Event::Trouble {
             what: CallTrouble::of(e),
         }),
+        VoiceOutputKind::CameraFlow(flow) => {
+            if let Some(event) = Event::camera(flow) {
+                events.record(event);
+            }
+        }
         _ => {}
     }
 }
@@ -1231,6 +1238,11 @@ impl ClientHandle {
     /// not know yet, and only where the server shows games.
     pub fn share_game(&self, game: Option<&PlayedGame>) {
         self.tell_every_session(|| SessionCommand::Playing(game.cloned()));
+    }
+
+    /// Tells every server which song plays here, like [`Self::share_game`].
+    pub fn share_song(&self, song: Option<&PlayedSong>) {
+        self.tell_every_session(|| SessionCommand::Listening(song.cloned()));
     }
 
     /// Gives `command` to every session; one with a full queue misses it.
@@ -1735,45 +1747,6 @@ impl crate::images::MediaFetch for SessionMedia {
                 .ok_or(Failure::WrongType)?;
             broker.image(&part, ImageRef::Handle(&handle)).await
         })
-    }
-}
-
-impl crate::downloads::FileSaver for SessionMedia {
-    fn save(
-        &self,
-        session: SessionId,
-        id: String,
-        dest: PathBuf,
-        progress: Arc<std::sync::atomic::AtomicU64>,
-    ) -> crate::images::store::BoxFuture<'static, Result<u64, crate::downloads::SaveError>> {
-        use crate::downloads::{MAX_DOWNLOAD_BYTES, SaveError, file_path, write_pieces};
-        let found = self.inner.upgrade().and_then(|inner| {
-            let reg = lock(&inner.registry);
-            let entry = reg.sessions.get(&session)?;
-            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
-        });
-        Box::pin(async move {
-            let path = file_path(&id)?;
-            let (transport, token) = found.ok_or(SaveError::NoSession)?;
-            let mut body = transport
-                .download_media(&path, Some(&token), MAX_DOWNLOAD_BYTES)
-                .await?;
-            write_pieces(&mut body, &dest, &progress).await
-        })
-    }
-
-    fn open_dir(&self, session: SessionId) -> Option<PathBuf> {
-        let inner = self.inner.upgrade()?;
-        let reg = lock(&inner.registry);
-        let blobs = reg
-            .sessions
-            .get(&session)?
-            .account
-            .as_ref()?
-            .blobs
-            .clone()?;
-        // The blob cache sits in the account's cache folder (D-153).
-        Some(blobs.parent()?.join(owncord_persist::OPENED_DIR))
     }
 }
 

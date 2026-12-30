@@ -1,6 +1,6 @@
 //! The user's own shared screen in the call's window.
 
-use owncord_client::types::{Picture, ScreenShareState, SoundShareState};
+use owncord_client::types::{Picture, ScreenShareState, SoundShareState, StreamInfo, StreamLimit};
 
 use super::*;
 
@@ -68,4 +68,51 @@ fn an_equal_picture_is_not_drawn_again(cx: &mut TestAppContext) {
         c.pass(FRAME);
         assert_eq!(draws(&mut c) - before, new, "picture {number}");
     }
+}
+
+/// UI-240: a card over the picture says what goes out and why it is not more.
+#[gpui::test]
+fn a_card_over_it_says_what_goes_out(cx: &mut TestAppContext) {
+    let mut c = Call::shares_the_screen(cx);
+    assert!(c.shown("own-share-title") && !c.shown("own-share-line"));
+    let tell = |c: &mut Call, limit| {
+        let info = StreamInfo {
+            size: Some(HD),
+            fps: Some(24),
+            bps: Some(2_000_000),
+            limit,
+            ..StreamInfo::default()
+        };
+        c.pictures.stage().tell_info(session(), screen(1), info);
+        c.vcx.run_until_parked();
+    };
+    tell(&mut c, Some(StreamLimit::Upload));
+    assert!(c.shown("own-share-line"));
+
+    // A window that shows nothing says that in its place.
+    c.sharing(ScreenShareState::NoPicture, SoundShareState::Off);
+    assert!(!c.shown("own-share"));
+    c.sharing(ScreenShareState::On, SoundShareState::Off);
+    assert!(c.shown("own-share"));
+
+    c.click("own-share-stop");
+    assert_eq!(c.asked().last(), Some(&Asked::Share(None, false)));
+}
+
+/// Edge case: hidden, the picture is not read any more, the share goes on,
+/// and the next one shows again.
+#[gpui::test]
+fn the_preview_hides_and_the_share_goes_on(cx: &mut TestAppContext) {
+    let mut c = Call::shares_the_screen(cx);
+    let wanted = |c: &Call| c.pictures.stage().infos_wanted(session()).len();
+    assert_eq!(wanted(&c), 1);
+    c.asked();
+    c.click("own-share-hide");
+    assert!(!c.shown("own-share") && c.shown("tile-screen-1"));
+    assert_eq!(wanted(&c), 0);
+    assert_eq!(c.asked(), []);
+    c.click("play-screen-1");
+    c.pictures.add(session(), screen(1), HD, 80);
+    c.frames(3);
+    assert!(c.shown("own-share"));
 }

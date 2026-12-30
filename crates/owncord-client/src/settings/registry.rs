@@ -8,6 +8,8 @@
 //! one-time import from the current client maps onto. Never reuse a key for
 //! a different meaning; add a new key (and a migration if old values move).
 
+mod keys;
+mod shared;
 mod unlisted;
 
 use std::sync::Arc;
@@ -283,6 +285,9 @@ pub const SHARE_FPS: &str = "voice.share_fps";
 pub const SHARE_CURSOR: &str = "voice.share_cursor";
 /// `voice.share_copy`: a smaller copy goes out beside a shared screen.
 pub const SHARE_COPY: &str = "voice.share_copy";
+/// `voice.share_windows_picker`: Windows' own dialog picks what is shared.
+/// The other systems do not look at it.
+pub const SHARE_WINDOWS_PICKER: &str = "voice.share_windows_picker";
 /// `voice.remember_muted_streams`: a shared screen that was muted is muted
 /// the next time that person shares.
 pub const REMEMBER_MUTED_STREAMS: &str = "voice.remember_muted_streams";
@@ -333,12 +338,23 @@ pub const PUSH_TO_TALK_RELEASE_MS: &str = "voice.push_to_talk_release_ms";
 pub const MUTE_KEY: &str = "voice.mute_key";
 /// `voice.deafen_key`: as [`MUTE_KEY`].
 pub const DEAFEN_KEY: &str = "voice.deafen_key";
-/// `voice.disconnect_key`: as [`MUTE_KEY`], in our own window only; 0 is
-/// no key.
+/// `voice.disconnect_key`: leaves the call, in our own window only. These
+/// keys are stored as [`crate::keybinds::KeyCombo`] codes; 0 is no key.
 pub const DISCONNECT_KEY: &str = "voice.disconnect_key";
-/// `voice.streamer_key`: the key that turns streamer mode on and off with
-/// Ctrl+Shift; 0 is no key.
+/// `voice.streamer_key`: turns streamer mode on and off.
 pub const STREAMER_KEY: &str = "voice.streamer_key";
+/// `app.key_search`: searches the messages.
+pub const SEARCH_KEY: &str = "app.key_search";
+/// `app.key_upload`: chooses files to upload.
+pub const UPLOAD_KEY: &str = "app.key_upload";
+/// `app.key_emoji`: the emoji picker.
+pub const EMOJI_KEY: &str = "app.key_emoji";
+/// `app.key_gif`: the GIF picker.
+pub const GIF_KEY: &str = "app.key_gif";
+/// `app.key_camera`: the camera on or off.
+pub const CAMERA_KEY: &str = "app.key_camera";
+/// `app.key_screen_share`: shares a screen, or stops.
+pub const SCREEN_SHARE_KEY: &str = "app.key_screen_share";
 /// `voice.keys_bound`: the desktop's portal holds the voice keys, so the
 /// next start asks for them again. No page shows it.
 pub const KEYS_BOUND: &str = "voice.keys_bound";
@@ -444,6 +460,8 @@ pub const STATUS_UNTIL: &str = "app.status_until";
 pub const STATUS_CHOSEN: &str = "app.status_chosen";
 /// `app.share_game`: others see which game the user plays.
 pub const SHARE_GAME: &str = "app.share_game";
+/// `app.share_music`: others see which song the user listens to.
+pub const SHARE_MUSIC: &str = "app.share_music";
 
 /// `logs.min_level`: the least serious lines the log takes.
 pub const LOG_MIN_LEVEL: &str = "logs.min_level";
@@ -472,6 +490,12 @@ const fn def(
         default,
         keywords,
     }
+}
+
+/// A switch of Voice & Video.
+const fn switch(key: &'static str, on: bool, keywords: &'static [&'static str]) -> SettingDef {
+    let on = SettingValue::Bool(on);
+    def(key, SettingGroup::Voice, SettingKind::Bool, on, keywords)
 }
 
 /// The switch of a sound (UI-37).
@@ -694,25 +718,24 @@ pub fn all() -> &'static [SettingDef] {
                 text("30"),
                 &["screen", "share", "stream", "smooth", "motion"],
             ),
-            def(
+            switch(
                 SHARE_CURSOR,
-                Voice,
-                Bool,
-                SettingValue::Bool(true),
+                true,
                 &["screen", "share", "stream", "mouse", "pointer"],
             ),
-            def(
+            switch(
                 SHARE_COPY,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
+                false,
                 &["screen", "share", "stream", "simulcast", "slow"],
             ),
-            def(
+            switch(
+                SHARE_WINDOWS_PICKER,
+                false,
+                &["screen", "share", "stream", "source"],
+            ),
+            switch(
                 REMEMBER_MUTED_STREAMS,
-                Voice,
-                Bool,
-                SettingValue::Bool(false),
+                false,
                 &["screen", "share", "volume", "silent"],
             ),
             def(
@@ -722,13 +745,7 @@ pub fn all() -> &'static [SettingDef] {
                 text("auto"),
                 &["codec", "encoder", "camera"],
             ),
-            def(
-                AUTO_PLAY_CAMERAS,
-                Voice,
-                Bool,
-                SettingValue::Bool(true),
-                &["webcam", "video", "data"],
-            ),
+            switch(AUTO_PLAY_CAMERAS, true, &["webcam", "video", "data"]),
             def(
                 MIRROR_CAMERA,
                 Voice,
@@ -905,20 +922,6 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Int(0x44),
                 &["shortcut", "hotkey", "keybind"],
             ),
-            def(
-                DISCONNECT_KEY,
-                Voice,
-                Int { min: 0, max: 255 },
-                SettingValue::Int(0),
-                &["shortcut", "hotkey", "hang up", "leave"],
-            ),
-            def(
-                STREAMER_KEY,
-                Voice,
-                Int { min: 0, max: 255 },
-                SettingValue::Int(0),
-                &["shortcut", "hotkey", "stream", "hide"],
-            ),
             def(KEYS_BOUND, Voice, Bool, SettingValue::Bool(false), &[]),
             def(SELF_MUTED, Voice, Bool, SettingValue::Bool(false), &[]),
             def(SELF_DEAFENED, Voice, Bool, SettingValue::Bool(false), &[]),
@@ -1061,14 +1064,9 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 &["stream", "streamlabs", "xsplit", "record", "automatic"],
             ),
-            def(
-                SHARE_GAME,
-                App,
-                Bool,
-                SettingValue::Bool(true),
-                &["game", "playing", "activity", "status"],
-            ),
         ];
+        all.extend(keys::keys());
+        all.extend(shared::shared());
         all.extend(unlisted::unlisted());
         all
     })

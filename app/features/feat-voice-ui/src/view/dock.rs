@@ -315,6 +315,7 @@ impl CallView {
         if self.actions.can_share_screens() {
             buttons.push(
                 dock_button(screen, room, cx)
+                    .child(self.shares.read(cx).button(self.at).read(cx).mark(cx))
                     .on_click(cx.listener(|this, _, window, cx| this.press_share(window, cx)))
                     .into_any_element(),
             );

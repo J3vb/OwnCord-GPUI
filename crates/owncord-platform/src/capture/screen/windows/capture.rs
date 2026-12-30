@@ -109,6 +109,7 @@ fn size_of_item(size: SizeInt32) -> Size {
 impl Capture {
     pub(super) fn start(
         request: &Request,
+        picked: Option<&GraphicsCaptureItem>,
         gpu: &Gpu,
         link: &Arc<Link>,
         buffers: i32,
@@ -117,7 +118,10 @@ impl Capture {
         if !GraphicsCaptureSession::IsSupported().map_err(unsupported)? {
             return Err(ScreenProblem::Unsupported);
         }
-        let item = item(request.source)?;
+        let item = match picked {
+            Some(picked) => picked.clone(),
+            None => item(request.source)?,
+        };
         let size = item.Size().map_err(noted("size", ScreenProblem::Gone))?;
         let device = gpu.winrt().map_err(failed("capture device"))?;
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, FORMAT, buffers, size)

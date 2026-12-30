@@ -25,7 +25,7 @@ use owncord_client::{CallStatus, ClientTimings, VoiceNotice};
 use owncord_proto::{ChannelId, UserId, WsErrorCode};
 use owncord_testserver::FakeServer;
 use owncord_voice_api::{
-    CameraProblem, CameraQuality, CameraState, DeviceId, FakeVoiceEngine, VideoFormat,
+    CameraProblem, CameraQuality, CameraState, DeviceId, FakeVoiceEngine, VideoFormat, VideoRules,
     VideoSettings, VoiceDirective, VoiceError, VoiceOutputKind, VoiceOwner,
 };
 use serde_json::{Value, json};
@@ -46,12 +46,16 @@ fn asked(engine: &FakeVoiceEngine, of: VoiceOwner) -> Vec<bool> {
     engine.directives().into_iter().filter_map(of).collect()
 }
 
-fn caps(engine: &FakeVoiceEngine, of: VoiceOwner) -> Vec<u64> {
+fn rules(engine: &FakeVoiceEngine, of: VoiceOwner) -> Vec<VideoRules> {
     let of = |d| match d {
-        VoiceDirective::SetVideoCap { owner, bps } if owner == of => Some(bps),
+        VoiceDirective::SetVideoRules { owner, rules } if owner == of => Some(rules),
         _ => None,
     };
     engine.directives().into_iter().filter_map(of).collect()
+}
+
+fn caps(engine: &FakeVoiceEngine, of: VoiceOwner) -> Vec<u64> {
+    rules(engine, of).into_iter().map(|r| r.cap).collect()
 }
 
 fn frames(server: &FakeServer) -> Vec<Value> {
@@ -307,6 +311,35 @@ async fn the_video_limit_reaches_the_call() {
     limit(0);
     settle().await;
     assert_eq!(caps(&engine, other), [2_000_000, 0]);
+    h.shutdown().await;
+}
+
+/// The server's switch for video repair reaches the call when an admin turns
+/// it, and each later call from its start.
+#[tokio::test(start_paused = true)]
+async fn the_video_repair_reaches_the_call() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let (sid, call) = held_call(&server, &h).await;
+    let switch = |on: bool| {
+        let settings = json!({"settings": {"voice_video_fec_enabled": on}});
+        server.broadcast("server_settings", settings);
+    };
+    let repairs = |of| -> Vec<bool> { rules(&engine, of).into_iter().map(|r| r.repair).collect() };
+    switch(false);
+    settle().await;
+    assert!(repairs(call).is_empty(), "off, as a call starts");
+    switch(true);
+    settle().await;
+    assert_eq!(repairs(call), [true]);
+    h.join_voice(sid, ChannelId::new(11).unwrap()).unwrap();
+    until("switched", || owner(&h, sid).is_some_and(|o| o != call)).await;
+    let other = owner(&h, sid).unwrap();
+    assert_eq!(repairs(other), [true]);
+    switch(false);
+    settle().await;
+    assert_eq!(repairs(other), [true, false]);
     h.shutdown().await;
 }
 

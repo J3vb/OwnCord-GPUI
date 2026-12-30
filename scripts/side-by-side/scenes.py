@@ -91,7 +91,7 @@ SCENES = (
     Scene("forum", go("ideas"), "Crash on start"),
     Scene("forum-new-post", go("ideas") + (("click", 1198, 147),), "Cancel",
           rust=go("ideas") + (("on", "New Post"),)),
-    settings("account", "Account", "Password", rust_see="Username"),
+    settings("account", "Account", "Password"),
     settings("privacy", "Privacy", "Direct messages"),
     settings("uploads", "My uploads", "uploads"),
     settings("appearance", "Appearance", "Theme"),

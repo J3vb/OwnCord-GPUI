@@ -30,28 +30,44 @@ const SWITCHES: [Setting; 6] = [
         Key::ImagesAnimateDesc,
     ),
     Setting::noted(
-        registry::ANIMATE_EMOJI,
-        Key::ImagesAnimateEmoji,
-        Key::ImagesAnimateEmojiDesc,
-    ),
-    Setting::noted(
         registry::SEND_GIFS_AT_ONCE,
         Key::ImagesSendGifs,
         Key::ImagesSendGifsDesc,
+    ),
+    Setting::noted(
+        registry::ANIMATE_EMOJI,
+        Key::ImagesAnimateEmoji,
+        Key::ImagesAnimateEmojiDesc,
     ),
 ];
 
 /// Which buttons a message box shows.
 const BUTTONS: [Setting; 5] = [
-    Setting::new(registry::EMOJI_BUTTON, Key::ImagesEmojiButton),
-    Setting::new(registry::STICKER_BUTTON, Key::ImagesStickerButton),
+    Setting::noted(
+        registry::EMOJI_BUTTON,
+        Key::ImagesEmojiButton,
+        Key::ImagesEmojiButtonDesc,
+    ),
+    Setting::noted(
+        registry::STICKER_BUTTON,
+        Key::ImagesStickerButton,
+        Key::ImagesStickerButtonDesc,
+    ),
     Setting::noted(
         registry::GIF_BUTTON,
         Key::ImagesGifButton,
         Key::ImagesGifButtonDesc,
     ),
-    Setting::new(registry::POLL_BUTTON, Key::ImagesPollButton),
-    Setting::new(registry::VOICE_BUTTON, Key::ImagesVoiceButton),
+    Setting::noted(
+        registry::POLL_BUTTON,
+        Key::ImagesPollButton,
+        Key::ImagesPollButtonDesc,
+    ),
+    Setting::noted(
+        registry::VOICE_BUTTON,
+        Key::ImagesVoiceButton,
+        Key::ImagesVoiceButtonDesc,
+    ),
 ];
 
 const RESET: Setting = Setting::noted("", Key::ImagesReset, Key::ImagesResetDesc);

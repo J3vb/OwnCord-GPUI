@@ -89,6 +89,22 @@ impl<T: Document> DocFile<T> {
         }
     }
 
+    /// Loads `path` as [`Self::load`] does, treating a document that is not
+    /// `within` its caps as corrupt.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::load`].
+    pub fn load_within(path: &Path, within: fn(&T) -> bool) -> Result<Self, PersistError> {
+        let doc = Self::load(path)?;
+        if within(&doc.value) {
+            return Ok(doc);
+        }
+        Err(PersistError::Corrupt {
+            file: file_name(path),
+        })
+    }
+
     /// Decodes `bytes` as the content of `path`.
     ///
     /// # Errors

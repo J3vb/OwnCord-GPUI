@@ -33,6 +33,16 @@ impl Navigator {
         std::mem::take(&mut self.devices_requested)
     }
 
+    /// The Account tab, once it shows, opens Edit profile.
+    pub fn request_profile_editor(&mut self) {
+        self.profile_editor_requested = true;
+    }
+
+    /// Whether Edit profile was asked for since the last call.
+    pub fn take_profile_editor_request(&mut self) -> bool {
+        std::mem::take(&mut self.profile_editor_requested)
+    }
+
     /// Closes the settings window. Returns whether it was open.
     pub fn close_settings(&mut self) -> bool {
         self.settings_close_requested = false;

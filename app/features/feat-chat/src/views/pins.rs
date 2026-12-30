@@ -10,12 +10,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
     px,
 };
 use owncord_client::types::{ChannelId, MessageId, MessageRow, SessionId};
-use owncord_ui::kit::IconName;
+use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{ConnectionBadge, Popout, ShownAgain};
@@ -305,7 +305,7 @@ fn cards(
             .into_any_element()
     };
     let mut body = match &list.rows {
-        Some(rows) if rows.is_empty() => vec![note(Key::PinsEmpty, "pins-empty")],
+        Some(rows) if rows.is_empty() => vec![empty(cx)],
         Some(_) => Vec::new(),
         None if list.failed => {
             let failed = note(Key::PinsLoadFailed, "pins-failed");
@@ -318,6 +318,24 @@ fn cards(
     }
     body.extend(blocked::line(list.slot, shown.left_out, cx));
     body
+}
+
+/// What a channel without pins says, as the current client does.
+fn empty(cx: &App) -> AnyElement {
+    let t = *Theme::of(cx);
+    div()
+        .debug_selector(|| "pins-empty".into())
+        .px(px(20.))
+        .py(px(40.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(t.space.s4)
+        .text_align(gpui::TextAlign::Center)
+        .text_color(t.colors.text_muted)
+        .child(icon(IconName::Pin).size(px(20.)).opacity(0.4))
+        .child(Text::new(Key::PinsEmpty).resolve())
+        .into_any_element()
 }
 
 /// The open thread's pinned messages, dropped down under its header over the

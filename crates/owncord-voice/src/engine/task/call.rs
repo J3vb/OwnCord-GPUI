@@ -106,6 +106,12 @@ impl LiveRoom {
             .map_or_else(Vec::new, |r| r.receive_video(wanted))
     }
 
+    pub(super) fn repair_video(&self, on: bool) {
+        if let Some(r) = &self.0 {
+            r.repair_video(on);
+        }
+    }
+
     pub(super) fn receive_sounds(&self, wanted: WantedSounds) {
         if let Some(r) = &self.0 {
             r.receive_sounds(wanted);
@@ -290,6 +296,8 @@ pub(super) enum Done {
     Counted {
         id: u64,
         counters: Option<Box<RoomCounters>>,
+        /// How this client's camera goes, when it is sent.
+        camera: Option<StreamCounters>,
     },
     /// A reading of a camera or screen in room `id` ended.
     StreamRead {

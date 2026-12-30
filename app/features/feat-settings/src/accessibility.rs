@@ -87,7 +87,7 @@ pub(crate) fn page(
         section(Key::AccessMotion, [reduce, sync], cx),
         section(
             Key::AccessReadability,
-            [contrast, large, size, underline],
+            [contrast, large, underline, size],
             cx,
         ),
         section(Key::AccessColours, [saturation], cx),

@@ -318,7 +318,11 @@ impl SharePicker {
                             .text_size(t.text.sm)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(c.text_normal)
-                            .child(words(Key::ShareItsSound))
+                            .child(words(if self.asks.is_some() {
+                                Key::ShareAllSound
+                            } else {
+                                Key::ShareItsSound
+                            }))
                             .child(
                                 div().debug_selector(|| "share-sound".into()).child(
                                     Toggle::new("share-sound", choice.sound)
@@ -385,7 +389,30 @@ impl Render for SharePicker {
         let changing = self.instead.is_some();
         let choices = (!changing).then(|| self.choices(cx));
         let narrow = room.width < px(NARROW);
-        let body = if narrow {
+        let asks = self.asks.is_some();
+        let body = if asks {
+            div().child(
+                div()
+                    .id("share-how")
+                    .debug_selector(|| "share-how".into())
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(room.height - px(120.))
+                    .overflow_y_scroll()
+                    .p(t.space.s4)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space.s3)
+                    .child(
+                        div()
+                            .debug_selector(|| "share-windows-asks".into())
+                            .text_size(t.text.sm)
+                            .text_color(c.text_muted)
+                            .child(words(Key::ShareWindowsAsks)),
+                    )
+                    .children(choices),
+            )
+        } else if narrow {
             let below = choices.map(|d| d.flex_none().mt(t.space.s2).into_any_element());
             div().child(self.list(true, below, cx))
         } else {
@@ -411,8 +438,8 @@ impl Render for SharePicker {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close(cx)))
-            .w(px(800.).min(room.width))
-            .h(px(600.).min(room.height))
+            .w(px(if asks { 560. } else { 800. }).min(room.width))
+            .when(!asks, |d| d.h(px(600.).min(room.height)))
             .flex()
             .flex_col()
             .rounded(t.radius.lg)

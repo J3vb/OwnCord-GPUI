@@ -10,18 +10,18 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, BoxShadow, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 
 use super::menu_entries::ICON_ROOM;
 use crate::components::{emoji_or_text, eyebrow};
-use crate::kit::{MenuHandler, tooltip};
+use crate::kit::{IconName, MenuHandler, icon, tooltip};
 use crate::text::Text;
-use crate::theme::Theme;
+use crate::theme::{Theme, ThemeTokens};
 use crate::{EmojiPicture, focus_ring};
 
 /// The kit's padding round the entries and inside each, and the room it keeps
@@ -36,11 +36,34 @@ const HEAD_NAME: f32 = 220.;
 const TILE_HEIGHT: f32 = 30.;
 const TILE_EMOJI: f32 = 18.;
 
+/// A square tile with a picture over its word, as the "+" of a message box
+/// shows them; the sizes are those of the current client's
+/// `bottom-sheet.css`.
+const BIG: (f32, f32) = (96., 84.);
+const BIG_GAP: f32 = 6.;
+const BIG_CIRCLE: f32 = 44.;
+
+/// The colour of a big tile's icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TileInk {
+    /// Muted, as most.
+    Plain,
+    /// The accent.
+    Accent,
+    /// Yellow.
+    Yellow,
+}
+
+#[derive(Clone)]
+enum Face {
+    Emoji(SharedString, Option<EmojiPicture>),
+    Big(IconName, TileInk),
+}
+
 /// One button of the row.
 #[derive(Clone)]
 pub struct MenuTile {
-    emoji: SharedString,
-    picture: Option<EmojiPicture>,
+    face: Face,
     label: SharedString,
     on: bool,
     press: MenuHandler,
@@ -56,12 +79,31 @@ impl MenuTile {
         press: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
-            emoji,
-            picture,
+            face: Face::Emoji(emoji, picture),
             label: label.resolve(),
             on: false,
             press: Rc::new(press),
         }
+    }
+
+    /// A large tile with `icon` over `label`.
+    pub fn big(
+        icon: IconName,
+        ink: TileInk,
+        label: Text,
+        press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            face: Face::Big(icon, ink),
+            label: label.resolve(),
+            on: false,
+            press: Rc::new(press),
+        }
+    }
+
+    /// What a press does.
+    pub fn activate(&self, window: &mut Window, cx: &mut App) {
+        (self.press)(window, cx);
     }
 
     /// Whether it is chosen already: a press takes that back.
@@ -209,72 +251,144 @@ struct Tiles {
 impl RenderOnce for Tiles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let c = t.colors;
         let lit = window.text_style().color == cx.theme().accent_foreground;
         self.at.lit.set(lit);
         let ring = (lit && window.last_input_was_keyboard()).then(|| focus_ring(cx));
         let here = self.at.tile.get();
+        let big = matches!(self.tiles.first().map(|t| &t.face), Some(Face::Big(..)));
+        let (height, gap) = if big {
+            (BIG.1 + BIG_GAP, BIG_GAP)
+        } else {
+            (TILE_HEIGHT, 6.)
+        };
         div()
             .debug_selector(|| "menu-tiles".into())
             .flex_1()
-            .h(px(TILE_HEIGHT))
+            .h(px(height))
             // Over the whole entry: the highlight is on one button, not on all.
             .my(px(-EDGE))
             .ml(px(-to_edge(self.icons)))
             .mr(px(-INNER))
             .bg(cx.theme().popover)
             .flex()
+            .when(big, |d| d.px(px(EDGE)))
             .children(self.tiles.iter().enumerate().map(|(n, tile)| {
                 let (entered, pressed) = (Rc::clone(&self.at), Rc::clone(&self.at));
+                let ring = ring.clone().filter(|_| n == here);
                 div()
                     .id(("menu-tile", n))
                     .debug_selector(move || format!("menu-tile-{n}"))
-                    .flex_1()
-                    .h_full()
-                    .py(px(1.))
+                    .map(|d| {
+                        if big {
+                            d.py(px(gap / 2.))
+                        } else {
+                            d.flex_1().h_full().py(px(1.))
+                        }
+                    })
                     // Half of the gap on each side: a press between two
                     // buttons is one of them.
-                    .when(n > 0, |d| d.pl(px(3.)))
-                    .when(n + 1 < self.tiles.len(), |d| d.pr(px(3.)))
+                    .when(n > 0, |d| d.pl(px(gap / 2.)))
+                    .when(n + 1 < self.tiles.len(), |d| d.pr(px(gap / 2.)))
                     .cursor_pointer()
-                    .tooltip(tooltip(tile.label.clone()))
+                    .when(!big, |d| d.tooltip(tooltip(tile.label.clone())))
                     .on_mouse_move(move |_, _, _| entered.tile.set(n))
                     // The entry is what is clicked; this says which button.
                     .on_mouse_down(MouseButton::Left, move |_, _, _| pressed.tile.set(n))
-                    .child(
-                        div()
-                            .relative()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(t.radius.sm)
-                            .bg(if tile.on { c.bg_active } else { c.bg_tertiary })
-                            .border_1()
-                            .border_color(if tile.on { c.accent } else { c.border_control })
-                            // Colour is not the only sign of one that is given.
-                            .when(tile.on, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .right(px(3.))
-                                        .text_size(t.text.xxs)
-                                        .text_color(c.accent_text)
-                                        .child("\u{2713}"),
-                                )
-                            })
-                            .hover(move |s| s.bg(c.bg_hover))
-                            .when_some(ring.clone().filter(|_| n == here), |d, ring| d.shadow(ring))
-                            .text_size(px(TILE_EMOJI))
-                            .child(emoji_or_text(
-                                tile.picture.clone(),
-                                tile.emoji.clone(),
-                                px(TILE_EMOJI),
-                            )),
-                    )
+                    .child(match &tile.face {
+                        Face::Emoji(emoji, picture) => {
+                            small_face(emoji, picture.as_ref(), tile.on, ring, &t)
+                        }
+                        Face::Big(name, ink) => big_face(*name, *ink, tile.label.clone(), ring, &t),
+                    })
             }))
     }
+}
+
+/// An emoji in a low button.
+fn small_face(
+    emoji: &SharedString,
+    picture: Option<&EmojiPicture>,
+    on: bool,
+    ring: Option<Vec<BoxShadow>>,
+    t: &ThemeTokens,
+) -> gpui::Div {
+    let c = t.colors;
+    div()
+        .relative()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(t.radius.sm)
+        .bg(if on { c.bg_active } else { c.bg_tertiary })
+        .border_1()
+        .border_color(if on { c.accent } else { c.border_control })
+        // Colour is not the only sign of one that is given.
+        .when(on, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right(px(3.))
+                    .text_size(t.text.xxs)
+                    .text_color(c.accent_text)
+                    .child("\u{2713}"),
+            )
+        })
+        .hover(move |s| s.bg(c.bg_hover))
+        .when_some(ring, |d, ring| d.shadow(ring))
+        .text_size(px(TILE_EMOJI))
+        .child(emoji_or_text(
+            picture.cloned(),
+            emoji.clone(),
+            px(TILE_EMOJI),
+        ))
+}
+
+/// A square tile: the icon in a circle over the word.
+fn big_face(
+    name: IconName,
+    ink: TileInk,
+    label: SharedString,
+    ring: Option<Vec<BoxShadow>>,
+    t: &ThemeTokens,
+) -> gpui::Div {
+    let c = t.colors;
+    let ink = match ink {
+        TileInk::Plain => c.text_muted,
+        TileInk::Accent => c.accent,
+        TileInk::Yellow => c.yellow,
+    };
+    div()
+        .w(px(BIG.0))
+        .h(px(BIG.1))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .rounded(t.radius.lg)
+        .bg(c.bg_primary)
+        .hover(move |s| s.bg(c.bg_active))
+        .when_some(ring, |d, ring| d.shadow(ring))
+        .child(
+            div()
+                .size(px(BIG_CIRCLE))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(c.bg_input)
+                .text_color(ink)
+                .child(icon(name).size(px(22.))),
+        )
+        .child(
+            div()
+                .text_size(t.text.sm)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.text_normal)
+                .child(label),
+        )
 }
 
 #[cfg(test)]
