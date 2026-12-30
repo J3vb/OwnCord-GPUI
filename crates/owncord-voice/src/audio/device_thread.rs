@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
-use owncord_voice_api::{DeviceId, DeviceInfo, DeviceStatus};
+use owncord_voice_api::{DeviceId, DeviceInfo, DeviceStatus, MicPreview};
 
 use super::backend::{Backend, BackendError, Direction, InputCallback, StreamHealth};
 use super::capture::Sender;
@@ -103,8 +103,13 @@ impl DeviceThread {
             self.input.forgive();
             self.output.forgive();
         }
-        if self.wanted.watch && !before.watch && self.wanted.call.is_none() {
-            self.input.forgive();
+        if self.wanted.preview != before.preview && self.wanted.call.is_none() {
+            if before.preview == MicPreview::Off {
+                self.input.forgive();
+            }
+            if self.wanted.preview == MicPreview::Hear {
+                self.output.forgive();
+            }
         }
         let input = before.selection.input != self.wanted.selection.input;
         let output = before.selection.output != self.wanted.selection.output;
@@ -114,7 +119,12 @@ impl DeviceThread {
         if output {
             self.output.forgive();
         }
-        if input || output {
+        // What was reported stays, so that it is taken back once one works.
+        let asked = before.mic_asks != self.wanted.mic_asks;
+        if asked {
+            self.input.retry();
+        }
+        if input || output || asked {
             self.refresh();
         }
         input || output
@@ -160,9 +170,11 @@ impl DeviceThread {
             // whoever watches it.
             Direction::Input => match self.wanted.call {
                 Some(_) => self.wanted.capture,
-                None => self.wanted.watch,
+                None => self.wanted.preview != MicPreview::Off,
             },
-            Direction::Output => self.wanted.call.is_some(),
+            Direction::Output => {
+                self.wanted.call.is_some() || self.wanted.preview == MicPreview::Hear
+            }
         }
     }
 
@@ -273,9 +285,14 @@ impl DeviceThread {
     }
 
     /// Logs glitches (at most once a minute per direction) and reports a
-    /// failed direction working once its stream has run for [`SETTLE`].
+    /// failed direction working once its stream has run for [`SETTLE`]. A
+    /// microphone test can be heard once both are open.
     fn watch(&mut self, now: Instant) {
         let call = self.wanted.call;
+        let both = self.input.open.is_some() && self.output.open.is_some();
+        if both && call.is_none() && self.wanted.preview == MicPreview::Hear {
+            self.shared.hear_self.set_failed(false);
+        }
         for direction in [Direction::Input, Direction::Output] {
             let lane = self.lane(direction);
             let Some(open) = lane.open.as_mut() else {
@@ -312,6 +329,9 @@ impl DeviceThread {
             _ => DeviceStatus::Failed,
         };
         let call = self.wanted.call;
+        if call.is_none() && self.wanted.preview == MicPreview::Hear {
+            self.shared.hear_self.set_failed(true);
+        }
         let lane = self.lane(direction);
         lane.left = None;
         if !std::mem::replace(&mut lane.reported, true) {

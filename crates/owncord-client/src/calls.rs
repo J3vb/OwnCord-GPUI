@@ -95,15 +95,11 @@ impl ClientHandle {
         // Before the join: until the server answers, a second one would
         // replace the first.
         let Some(_calling) = Calling::begin(self, (session, channel)) else {
-            if camera {
-                self.voice().camera_in(session, channel);
-            }
+            self.voice().camera_in(session, channel, camera);
             return Ok(DmCallOutcome::AlreadyCalling);
         };
         let join = self.join_voice(session, channel)?;
-        if camera {
-            self.voice().camera_in(session, channel);
-        }
+        self.voice().camera_in(session, channel, camera);
         if !self.media_connected(join).await {
             return Ok(DmCallOutcome::NotJoined);
         }
@@ -218,7 +214,16 @@ impl ClientHandle {
         session: SessionId,
         channel: ChannelId,
     ) -> Result<RequestId, ClientError> {
+        self.answer((session, channel), false)
+    }
+
+    fn answer(
+        &self,
+        (session, channel): (SessionId, ChannelId),
+        camera: bool,
+    ) -> Result<RequestId, ClientError> {
         let request = self.join_voice(session, channel)?;
+        self.voice().camera_in(session, channel, camera);
         let _ = self.call_action(session, CallAction::Answered { channel });
         Ok(request)
     }
@@ -233,8 +238,6 @@ impl ClientHandle {
         session: SessionId,
         channel: ChannelId,
     ) -> Result<RequestId, ClientError> {
-        let request = self.answer_dm_call(session, channel)?;
-        self.voice().camera_in(session, channel);
-        Ok(request)
+        self.answer((session, channel), true)
     }
 }

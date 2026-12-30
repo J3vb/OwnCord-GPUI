@@ -23,6 +23,7 @@ mod keep_focus;
 pub mod kept_secret;
 pub mod keybinds;
 mod keyed_rows;
+mod mic_test;
 pub mod microphone;
 pub mod my_uploads;
 mod narrow;
@@ -49,6 +50,7 @@ mod theme_preview;
 mod trusted_servers;
 mod trusted_sites;
 pub mod update_button;
+mod voice_buffer;
 pub mod voice_keys;
 pub mod whats_new;
 pub mod window;
@@ -78,7 +80,7 @@ use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use first_start::FirstStart;
 pub use kept_secret::KeptSecret;
-pub use microphone::MicMeter;
+pub use mic_test::{MicMeter, RunningMicTest};
 pub use shortcut_list::Shortcuts;
 pub use sign_in_notice::SignInNotice;
 pub use update_button::UpdateButton;
@@ -100,6 +102,12 @@ pub trait SettingsActions: 'static {
     /// Opens the microphone for its level until the result is dropped, in a
     /// call or not; `None` where there is none to watch.
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
+        None
+    }
+
+    /// Lets the user hear themselves until the result is dropped; `None`
+    /// where they cannot.
+    fn test_microphone(&self) -> Option<Box<dyn RunningMicTest>> {
         None
     }
 

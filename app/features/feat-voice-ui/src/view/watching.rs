@@ -2,9 +2,9 @@
 //! moves on it: what arrives, who watches, and how loud it plays.
 
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 use owncord_client::types::{SharedSound, SoundSource, UserId, VideoKind, VideoSource};
 use owncord_ui::kit::{IconName, icon, tooltip};
@@ -12,8 +12,9 @@ use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
 use owncord_viewmodel::{CallGrid, CallPerson, StreamEnded};
 
 use super::call_view::CallView;
+use super::plate::{dark, shown_name, tile_line};
+use super::stream_info::StreamChip;
 use super::surface::{Quality, Surface};
-use super::tile::{dark, shown_name, tile_line};
 use crate::people::shared_volumes::Volume;
 
 /// So many names are listed; the rest is counted.
@@ -66,8 +67,9 @@ pub(crate) fn ended_cover(grid: &CallGrid, source: VideoSource, cx: &App) -> Opt
     Some(
         words
             .debug_selector(|| "stream-ended".into())
-            .bg(t.colors.bg_tertiary)
-            .rounded(t.radius.md),
+            .bg(t.colors.bg_secondary)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.colors.text_normal),
     )
 }
 
@@ -77,22 +79,32 @@ pub(crate) fn say_ended(over: &StreamEnded, cx: &mut App) {
     Toast::new(ToastKind::Info, ended_text(&over.who)).show_in_call(cx);
 }
 
-pub(crate) fn chip(glyph: IconName, words: SharedString, cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    dark(cx)
-        .h(px(24.))
+/// How many watch the screen of `user`, and in its tooltip who.
+pub(crate) fn viewers_badge(
+    grid: &CallGrid,
+    user: UserId,
+    cx: &App,
+) -> Option<gpui::Stateful<gpui::Div>> {
+    let who = grid.viewers(user);
+    let all = names(&who, Key::WatchViewers, Key::WatchViewersMore)?;
+    let badge = dark(cx)
         .px(px(7.))
+        .py(px(3.))
         .flex()
         .items_center()
-        .gap(px(6.))
-        .text_size(t.text.sm)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(icon(glyph).size(px(14.)))
-        .child(words)
+        .gap(px(4.))
+        .text_size(Theme::of(cx).text.xs)
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(icon(IconName::Eye).size(px(14.)))
+        .child(who.len().to_string())
+        .id("tile-viewers")
+        .debug_selector(|| "tile-viewers".into())
+        .tooltip(tooltip(all));
+    Some(badge)
 }
 
-/// The volume at the bottom right of a picture.
-pub(crate) fn volume_strip(line: gpui::Div, cx: &App) -> AnyElement {
+/// The volume at the bottom right of a picture, `foot` px over its foot.
+pub(crate) fn volume_strip(line: gpui::Div, foot: f32, cx: &App) -> AnyElement {
     div()
         .id("stream-volume")
         .debug_selector(|| "stream-volume".into())
@@ -101,16 +113,9 @@ pub(crate) fn volume_strip(line: gpui::Div, cx: &App) -> AnyElement {
         .on_click(|_, _, cx| cx.stop_propagation())
         .absolute()
         .right(px(6.))
-        .bottom(px(6.))
+        .bottom(px(foot))
         .max_w(gpui::relative(0.55))
-        .child(
-            dark(cx)
-                .h(px(30.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .child(line.w(px(180.))),
-        )
+        .child(dark(cx).rounded_full().child(line))
         .into_any_element()
 }
 
@@ -124,6 +129,7 @@ pub(crate) fn chips(
 ) -> gpui::Div {
     let row = div()
         .flex_1()
+        .items_center()
         .min_w_0()
         .h(px(24.))
         .overflow_hidden()
@@ -134,27 +140,37 @@ pub(crate) fn chips(
         return row;
     }
     let quality = surface.and_then(|s| s.read(cx).chip().cloned());
-    let who = grid.viewers(source.user);
-    let viewers = names(&who, Key::WatchViewers, Key::WatchViewersMore).map(|names| {
-        chip(IconName::Eye, who.len().to_string().into(), cx)
-            .id("tile-viewers")
-            .debug_selector(|| "tile-viewers".into())
-            .tooltip(tooltip(names))
-    });
-    row.children(quality).children(viewers)
+    row.children(quality)
+        .children(viewers_badge(grid, source.user, cx))
 }
 
 impl CallView {
-    /// The chips at the top left of a tile.
-    pub(crate) fn chips(&self, source: VideoSource, cx: &App) -> gpui::Div {
-        chips(self.grid(cx), source, self.surface(source), cx)
+    /// Who watches the screen `source`.
+    pub(super) fn viewers(
+        &self,
+        source: VideoSource,
+        cx: &App,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        let screen = source.kind == VideoKind::Screen;
+        (screen.then(|| viewers_badge(self.grid(cx), source.user, cx))).flatten()
     }
 
-    /// The volume of the screen `source` over its picture.
-    pub(crate) fn stream_volume(&self, source: VideoSource, cx: &App) -> Option<AnyElement> {
+    /// The size and rate of the screen `source`, while it plays.
+    pub(super) fn quality(&self, source: VideoSource, cx: &App) -> Option<Entity<StreamChip>> {
+        self.surface(source)?.read(cx).chip().cloned()
+    }
+
+    /// The volume of the screen `source` over its picture, `foot` px over its
+    /// foot.
+    pub(super) fn stream_volume(
+        &self,
+        source: VideoSource,
+        foot: f32,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let screen = source.kind == VideoKind::Screen;
         let volume = self.volume(stream(source.user)).filter(|_| screen)?;
-        Some(volume_strip(volume.line(&self.music, cx), cx))
+        Some(volume_strip(volume.pill(&self.music, cx), foot, cx))
     }
 
     /// One slider for each shared sound the user hears in this view, where

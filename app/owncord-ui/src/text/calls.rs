@@ -5,10 +5,28 @@ keys! {
     CallAccept = "Accept";
     /// "Decline" on a call that rings.
     CallDecline = "Decline";
-    /// `seconds`: how long it still rings.
-    CallIsCallingYou = "is calling you · {seconds} s";
-    /// In a group; `name` calls, `seconds` as above.
-    CallGroupIsCalling = "{name} is calling · {seconds} s";
+    /// On the card of a call that rings: picks up with the camera on.
+    CallJoinWithVideo = "Join with video";
+    /// Over the card of a call that rings.
+    CallCardDirect = "Incoming call · Direct";
+    /// The same in a group.
+    CallCardGroup = "Incoming call · Group";
+    /// Who calls, on that card.
+    CallCardCalls = "{name} is calling";
+    /// Under it.
+    CallCardIncoming = "Incoming call";
+    /// The last message of the conversation, on that card.
+    CallCardLast = "Last message: {text}";
+    /// The keys that answer, on that card.
+    CallCardAcceptKey = "Ctrl+Enter";
+    /// What that key does.
+    CallCardAcceptWord = "accept";
+    /// The other key.
+    CallCardDeclineKey = "Esc";
+    /// What that key does.
+    CallCardDeclineWord = "decline";
+    /// A call is picked up while its server is away.
+    CallNoAnswerNow = "Can't answer while reconnecting";
     /// "Calling {name}…".
     CallCalling = "Calling {name}…";
     /// Under the room of a call while another server is on screen.
@@ -21,20 +39,14 @@ keys! {
     CallDeclined = "{name} declined the call";
     /// "{name} declined".
     CallDeclinedShort = "{name} declined";
-    /// "Declined", where the name stands beside it.
-    CallDeclinedWord = "Declined";
     /// "{name} didn't answer".
     CallNoAnswer = "{name} didn't answer";
     /// "No answer".
     CallNoAnswerShort = "No answer";
     /// "{name} is offline".
     CallPeerOffline = "{name} is offline";
-    /// "Offline", as above.
-    CallOfflineWord = "Offline";
     /// The user's own ring never went out.
     CallNotRung = "Your call did not go out";
-    /// The same in a word.
-    CallNotRungWord = "Not sent";
     /// "You're still in the call, so {name} can join later".
     CallStillIn = "You're still in the call, so {name} can join later.";
     /// "Ring again".
@@ -43,8 +55,6 @@ keys! {
     CallNotIn = "Not in call";
     /// "{name} left the call".
     CallPeerLeft = "{name} left the call";
-    /// "Left", where the name stands beside it.
-    CallPeerLeftWord = "Left";
     /// "{name} is calling…".
     CallIsCalling = "{name} is calling…";
     /// "Voice call".
@@ -57,6 +67,8 @@ keys! {
     CallLiveOne = "{name} is in a call";
     /// "{count} people are in a call".
     CallLiveMany = "{count} people are in a call";
+    /// Over what joining that call does.
+    CallInProgress = "Call in progress";
     /// "Join to talk".
     CallJoinHint = "Join to talk.";
     /// "Joining leaves {channel}".
@@ -67,8 +79,6 @@ keys! {
     CallSwitch = "Switch to this call";
     /// "{name} is speaking".
     CallSpeaking = "{name} is speaking";
-    /// "Speaking", under the time of a call.
-    CallSpeakingWord = "Speaking";
     /// "Leave call".
     CallLeave = "Leave call";
     /// "Collapse".
@@ -77,6 +87,10 @@ keys! {
     CallUnfold = "Expand";
     /// "You".
     CallYou = "You";
+    /// Your own camera: "alice (You)".
+    CallTileYou = "{name} (You)";
+    /// A shared screen: "alice (Screen)".
+    CallTileScreen = "{name} (Screen)";
     /// "Resize call".
     CallResize = "Resize call";
     /// The button that calls a DM.
@@ -92,7 +106,7 @@ keys! {
     /// "Grid".
     CallGrid = "Grid";
     /// Why Stage cannot be used.
-    CallStageHint = "Watch a stream or show your camera to use Stage.";
+    CallStageHint = "Watch a stream or show your camera to use Stage";
     /// The edge between the call and its chat.
     CallChatResize = "Drag to resize the chat";
     /// "Chat": the chat beside the call.
@@ -100,11 +114,11 @@ keys! {
     /// "View": the call view's menu.
     CallView = "View";
     /// A View menu entry.
-    CallViewPeople = "Show people without video";
+    CallViewPeople = "Show non-video participants";
     /// A View menu entry.
     CallViewSelf = "Show my camera";
     /// A View menu entry.
-    CallViewStrip = "Show the people strip";
+    CallViewStrip = "Show participant strip";
     /// Who shares a screen.
     CallSharingOne = "{name} is sharing their screen";
     /// Who shares a screen.
@@ -122,40 +136,44 @@ keys! {
     /// The user's own tile until its first picture.
     CallCameraStarting = "Turning on your camera\u{2026}";
     /// The arrow on the camera button.
-    CallCameraPick = "Choose a camera";
+    CallCameraPick = "Choose camera";
     /// The first entry of the camera list.
-    CallCameraDefault = "Default camera";
+    CallCameraDefault = "Default";
     /// The camera list without a camera.
     CallCameraNone = "No camera found";
     /// "People" under its button.
     CallPeople = "People";
+    /// Closes the strip with the people without video.
+    CallPeopleHide = "Hide people";
+    /// Opens it.
+    CallPeopleShow = "Show people";
+    /// The call view goes and the channel's chat has the whole pane.
+    CallShowChat = "Show chat";
+    /// Hides the chat beside the call.
+    CallChatHide = "Hide chat";
     /// "Leave" under its button.
     CallLeaveShort = "Leave";
     /// The call, while its channel or conversation has no name here.
     CallUnnamed = "Voice channel";
     /// Why the display stays on, where the system shows that.
     CallShowsPictures = "Video in a call";
-    /// The call bar's middle: channel and people.
-    CallLine = "{channel} \u{00b7} {count} in call";
-    /// A shared screen that is not watched.
+    /// A video that is not watched.
     CallWatch = "Watch stream";
-    /// A camera that does not play.
-    CallShowCamera = "Show camera";
     /// Stops a stream.
     CallStopWatching = "Stop watching";
-    /// Stops somebody's camera.
-    CallStopCamera = "Hide camera";
+    /// Takes the tile off the stage.
+    CallBackToGrid = "Back to grid";
+    /// Opens the menu of somebody's tile.
+    CallTileMore = "More options for {name}";
+    /// On a camera's tile.
+    CallCam = "CAM";
     /// Pins a tile.
     CallPin = "Pin";
     /// Unpins a tile.
     CallUnpin = "Unpin";
     /// A tile over the whole screen.
-    CallFullScreen = "Full screen (F)";
-    /// Back from it.
-    CallExitFullScreen = "Exit full screen (F)";
-    /// A tile menu entry.
     CallMenuFullScreen = "Full screen";
-    /// Back from it: a tile menu entry and a button.
+    /// Back from it.
     CallMenuExitFullScreen = "Exit full screen";
     /// A tile menu entry.
     CallToStage = "Put on stage";
@@ -173,8 +191,6 @@ keys! {
     CallHideSelf = "Hide my camera";
     /// A video without the call's encryption.
     CallRefused = "This video is not encrypted, so OwnCord does not show it.";
-    /// The call view of a call with nobody else.
-    CallAlone = "You are the only one here";
     /// Shows a tile in a window of its own.
     CallPopOut = "Pop out";
     /// In place of a tile that is in a window of its own.

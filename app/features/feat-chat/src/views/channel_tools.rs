@@ -81,8 +81,41 @@ fn dm_button(
     Some(div().debug_selector(move || id.into()).child(button))
 }
 
-/// The end of the header. A direct message has the buttons that call;
-/// Threads is there only where the channel has them.
+/// Shows or hides the chat beside the call, while the pane shows a call whose
+/// channel has a chat.
+fn call_chat_button(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<Div> {
+    let m = shell.models.read(cx);
+    let (session, channel) = m.voice.read(cx).place()?;
+    if !(m.call_open(cx) && m.voice_chat_on(session, channel, cx)) {
+        return None;
+    }
+    let shown = m.call_grid.read(cx).choices().chat;
+    let label = if shown {
+        Key::CallChatHide
+    } else {
+        Key::CallShowChat
+    };
+    let me = cx.entity().downgrade();
+    let button = Button::tool(
+        "call-chat-toggle",
+        IconName::MessageSquare,
+        Text::new(label),
+        TOOL,
+        cx,
+    )
+    .lit(shown, cx)
+    .on_click(move |_, cx| {
+        me.update(cx, |s, cx| s.keep_call_chat(!shown, cx)).ok();
+    });
+    Some(
+        div()
+            .debug_selector(|| "call-chat-toggle".into())
+            .child(button),
+    )
+}
+
+/// The end of the header; `call` is the button that calls the other person
+/// of a direct message. Threads is there only where the channel has them.
 pub(super) fn channel_tools(
     shell: &ServerShell,
     window: &Window,
@@ -122,6 +155,7 @@ pub(super) fn channel_tools(
         .items_center()
         .gap(px(4.))
         .child(probe(Rc::clone(&shell.popout_buttons)))
+        .children(call_chat_button(shell, cx))
         .children(dm_button(shell, group, window, cx))
         .when(!shell.asks_age(), |d| {
             let (id, label) = ("toggle-pins", Key::PinsToggle);

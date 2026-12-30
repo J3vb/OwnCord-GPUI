@@ -1,6 +1,6 @@
 //! `ChatActions` over `ClientHandle`.
 
-mod ring;
+pub(crate) mod ring;
 
 use std::fmt::Display;
 
@@ -607,6 +607,9 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn retry_microphone(&self, _: &mut App) {
+        self.client.retry_microphone();
+    }
     fn answer_call_with_video(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.client.answer_dm_video_call(session, channel) {
             self.join_not_sent(e, (session, channel), JoinBy::VideoAnswer, cx);

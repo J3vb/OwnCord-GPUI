@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use owncord_proto::UserId;
 use owncord_voice_api::{
     AudioProcessing, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, MicLevel,
-    PeerVolume, TalkGate,
+    MicPreview, PeerVolume, TalkGate,
 };
 use tokio::sync::mpsc;
 
@@ -30,6 +30,7 @@ use super::backend::{Backend, BackendFactory};
 use super::beside::Beside;
 use super::capture::{CaptureShared, FrameSink, StageFactory};
 use super::device_thread::{COMMANDS, Cmd, DeviceThread};
+use super::hear_self::HearSelf;
 use super::host::CpalHost;
 use super::mixer::{MixerControl, PeerFeed, PeerKey, SharedMixer, Sound, mixer};
 use super::process::Processor;
@@ -53,15 +54,17 @@ pub(super) struct Wanted {
     pub(super) call: Option<u64>,
     /// The microphone is published and not muted: capture open.
     pub(super) capture: bool,
-    /// The settings show the microphone's level: capture open outside a
-    /// call too, with nowhere to send to.
-    pub(super) watch: bool,
+    /// What the settings do with the microphone outside a call: capture is
+    /// open for it, and playout while the user hears themselves.
+    pub(super) preview: MicPreview,
+    /// Counts the asks to try the microphones that failed again.
+    pub(super) mic_asks: u32,
 }
 
 impl Wanted {
     /// Whether any stream may be open.
     pub(super) fn active(&self) -> bool {
-        self.call.is_some() || self.watch
+        self.call.is_some() || self.preview != MicPreview::Off
     }
 }
 
@@ -82,6 +85,7 @@ pub(super) struct Shared {
     /// (which sends what the command ring had no room for) both use it.
     control: Mutex<MixerControl>,
     pub(super) capture: Arc<CaptureShared>,
+    pub(super) hear_self: HearSelf,
     events: mpsc::Sender<AudioEvent>,
 }
 
@@ -165,6 +169,7 @@ impl SystemAudio {
                 mixer: Arc::new(shared_mixer),
                 control: Mutex::new(control),
                 capture: Arc::new(CaptureShared::new(events_tx.clone(), stage, processing)),
+                hear_self: HearSelf::default(),
                 events: events_tx,
             }),
             factory,
@@ -236,6 +241,7 @@ impl SystemAudio {
     fn report_lost(&self) {
         if !self.lost.swap(true, Ordering::AcqRel) {
             tracing::warn!(target: "owncord_voice", "audio device thread is not running");
+            self.shared.hear_self.set_failed(true);
             let call = self.shared.wanted().call;
             for kind in [DeviceKind::AudioOutput, DeviceKind::AudioInput] {
                 self.shared.report(call, kind, DeviceStatus::Failed);
@@ -325,11 +331,31 @@ impl AudioIo for SystemAudio {
             .set_master(f32::from(processing.output_volume.percent()) / 100.0);
     }
 
-    fn watch_microphone(&self, on: bool) {
-        if on && self.shared.wanted().call.is_none() {
+    fn preview_microphone(&self, what: MicPreview) {
+        let in_call = self.shared.wanted().call.is_some();
+        // A call has the microphone and the speakers: only the level is
+        // left, for when it ends.
+        let what = match what {
+            MicPreview::Hear if in_call => MicPreview::Level,
+            what => what,
+        };
+        if what != MicPreview::Off && !in_call {
             self.revive();
         }
-        self.update(|w| w.watch = on);
+        if what == MicPreview::Hear {
+            self.shared.hear_self.start(&self.shared);
+        } else {
+            self.shared.hear_self.stop(&self.shared);
+        }
+        self.update(|w| w.preview = what);
+    }
+
+    fn retry_microphone(&self) {
+        self.update(|w| w.mic_asks = w.mic_asks.wrapping_add(1));
+    }
+
+    fn preview_failed(&self) -> bool {
+        self.shared.hear_self.failed()
     }
 
     fn mic_level(&self) -> Option<MicLevel> {
@@ -365,11 +391,21 @@ impl AudioIo for SystemAudio {
     fn start_call(&self, call: u64) {
         self.muted.store(false, Ordering::Release);
         self.shared.capture.set_muted(false);
+        self.shared.hear_self.stop(&self.shared);
         self.revive();
-        self.update(|w| w.call = Some(call));
+        self.update(|w| {
+            w.call = Some(call);
+            if w.preview == MicPreview::Hear {
+                w.preview = MicPreview::Level;
+            }
+        });
     }
 
     fn end_call(&self) {
+        // The engine also ends what ran when it starts over, without a call.
+        if self.shared.hear_self.stop(&self.shared) {
+            self.shared.hear_self.set_failed(true);
+        }
         self.shared.capture.set_sink(None);
         // The mute was the call's; with no sink nothing can be sent.
         self.shared.capture.set_muted(false);
@@ -377,6 +413,9 @@ impl AudioIo for SystemAudio {
         self.update(|w| {
             w.call = None;
             w.capture = false;
+            if w.preview == MicPreview::Hear {
+                w.preview = MicPreview::Level;
+            }
         });
     }
 

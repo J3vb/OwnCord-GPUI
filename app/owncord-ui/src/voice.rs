@@ -11,6 +11,10 @@ use crate::kit::IconName;
 use crate::text::{Key, Text, UserText};
 use crate::theme::Theme;
 
+mod room;
+
+pub use room::{RoomShield, joined, room_security, room_users};
+
 /// The name of the call on the screen: its channel's, that of the conversation
 /// for a direct call, or a general word while neither is known, as when the
 /// conversation was closed during its call.

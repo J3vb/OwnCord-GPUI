@@ -13,7 +13,7 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{DmCallView, ViewModels};
 
-use super::{Look, call_face};
+use super::button::{Look, Size, call_face};
 use crate::ChatActions;
 
 /// Which button of a header this is.
@@ -84,7 +84,7 @@ pub(in crate::views) fn call_header_button(
     let (id, glyph, size) = which.button();
     let (models, chat) = (models.clone(), Rc::clone(chat));
     let muted = Theme::of(cx).colors.text_muted;
-    call_face(id, label, look, 28., cx)
+    call_face(id, label, look, Size::Header, cx)
         .child(icon(glyph).size(px(size)))
         .when(look == Look::Bare, |d| {
             d.text_color(muted).on_click(move |_, _, cx| {

@@ -121,7 +121,7 @@ fn a_ringing_call_is_answered_or_declined(cx: &mut TestAppContext) {
     rig.sends("call_ring", &dm, |cx| chat.ring_call(here, ch(DM), cx));
 }
 
-/// A call with video is joined first; the camera goes on in it.
+/// A call with video is joined first; the camera goes on in it (D-642).
 #[gpui::test]
 fn a_call_with_video_turns_the_camera_on(cx: &mut TestAppContext) {
     type Call = fn(&dyn feat_chat::ChatActions, SessionId, &mut App);
@@ -138,6 +138,17 @@ fn a_call_with_video_turns_the_camera_on(cx: &mut TestAppContext) {
         let on = |d: &VoiceDirective| matches!(d, VoiceDirective::SetCamera { on: true, .. });
         rig.wait("the camera", || rig.engine.directives().iter().any(on));
     }
+}
+
+#[gpui::test]
+fn a_microphone_that_failed_is_asked_for_again(cx: &mut TestAppContext) {
+    let rig = Rig::new(cx, |_| {});
+    let chat = &rig.chat;
+    rig.directs(
+        "the microphone",
+        |cx| chat.retry_microphone(cx),
+        |d| matches!(d, VoiceDirective::RetryMicrophone),
+    );
 }
 
 /// The user's microphone, ears and camera, by button and by key.

@@ -432,6 +432,9 @@ pub trait ChatActions: 'static {
         self.join_voice(session, channel, cx);
     }
 
+    /// Tries the microphone of the call once more, while none works.
+    fn retry_microphone(&self, _cx: &mut App) {}
+
     /// The same, with the user's camera on as soon as they are in the call.
     fn answer_call_with_video(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
 

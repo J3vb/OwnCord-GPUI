@@ -13,11 +13,11 @@ use gpui::{
 };
 use owncord_client::types::VoiceQuality;
 use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::voice::{joined, room_security, room_users};
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{CallFailure, CallQuality, PanelPhase, RoomInfo, StreamKind, ViewModels};
+use owncord_viewmodel::{CallQuality, RoomInfo, StreamKind, ViewModels};
 
 use super::ping::quality_look;
-use super::voice::{PhaseTone, phase_text, secured_text};
 
 /// A window this tall or less shows one line.
 const SHORT: Pixels = px(600.);
@@ -58,53 +58,6 @@ impl RoomInfoView {
     }
 }
 
-/// The colour of [`security`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shield {
-    /// Somebody's key is not trusted.
-    Blocked,
-    /// Somebody's sound does not decrypt, or their new key is not confirmed.
-    Look,
-    /// As the call itself.
-    Call(PhaseTone),
-}
-
-impl Shield {
-    fn color(self, cx: &App) -> Hsla {
-        let c = Theme::of(cx).colors;
-        match self {
-            Self::Blocked | Self::Call(PhaseTone::Bad) => c.red,
-            Self::Call(PhaseTone::Good) => c.green,
-            Self::Look | Self::Call(_) => c.yellow,
-        }
-    }
-}
-
-/// How the call is secured, or whose key needs a look.
-fn security(info: &RoomInfo) -> (Text, Shield) {
-    let phase = info.phase;
-    let count = |key, n: usize| Text::new(key).arg("count", n.to_string());
-    if phase == PanelPhase::Connected && info.blocked > 0 {
-        return (count(Key::RoomInfoBlocked, info.blocked), Shield::Blocked);
-    }
-    if phase == PanelPhase::Connected && info.not_decrypted > 0 {
-        return (secured_text(info.not_decrypted).0, Shield::Look);
-    }
-    if phase == PanelPhase::Connected && info.new_keys > 0 {
-        return (count(Key::RoomInfoNewKey, info.new_keys), Shield::Look);
-    }
-    let (key, tone) = phase_text(phase);
-    let key = match phase {
-        PanelPhase::Failed(CallFailure::NotSecured) => Key::RoomInfoUnsecured,
-        PanelPhase::Failed(_) => Key::VoiceDisconnected,
-        PanelPhase::Connected => Key::VoiceSecured,
-        // The panel says for whom.
-        PanelPhase::Waiting(_) => Key::VoiceConnecting,
-        _ => key,
-    };
-    (Text::new(key), Shield::Call(tone))
-}
-
 /// The dot of the connection's quality.
 fn quality_dot(quality: CallQuality, cx: &App) -> Hsla {
     let c = Theme::of(cx).colors;
@@ -119,11 +72,6 @@ fn ping_text(ms: u32) -> SharedString {
     Text::new(Key::VoicePing)
         .arg("ms", ms.to_string())
         .resolve()
-}
-
-/// The parts of a value on one line.
-fn joined(parts: &[SharedString]) -> SharedString {
-    parts.join(" \u{b7} ").into()
 }
 
 fn sound_text(info: &RoomInfo) -> Option<SharedString> {
@@ -224,7 +172,7 @@ impl Render for RoomInfoView {
         let t = *Theme::of(cx);
         let c = t.colors;
         let short = window.viewport_size().height <= SHORT;
-        let (secure, shield) = security(info);
+        let (secure, shield) = room_security(info);
         let (secure, secure_color) = (secure.resolve(), shield.color(cx));
         let title = match short {
             true => info.name.clone().into(),
@@ -263,7 +211,7 @@ impl Render for RoomInfoView {
             .border_color(c.border)
             .child(head);
         if short {
-            let mut line = vec![users, secure];
+            let mut line = vec![room_users(info), secure];
             line.extend(info.ping_ms.map(ping_text));
             return block
                 .child(
@@ -341,6 +289,9 @@ impl Render for RoomInfoView {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    use owncord_ui::voice::{PhaseTone, RoomShield as Shield, room_security as security};
+    use owncord_viewmodel::{CallFailure, PanelPhase};
 
     use super::*;
 

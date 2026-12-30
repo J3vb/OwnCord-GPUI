@@ -8,11 +8,11 @@ use gpui::{
     Styled as _, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{InfoWatch, PictureSize, StreamInfo, VideoView};
-use owncord_ui::kit::IconName;
+use owncord_ui::kit::scrim;
 use owncord_ui::{Key, Text, Theme, ThemeTokens, popover};
 
 use crate::view::surface::Quality;
-use crate::view::watching::{chip, quality_text};
+use crate::view::watching::quality_text;
 
 /// From this loss on, in thousandths, a picture shows it: as the ping counts
 /// one that is no longer good.
@@ -77,7 +77,20 @@ impl Render for StreamChip {
         let quality = self.quality;
         let info = self.list.as_ref().map(|l| l.watch.now());
         let me = cx.entity().downgrade();
-        let face = chip(IconName::Activity, quality_text(quality), cx)
+        let t = Theme::of(cx);
+        let face = div()
+            .flex_none()
+            .h(px(24.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .border_1()
+            .border_color(gpui::white().opacity(0.2))
+            .bg(scrim())
+            .text_size(t.text.xs)
+            .text_color(gpui::white())
+            .child(quality_text(quality))
             .id("stream-chip")
             .debug_selector(|| "tile-quality".into());
         popover(
