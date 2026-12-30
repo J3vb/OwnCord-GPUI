@@ -411,6 +411,11 @@ impl ReadTracker {
         }
         self.counted.remove(&channel);
         let rise = count.saturating_sub(row.mentions);
+        // A total that rose says it all, also about what was found.
+        if rise > 0 {
+            self.settle_found(channel, None);
+        }
+        let row = self.rows.get(&channel).copied().unwrap_or(row);
         if rise > 0 && !self.panes.is_live(channel) {
             let ahead = self.ahead.entry(channel).or_default();
             *ahead = ahead.saturating_add(rise);

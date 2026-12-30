@@ -748,8 +748,10 @@ fn a_mention_replayed_after_the_read_that_showed_it_counts_once() {
     assert!(t.message(&replayed, Some(me()), true).is_some());
     assert!(t.message(&replayed, Some(me()), true).is_none());
     assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (2, 1));
+    // The server's total says it all, also about what was found.
+    t.mention_count(c(1), 2);
     let other = message(12, 1, 2, json!({"mentions": [1]}));
-    assert!(t.message(&other, Some(me()), true).is_some());
+    assert!(t.message(&other, Some(me()), true).is_none());
     assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (2, 2));
 }
 
