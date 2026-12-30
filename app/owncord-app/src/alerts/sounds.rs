@@ -1,7 +1,7 @@
-//! Plays the app's sounds (D-231): one volume, one style and a switch per
-//! sound from the settings, on the chosen output device. Do Not Disturb and
-//! being deafened in a call silence them all; a preview in Settings skips
-//! every gate.
+//! Plays the app's sounds (D-231): one volume, one style, a switch per sound
+//! and one per group from the settings, on the chosen output device. Do Not
+//! Disturb and being deafened in a call silence them all; a preview in
+//! Settings skips every gate.
 //!
 //! The call's own sounds follow the voice view model here
 //! ([`VoiceSounds`] decides); a message's chime comes from `alerts`.
@@ -130,8 +130,7 @@ fn start_switched(
     sound: AppSound,
     switch: SoundSwitch,
 ) -> bool {
-    store.group(SettingGroup::Notifications).bool(switch.key())
-        && start(out, store, sound).is_some()
+    switch.on(&store.group(SettingGroup::Notifications)) && start(out, store, sound).is_some()
 }
 
 /// Starts `sound` at the set volume and style; `None` when the volume is 0.
@@ -159,12 +158,10 @@ pub fn chime(sound: AppSound, models: &ViewModels, cx: &App) {
     }
 }
 
-/// Whether the user left `switch` on; off without [`install`].
+/// Whether the user left `switch` and its group on; off without [`install`].
 pub(crate) fn switched_on(switch: SoundSwitch, cx: &App) -> bool {
-    cx.try_global::<Sounds>().is_some_and(|s| {
-        let set = s.store.group(SettingGroup::Notifications);
-        set.bool(switch.key())
-    })
+    cx.try_global::<Sounds>()
+        .is_some_and(|s| switch.on(&s.store.group(SettingGroup::Notifications)))
 }
 
 /// The style the user picked.

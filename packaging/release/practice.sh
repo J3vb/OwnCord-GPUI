@@ -32,7 +32,7 @@ said=$("$tool" has-key 2>&1) || [[ "$said" == *"no release key yet"* ]] ||
     { echo "FAILED: has-key says: $said" >&2; exit 1; }
 "$here/sign.sh" package "$version" "$out/channel"
 "$tool" check-packages "$out/channel" --version "$version" --key "$key"
-"$tool" announce "$out/channel" --version "$version"
+"$tool" announce "$out/channel" --version "$version" --changelog "$here/../../CHANGELOG.md"
 "$here/sign.sh" manifest "$version" "$out/channel"
 "$tool" check-channel "$out/channel" --key "$key"
 

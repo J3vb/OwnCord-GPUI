@@ -133,6 +133,10 @@ keys! {
     ShareKept = "Couldn't change what you're sharing.";
     /// Why no screen is shared any more.
     ShareStopped = "Your screen share stopped.";
+    /// It did not come back with a call that was lost.
+    ShareLost = "Your screen share stopped when the connection dropped";
+    /// Under that: opens the picker.
+    ShareAgain = "Share again";
     /// Why no screen is shared.
     ShareNotAllowed = "You don't have permission to share your screen here.";
     /// Why no screen is shared.

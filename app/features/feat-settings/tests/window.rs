@@ -575,6 +575,29 @@ fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppC
     assert_eq!(fake.stopped.borrow().len(), 3);
 }
 
+/// A main switch leaves the choices under it as they are, and the arrows
+/// play either way.
+#[gpui::test]
+fn the_main_switch_of_a_group_of_sounds_leaves_its_tiles_alone(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    for (switch, key) in [
+        ("settings-sounds_messages-off", registry::SOUNDS_MESSAGES),
+        ("settings-sounds_calls-off", registry::SOUNDS_CALLS),
+        ("settings-sounds_voice-off", registry::SOUNDS_VOICE),
+    ] {
+        click(&mut vcx, switch);
+        assert_eq!(fake.store.get(key), Some(SettingValue::Bool(false)));
+    }
+    assert!(!fake.store.is_set(registry::SOUND_RING));
+
+    click(&mut vcx, "settings-sound_ring-play");
+    assert_eq!(*fake.played.borrow(), vec![AppSound::Ring]);
+    click(&mut vcx, "settings-sound_ring");
+    let ring = fake.store.get(registry::SOUND_RING);
+    assert_eq!(ring, Some(SettingValue::Bool(false)), "still to be picked");
+}
+
 #[gpui::test]
 fn a_preview_ends_with_the_page(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);

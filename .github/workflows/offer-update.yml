@@ -65,7 +65,7 @@ jobs:
           DAYS: ${{ inputs.days }}
           MIN_SUPPORTED: ${{ inputs.min_supported }}
         run: |
-          target/release/examples/release announce out --version "$VERSION" \
+          target/release/examples/release announce out --version "$VERSION" --changelog CHANGELOG.md \
             --percent "$PERCENT" --days "$DAYS" ${MIN_SUPPORTED:+--min-supported "$MIN_SUPPORTED"}
           # Read this before you approve the signing.
           { echo '```json'; cat out/update-manifest.json; echo; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

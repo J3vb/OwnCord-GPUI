@@ -409,6 +409,12 @@ pub const NOTIFICATION_LEVEL: &str = "notifications.level";
 pub const SOUND_VOLUME: &str = "notifications.sound_volume";
 /// `notifications.sound_style`.
 pub const SOUND_STYLE: &str = "notifications.sound_style";
+/// `notifications.sounds_messages`: the chimes of messages, all of them.
+pub const SOUNDS_MESSAGES: &str = "notifications.sounds_messages";
+/// `notifications.sounds_calls`: the sounds of a call that rings.
+pub const SOUNDS_CALLS: &str = "notifications.sounds_calls";
+/// `notifications.sounds_voice`: the sounds of the call the user is in.
+pub const SOUNDS_VOICE: &str = "notifications.sounds_voice";
 /// `notifications.sound_message`: the chime of a new message.
 pub const SOUND_MESSAGE: &str = "notifications.sound_message";
 /// `notifications.sound_mention`: the chime of a mention.
@@ -991,6 +997,9 @@ pub fn all() -> &'static [SettingDef] {
                 text("modern"),
                 &["modern", "classic", "tones"],
             ),
+            sound(SOUNDS_MESSAGES, true, &["ping", "chime", "mute"]),
+            sound(SOUNDS_CALLS, true, &["ringtone", "phone"]),
+            sound(SOUNDS_VOICE, true, &["voice", "call"]),
             sound(SOUND_MESSAGE, true, &["ping", "chime"]),
             sound(SOUND_MENTION, true, &["ping", "chime"]),
             sound(SOUND_RING, true, &["call", "ringtone", "phone"]),

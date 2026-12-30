@@ -7,6 +7,7 @@
 )]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, px};
 use owncord_app::voice::notices::show;
@@ -427,6 +428,12 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     let quiet = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::Failed);
     let text = "Couldn't share this sound. The picture is still shared.".to_owned();
     assert_eq!(said(&quiet, &models, cx), Some((ToastKind::Warning, text)));
+    let lost = said(&VoiceNotice::ScreenShareLost, &models, cx);
+    assert_eq!(lost, None, "its call is over");
+    cx.update(|cx| fixtures::call(&models, session(1), Duration::ZERO, cx));
+    let lost = said(&VoiceNotice::ScreenShareLost, &models, cx);
+    let text = "Your screen share stopped when the connection dropped".to_owned();
+    assert_eq!(lost, Some((ToastKind::Warning, text)));
     let kept = said(&VoiceNotice::ScreenShareKept, &models, cx);
     let text = "Couldn't change what you're sharing.".to_owned();
     assert_eq!(kept, Some((ToastKind::Warning, text)));
@@ -480,6 +487,7 @@ fn what_is_said_about_a_device_goes_when_it_works_again(cx: &mut TestAppContext)
 fn a_call_in_its_own_window_says_there_what_concerns_it(cx: &mut TestAppContext) {
     let models = open(cx);
     let (session, channel) = (session(1), channel(LOUNGE));
+    cx.update(|cx| fixtures::call(&models, session, Duration::ZERO, cx));
     let device = DeviceReport {
         kind: DeviceKind::AudioInput,
         status: DeviceStatus::Missing,
@@ -499,6 +507,7 @@ fn a_call_in_its_own_window_says_there_what_concerns_it(cx: &mut TestAppContext)
             code,
         },
         VoiceNotice::ScreenShare(ScreenShareProblem::Gone),
+        VoiceNotice::ScreenShareLost,
         VoiceNotice::ScreenShareKept,
         VoiceNotice::ScreenShareRefused {
             session,

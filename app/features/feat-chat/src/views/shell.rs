@@ -1432,10 +1432,11 @@ impl Render for ServerShell {
             .children(self.mini_player())
             .children(self.picker_view())
             .children(self.volume_menu.clone())
-            .children(self.share_picker())
             .children(super::search_window::search_window(self, window, cx))
             .children(super::switcher::switcher(self, window, cx))
             .child(self.overlay.clone())
+            // Over a dialog: a notice opens it too (UI-157).
+            .children(self.share_picker())
     }
 }
 

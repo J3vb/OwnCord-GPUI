@@ -27,8 +27,8 @@
   phase 5 work.
 - **Updater (UPD-1..6, D-362).** Our own updater on `minisign-verify`:
   - signed `update-manifest.json` per channel with `version`, `sequence`,
-    `expires`, `min_supported_version`, `protocol_epoch`, per-target URL, size,
-    SHA-256; each artifact signed with version and target bound;
+    `expires`, `min_supported_version`, `protocol_epoch`, the release `notes`
+    (D-712), per-target URL, size, SHA-256; each artifact signed with version and target bound;
   - checks in order: manifest signature (compiled-in key list, a key distinct
     from all other OwnCord keys), channel, expiry, strictly newer version and
     non-decreasing sequence (from `update_state.json`), size, hash and artifact

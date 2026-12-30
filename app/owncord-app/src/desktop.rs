@@ -7,7 +7,7 @@
 
 pub mod idle;
 pub mod links;
-mod notices;
+pub(crate) mod notices;
 pub mod taskbar;
 pub mod thread_links;
 pub mod tray;

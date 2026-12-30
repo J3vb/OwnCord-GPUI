@@ -21,7 +21,7 @@ impl gpui::Global for AfterSettings {}
 
 /// Runs `open`, which leads to another place than the one the open settings
 /// may hold unsaved edits of: they close first, asking as usual.
-pub(super) fn open_after_settings(
+pub(crate) fn open_after_settings(
     navigator: &Entity<Navigator>,
     open: impl Fn(&mut App) + 'static,
     cx: &mut App,

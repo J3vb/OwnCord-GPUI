@@ -73,6 +73,7 @@ mod settings;
 mod share;
 mod shell;
 mod songs;
+mod sounds;
 mod standing;
 mod streamer;
 mod themes;

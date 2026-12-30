@@ -36,6 +36,7 @@ fn offer(package: bool) -> Offer {
     Offer {
         version: Version::new(1, 1, 0),
         notes_url: PAGE.into(),
+        notes: String::new(),
         required: false,
         package: package.then(|| Package {
             url: String::new(),
@@ -317,6 +318,27 @@ fn the_about_page_asks_and_offers(cx: &mut TestAppContext) {
 
     click(&mut vcx, "settings-update_checks-off");
     assert!(!fake.store.bool(registry::UPDATE_CHECKS));
+}
+
+/// The offer shows its own notes, in a part of the page that scrolls; one
+/// from before offers had them leads to its page.
+#[gpui::test]
+fn the_offer_shows_what_is_coming(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    let (host, all) = vcx.update(|_, cx| updates(cx));
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
+    click(&mut vcx, "about-coming-missing");
+    assert_eq!(vcx.opened_url().as_deref(), Some(PAGE));
+
+    let mut told = offer(true);
+    told.notes = "### Added\n".to_owned() + &"- One new thing\n".repeat(100);
+    found(&host, &all, Ok(Verdict::Offer(told)), &mut vcx);
+    assert!(!shows(&mut vcx, "about-coming-missing"));
+    let page = vcx.debug_bounds("settings-page").unwrap();
+    let notes = vcx.debug_bounds("about-coming-notes").unwrap();
+    assert!(notes.right() <= page.right(), "{notes:?} in {page:?}");
+    assert_eq!(notes.size.height, px(260.));
 }
 
 /// The notes of the running version wrap inside the page, as wide as they are.
