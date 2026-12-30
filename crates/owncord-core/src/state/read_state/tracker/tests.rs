@@ -685,3 +685,70 @@ fn an_own_message_known_as_read_does_not_undo_mark_unread() {
         assert_eq!(row(&t, ch).unread, 0, "a later one was written since");
     }
 }
+
+/// What a read of the end of a channel shows: ids, and which are the viewer's.
+fn found(t: &mut ReadTracker, ch: i64, ids: &[i64], mine: &[i64]) -> Option<DeltaKind> {
+    let rows = ids.iter().map(|id| (mid(*id).unwrap(), mine.contains(id)));
+    t.found(c(ch), rows)
+}
+
+#[test]
+fn a_message_only_a_read_shows_counts_once() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 1, 0, 9, 10), channel(2, 0, 0, 0, 0)]);
+    t.set_panes(panes(Some(1), false));
+    assert!(found(&mut t, 1, &[8, 9, 10], &[]).is_none(), "all heard of");
+    assert!(found(&mut t, 1, &[9, 10, 12, 13], &[]).is_some());
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (3, mid(13)));
+    // Read again, and told live after all.
+    assert!(found(&mut t, 1, &[12, 13], &[]).is_none());
+    assert!((t.message(&message(13, 1, 2, json!({})), Some(me()), false)).is_none());
+    // A channel that was empty.
+    assert!(found(&mut t, 2, &[14], &[]).is_some());
+    assert_eq!(row(&t, 2).unread, 1);
+    // The channel being read counts nothing; its rows are read instead.
+    t.set_panes(panes(Some(1), true));
+    assert!(found(&mut t, 1, &[13, 15], &[]).is_none());
+    // Marking it as read covers what was found.
+    t.set_panes(panes(Some(2), false));
+    t.mark(c(1));
+    assert_eq!(t.take_marks(Instant::now()), [(c(1), mid(13).unwrap())]);
+}
+
+/// The server reads a channel for who writes in it, so only what comes after
+/// an own message of another device is new.
+#[test]
+fn what_comes_before_an_own_message_is_not_new() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    assert!(found(&mut t, 1, &[10, 11, 12], &[12]).is_none());
+    assert!(found(&mut t, 1, &[10, 11, 12, 13], &[12]).is_some());
+    assert_eq!(row(&t, 1).unread, 1);
+}
+
+#[test]
+fn the_history_of_a_thread_followed_just_now_is_not_new() {
+    let mut t = ReadTracker::new();
+    t.follow(c(7), true);
+    assert!(found(&mut t, 7, &[10, 11], &[]).is_none());
+    assert_eq!(row(&t, 7).unread, 0);
+}
+
+/// Edge case: after a resume the read of the channel lands before the replayed
+/// messages, and only those say whom they mention.
+#[test]
+fn a_mention_replayed_after_the_read_that_showed_it_counts_once() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    t.set_panes(panes(Some(1), false));
+    found(&mut t, 1, &[10, 11, 12], &[]);
+    let replayed = message(11, 1, 2, json!({"mentions": [1]}));
+    assert!(t.message(&replayed, Some(me()), true).is_some());
+    assert!(t.message(&replayed, Some(me()), true).is_none());
+    assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (2, 1));
+    // The server's total says it all, also about what was found.
+    t.mention_count(c(1), 2);
+    let other = message(12, 1, 2, json!({"mentions": [1]}));
+    assert!(t.message(&other, Some(me()), true).is_none());
+    assert_eq!(row(&t, 1).mentions, 2);
+}

@@ -239,3 +239,46 @@ async fn a_channel_forwarded_to_and_left_is_read() {
     device.until("no badge", |d| unread(d) == Some(0)).await;
     device.finish().await;
 }
+
+/// A message is written in a channel just before the reader opens it. The
+/// server tells of it neither live (too early) nor with a hint (the channel
+/// is open by then), so the read of the channel is all that says it is new.
+#[tokio::test(start_paused = true)]
+async fn a_message_just_before_its_channel_opens_in_the_background_is_unread() {
+    let server = FakeServer::new();
+    server.post(2, OTHER, "long ago");
+    let (server, mut device) = reader_on(server).await;
+    device.panes.send_modify(|p| p.window_focused = false);
+    sleep(Duration::from_secs(5)).await;
+    let count = |d: &mut Harness| {
+        d.shown()
+            .unread
+            .get(&ch(2))
+            .map(|u| (u.unread, u.last_message))
+    };
+    let before = count(&mut device).unwrap();
+    // The first of these is hinted at once, the second waits for its turn.
+    server.post(1, OTHER, "elsewhere");
+    let new = server.post(2, OTHER, "just now");
+    device.show(ch(2));
+    device
+        .until("the message", |d| {
+            d.shown().server_ids(WindowKey(ch(2))).last() == Some(&new)
+        })
+        .await;
+    sleep(Duration::from_secs(5)).await;
+    let after = Some((before.0 + 1, Some(msg(new))));
+    assert_eq!(count(&mut device), after);
+    device.show(ch(1));
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(count(&mut device), after, "also once it is left");
+    // Back and read: nothing is left.
+    device.panes.send_modify(|p| p.window_focused = true);
+    device.show(ch(2));
+    device
+        .until("the mark", |d| {
+            count(d) == Some((0, Some(msg(new)))) && marks(&server).contains(&new)
+        })
+        .await;
+    device.finish().await;
+}

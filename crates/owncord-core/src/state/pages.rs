@@ -211,8 +211,7 @@ impl DomainState {
                     win.jump_owed = false;
                     let last = win.rows.keys().next_back().copied();
                     let held = std::mem::take(&mut win.held_live);
-                    let dropped = win.held_dropped.take();
-                    if dropped.is_some_and(|d| last.is_none_or(|l| d > l)) {
+                    if (win.held_dropped.take()).is_some_and(|d| last.is_none_or(|l| d > l)) {
                         win.broken_above(last);
                         revalidate = true;
                     } else {
@@ -226,7 +225,8 @@ impl DomainState {
                 }
                 if !page.has_more && !revalidate {
                     let last = win.rows.keys().next_back().copied();
-                    Self::note_gone(&mut self.read, w, win, ticket.heard, last);
+                    let (read, me) = (&mut self.read, self.me.as_ref());
+                    deltas.extend(Self::end_was_read(read, me, w, win, ticket.heard, last));
                 }
                 let gone = win.evict_oldest();
                 if !rows.is_empty() {
