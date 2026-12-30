@@ -1,27 +1,16 @@
 //! `SitePreviews`: previews of pages on other sites, fetched through the
 //! external-content broker in the session's partition (UI-20, D-211), so a
-//! message row asks once per (session, URL) however often it is drawn.
-//!
-//! - One fetch per key; its answer, an empty one included, or its failure
-//!   stays until the session ends, so a page without metadata is never
-//!   fetched again on the next frame. A failure is tried again by
-//!   [`SitePreviews::retry`] (the card's Retry), and a network failure also
-//!   after a reconnect ([`SitePreviews::retry_unavailable`]).
-//! - One fetch per session at a time ([`PER_SESSION`]); the least recently
-//!   drawn settled entry goes first when the cache is full.
-//! - Ending a session drops its entries and cancels its fetches; a fetch
-//!   that finishes after that is thrown away. A fetch that panics settles
-//!   as unavailable.
+//! message row asks once per (session, URL) however often it is drawn. The
+//! cache is [`crate::fetched`]; a page without metadata is kept too.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use owncord_proto::SessionId;
 use owncord_transport::Failure;
-use tokio::sync::{Semaphore, watch};
-use tokio_util::sync::CancellationToken;
+use tokio::sync::watch;
 
 use super::store::{MAX_EXTERNAL_URL_BYTES, MediaFetch};
+use crate::fetched::{Fetched, Fetches, Limits};
 
 /// What the broker found on a page: the typed minimum (D-159).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -40,19 +29,9 @@ pub struct SitePreview {
 }
 
 /// A preview's state for a view.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PreviewState {
-    /// Being fetched.
-    Loading,
-    /// The page's answer, which may hold nothing usable.
-    Ready(Arc<SitePreview>),
-    /// No preview: refused, unreachable, or the session ended.
-    Failed(Failure),
-}
+pub type PreviewState = Fetched<Arc<SitePreview>>;
 
-/// Most entries kept; past it the least recently drawn settled one is
-/// forgotten (and fetched again, mostly from the broker's own cache, if it
-/// is drawn again). Fetches in flight are never forgotten.
+/// Most previews kept.
 const MAX_ENTRIES: usize = 4096;
 
 /// Preview fetches one session runs at once. The broker lets a partition
@@ -60,158 +39,11 @@ const MAX_ENTRIES: usize = 4096;
 /// page that hangs never starves the session's pictures (D-211).
 const PER_SESSION: usize = 1;
 
-/// Ended sessions remembered, newest last, so a late redraw of one starts
-/// no fetch; older ones are no longer drawn.
-const MAX_ENDED: usize = 64;
-
-type Key = (SessionId, Arc<str>);
-
-struct Entry {
-    state: PreviewState,
-    /// When its fetch started, by the clock: a fetch settles its own entry
-    /// only, never one started after a forget.
-    started: u64,
-    used: u64,
-}
-
-struct Live {
-    cancel: CancellationToken,
-    permits: Arc<Semaphore>,
-}
-
-#[derive(Default)]
-struct State {
-    entries: HashMap<Key, Entry>,
-    /// Keys by last use, oldest first.
-    order: BTreeMap<u64, Key>,
-    clock: u64,
-    sessions: HashMap<SessionId, Live>,
-    ended: VecDeque<SessionId>,
-}
-
-impl State {
-    fn ended(&self, session: SessionId) -> bool {
-        self.ended.contains(&session)
-    }
-
-    /// The state of `key`, marked as used now.
-    fn read(&mut self, key: &Key) -> Option<PreviewState> {
-        self.clock += 1;
-        let entry = self.entries.get_mut(key)?;
-        self.order.remove(&entry.used);
-        entry.used = self.clock;
-        self.order.insert(self.clock, key.clone());
-        Some(entry.state.clone())
-    }
-
-    /// Adds `key` as loading, first forgetting the least recently used
-    /// settled entries while the cache is full; returns when it started.
-    fn start(&mut self, key: Key, max: usize) -> u64 {
-        while self.entries.len() >= max {
-            let oldest = self
-                .order
-                .iter()
-                .find(|(_, k)| {
-                    self.entries
-                        .get(*k)
-                        .is_some_and(|e| e.state != PreviewState::Loading)
-                })
-                .map(|(&used, _)| used);
-            let Some(used) = oldest else {
-                break;
-            };
-            if let Some(k) = self.order.remove(&used) {
-                self.entries.remove(&k);
-            }
-        }
-        self.clock += 1;
-        self.order.insert(self.clock, key.clone());
-        self.entries.insert(
-            key,
-            Entry {
-                state: PreviewState::Loading,
-                started: self.clock,
-                used: self.clock,
-            },
-        );
-        self.clock
-    }
-
-    /// Settles the fetch of `key` started at `started`, unless its session
-    /// ended or the entry is gone.
-    fn settle(&mut self, (key, started): &(Key, u64), state: PreviewState) {
-        if self.ended(key.0) {
-            return;
-        }
-        if let Some(e) = self.entries.get_mut(key)
-            && e.started == *started
-        {
-            e.state = state;
-        }
-    }
-
-    fn remove_where(&mut self, mut drop_it: impl FnMut(&Key, &PreviewState) -> bool) {
-        let order = &mut self.order;
-        self.entries.retain(|k, e| {
-            let gone = drop_it(k, &e.state);
-            if gone {
-                order.remove(&e.used);
-            }
-            !gone
-        });
-    }
-}
-
-struct Inner {
-    fetch: Arc<dyn MediaFetch>,
-    state: Mutex<State>,
-    ready: watch::Sender<u64>,
-    runtime: tokio::runtime::Handle,
-    max_entries: usize,
-}
-
-impl Inner {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn tick(&self) {
-        self.ready.send_modify(|n| *n = n.wrapping_add(1));
-    }
-}
-
-/// A fetch in flight: dropped without settling (its task panicked or was
-/// dropped), it settles the entry as unavailable, so it never stays
-/// loading.
-struct Pending {
-    inner: Arc<Inner>,
-    key: Option<(Key, u64)>,
-}
-
-impl Pending {
-    fn finish(mut self, state: PreviewState) {
-        if let Some(key) = self.key.take() {
-            self.inner.lock().settle(&key, state);
-            self.inner.tick();
-        }
-    }
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        if let Some(key) = self.key.take() {
-            self.inner
-                .lock()
-                .settle(&key, PreviewState::Failed(Failure::Unavailable));
-            self.inner.tick();
-        }
-    }
-}
-
 /// The preview cache. Cheap to clone.
 #[derive(Clone)]
 pub struct SitePreviews {
-    inner: Arc<Inner>,
+    fetch: Arc<dyn MediaFetch>,
+    inner: Fetches<Arc<SitePreview>>,
 }
 
 impl std::fmt::Debug for SitePreviews {
@@ -231,20 +63,19 @@ impl SitePreviews {
         runtime: tokio::runtime::Handle,
         max_entries: usize,
     ) -> Self {
+        let limits = Limits {
+            max_entries,
+            per_session: PER_SESSION,
+        };
         Self {
-            inner: Arc::new(Inner {
-                fetch,
-                state: Mutex::new(State::default()),
-                ready: watch::channel(0).0,
-                runtime,
-                max_entries: max_entries.max(1),
-            }),
+            fetch,
+            inner: Fetches::new(limits, runtime),
         }
     }
 
     /// Counts up each time a preview arrived or failed.
     pub fn subscribe(&self) -> watch::Receiver<u64> {
-        self.inner.ready.subscribe()
+        self.inner.subscribe()
     }
 
     /// The preview of `url` for `session`; starts its fetch when it has
@@ -253,98 +84,35 @@ impl SitePreviews {
         if url.len() > MAX_EXTERNAL_URL_BYTES || !url.starts_with("https://") {
             return PreviewState::Failed(Failure::BlockedDestination);
         }
-        let mut st = self.inner.lock();
-        let key: Key = (session, Arc::from(url));
-        if let Some(found) = st.read(&key) {
-            return found;
-        }
-        if st.ended(session) {
-            return PreviewState::Failed(Failure::Unavailable);
-        }
-        let started = st.start(key.clone(), self.inner.max_entries);
-        let live = st.sessions.entry(session).or_insert_with(|| Live {
-            cancel: CancellationToken::new(),
-            permits: Arc::new(Semaphore::new(PER_SESSION)),
-        });
-        let (cancel, permits) = (live.cancel.clone(), Arc::clone(&live.permits));
-        drop(st);
-        let inner = Arc::clone(&self.inner);
-        // detached: ends with the fetch or the session; `Pending` turns a panic into a
-        // failed preview.
-        self.inner.runtime.spawn(async move {
-            let pending = Pending {
-                inner: Arc::clone(&inner),
-                key: Some((key.clone(), started)),
-            };
-            let fetch = async {
-                let _permit = permits.acquire().await.ok()?;
-                Some(inner.fetch.preview(session, Arc::clone(&key.1)).await)
-            };
-            let outcome = tokio::select! {
-                () = cancel.cancelled() => None,
-                r = fetch => r,
-            };
-            pending.finish(match outcome {
-                Some(Ok(p)) => PreviewState::Ready(Arc::new(p)),
-                Some(Err(f)) => PreviewState::Failed(f),
-                None => PreviewState::Failed(Failure::Unavailable),
-            });
-        });
-        PreviewState::Loading
+        self.inner.get(session, url, || {
+            let (fetch, url) = (Arc::clone(&self.fetch), Arc::from(url));
+            async move { fetch.preview(session, url).await.map(Arc::new) }
+        })
     }
 
     /// Forgets the failure of `url` for `session`, so the next
     /// [`get`](Self::get) fetches it once more; an answer or a fetch in
     /// flight stays.
     pub fn retry(&self, session: SessionId, url: &str) {
-        let key: Key = (session, Arc::from(url));
-        self.inner
-            .lock()
-            .remove_where(|k, s| *k == key && matches!(s, PreviewState::Failed(_)));
-        self.inner.tick();
+        self.inner.retry(session, url);
     }
 
     /// Forgets `session`'s network failures, so their previews are fetched
     /// again: call when the session reconnects.
     pub fn retry_unavailable(&self, session: SessionId) {
-        self.inner.lock().remove_where(|(s, _), e| {
-            *s == session
-                && matches!(
-                    e,
-                    PreviewState::Failed(Failure::Unavailable | Failure::ExpiredHandle)
-                )
-        });
-        self.inner.tick();
+        self.inner.retry_unavailable(session);
     }
 
     /// Drops everything of `session` and cancels its fetches. Its previews
     /// are never fetched again.
     pub fn end_session(&self, session: SessionId) {
-        let mut st = self.inner.lock();
-        if !st.ended(session) {
-            st.ended.push_back(session);
-            if st.ended.len() > MAX_ENDED {
-                st.ended.pop_front();
-            }
-        }
-        if let Some(live) = st.sessions.remove(&session) {
-            live.cancel.cancel();
-            live.permits.close();
-        }
-        st.remove_where(|(s, _), _| *s == session);
+        self.inner.end_session(session);
     }
 
     /// Drops every preview and cancels the fetches: the user took the
     /// consent back. They are fetched again once asked for again.
     pub fn forget_all(&self) {
-        let mut st = self.inner.lock();
-        for (_, live) in st.sessions.drain() {
-            live.cancel.cancel();
-            live.permits.close();
-        }
-        st.remove_where(|_, _| true);
-        drop(st);
-        self.inner.tick();
+        self.inner.forget_all();
     }
 }
 
@@ -354,6 +122,7 @@ impl SitePreviews {
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 mod tests {
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 

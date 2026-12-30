@@ -55,11 +55,11 @@ impl CallView {
         let e = Entries { view: me, source };
         let screen = source.kind == VideoKind::Screen;
         lined([
-            self.volume_entries(me, source.user, screen, cx),
             self.person_group(&e, cx),
+            self.volume_entries(me, source.user, screen, cx),
             self.place_group(&e, cx),
-            self.arrange_group(&e, cx),
             self.play_group(&e, cx),
+            self.arrange_group(&e, cx),
         ])
     }
 
@@ -92,7 +92,7 @@ impl CallView {
         let grid = self.grid(cx);
         if grid.popped(e.source) {
             let back: Run = |v, s, _, cx| v.pop_out(s, false, cx);
-            return vec![e.item(Key::CallBringBack, IconName::PictureInPicture2, back)];
+            return vec![e.item(Key::CallBringBack, IconName::ExternalLink, back)];
         }
         if !grid.plays(e.source) {
             return Vec::new();
@@ -102,7 +102,7 @@ impl CallView {
                 v.with_grid(cx, |g| g.set_stage(None));
             })
         } else {
-            e.item(Key::CallToStage, IconName::Monitor, |v, s, _, cx| {
+            e.item(Key::CallToStage, IconName::SquareUser, |v, s, _, cx| {
                 v.with_grid(cx, |g| g.set_stage(Some(s)));
             })
         };
@@ -115,7 +115,7 @@ impl CallView {
         vec![
             stage,
             e.item(label, glyph, full),
-            e.item(Key::CallPopOut, IconName::PictureInPicture2, out),
+            e.item(Key::CallPopOut, IconName::ExternalLink, out),
         ]
     }
 
@@ -127,6 +127,11 @@ impl CallView {
             return Vec::new();
         }
         let now = grid.size(e.source);
+        let (pin, glyph) = if grid.pinned(e.source) {
+            (Key::CallUnpin, IconName::PinOff)
+        } else {
+            (Key::CallPin, IconName::Pin)
+        };
         vec![
             e.size(Key::CallSmall, now, TileSize::Small, |v, s, _, cx| {
                 v.with_grid(cx, |g| g.set_size(s, TileSize::Small));
@@ -137,10 +142,9 @@ impl CallView {
             e.size(Key::CallLarge, now, TileSize::Large, |v, s, _, cx| {
                 v.with_grid(cx, |g| g.set_size(s, TileSize::Large));
             }),
-            e.item(Key::CallPin, IconName::Pin, |v, s, _, cx| {
+            e.item(pin, glyph, |v, s, _, cx| {
                 v.with_grid(cx, |g| g.toggle_pin(s));
-            })
-            .checked(grid.pinned(e.source)),
+            }),
         ]
     }
 
@@ -156,16 +160,15 @@ impl CallView {
                 e.item(Key::CallHideSelf, IconName::EyeOff, |v, _, _, _| {
                     set_choice(&v.actions, registry::CALL_SELF_CAMERA, false);
                 }),
-                e.item(Key::CallCameraOff, IconName::Video, |v, _, _, cx| {
+                e.item(Key::CallCameraOff, IconName::CameraOff, |v, _, _, cx| {
                     v.actions.set_camera(false, cx);
                 }),
             ];
         }
-        let (label, glyph) = match (screen, grid.plays(e.source)) {
-            (true, true) => (Key::CallStopWatching, IconName::EyeOff),
-            (true, false) => (Key::CallWatch, IconName::Eye),
-            (false, true) => (Key::CallStopCamera, IconName::EyeOff),
-            (false, false) => (Key::CallShowCamera, IconName::Eye),
+        let (label, glyph) = if grid.plays(e.source) {
+            (Key::CallStopWatching, IconName::EyeOff)
+        } else {
+            (Key::CallWatch, IconName::Eye)
         };
         vec![e.item(label, glyph, |v, s, _, cx| {
             let plays = v.grid(cx).plays(s);

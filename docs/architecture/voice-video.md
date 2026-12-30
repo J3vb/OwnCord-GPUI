@@ -83,8 +83,9 @@
   A refusal turns the camera off (`VoiceNotice::CameraRefused`), except over
   the rate limit, where it is sent again. A refusal carries the id of its
   frame, so a late one about an older frame changes nothing. The camera is
-  back in a call joined again after the connection was lost, and off in every
-  other new call, also one a moderator moved the user to.
+  back in a call joined again after the connection was lost, on in one the user
+  joins with video (`VoiceOrchestrator::camera_in`, D-642), and off in every other new call,
+  also one a moderator moved the user to.
 
 ## The call view and its windows (UI-68 to UI-74, D-285)
 
@@ -93,6 +94,9 @@
   know the crate. `CallGrid` (`owncord-viewmodel`) holds what is shown: who
   shows what, sizes, pins, the stage, what is stopped, watched or popped out,
   and the View menu's choices. `tile_pack.rs` lays the tiles out.
+- The panel of a direct call has the tiles in it (UI-63, D-640):
+  `ViewModels::dm_tiles` says which panel, `CallUi::tiles` draws them there, and
+  `CallGrid` then holds the people who are rung or missing too.
 - `CallView` keeps one `Surface` per video that plays. A surface asks for
   pictures in the size it is drawn at and stops when it is not drawn for a
   second, whatever covers it, so nothing is received and no camera stays on

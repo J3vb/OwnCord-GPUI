@@ -52,6 +52,12 @@ pub(super) struct Changed {
 }
 
 impl Changed {
+    /// A tile of the call shows something of it: it names the game somebody
+    /// plays, and who of the DM is rung or missing.
+    fn on_a_tile(&self) -> bool {
+        self.voice || self.people || self.calls || self.dms
+    }
+
     /// The message window `key` changed.
     pub(super) fn window(&mut self, key: WindowKey) {
         if !self.windows.contains(&key) {
@@ -340,12 +346,17 @@ impl ViewModels {
         }
         if changed.chat {
             self.call_grid.update(cx, |_, cx| cx.notify());
+        }
+        // A channel list can turn the channel on screen into a forum.
+        if changed.chat || changed.channels {
             self.refresh_chat_shown(cx);
         }
         self.tell_pins(changed, cx);
         if changed.voice {
             changed.tree |= self.refresh_voice(cx);
             self.refresh_call(cx);
+        }
+        if changed.on_a_tile() {
             self.refresh_call_grid(cx);
         }
         // The tree's observers index the names rows show, emoji included.

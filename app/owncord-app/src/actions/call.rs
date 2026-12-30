@@ -245,6 +245,7 @@ pub fn parts(
     );
     CallParts {
         view: ui.view,
+        tiles: ui.tiles,
         preview: ui.preview,
         camera: ui.camera,
         screen: ui.screen,
@@ -255,6 +256,7 @@ pub fn parts(
         mini: ui.mini,
         volumes: ui.volumes,
         keep_width: ui.keep_width,
+        keep_chat: ui.keep_chat,
         keep_dm_height: ui.keep_dm_height,
     }
 }

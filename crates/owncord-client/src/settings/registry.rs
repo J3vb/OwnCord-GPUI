@@ -265,6 +265,9 @@ pub const ECHO_CANCELLATION: &str = "voice.echo_cancellation";
 pub const NOISE_SUPPRESSION: &str = "voice.noise_suppression";
 /// `voice.enhanced_suppression` (works with [`NOISE_SUPPRESSION`] on).
 pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
+/// `voice.voice_buffer_ms`: how far the sent voice runs behind the voice
+/// gate, with [`ENHANCED_SUPPRESSION`] on.
+pub const VOICE_BUFFER_MS: &str = "voice.voice_buffer_ms";
 /// `voice.auto_gain`.
 pub const AUTO_GAIN: &str = "voice.auto_gain";
 /// `voice.camera_quality`.
@@ -449,6 +452,12 @@ pub const LOG_SHOW: &str = "logs.show";
 /// `logs.events`: keep the diagnostic event log.
 pub const EVENT_LOG: &str = "logs.events";
 
+/// The widths of the chat beside a call.
+const CHAT_WIDTHS: SettingKind = SettingKind::Int {
+    min: 240,
+    max: 1200,
+};
+
 const fn def(
     key: &'static str,
     group: SettingGroup,
@@ -473,6 +482,16 @@ const fn sound(key: &'static str, on: bool, keywords: &'static [&'static str]) -
 
 fn text(s: &'static str) -> SettingValue {
     SettingValue::Text(Arc::from(s))
+}
+
+const fn voice_range(
+    key: &'static str,
+    (min, max): (i64, i64),
+    standard: i64,
+    keywords: &'static [&'static str],
+) -> SettingDef {
+    let (group, kind) = (SettingGroup::Voice, SettingKind::Int { min, max });
+    def(key, group, kind, SettingValue::Int(standard), keywords)
 }
 
 fn device(key: &'static str, keywords: &'static [&'static str]) -> SettingDef {
@@ -589,20 +608,8 @@ pub fn all() -> &'static [SettingDef] {
             device(INPUT_DEVICE, &["microphone", "mic"]),
             device(OUTPUT_DEVICE, &["speakers", "headphones", "headset"]),
             device(CAMERA_DEVICE, &["webcam", "video"]),
-            def(
-                INPUT_VOLUME,
-                Voice,
-                Int { min: 0, max: 200 },
-                SettingValue::Int(100),
-                &["microphone", "gain"],
-            ),
-            def(
-                OUTPUT_VOLUME,
-                Voice,
-                Int { min: 0, max: 200 },
-                SettingValue::Int(100),
-                &["speakers", "loudness"],
-            ),
+            voice_range(INPUT_VOLUME, (0, 200), 100, &["microphone", "gain"]),
+            voice_range(OUTPUT_VOLUME, (0, 200), 100, &["speakers", "loudness"]),
             def(
                 AUTO_SENSITIVITY,
                 Voice,
@@ -637,6 +644,12 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(false),
                 &["microphone", "noise", "keyboard", "pets"],
+            ),
+            voice_range(
+                VOICE_BUFFER_MS,
+                (0, 300),
+                100,
+                &["microphone", "delay", "latency", "noise", "short words"],
             ),
             def(
                 AUTO_GAIN,
@@ -755,11 +768,8 @@ pub fn all() -> &'static [SettingDef] {
             def(
                 CALL_CHAT_WIDTH,
                 Voice,
-                Int {
-                    min: 240,
-                    max: 1200,
-                },
-                SettingValue::Int(320),
+                CHAT_WIDTHS,
+                SettingValue::Int(360),
                 &["call", "messages"],
             ),
             def(

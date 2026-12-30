@@ -105,9 +105,14 @@ class Server:
 
 def fingerprint(server_bin):
     digest = hashlib.sha256()
-    for path in (Path(server_bin), HERE / "seed.py", HERE / "server.py"):
+    for path in (Path(server_bin), HERE / "seed.py", HERE / "api.py", HERE / "server.py"):
         digest.update(path.read_bytes())
     return digest.hexdigest()[:16]
+
+
+def as_people(password):
+    """The environment of the scripts that act as the server's people."""
+    return dict(os.environ, SIDE_BY_SIDE_HOST=f"{HOST}:{PORT}", SIDE_BY_SIDE_PASSWORD=password)
 
 
 def seeded(cache, server_bin, livekit_bin, fresh=False):
@@ -125,14 +130,34 @@ def seeded(cache, server_bin, livekit_bin, fresh=False):
     server.start()
     try:
         subprocess.run(
-            [sys.executable, str(HERE / "seed.py"), f"{HOST}:{PORT}", server.setup_token()],
-            cwd=target, check=True, timeout=600,
-            env=dict(os.environ, SIDE_BY_SIDE_PASSWORD=password),
+            [sys.executable, str(HERE / "seed.py"), server.setup_token()],
+            cwd=target, check=True, timeout=600, env=as_people(password),
         )
     finally:
         server.stop()
     done.write_text(json.dumps({"password": password}))
     return target
+
+
+class Others:
+    """The people a scene needs to do something while the client shows it."""
+
+    def __init__(self, folder, password):
+        self.proc = subprocess.Popen(
+            [sys.executable, str(HERE / "others.py")], cwd=folder, env=as_people(password),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+
+    def do(self, *words):
+        self.proc.stdin.write(json.dumps(words) + "\n")
+        self.proc.stdin.flush()
+        answer = self.proc.stdout.readline().strip()
+        if answer != "done":
+            raise RuntimeError(f"others {' '.join(words)}: {answer or 'stopped'}")
+
+    def stop(self):
+        self.proc.kill()
+        self.proc.wait(10)
 
 
 def copy_of(source, folder):

@@ -25,7 +25,8 @@ use owncord_core::DeltaView;
 use owncord_proto::{PROTOCOL_EPOCH, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, VirtualDevice};
 use owncord_voice_api::{
-    EngineState, FakeVoiceEngine, VoiceOutput, VoiceOutputKind, output_channel, test_security,
+    EngineState, FakeVoiceEngine, VoiceDirective, VoiceOutput, VoiceOutputKind, output_channel,
+    test_security,
 };
 use serde_json::json;
 use tokio::task::JoinHandle;
@@ -107,6 +108,17 @@ impl Harness {
             })
             .await
             .unwrap();
+    }
+
+    /// Every camera directive so far.
+    fn cameras(&self) -> Vec<bool> {
+        let camera = |d| match d {
+            VoiceDirective::SetCamera { on, .. } => Some(on),
+            _ => None,
+        };
+        (self.engine.directives().into_iter())
+            .filter_map(camera)
+            .collect()
     }
 
     fn rings(&self) -> usize {
@@ -294,4 +306,84 @@ async fn answering_joins_the_call_and_stops_the_ring() {
             .any(|f| f["type"] == "call_declined")
     );
     h.handle.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn answering_with_video_turns_the_camera_on_in_that_call_only() {
+    let h = Harness::connected().await;
+    let (sid, dm) = (h.session, ch(h.dm));
+    h.alice.send("voice_join", json!({"channel_id": h.dm}));
+    h.handle.answer_dm_video_call(sid, dm).unwrap();
+    assert_eq!(h.cameras(), Vec::<bool>::new(), "not in the call yet");
+    h.held().await;
+    until("the camera", || h.cameras() == [true]).await;
+    h.handle.leave_voice(sid);
+    let status = h.handle.call_status();
+    until("left", || matches!(&*status.borrow(), CallStatus::Idle)).await;
+    h.handle.answer_dm_call(sid, dm).unwrap();
+    h.held().await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(h.cameras(), [true], "a call without video");
+    // Already in it: the camera goes on at once.
+    h.handle.answer_dm_video_call(sid, dm).unwrap();
+    until("the camera again", || h.cameras() == [true, true]).await;
+    h.handle.shutdown().await;
+}
+
+/// Edge case: another join takes the place of the one with video before the
+/// server answers.
+#[tokio::test(start_paused = true)]
+async fn the_camera_does_not_go_along_to_another_call() {
+    let h = Harness::connected().await;
+    let other = h.server.add_dm(ALICE, 0);
+    h.handle.answer_dm_video_call(h.session, ch(h.dm)).unwrap();
+    h.handle.answer_dm_call(h.session, ch(other)).unwrap();
+    h.held().await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(h.server.call_of_token(TOKEN), Some(other));
+    assert_eq!(h.cameras(), Vec::<bool>::new());
+    h.handle.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_video_call_starts_with_the_camera_and_rings() {
+    let h = Harness::connected().await;
+    let (handle, sid, dm) = (h.handle.clone(), h.session, ch(h.dm));
+    let call = tokio::spawn(async move { handle.start_dm_video_call(sid, dm).await.unwrap() });
+    h.held().await;
+    until("the camera", || h.cameras() == [true]).await;
+    h.media_connects().await;
+    assert_eq!(call.await.unwrap(), DmCallOutcome::Rang);
+    assert_eq!(h.rings(), 1);
+    h.handle.shutdown().await;
+}
+
+/// Edge case: the user thinks better of the camera while the call is still
+/// being joined, by its button or with a plain answer.
+#[tokio::test(start_paused = true)]
+async fn the_camera_can_be_taken_back_before_the_call_is_there() {
+    for by_button in [true, false] {
+        let h = Harness::connected().await;
+        let (sid, dm) = (h.session, ch(h.dm));
+        h.handle.answer_dm_video_call(sid, dm).unwrap();
+        let shown = |on| {
+            matches!(&*h.handle.call_status().borrow(),
+                CallStatus::Joining { resumes, .. } if resumes.camera == on)
+        };
+        assert!(shown(true), "it shows as on its way");
+        if by_button {
+            h.handle.set_voice_camera(false);
+        } else {
+            h.handle.answer_dm_call(sid, dm).unwrap();
+        }
+        assert!(shown(false));
+        h.held().await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(h.cameras(), Vec::<bool>::new(), "{by_button}");
+        // In the call a plain answer leaves a camera that is on alone.
+        h.handle.answer_dm_video_call(sid, dm).unwrap();
+        h.handle.answer_dm_call(sid, dm).unwrap();
+        until("the camera", || h.cameras() == [true]).await;
+        h.handle.shutdown().await;
+    }
 }

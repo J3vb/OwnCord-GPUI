@@ -63,6 +63,42 @@ pub(super) fn draw_posts(shell: &Entity<ServerShell>, vcx: &mut VisualTestContex
     vcx.run_until_parked();
 }
 
+/// What the app does with every step of the navigator.
+fn step(models: &Entity<ViewModels>, vcx: &mut VisualTestContext) {
+    vcx.update(|_, cx| models.update(cx, |m, cx| m.refresh_chat_shown(cx)));
+    vcx.run_until_parked();
+}
+
+/// A forum and the Moderation Center take the width of the member list; its
+/// button shows the list for the moment, and a chat has it back.
+#[gpui::test]
+fn the_members_make_room_for_what_takes_the_chat(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1400.), px(800.)));
+    apply(&models, &mut vcx, 2, with_forum());
+    draw_posts(&shell, &mut vcx);
+    assert!(vcx.debug_bounds("member-list").is_some());
+
+    select(&shell, &mut vcx, IDEAS);
+    step(&models, &mut vcx);
+    assert!(vcx.debug_bounds("member-list").is_none());
+    click(&mut vcx, "toggle-members");
+    assert!(vcx.debug_bounds("member-list").is_some());
+
+    select(&shell, &mut vcx, 1);
+    step(&models, &mut vcx);
+    assert!(vcx.debug_bounds("member-list").is_some());
+
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.toggle_moderation();
+            cx.notify();
+        });
+    });
+    step(&models, &mut vcx);
+    assert!(vcx.debug_bounds("member-list").is_none());
+}
+
 fn select(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, channel: i64) {
     vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(channel), cx)));
     vcx.run_until_parked();

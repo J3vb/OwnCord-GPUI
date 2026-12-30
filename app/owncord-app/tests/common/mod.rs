@@ -18,6 +18,8 @@ pub struct Chat {
     pub calls: Rc<RefCell<Vec<(u64, i64, bool)>>>,
     /// The calls started (`true`) or rung again.
     pub rings: Rc<RefCell<Vec<(i64, bool)>>>,
+    /// DM calls joined with video, and whether the user started them.
+    pub videos: RefCell<Vec<(i64, bool)>>,
     /// The calls left.
     pub left: Rc<Cell<u32>>,
     /// What was asked of the voice channels.
@@ -292,6 +294,14 @@ impl ChatActions for Chat {
     fn start_call(&self, session: SessionId, channel: ChannelId, _: &mut App) {
         fixtures::here(session);
         self.rings.borrow_mut().push((channel.get(), true));
+    }
+    fn answer_call_with_video(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
+        self.videos.borrow_mut().push((channel.get(), false));
+    }
+    fn start_video_call(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
+        self.videos.borrow_mut().push((channel.get(), true));
     }
     fn ring_call(&self, session: SessionId, channel: ChannelId, _: &mut App) {
         fixtures::here(session);

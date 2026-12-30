@@ -99,8 +99,11 @@ def see(screen, text, area=None, exact=False, seconds=10):
     return desk.wait_for(f"{text!r} on screen", lambda: screen.find(text, area, exact), seconds)
 
 
-def do(screen, step):
+def do(screen, step, others=None):
     verb, *rest = step
+    if verb == "others":
+        others.do(*rest)
+        return screen.settle()
     exact = verb.startswith("=")
     verb = verb.lstrip("=")
     if verb == "key":
@@ -159,12 +162,12 @@ def sign_in(screen, client, password, shots):
         dismiss_update_banner(screen)
 
 
-def walk(screen, client, scene):
+def walk(screen, client, scene, others):
     """The picture of one scene, and whether the scene was reached."""
     reached = True
     try:
         for step in scene.steps_for(client):
-            do(screen, step)
+            do(screen, step, others)
         if scene.see_for(client):
             see(screen, scene.see_for(client), seconds=6)
         screen.settle()
@@ -175,6 +178,8 @@ def walk(screen, client, scene):
     screen.move(-5, -5)
     time.sleep(0.2)
     shot = screen.picture()
+    for step in scene.after + (scene.rust_after if client == "rust" else ()):
+        do(screen, step, others)
     return shot, reached
 
 
@@ -190,20 +195,23 @@ def capture(client, binary, seed, work, picked, servers):
     shots = {}
     chat = server.Server(server.copy_of(seed, work / "server"), *servers)
     chat.start()
+    password = json.loads((seed / "seed.json").read_text())["password"]
+    others = server.Others(work / "server", password)
     started, screen = time.monotonic(), None
     try:
         screen = desk.Desk(work / client)
         screen.start_app(binary)
-        sign_in(screen, client, json.loads((seed / "seed.json").read_text())["password"], shots)
+        sign_in(screen, client, password, shots)
         wanted = [s for s in scenes.SCENES if s.name in picked]
         for scene in wanted:
-            shots[scene.name] = walk(screen, client, scene)
+            shots[scene.name] = walk(screen, client, scene, others)
             if scene is not wanted[-1]:
                 back_to_general(screen)
     except RuntimeError:
         keep_evidence(client, work, screen)
         raise
     finally:
+        others.stop()
         desk.stop_all()
     print(f"{client}: {time.monotonic() - started:.0f} s", flush=True)
     return shots

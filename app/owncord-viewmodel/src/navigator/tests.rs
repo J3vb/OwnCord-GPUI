@@ -201,6 +201,24 @@ fn a_thread_stands_beside_the_members_and_closes_with_its_channel() {
     assert!(!n.members_open(), "as the user left it");
 }
 
+/// The call takes the width of the member list. The user can open it for the
+/// moment; after the call it is as they left it.
+#[test]
+fn the_members_step_aside_for_the_call_and_come_back() {
+    let mut n = Navigator::new();
+    for kept in [true, false] {
+        n.show_members(kept);
+        assert!(n.set_members_aside(true));
+        assert!(!n.set_members_aside(true), "they are aside");
+        assert!(!n.members_open());
+        n.toggle_members();
+        assert!(n.members_open(), "for the moment");
+        assert_eq!(n.members_wanted(), kept, "which is not kept");
+        assert!(n.set_members_aside(false));
+        assert_eq!(n.members_open(), kept);
+    }
+}
+
 #[test]
 fn a_server_without_a_channel_publishes_the_session_only() {
     let mut n = Navigator::new();
