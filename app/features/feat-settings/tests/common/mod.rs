@@ -509,6 +509,11 @@ pub fn bounds(vcx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels>
         .unwrap_or_else(|| panic!("{name} was not drawn"))
 }
 
+/// Opens Edit profile on the Account page.
+pub fn open_editor(vcx: &mut VisualTestContext) {
+    click(vcx, "profile-edit-toggle");
+}
+
 /// Scrolls the open page until `name` is in view.
 pub fn reveal(vcx: &mut VisualTestContext, name: &'static str) {
     let Some(pane) = vcx.debug_bounds("settings-window") else {
@@ -516,7 +521,11 @@ pub fn reveal(vcx: &mut VisualTestContext, name: &'static str) {
     };
     let b = bounds(vcx, name);
     let low = b.bottom() + px(24.) - pane.bottom();
-    let high = pane.top() + px(66.) - b.top();
+    // The sample chat stays over the Appearance page: what is scrolled under
+    // it cannot be pressed.
+    let top = (vcx.debug_bounds("settings-appearance-preview"))
+        .map_or(pane.top() + px(66.), |preview| preview.bottom() + px(8.));
+    let high = top - b.top();
     let dy = if low > px(0.) {
         -low
     } else if high > px(0.) {

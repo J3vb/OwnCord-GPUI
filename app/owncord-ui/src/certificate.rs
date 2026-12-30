@@ -1,20 +1,21 @@
-//! The certificate prompt (TLS-2 first use, TLS-5 change), drawn as decided
-//! in `docs/design/UI-03.md`: the fingerprint in groups of four with a copy
+//! The certificate prompt (TLS-2 first use, TLS-5 change), with the look and
+//! words of the current client's (J3vb/OwnCord `Client/src/styles/login.css`
+//! `.cert-*`, `Client/src/i18n/connect.ts` `cert.*`) and what
+//! `docs/design/UI-03.md` adds: the fingerprint in groups of four with a copy
 //! button, an optional field that compares a pasted fingerprint, and for a
 //! changed certificate a tick box that must be ticked before Accept. The
-//! safe button (Cancel, Disconnect) has the focus. Texts come from the
-//! current client (J3vb/OwnCord `Client/src/i18n/connect.ts`, `cert.*`).
+//! safe button (Cancel, Disconnect) has the focus.
 
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, FocusHandle, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClipboardItem, Context, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::confirm::OnChoice;
-use crate::dialog::SETTLE;
+use crate::dialog::{self, SETTLE};
 use crate::fonts::MONO_FONT;
 use crate::kit::{Button, ButtonKind, CheckBox, IconName, TextField, icon};
 use crate::text::{Key, Text};
@@ -164,98 +165,152 @@ impl CertificateCard {
         cx.notify();
     }
 
+    /// The title with Close, the warning sign and what is asked.
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = Theme::of(cx);
-        let (glyph, tint, heading) = if self.is_change() {
+        let t = *Theme::of(cx);
+        let (title, heading, description) = if self.is_change() {
             (
-                IconName::TriangleAlert,
-                t.colors.text_warning,
+                Key::CertMismatchTitle,
                 Key::CertMismatchHeading,
+                Key::CertMismatchDescription,
             )
         } else {
             (
-                IconName::ShieldCheck,
-                t.colors.accent_text,
+                Key::CertFirstUseTitle,
                 Key::CertFirstUseHeading,
+                Key::CertFirstUseDescription,
             )
         };
         let me = cx.entity().downgrade();
-        div()
+        let close = Button::icon("cert-close", IconName::X, Text::new(Key::Close)).on_click(
+            move |window, cx| {
+                me.update(cx, |c, cx| c.reject(window, cx)).ok();
+            },
+        );
+        let top = div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(t.space.s3)
+            .child(dialog::title(&t, Text::new(title)))
+            .child(close);
+        let sign = div()
+            .mx_auto()
+            .mb(t.space.s4)
+            .size(px(64.))
+            .rounded_full()
             .flex()
             .items_center()
-            .gap(t.space.s3)
-            .mb(t.space.s3)
+            .justify_center()
+            .bg(t.colors.yellow.opacity(0.12))
+            .child(
+                icon(IconName::TriangleAlert)
+                    .size(px(32.))
+                    .text_color(t.colors.text_warning),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(sign)
             .child(
                 div()
-                    .flex_none()
-                    .size(px(40.))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(tint.opacity(0.14))
-                    .text_color(tint)
-                    .child(icon(glyph).size(px(24.))),
-            )
-            .child(
-                div()
-                    .flex_1()
+                    .mb(t.space.s2)
+                    .text_center()
                     .text_size(t.text.xl)
                     .font_weight(FontWeight::BOLD)
                     .text_color(t.colors.header_primary)
                     .child(Text::new(heading).resolve()),
             )
             .child(
-                Button::icon("cert-close", IconName::X, Text::new(Key::Close)).on_click(
-                    move |window, cx| {
-                        me.update(cx, |c, cx| c.reject(window, cx)).ok();
-                    },
-                ),
+                div()
+                    .mb(t.space.s5)
+                    .text_center()
+                    .text_size(t.text.sm)
+                    .text_color(t.colors.text_muted)
+                    .child(Text::new(description).resolve()),
             )
     }
 
-    fn fingerprint_block(
-        &self,
-        label: Key,
-        fingerprint: &str,
-        border: Option<Hsla>,
-        dim: bool,
-        cx: &App,
-    ) -> AnyElement {
-        let t = Theme::of(cx);
-        let color = if dim {
-            t.colors.text_muted
+    /// The host with a copy button, then the fingerprints.
+    fn details(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let me = cx.entity().downgrade();
+        let copy_label = if self.copied {
+            Key::CertCopied
         } else {
-            t.colors.header_primary
+            Key::CertCopy
         };
+        let copy = Button::new("cert-copy", ButtonKind::Ghost, Text::new(copy_label)).on_click(
+            move |_, cx| {
+                me.update(cx, |c, cx| c.copy(cx)).ok();
+            },
+        );
+        let host = div()
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .child(
+                div()
+                    .w(px(90.))
+                    .flex_none()
+                    .text_color(t.colors.text_faint)
+                    .child(Text::new(Key::CertHost).resolve()),
+            )
+            // All of it: the end says who owns the name.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(MONO_FONT)
+                    .text_color(t.colors.text_normal)
+                    .child(crate::streamer::cover(self.prompt.host.clone(), cx)),
+            )
+            .child(copy);
+        let previous = (self.prompt.previous.clone())
+            .map(|p| Self::fingerprint_block(Key::CertPrevious, &p, cx));
+        let current_label = if self.is_change() {
+            Key::CertCurrent
+        } else {
+            Key::CertFingerprint
+        };
+        div()
+            .px(t.space.s4)
+            .py(t.space.s3)
+            .rounded(t.radius.sm)
+            .bg(t.colors.bg_tertiary)
+            .text_size(t.text.xs)
+            .child(host)
+            .children(previous)
+            .child(Self::fingerprint_block(
+                current_label,
+                &self.prompt.fingerprint,
+                cx,
+            ))
+    }
+
+    fn fingerprint_block(label: Key, fingerprint: &str, cx: &App) -> AnyElement {
+        let t = Theme::of(cx);
         let groups = fingerprint_groups(fingerprint);
         let rows = groups.chunks(GROUPS_PER_ROW).map(|row| {
             div()
                 .flex()
-                .gap(t.space.s2)
+                .gap(t.space.s1)
                 .children(row.iter().map(|g| div().w(px(40.)).child(g.clone())))
         });
         div()
-            .mt(t.space.s3)
+            .mt(t.space.s2)
             .child(
                 div()
                     .mb(t.space.s1)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
                     .text_color(t.colors.text_faint)
-                    .child(Text::new(label).resolve().to_uppercase()),
+                    .child(Text::new(label).resolve()),
             )
             .child(
                 div()
-                    .px(t.space.s3)
-                    .py(t.space.s2)
-                    .rounded(t.radius.sm)
-                    .bg(t.colors.bg_tertiary)
-                    .border_1()
-                    .border_color(border.unwrap_or(t.colors.border))
                     .font_family(MONO_FONT)
-                    .text_size(t.text.md)
-                    .text_color(color)
+                    .text_size(t.text.sm)
+                    .text_color(t.colors.text_warning)
                     .flex()
                     .flex_col()
                     .gap(t.space.s1)
@@ -313,27 +368,23 @@ impl CertificateCard {
 
     fn buttons(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
-        let change = self.is_change();
-        let (safe, accept, accept_kind) = if change {
-            (Key::CertReject, Key::CertMismatchAccept, ButtonKind::Danger)
+        let (safe, accept) = if self.is_change() {
+            (Key::CertReject, Key::CertMismatchAccept)
         } else {
-            (Key::Cancel, Key::CertFirstUseAccept, ButtonKind::Primary)
+            (Key::Cancel, Key::CertFirstUseAccept)
         };
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
-        div()
-            .mt(t.space.s5)
-            .flex()
-            .justify_end()
-            .gap(t.space.s2)
+        dialog::footer(t)
             .child(
-                Button::new("cert-reject", ButtonKind::Secondary, Text::new(safe))
+                Button::new("cert-reject", ButtonKind::Ghost, Text::new(safe))
+                    .label_color(t.colors.text_muted)
                     .track_focus(&self.safe_button)
                     .on_click(move |window, cx| {
                         me.update(cx, |c, cx| c.reject(window, cx)).ok();
                     }),
             )
             .child(
-                Button::new("cert-accept", accept_kind, Text::new(accept))
+                Button::new("cert-accept", ButtonKind::Danger, Text::new(accept))
                     .disabled(!self.can_accept())
                     .on_click(move |window, cx| {
                         me2.update(cx, |c, cx| c.accept(window, cx)).ok();
@@ -346,101 +397,25 @@ impl Render for CertificateCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let change = self.is_change();
-        let description = if change {
-            Key::CertMismatchDescription
-        } else {
-            Key::CertFirstUseDescription
-        };
-        let me = cx.entity().downgrade();
-        let copy_label = if self.copied {
-            Key::CertCopied
-        } else {
-            Key::CertCopy
-        };
-        let current_label = if change {
-            Key::CertCurrent
-        } else {
-            Key::CertFingerprint
-        };
-        let current = self.fingerprint_block(
-            current_label,
-            &self.prompt.fingerprint,
-            change.then_some(t.colors.yellow),
-            false,
-            cx,
-        );
-        let previous = self
-            .prompt
-            .previous
-            .clone()
-            .map(|p| self.fingerprint_block(Key::CertPrevious, &p, None, true, cx));
         let checked = self.checked;
         let me_tick = cx.entity().downgrade();
-        div()
+        dialog::card(&t)
             .id("cert-card")
-            .w(px(560.))
-            .max_w_full()
-            .rounded(t.radius.lg)
-            .bg(t.colors.bg_primary)
-            .border_1()
-            .border_color(t.colors.border)
-            .overflow_hidden()
+            .child(self.header(cx))
+            .child(self.details(cx))
+            .child(self.compare_block(cx))
             .when(change, |d| {
-                d.child(div().id("cert-warning-edge").h(px(4.)).bg(t.colors.yellow))
+                d.child(
+                    div().mt(t.space.s4).child(
+                        CheckBox::new("cert-checked", Text::new(Key::CertCheckedWithOwner))
+                            .checked(checked)
+                            .on_change(move |value, _, cx| {
+                                me_tick.update(cx, |c, cx| c.set_checked(value, cx)).ok();
+                            }),
+                    ),
+                )
             })
-            .child(
-                div()
-                    .p(t.space.s6)
-                    .child(self.header(cx))
-                    .child(
-                        div()
-                            .text_size(t.text.sm)
-                            .text_color(t.colors.text_muted)
-                            .child(Text::new(description).resolve()),
-                    )
-                    .child(
-                        div()
-                            .mt(t.space.s4)
-                            .flex()
-                            .items_start()
-                            .gap(t.space.s2)
-                            .text_size(t.text.sm)
-                            .child(
-                                div()
-                                    .text_color(t.colors.text_faint)
-                                    .child(Text::new(Key::CertHost).resolve()),
-                            )
-                            // All of it: the end says who owns the name.
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_color(t.colors.text_normal)
-                                    .child(crate::streamer::cover(self.prompt.host.clone(), cx)),
-                            )
-                            .child(
-                                Button::new("cert-copy", ButtonKind::Ghost, Text::new(copy_label))
-                                    .on_click(move |_, cx| {
-                                        me.update(cx, |c, cx| c.copy(cx)).ok();
-                                    }),
-                            ),
-                    )
-                    .children(previous)
-                    .child(current)
-                    .child(self.compare_block(cx))
-                    .when(change, |d| {
-                        d.child(
-                            div().mt(t.space.s4).child(
-                                CheckBox::new("cert-checked", Text::new(Key::CertCheckedWithOwner))
-                                    .checked(checked)
-                                    .on_change(move |value, _, cx| {
-                                        me_tick.update(cx, |c, cx| c.set_checked(value, cx)).ok();
-                                    }),
-                            ),
-                        )
-                    })
-                    .child(self.buttons(cx)),
-            )
+            .child(self.buttons(cx))
     }
 }
 

@@ -10,10 +10,9 @@ keys! {
     /// Appearance settings.
     AppearanceSampleThree = "I will bring the snacks.";
     /// Appearance settings.
-    AppearanceAccent = "Accent colour";
+    AppearanceAccent = "Accent color";
     /// Appearance settings.
-    AppearanceAccentDesc =
-        "Where a colour would be hard to read, text and focus outlines keep the theme's own.";
+    AppearanceAccentDesc = "Custom colors may reduce readability; text and focus indicators fall back to a readable color when needed, and High contrast restores tested colors.";
     /// Appearance settings.
     AppearanceAccentTheme = "The theme's own colour";
     /// Appearance settings.
@@ -43,9 +42,10 @@ keys! {
     /// Appearance settings.
     AppearanceDensity = "Chat density";
     /// Appearance settings.
-    AppearanceDensityDesc = "Log puts the time, name and message on one line";
+    AppearanceDensityDesc =
+        "Log puts the time, name and message on one line. Compact mode is here too.";
     /// Appearance settings.
-    AppearanceTime = "Date & time";
+    AppearanceTime = "Layout, date & time";
     /// Appearance settings.
     AppearanceClock = "Time format";
     /// Appearance settings.
@@ -75,7 +75,7 @@ keys! {
     /// Appearance settings.
     AccessTextSize = "Text size";
     /// Appearance settings.
-    AccessTextSizeDesc = "Change it in Settings > Appearance";
+    AccessTextSizeDesc = "Set in Appearance";
     /// Appearance settings.
     SettingPixels = "{value} px";
     /// Accessibility settings.
@@ -83,7 +83,7 @@ keys! {
     /// Accessibility settings.
     AccessReadability = "Readability";
     /// Accessibility settings.
-    AccessColours = "Colours";
+    AccessColours = "Colors";
     /// Accessibility settings.
     AccessChat = "Chat";
     /// Text & images settings.
@@ -92,52 +92,60 @@ keys! {
     ImagesLinkPreview = "Link preview";
     /// Text & images settings.
     ImagesLinkPreviewDesc =
-        "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your PC does not contact the site.";
+        "Show website previews for links shared in chat. A server that builds previews fetches each link once, so your computer does not contact the linked site";
     /// Text & images settings.
-    ImagesEmbeds = "Show video cards";
+    ImagesEmbeds = "Show embeds";
     /// Text & images settings.
-    ImagesEmbedsDesc = "Shows a video card for YouTube links";
+    ImagesEmbedsDesc = "Display rich embeds in chat messages";
     /// Text & images settings.
-    ImagesInline = "Show linked pictures";
+    ImagesInline = "Inline attachment preview";
     /// Text & images settings.
-    ImagesInlineDesc = "Shows linked pictures and GIFs in the chat";
+    ImagesInlineDesc = "Automatically display images, videos, and GIFs inline";
     /// Text & images settings.
     ImagesAnimate = "Animate GIFs";
     /// Text & images settings.
     ImagesAnimateDesc =
-        "Plays GIFs and stickers while they are on screen. When off, they play while you point at them.";
+        "Play GIF and sticker animations automatically. When disabled, they show as static images";
     /// Text & images settings.
     ImagesAnimateEmoji = "Animate emoji";
     /// Text & images settings.
     ImagesAnimateEmojiDesc =
-        "Plays a server's animated emoji. When off, they show their first frame.";
+        "Play animated custom emoji. When disabled, they show their first frame";
     /// Text & images settings.
     ImagesSendGifs = "Send GIFs right away";
     /// Text & images settings.
     ImagesSendGifsDesc =
-        "Sends a GIF as soon as you pick it. When off, it waits in the message box so you can add text.";
+        "Send a GIF as soon as you pick it. When disabled, it waits in the message box so you can add text first";
     /// Text & images settings: the heading over the button switches.
     ImagesChatBar = "Chat bar buttons";
     /// Text & images settings.
     ImagesEmojiButton = "Show emoji button";
     /// Text & images settings.
-    ImagesStickerButton = "Show stickers in the + menu";
+    ImagesEmojiButtonDesc = "Show the emoji button in the chat bar. Ctrl+E still opens the picker";
+    /// Text & images settings.
+    ImagesStickerButton = "Show Sticker in the + menu";
+    /// Text & images settings.
+    ImagesStickerButtonDesc = "Show the Sticker tile in the + menu. On a phone, stickers stay a tab of the emoji picker";
     /// Text & images settings.
     ImagesGifButton = "Show GIF button";
     /// Text & images settings.
-    ImagesGifButtonDesc = "Ctrl+G still opens the picker";
+    ImagesGifButtonDesc = "Show the GIF button in the chat bar. Ctrl+G still opens the picker";
     /// Text & images settings.
-    ImagesPollButton = "Show polls in the + menu";
+    ImagesPollButton = "Show Poll in the + menu";
+    /// Text & images settings.
+    ImagesPollButtonDesc = "Show the Poll tile in the + menu";
     /// Text & images settings.
     ImagesVoiceButton = "Show voice message button";
     /// Text & images settings.
+    ImagesVoiceButtonDesc = "Show the microphone button for voice messages in the chat bar";
+    /// Text & images settings.
     ImagesReset = "Reset external content consent";
     /// Text & images settings.
-    ImagesResetDesc = "Asks again before your PC loads link previews and pictures from other sites";
+    ImagesResetDesc = "Ask again before your computer loads GIFs, and link previews and images on servers that do not build previews themselves";
     /// Text & images settings.
     ImagesResetButton = "Reset";
     /// Text & images settings.
-    ImagesResetDone = "Done. Content from other sites asks again.";
+    ImagesResetDone = "Consent reset. External content will ask again.";
     /// Text & images settings: a section and its row.
     TrustedSites = "Trusted sites";
     /// Text & images settings.
@@ -160,9 +168,9 @@ keys! {
     /// Accessibility settings.
     AccessReduceMotion = "Reduce motion";
     /// Accessibility settings.
-    AccessReduceMotionDesc = "Turns animations and transitions off";
+    AccessReduceMotionDesc = "Disable animations and transitions";
     /// Accessibility settings.
-    AccessSyncMotion = "Sync with the system";
+    AccessSyncMotion = "Sync with OS";
     /// Accessibility settings.
     AccessSyncMotionAsking = "Follow your system setting. It is asking for less motion right now.";
     /// Accessibility settings.
@@ -173,24 +181,24 @@ keys! {
     /// Accessibility settings.
     AccessHighContrast = "High contrast";
     /// Accessibility settings.
-    AccessHighContrastDesc = "Stronger text colours for better readability";
+    AccessHighContrastDesc = "Increase contrast for better readability";
     /// Accessibility settings.
     AccessLargeFont = "Large font";
     /// Accessibility settings.
-    AccessLargeFontDesc = "Larger text throughout the app";
+    AccessLargeFontDesc = "Use larger text throughout the app for better readability";
     /// Accessibility settings.
     AccessUnderline = "Always underline links";
     /// Accessibility settings.
-    AccessUnderlineDesc = "Underlines links in messages";
+    AccessUnderlineDesc = "Underline links in messages even when you are not pointing at them";
     /// Accessibility settings.
     AccessSaturation = "Saturation";
     /// Accessibility settings.
     AccessSaturationDesc =
-        "How vivid coloured names and the main buttons are. Pictures and video do not change.";
+        "Make colored names and primary buttons more or less vivid. Images and video are not changed";
     /// Accessibility settings.
-    AccessRoleColours = "Role colours";
+    AccessRoleColours = "Role colors";
     /// Accessibility settings.
-    AccessRoleColoursDesc = "Shows names in the colour of their role";
+    AccessRoleColoursDesc = "Show colored usernames based on role in chat";
     /// Accessibility settings.
     SettingPercent = "{value}%";
     /// "Settings".
@@ -203,8 +211,8 @@ keys! {
     SettingsUserHeading = "User settings";
     /// "App settings" (nav heading).
     SettingsAppHeading = "App settings";
-    /// "Search settings".
-    SettingsSearch = "Search settings";
+    /// The search field of the settings window.
+    SettingsSearch = "Search";
     /// No tab matches the search.
     SettingsNoMatch = "No settings match";
     /// "Close settings".
@@ -292,8 +300,6 @@ keys! {
     TabLogs = "Diagnostics & logs";
     /// Settings tab.
     TabAbout = "About";
-    /// Voice & video section.
-    SettingsDevices = "Devices";
     /// "Theme".
     SettingsTheme = "Theme";
     /// Notifications section heading.
@@ -301,7 +307,7 @@ keys! {
     /// Which messages alert you.
     SettingsLevel = "Notification level";
     /// Its description.
-    SettingsLevelDesc = "Which messages alert you";
+    SettingsLevelDesc = "Default for every server. A server can override it below. A server admin's default can make it quieter, never louder.";
     /// "Level for {server}".
     SettingsServerLevel = "Level for {server}";
     /// Its description.
@@ -321,7 +327,7 @@ keys! {
     /// The list of muted channels.
     SettingsMutedChannels = "Muted channels";
     /// What a mute does.
-    SettingsMutedChannelsDesc = "A muted channel only alerts you when a message mentions you";
+    SettingsMutedChannelsDesc = "Muted channels never notify you, but messages that mention you still do.";
     /// No channel is muted.
     SettingsMutedChannelsEmpty = "Nothing is muted.";
     /// Ends a mute.
@@ -335,7 +341,7 @@ keys! {
     /// The list of channels with their own level.
     SettingsChannelLevels = "Channel notification overrides";
     /// What such a level does.
-    SettingsChannelLevelsDesc = "Channels with their own level, whatever the server level is";
+    SettingsChannelLevelsDesc = "Channels with their own notification level. They ignore the server level in both directions.";
     /// No channel has one.
     SettingsChannelLevelsEmpty = "No channel has its own level.";
     /// Takes a channel's own level away.
@@ -344,7 +350,7 @@ keys! {
     SettingsDesktopNotifications = "Desktop notifications";
     /// Its description.
     SettingsDesktopNotificationsDesc =
-        "A popup for messages and mentions while the app is not in front";
+        "Show desktop notifications for messages";
     /// Whether the system lets the app show notifications.
     SettingsPermission = "System notification permission";
     /// It does.
@@ -358,18 +364,18 @@ keys! {
     /// The popup switch's description while the system blocks them.
     SettingsDesktopNotificationsBlocked = "Blocked by your system. Allow notifications above.";
     /// Unread badge switch.
-    SettingsUnreadBadge = "Unread badge";
+    SettingsUnreadBadge = "Unread message badge";
     /// Its description.
-    SettingsUnreadBadgeDesc = "The unread count on the taskbar button and the tray icon";
+    SettingsUnreadBadgeDesc = "Show the unread count on the taskbar or tray icon";
     /// Flash taskbar switch.
     SettingsFlashTaskbar = "Flash taskbar";
     /// Its description.
     SettingsFlashTaskbarDesc =
-        "The taskbar button lights up for messages while the app is not in front";
+        "Flash taskbar on new messages";
     /// Suppress @everyone and @here switch.
-    SettingsSuppressEveryone = "Suppress @everyone and @here";
+    SettingsSuppressEveryone = "Suppress @everyone";
     /// Its description.
-    SettingsSuppressEveryoneDesc = "Messages that name you still alert you";
+    SettingsSuppressEveryoneDesc = "Mute @everyone and @here — messages that name you still notify";
     /// The Notifications page's sounds section.
     SettingsSoundsHeading = "Sounds";
     /// The app sounds' volume.
@@ -404,8 +410,6 @@ keys! {
     SettingsSoundPlay = "Play";
     /// "Stop" (the same, while it plays).
     SettingsSoundStop = "Stop";
-    /// A switch's on segment.
-    SettingOn = "On";
     /// A switch's off segment.
     SettingOff = "Off";
     /// "Dark".
@@ -419,7 +423,7 @@ keys! {
     /// "Light".
     ThemeLight = "Light";
     /// "Match my PC".
-    ThemeSystem = "Match my PC";
+    ThemeSystem = "Match my computer";
     /// "Input device".
     SettingsInputDevice = "Input device";
     /// "Output device".
@@ -448,11 +452,11 @@ keys! {
     /// Row label.
     LaunchAtLogin = "Launch on login";
     /// What Launch on login does.
-    LaunchAtLoginDesc = "Start OwnCord automatically when you sign in to your PC";
+    LaunchAtLoginDesc = "Start OwnCord automatically when you sign in to your computer";
     /// In its place when the change did not work.
-    LaunchAtLoginFailed = "Couldn't change launch on login. Your system refused the change.";
+    LaunchAtLoginFailed = "Could not change launch on login. Your system refused the change.";
     /// Row label.
-    StartMinimized = "Start minimised";
+    StartMinimized = "Start minimized";
     /// What Start minimised does.
     StartMinimizedDesc = "When OwnCord starts at login, keep the window hidden in the tray";
     /// Row label.

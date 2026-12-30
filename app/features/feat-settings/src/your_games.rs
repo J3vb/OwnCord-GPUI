@@ -3,13 +3,12 @@
 //! and wording as the current client's (J3vb/OwnCord
 //! `Client/src/features/settings/GameActivityGames.ts`).
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription,
-    Task, Window, div, px,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription, Task, Window, div,
+    px,
 };
 use owncord_client::games::{GameRow, ListedProgram, SEES_GAMES};
 use owncord_client::settings::registry;
@@ -75,8 +74,6 @@ enum Open {
 pub struct YourGames {
     desk: Option<Entity<GameDesk>>,
     open: Option<Open>,
-    /// The On and Off of each game's switch.
-    switches: HashMap<String, [FocusHandle; 2]>,
     changes: Option<Subscription>,
 }
 
@@ -95,7 +92,6 @@ impl YourGames {
         Self {
             desk: None,
             open: None,
-            switches: HashMap::new(),
             changes: None,
         }
     }
@@ -348,7 +344,7 @@ impl YourGames {
         Some(part.into_any_element())
     }
 
-    fn row(&mut self, row: GameRow, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&mut self, row: GameRow, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         if let Some(Open::Rename {
@@ -367,11 +363,6 @@ impl YourGames {
         } else {
             row.path.as_ref().map(|_| Text::new(Key::GameAddedByYou))
         };
-        let focus = self
-            .switches
-            .entry(row.game.clone())
-            .or_insert_with(|| std::array::from_fn(|_| cx.focus_handle().tab_stop(true)))
-            .clone();
         let of = row.game.clone();
         let show: SetSwitch<Self> = Rc::new(move |this, on, cx| {
             if let Some(desk) = &this.desk {
@@ -380,7 +371,7 @@ impl YourGames {
             }
         });
         let name = format!("game-{}", row.game);
-        let show = on_off(&name, &focus, !row.hidden, true, show, window, cx);
+        let show = on_off(&name, !row.hidden, true, show, cx);
         let (of, me) = (row.clone(), cx.entity().downgrade());
         let rename = Button::icon(
             id("rename"),

@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::{click, open, open_now, open_tab, press};
+use common::{bounds, click, open, open_now, open_tab, press};
 use feat_settings::pages::{self, BUILT};
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use owncord_viewmodel::SettingsTab;
@@ -53,12 +53,28 @@ fn the_arrow_keys_go_through_the_menu(cx: &mut TestAppContext) {
     assert_eq!(focus(&mut vcx), row);
 }
 
+/// Folded fields with unsaved edits are shown again before the question
+/// about them.
+#[gpui::test]
+fn folded_edits_are_shown_when_leaving_asks(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
+    click(&mut vcx, "settings-banner-6c5fc7");
+    click(&mut vcx, "profile-edit-toggle");
+    assert!(vcx.debug_bounds("settings-banner-6c5fc7").is_none());
+    click(&mut vcx, "settings-tab-appearance");
+    click(&mut vcx, "settings-unsaved-cancel");
+    bounds(&mut vcx, "settings-banner-6c5fc7");
+}
+
 /// Edge case: the page is not left with unsaved edits, so the keyboard stays
 /// on it in the menu.
 #[gpui::test]
 fn the_menu_keeps_its_place_while_edits_wait(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     click(&mut vcx, "settings-banner-6c5fc7");
     for key in ["ctrl-f", "down"] {
         press(&mut vcx, key);

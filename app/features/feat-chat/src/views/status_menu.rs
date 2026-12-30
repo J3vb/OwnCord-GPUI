@@ -160,9 +160,9 @@ impl ServerShell {
         self.status_menu = false;
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
-            if n.open_settings(owncord_viewmodel::SettingsTab::Account) {
-                cx.notify();
-            }
+            n.open_settings(owncord_viewmodel::SettingsTab::Account);
+            n.request_profile_editor();
+            cx.notify();
         });
     }
 
