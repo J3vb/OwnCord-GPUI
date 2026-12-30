@@ -31,6 +31,7 @@ fn why(reason: FailReason) -> Key {
             &[
                 (WsErrorCode::SlowMode, Key::SendFailSlowMode),
                 (WsErrorCode::RateLimited, Key::SendFailRateLimited),
+                (WsErrorCode::RequestTimeout, Key::SendFailServerBusy),
                 (WsErrorCode::Forbidden, Key::SendFailForbidden),
                 (WsErrorCode::TimedOut, Key::SendFailTimedOut),
                 (WsErrorCode::NewMemberWait, Key::SendFailNewMember),
@@ -81,7 +82,17 @@ pub(crate) fn failed_line(
         .is_some()
         .then(|| files_failure(row, reason, session, models, cx))
         .flatten()
-        .unwrap_or_else(|| (Text::new(why(reason)), can_retry(reason)));
+        .unwrap_or_else(|| {
+            let why = match reason {
+                FailReason::Refused(Some(WsErrorCode::Forbidden))
+                    if !row.attachments.is_empty() =>
+                {
+                    Key::SendFailFilesForbidden
+                }
+                reason => why(reason),
+            };
+            (Text::new(why), can_retry(reason))
+        });
     let link = |name: &'static str, key: Key, act: Act| {
         let (shell, desk) = (shell.clone(), desk.as_ref().map(|d| Arc::clone(&d.actions)));
         pressable(div().id((name, ix)), cx)

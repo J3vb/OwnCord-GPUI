@@ -81,7 +81,7 @@ fn a_button_that_is_off_opens_nothing(cx: &mut TestAppContext) {
     c.vcx.run_until_parked();
     assert!(!c.shown("share-picker"));
     let said = c.vcx.update(|_, cx| owncord_ui::toast::shown(cx).pop());
-    let why = "You don't have permission to share your screen here.";
+    let why = "You don't have permission to share your screen here";
     assert_eq!(said.unwrap().message, why);
     let camera = true;
     c.rights(ShareRights { camera, ..none });

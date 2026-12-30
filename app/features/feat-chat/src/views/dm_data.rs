@@ -1,6 +1,6 @@
 //! What the DM tabs, the "+N" menu and the Direct panel show and how the
 //! dock lays them out: the sizes, how many tabs fit, a conversation's
-//! line (title, last line, "typing…", counts, age).
+//! line (title, last line, "typing...", counts, age).
 
 use std::sync::Arc;
 

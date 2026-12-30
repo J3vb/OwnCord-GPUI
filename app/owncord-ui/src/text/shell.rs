@@ -1,35 +1,30 @@
 //! The window around the chat: connection state, status, toasts, tray and notices.
 
 keys! {
-    /// "Connection lost. Retrying in {seconds} s.".
-    OfflineRetryIn = "Connection lost. Retrying in {seconds} s.";
     /// "Connection lost. Reconnecting…".
-    OfflineReconnecting = "Connection lost. Reconnecting…";
-    /// "The server is restarting. Retrying in {seconds} s.".
-    OfflineRestart = "The server is restarting. Retrying in {seconds} s.";
+    OfflineReconnecting = "Reconnecting...";
     /// Offline banner after a failed try: no network on this computer.
-    LostOffline = "This PC looks offline.";
+    LostOffline = "Your device reports no network connection. If your server is on a local network, try again.";
     /// The same when nothing answers at the address. Argument: server.
-    LostDown = "Can't reach {server}.";
+    LostDown = "Can't reach this server right now. It may be down or blocked on this network.";
     /// The same when the server took too long. Argument: server.
-    LostSlow = "{server} does not answer.";
+    LostSlow = "Can't reach this server right now. It may be down or blocked on this network.";
     /// The same when a filter answers instead of the server. Argument: server.
     LostFiltered = "The security filter of {server} is blocking the app.";
     /// Behind each of these. Argument: seconds.
     TryAgainIn = "Trying again in {seconds} s.";
     /// Behind each of these while it is tried.
-    TryingAgain = "Trying again…";
+    TryingAgain = "Reconnecting...";
     /// Offline banner, before an announced restart. Argument: seconds.
-    RestartIn = "Server restarting in {seconds} s…";
+    RestartIn = "Server restarting in {seconds} seconds...";
     /// Offline banner, at the end of the restart countdown.
-    RestartNow = "Server restarting…";
+    RestartNow = "Reconnecting...";
     /// "The server is busy. Reconnecting soon.".
-    OfflineBusy = "The server is busy. Reconnecting soon.";
+    OfflineBusy = "Server busy, retrying…";
     /// "This version of OwnCord cannot read ... Trying again in {seconds} s".
-    OfflineUnreadable =
-        "This version of OwnCord cannot read what the server sent. Trying again in {seconds} s.";
+    OfflineUnreadable = "The server sent a reply this version of OwnCord cannot read. Update OwnCord or ask the server owner to update the server.";
     /// "Retry now".
-    OfflineRetryNow = "Retry now";
+    OfflineRetryNow = "Retry";
     /// The narrow layout's menu button for the channel list (UI-10).
     ChannelsMenu = "Open navigation";
     /// "Member list".
@@ -57,8 +52,7 @@ keys! {
     /// Row: the status others see.
     StatusShowMeAs = "Show me as";
     /// Note under it.
-    StatusShowMeAsNote =
-        "The same on every server. Do not disturb also silences desktop notifications.";
+    StatusShowMeAsNote = "Do Not Disturb also silences desktop notifications";
     /// A server did not take the status the user chose.
     StatusRefused = "Couldn't change your status on {server}. Try again.";
     /// The note under Do Not Disturb.
@@ -80,8 +74,7 @@ keys! {
     /// The same, during a moderator's timeout.
     CustomStatusTimedOut = "You can't set a custom status while you are timed out.";
     /// The same, during the server's wait for new members.
-    CustomStatusNewMember =
-        "New members wait a few minutes before they can set a custom status.";
+    CustomStatusNewMember = "New members wait a few minutes before they can do this.";
     /// When the custom status goes away by itself.
     StatusClearAfter = "Clear after";
     /// "Today": at midnight.
@@ -115,7 +108,7 @@ keys! {
     /// The status stays.
     StatusForever = "Forever";
     /// Folds the times of a status open or shut.
-    StatusTimes = "Choose how long";
+    StatusTimes = "{status}: choose how long";
     /// Opens the status menu (the user bar's tooltip).
     StatusChange = "Change status";
     /// "Copy User ID".
@@ -128,14 +121,16 @@ keys! {
     ToastCopied = "Copied";
     /// "Link copied" (a web link's address).
     ToastLinkCopied = "Link copied";
+    /// A channel's link is on the clipboard.
+    ToastChannelLinkCopied = "Channel link copied";
     /// "Show / hide" (tray menu).
-    TrayShowHide = "Show / hide";
+    TrayShowHide = "Show/Hide";
     /// "Status" (tray menu).
     TrayStatus = "Status";
     /// "Mute / unmute" (tray menu).
-    TrayMute = "Mute / unmute";
+    TrayMute = "Mute / Unmute";
     /// "Deafen / undeafen" (tray menu).
-    TrayDeafen = "Deafen / undeafen";
+    TrayDeafen = "Deafen / Undeafen";
     /// "Open log folder" (tray menu).
     TrayOpenLogs = "Open log folder";
     /// What the first close to the tray says.
@@ -145,9 +140,9 @@ keys! {
     /// "OwnCord" (tray tooltip).
     TrayTooltip = "OwnCord";
     /// "OwnCord — 1 unread mention".
-    TrayTooltipUnreadOne = "OwnCord \u{2014} 1 unread mention";
+    TrayTooltipUnreadOne = "OwnCord — 1 unread mention";
     /// "OwnCord — {count} unread mentions".
-    TrayTooltipUnread = "OwnCord \u{2014} {count} unread mentions";
+    TrayTooltipUnread = "OwnCord — {count} unread mentions";
     /// "{author} in {place}" (notification title).
     NoticeInPlace = "{author} in {place}";
     /// "{author} mentioned you in {place}" (notification title).
@@ -165,7 +160,7 @@ keys! {
     NoticeSpoiler = "Spoiler";
     /// "(spoiler)": what a hidden spoiler shows in a list's one-line
     /// preview.
-    SpoilerHidden = "(spoiler)";
+    SpoilerHidden = "Spoiler";
     /// "sent an attachment" (notification body).
     NoticeAttachmentOne = "sent an attachment";
     /// "sent {count} attachments" (notification body).

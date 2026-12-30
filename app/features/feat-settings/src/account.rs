@@ -12,6 +12,7 @@
 mod add_phone;
 mod hold;
 mod view;
+mod words;
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -29,13 +30,14 @@ use owncord_client::account::{
     RecoveryKitStatus, SignedInDevice, TotpSetup,
 };
 use owncord_client::types::{ExposeSecret as _, SecretString, SessionId};
-use owncord_client::username_input::{UsernameError, check_new_username};
+use owncord_client::username_input::check_new_username;
 use owncord_ui::qr::QrCode;
 use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
 use self::add_phone::{AddPhoneApi, AddPhoneForm};
 pub use self::hold::Hold;
+use self::words::{name_problem, problem};
 use crate::kept_secret::{SecretKind, expect, keep, on_page};
 use crate::pages::Setting;
 use crate::privacy::Load;
@@ -713,7 +715,8 @@ impl AccountPage {
     /// fails at once.
     fn begin(&mut self, cx: &mut Context<Self>) -> bool {
         if self.api.is_none() {
-            self.refuse(problem(AccountError::Failed), cx);
+            let why = problem(AccountError::Failed, self.failed());
+            self.refuse(why, cx);
             return false;
         }
         self.busy = true;
@@ -817,7 +820,7 @@ impl AccountPage {
                 self.load(part, window, cx);
             }
         } else {
-            self.refuse(problem(e), cx);
+            self.refuse(problem(e, self.failed()), cx);
         }
     }
 
@@ -1231,38 +1234,6 @@ fn put_back<T>(list: &mut Load<Vec<T>>, gone: (usize, T), same: impl Fn(&T, &T) 
         if !rows.iter().any(|r| same(r, &row)) {
             rows.insert(at.min(rows.len()), row);
         }
-    }
-}
-
-/// The line for a refusal.
-fn problem(e: AccountError) -> Key {
-    match e {
-        AccountError::WrongPassword => Key::AccountSecurityWrongPassword,
-        AccountError::NewPassword => Key::AccountPasswordRefused,
-        AccountError::WrongCode => Key::AccountTwoFactorCodeWrong,
-        AccountError::SetupExpired => Key::AccountTwoFactorExpired,
-        AccountError::TotpChanged => Key::AccountTwoFactorChanged,
-        AccountError::TotpRequired => Key::AccountTwoFactorRequired,
-        AccountError::LastAdmin => Key::AccountDeleteLastAdmin,
-        AccountError::NameTaken => Key::AccountNameTaken,
-        AccountError::NameRefused => Key::AccountNameRefused,
-        AccountError::TimedOut => Key::ProfileTimedOut,
-        AccountError::RateLimited => Key::AccountSecurityTooMany,
-        AccountError::Unconfirmed => Key::AccountUnconfirmed,
-        _ => Key::AccountSecurityFailed,
-    }
-}
-
-/// The line for a name the client's own check refuses.
-fn name_problem(e: UsernameError) -> Key {
-    match e {
-        UsernameError::Reserved => Key::AccountNameReserved,
-        UsernameError::Invisible => Key::AccountNameInvisible,
-        UsernameError::Start => Key::AccountNameStart,
-        UsernameError::Char => Key::AccountNameChars,
-        UsernameError::MarkPlacement => Key::AccountNameMark,
-        UsernameError::MarkStack => Key::AccountNameMarks,
-        _ => Key::AccountNameLength,
     }
 }
 

@@ -18,9 +18,9 @@ use owncord_ui::play_on_hover;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{Button, Key, Text, Theme, ThemeTokens, name_tooltip, name_width};
 
-use super::dm_bar::probe;
 use super::own_face::{own_name, own_picture};
 use super::own_status::status_menu;
+use super::probes::probe;
 use super::shell::{Fold, ServerShell};
 
 mod more_tabs;

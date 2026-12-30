@@ -9,9 +9,9 @@ keys! {
     /// Above the link: `{server}`.
     InviteLead = "Anyone with this link can join {server}.";
     /// While the links are read.
-    InviteLoading = "Loading\u{2026}";
+    InviteLoading = "Loading…";
     /// They could not be read.
-    InviteLoadFailed = "Couldn't load the invites.";
+    InviteLoadFailed = "Failed to load invites";
     /// The button after that.
     InviteRetry = "Retry";
     /// There are none.
@@ -43,7 +43,7 @@ keys! {
     /// The button that makes one.
     InviteCreate = "Create link";
     /// The server did not make it.
-    InviteCreateFailed = "Couldn't create the link. Try again.";
+    InviteCreateFailed = "Failed to create invite";
     /// The list under the link on top: `{count}`.
     InviteOtherLinks = "Other links \u{b7} {count}";
     /// The list without a link on top: `{count}`.
@@ -71,5 +71,5 @@ keys! {
     /// The same after one click.
     InviteRevokeSure = "Sure?";
     /// The server did not end it.
-    InviteRevokeFailed = "Couldn't revoke the link. It still works. Try again.";
+    InviteRevokeFailed = "Failed to revoke invite";
 }

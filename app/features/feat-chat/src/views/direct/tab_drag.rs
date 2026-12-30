@@ -17,9 +17,10 @@ use owncord_ui::Theme;
 use owncord_viewmodel::moved_to;
 
 use super::DirectDock;
-use crate::views::dm_bar::{DmPictures, tab_content, tab_probe};
+use crate::views::dm_bar::{DmPictures, tab_content};
 use crate::views::dm_data::{ChatLine, GAP, TAB_H, TAB_W};
 use crate::views::dm_resize::follow_pointer;
+use crate::views::probes::tab_probe;
 
 /// Pixels the pointer travels before a release is a drop: a click that
 /// wobbles is still a click.

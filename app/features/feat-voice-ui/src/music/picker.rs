@@ -283,7 +283,7 @@ impl MusicPicker {
     fn empty(&self) -> Option<Key> {
         match &self.apps {
             None => Some(Key::MusicLooking),
-            Some(Err(SoundShareProblem::Unsupported)) => Some(Key::MusicUnsupported),
+            Some(Err(SoundShareProblem::Unsupported)) => Some(super::UNSUPPORTED),
             Some(Err(_)) => Some(Key::MusicNoList),
             Some(Ok(apps)) => apps.is_empty().then_some(Key::MusicNone),
         }

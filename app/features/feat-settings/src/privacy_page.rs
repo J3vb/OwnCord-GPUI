@@ -369,7 +369,7 @@ impl PrivacyPage {
                         let mut button = Button::new(
                             id.clone(),
                             ButtonKind::Secondary,
-                            Text::new(Key::PrivacyUnblock),
+                            Text::new(Key::PrivacyUnblock.or_busy(busy, Key::BusyUnblocking)),
                         )
                         .loading(busy)
                         .disabled(busy)

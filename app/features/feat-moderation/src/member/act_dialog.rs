@@ -23,12 +23,12 @@ use crate::questions;
 
 /// The lengths to pick from, in seconds; the last choice is another length.
 pub(crate) const LENGTHS: [(Key, u32); 6] = [
-    (Key::ModLength60s, 60),
-    (Key::ModLength5m, 300),
-    (Key::ModLength10m, 600),
-    (Key::ModLength1h, 3_600),
-    (Key::ModLength1d, 86_400),
-    (Key::ModLength1w, 604_800),
+    (Key::MemberTimeout60s, 60),
+    (Key::MemberTimeout5m, 300),
+    (Key::MemberTimeout10m, 600),
+    (Key::MemberTimeout1h, 3_600),
+    (Key::MemberTimeout1d, 86_400),
+    (Key::MemberTimeout1w, 604_800),
 ];
 /// The one that is picked first: 10 minutes.
 const FIRST: usize = 2;
@@ -280,10 +280,15 @@ impl Render for ActDialog {
             return div();
         };
         let (cancel, send) = (cx.weak_entity(), cx.weak_entity());
-        let reason = if self.kind == ActionKind::Kick {
-            Key::ModReasonKept
+        let reason = match self.kind {
+            ActionKind::Kick => Key::ModReasonKept,
+            ActionKind::Timeout => Key::ModReasonTimeout,
+            _ => Key::ModReason,
+        };
+        let confirm = if self.busy && self.kind == ActionKind::Warning {
+            Text::new(Key::BusySending)
         } else {
-            Key::ModReason
+            asked.confirm
         };
         let lengths = (self.kind == ActionKind::Timeout).then(|| self.lengths(cx));
         (self.act.guard(frame(&t, asked.title)))
@@ -304,7 +309,7 @@ impl Render for ActDialog {
             .child(buttons_of_act(
                 &t,
                 "mod-act",
-                (look, asked.confirm),
+                (look, confirm),
                 (self.busy, false),
                 &self.act,
                 move |_, cx| {

@@ -1,4 +1,4 @@
-//! "Delete channel" in a channel's menu, which asks first.
+//! "Delete Channel" in a channel's menu, which asks first.
 
 use std::rc::Rc;
 

@@ -109,7 +109,7 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     let menu = r.dm_menu(DM);
     assert_eq!(
         labels(&menu),
-        ["Mute conversation", "Close DM"],
+        ["Mute Conversation", "Close DM"],
         "a server without pins"
     );
 
@@ -117,10 +117,10 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     let menu = r.dm_menu(DM + 1);
     assert_eq!(
         labels(&menu),
-        ["Pin conversation", "Mute conversation", "Close DM"]
+        ["Pin Conversation", "Mute Conversation", "Close DM"]
     );
     r.sent.11.set(Some(ActionOutcome::Done));
-    r.pick(&menu, "Pin conversation");
+    r.pick(&menu, "Pin Conversation");
     assert_eq!(*r.sent.10.borrow(), [(ch(DM + 1), true)]);
     assert_eq!(chats(&mut r).0, Vec::<String>::new(), "not before the list");
     assert!(r.toasts().is_empty());
@@ -140,7 +140,7 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     r.click("direct-row-0");
     assert_eq!(r.open_dm(), Some(ch(DM + 1)));
     let menu = r.dm_menu(DM + 1);
-    r.pick(&menu, "Unpin conversation");
+    r.pick(&menu, "Unpin Conversation");
     assert_eq!(r.sent.10.borrow().last(), Some(&(ch(DM + 1), false)));
 }
 
@@ -151,7 +151,7 @@ fn a_muted_chat_is_dimmed_but_for_a_mention(cx: &mut TestAppContext) {
     let mut r = open_panel(cx);
     apply(&mut r, 50, vec![support(), pins(&[])]);
     let menu = r.dm_menu(DM);
-    let mute = menu.iter().find(|i| i.label() == "Mute conversation");
+    let mute = menu.iter().find(|i| i.label() == "Mute Conversation");
     let forever = mute.unwrap().items().last().unwrap().clone();
     r.vcx.update(|window, cx| forever.activate(window, cx));
     r.vcx.run_until_parked();
@@ -170,8 +170,8 @@ fn a_muted_chat_is_dimmed_but_for_a_mention(cx: &mut TestAppContext) {
         labels(&menu),
         [
             "Mark as read",
-            "Pin conversation",
-            "Unmute conversation",
+            "Pin Conversation",
+            "Unmute Conversation",
             "Close DM"
         ]
     );
@@ -187,7 +187,7 @@ fn a_pin_that_failed_says_so(cx: &mut TestAppContext) {
     let mut try_pin = |outcome| {
         r.sent.11.set(outcome);
         let menu = r.dm_menu(DM);
-        r.pick(&menu, "Pin conversation");
+        r.pick(&menu, "Pin Conversation");
         assert_eq!(chats(&mut r).0, ["Trip"]);
         r.toasts().pop()
     };
@@ -217,7 +217,7 @@ fn a_row_shows_plain_words_and_its_marks(cx: &mut TestAppContext) {
             .unwrap()
             .0
     };
-    assert_eq!(text(&mut r, DM), "it ends with (spoiler)");
+    assert_eq!(text(&mut r, DM), "it ends with Spoiler");
     assert_eq!(text(&mut r, GROUP), "bring snacks");
     assert_eq!(text(&mut r, DM + 1), "", "only a file");
     assert!(!r.drawn("direct-row-tab-0") && !r.drawn("direct-row-active-0"));

@@ -76,9 +76,13 @@ pub const SEARCH_NOTES: &[Key] = &[
     Key::SettingsSuppressEveryoneDesc,
     Key::SettingsUnreadBadgeDesc,
     Key::SettingsSoundsHeading,
+    Key::SettingsSoundVolumeDesc,
+    Key::SettingsSoundStyleDesc,
     Key::SettingsSoundsMessagesDesc,
     Key::SettingsSoundsCallsDesc,
     Key::SettingsSoundsVoiceDesc,
+    #[cfg(not(windows))]
+    Key::SettingsPermissionUnknownDesc,
 ];
 
 /// What the settings search finds on this page.
@@ -86,8 +90,6 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new(registry::NOTIFICATION_LEVEL, Key::SettingsLevel),
     Setting::new("", Key::SettingsMutedChannels),
     Setting::new("", Key::SettingsChannelLevels),
-    // Only this system has the row.
-    #[cfg(windows)]
     Setting::new("", Key::SettingsPermission),
     Setting::new(
         registry::DESKTOP_NOTIFICATIONS,
@@ -107,7 +109,7 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new(registry::SOUND_RINGBACK, Key::SettingsSoundRingback),
     Setting::new(registry::SOUND_JOIN_LEAVE, Key::SettingsSoundJoinLeave),
     Setting::new(registry::SOUND_MUTE_DEAFEN, Key::SettingsSoundMuteDeafen),
-    Setting::new(registry::SOUND_TALK, Key::VoiceKeyTalk),
+    Setting::new(registry::SOUND_TALK, Key::SettingsSoundTalk),
     Setting::new(registry::SOUND_STREAM, Key::SettingsSoundStream),
     Setting::new(registry::SOUND_CONNECTION, Key::SettingsSoundConnection),
 ];
@@ -234,20 +236,29 @@ impl NotificationsPage {
         }));
     }
 
-    /// What the system says about our notifications, where it says so.
+    /// What the system says about our notifications. Windows says it after a
+    /// moment, the other systems never do.
     fn permission(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let allowed = self.allowed?;
+        if self.allowed.is_none() && cfg!(windows) {
+            return None;
+        }
+        let blocked = self.allowed == Some(false);
         let t = *Theme::of(cx);
-        let (label, color, desc) = if allowed {
-            (Key::SettingsPermissionAllowed, t.colors.text_muted, None)
-        } else {
-            let desc = Text::new(Key::SettingsPermissionBlockedDesc).resolve();
-            (
+        let c = t.colors;
+        let (label, color, desc) = match self.allowed {
+            Some(true) => (Key::SettingsPermissionAllowed, c.text_muted, None),
+            Some(false) => (
                 Key::SettingsPermissionBlocked,
-                t.colors.text_danger,
-                Some(desc),
-            )
+                c.text_danger,
+                Some(Key::SettingsPermissionBlockedDesc),
+            ),
+            None => (
+                Key::SettingsPermissionUnknown,
+                c.text_muted,
+                Some(Key::SettingsPermissionUnknownDesc),
+            ),
         };
+        let desc = desc.map(|key| Text::new(key).resolve());
         let actions = Rc::clone(&self.actions);
         let control = div()
             .debug_selector(|| "settings-permission".into())
@@ -260,7 +271,7 @@ impl NotificationsPage {
                     .text_color(color)
                     .child(Text::new(label).resolve()),
             )
-            .when(!allowed, |d| {
+            .when(blocked, |d| {
                 let allow = Button::new(
                     "settings-permission-allow",
                     ButtonKind::Secondary,

@@ -14,11 +14,11 @@ keys! {
     /// The mic button under a moderator's mute.
     MutedByModerator = "You were muted by a moderator";
     /// The mic button in the AFK channel.
-    MicAfkLocked = "You can't speak in the AFK channel.";
+    MicAfkLocked = "You can't speak in the AFK channel";
     /// The mic button without the right to speak in the channel.
-    MicNotAllowed = "You don't have permission to speak here.";
+    MicNotAllowed = "You don't have permission to speak here";
     /// The mic button while no microphone works.
-    MicListenOnly = "Listening only: no microphone access";
+    MicListenOnly = "Listening only — no microphone access";
     /// In the voice panel while no microphone works: tries it once more.
     MicGrant = "Grant Microphone";
     /// The same button meanwhile.
@@ -30,7 +30,9 @@ keys! {
     MicStillBlocked =
         "The microphone is still unavailable. This app cannot change it — allow microphone access for OwnCord in your system settings, and check that the device is connected and free.";
     /// The mic button while push-to-talk keeps the microphone closed.
-    MicWaitsForKey = "Push to talk: hold your key to talk";
+    MicWaitsForKey = "Push-to-talk — hold your key to talk";
+    /// The microphone of a user who deafened themselves.
+    MicDeafened = "Your mic is off while you're deafened";
     /// The toast in a call whose push-to-talk has no key that can be seen.
     TalkNotWorking =
         "Push to talk is not working, so your microphone opens when you speak. Look in Settings > Keybinds.";
@@ -55,19 +57,19 @@ keys! {
     /// When the microphone opens.
     MicAutoSensitivity = "Automatically determine input sensitivity";
     /// A refused join: the channel has no room.
-    VoiceChannelFull = "That voice channel is full.";
+    VoiceChannelFull = "That voice channel is full";
     /// A refused join: the user may not join.
-    VoiceJoinForbidden = "You don't have permission to join that voice channel.";
+    VoiceJoinForbidden = "You don't have permission to do that.";
     /// A refused join, for any other reason.
     VoiceJoinRefused = "Couldn't join voice. Try again.";
     /// A refused join: a timeout runs.
-    VoiceTimedOut = "You're timed out and can't join voice right now.";
+    VoiceTimedOut = "You're timed out";
     /// The same, when the client knows until when.
-    VoiceTimedOutUntil = "You can't join voice until {time}.";
+    VoiceTimedOutUntil = "You can't join voice until {time}";
     /// A refused join: the new-member wait runs.
-    VoiceNewMember = "New members can't join voice yet.";
+    VoiceNewMember = "New members wait a few minutes before they can do this.";
     /// The same, when the client knows until when.
-    VoiceNewMemberUntil = "New members can join voice at {time}.";
+    VoiceNewMemberUntil = "New members can join voice at {time}";
     /// A refused join, camera or share: the server's voice is off or down.
     VoiceUnavailable = "Voice is not available on this server right now.";
     /// The channel is no longer there, or takes nobody in any more.
@@ -91,9 +93,9 @@ keys! {
     VoiceIdentityDamaged =
         "Your saved voice key is damaged. Remove this server and add it again to get a new one.";
     /// The server ended the call.
-    VoiceKicked = "You were disconnected from voice.";
+    VoiceKicked = "You were disconnected from voice";
     /// A moderator ended the call.
-    VoiceKickedByModerator = "You were disconnected from voice by a moderator.";
+    VoiceKickedByModerator = "You were disconnected from voice";
     /// The user lost the right to be in the channel of the call.
     VoiceNoLongerAllowed = "You no longer have permission to be in that voice channel.";
     /// A call lost with the connection found its channel full.
@@ -115,11 +117,11 @@ keys! {
     /// The AFK channel when its name is unknown.
     VoiceAfkUnnamed = "the AFK channel";
     /// The microphone in use went away.
-    VoiceInputSwitched = "Your microphone was disconnected. The default one is used now.";
+    VoiceInputSwitched = "Audio device disconnected — switched to default";
     /// The speakers in use went away.
-    VoiceOutputSwitched = "Your speakers were disconnected. The default ones are used now.";
+    VoiceOutputSwitched = "Audio output device disconnected — switched to default";
     /// No microphone is connected.
-    VoiceNoInput = "No microphone was found.";
+    VoiceNoInput = "No audio input device available";
     /// No speakers are connected.
     VoiceNoOutput = "No speakers or headphones were found.";
     /// The microphone does not open.
@@ -136,9 +138,11 @@ keys! {
     /// The level bar is empty: muted in a call.
     MicLevelMuted = "Your microphone is muted in the call. Unmute to see its level.";
     /// The level bar is empty: nothing comes from the microphone.
-    MicLevelNone = "No sound from this microphone.";
+    MicLevelNone = "No input";
+    /// Under the level bar: the microphone picks something up.
+    MicLevelHeard = "Hearing you";
     /// The microphone settings' second heading.
-    MicProcessingHeading = "Microphone processing";
+    MicProcessingHeading = "Voice processing";
     /// Noise suppression.
     MicNoise = "Noise suppression";
     /// Its explanation.
@@ -181,9 +185,11 @@ keys! {
     /// Its explanation.
     MicAutoGainDesc = "Automatically adjust microphone volume";
     /// The volume menu's reset row (UI-57).
-    VolumeReset = "Reset to 100%";
+    VolumeReset = "Reset Volume";
+    /// How loud somebody is.
+    VolumeUser = "User Volume: {percent}%";
     /// Its mute switch.
-    VolumeMuteForMe = "Mute for me";
+    VolumeMuteForMe = "Mute";
     /// A participant muted on this device only.
     ParticipantMutedForYou = "Muted for you";
     /// The voice password dialog's title (UI-59).
@@ -197,13 +203,13 @@ keys! {
     /// Its main button.
     VoicePasswordJoin = "Join";
     /// The password was wrong.
-    VoicePasswordWrong = "Wrong password.";
+    VoicePasswordWrong = "Wrong password";
     /// The server takes no more tries for a while.
-    VoicePasswordTooMany = "Too many tries. Wait a minute.";
+    VoicePasswordTooMany = "Too many tries, wait a minute";
     /// A voice channel whose name is not known.
     VoiceChannelUnnamed = "another voice channel";
     /// A join got no answer.
-    VoiceJoinNoAnswer = "Couldn't join voice. The server did not answer. Try again.";
+    VoiceJoinNoAnswer = "Could not join voice: the server did not answer. Try again.";
     /// The top bar's ping in words (UI-58): `{ms}`, `{quality}`.
     CallPingQuality = "Ping {ms} ms. Quality: {quality}";
     /// Call quality "Good".
@@ -292,23 +298,23 @@ keys! {
     /// "Voice Connected" (voice panel row 1, UI-11).
     VoiceConnected = "Voice Connected";
     /// "Connecting…": the join or the room is on its way.
-    VoiceConnecting = "Connecting\u{2026}";
+    VoiceConnecting = "Connecting…";
     /// Joining, and whoever holds the call's key does not answer: `{name}`.
-    VoiceWaiting = "Waiting for {name}'s connection\u{2026}";
+    VoiceWaiting = "Waiting for {name}'s connection…";
     /// "Securing…": in the room, the call key not in use yet.
-    VoiceSecuring = "Securing\u{2026}";
+    VoiceSecuring = "Securing…";
     /// "Reconnecting…".
-    VoiceReconnecting = "Reconnecting\u{2026}";
+    VoiceReconnecting = "Reconnecting…";
     /// The same in the voice panel.
-    VoicePanelReconnecting = "Reconnecting voice\u{2026}";
+    VoicePanelReconnecting = "Reconnecting voice…";
     /// The room could not be joined.
-    VoiceJoinFailed = "Couldn't join voice. Check your connection and try again.";
+    VoiceJoinFailed = "Failed to join voice — connection error";
     /// The room was lost and could not be joined again.
-    VoiceLost = "Couldn't reconnect to the call. Join again.";
+    VoiceLost = "Voice connection lost — failed to reconnect";
     /// End-to-end encryption could not be set up.
-    VoiceNotSecured = "Couldn't secure the call, because no encryption key arrived. Join again.";
+    VoiceNotSecured = "Couldn't secure the voice call — no encryption key arrived. Try joining again.";
     /// The media server ended the call.
-    VoiceDisconnected = "The connection to the call was lost. Join again.";
+    VoiceDisconnected = "Voice connection lost — disconnected";
     /// "Secured" (the chip).
     VoiceSecured = "Secured";
     /// "End-to-end encrypted" (the chip's tooltip).
@@ -316,7 +322,7 @@ keys! {
     /// "{ms} ms" (the ping).
     VoicePing = "{ms} ms";
     /// The ping in the voice panel.
-    VoicePanelPing = "{ms}ms";
+    VoicePanelPing = "{ms} ms";
     /// The switch of strong noise suppression in the voice panel.
     VoicePanelNoise = "Enhanced Noise Suppression";
     /// "Leave call" (the button that leaves, outside the voice panel).

@@ -19,8 +19,8 @@ fn shown(vcx: &mut VisualTestContext, name: &'static str) -> bool {
 /// each draws.
 const DIALOGS: [(&str, &str); 4] = [
     ("Create channel", "channel-preview"),
-    ("Edit channel", "edit-channel"),
-    ("Create category", "category-name-confirm"),
+    ("Edit Channel", "edit-channel"),
+    ("Create Category", "category-name-confirm"),
     ("Invite people", "invites"),
 ];
 

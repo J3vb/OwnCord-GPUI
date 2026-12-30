@@ -64,6 +64,7 @@ pub fn voice_buttons(voice: &VoiceCall) -> VoiceButtons {
             OwnMic::AfkLocked => Key::MicAfkLocked,
             OwnMic::NotAllowed => Key::MicNotAllowed,
             OwnMic::NoMicrophone => Key::MicListenOnly,
+            OwnMic::Muted if controls.deafened() => Key::MicDeafened,
             OwnMic::Muted => Key::Unmute,
             OwnMic::NotSent => Key::VoiceMicNotSent,
             OwnMic::WaitsForKey => Key::MicWaitsForKey,

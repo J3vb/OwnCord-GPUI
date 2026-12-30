@@ -34,7 +34,7 @@ fn the_box_of_a_blocked_person_is_locked(cx: &mut TestAppContext) {
     apply(&mut r, 2, vec![block(&[ANN])]);
     assert_eq!(
         placeholder(&mut r),
-        "You've blocked this user. Unblock to write."
+        "You've blocked this user. Unblock to send messages."
     );
     r.vcx.simulate_input("hi");
     r.vcx.simulate_keystrokes("enter");

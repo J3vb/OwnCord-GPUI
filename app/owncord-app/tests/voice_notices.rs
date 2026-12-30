@@ -110,21 +110,15 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
         code,
     };
     for (code, text) in [
-        (
-            Some(WsErrorCode::ChannelFull),
-            "That voice channel is full.",
-        ),
+        (Some(WsErrorCode::ChannelFull), "That voice channel is full"),
         (
             Some(WsErrorCode::Forbidden),
-            "You don't have permission to join that voice channel.",
+            "You don't have permission to do that.",
         ),
-        (
-            Some(WsErrorCode::TimedOut),
-            "You're timed out and can't join voice right now.",
-        ),
+        (Some(WsErrorCode::TimedOut), "You're timed out"),
         (
             Some(WsErrorCode::NewMemberWait),
-            "New members can't join voice yet.",
+            "New members wait a few minutes before they can do this.",
         ),
         (
             Some(WsErrorCode::VoiceError),
@@ -136,11 +130,11 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
         ),
         (
             Some(WsErrorCode::Internal),
-            "Couldn't join voice. Try again.",
+            "Failed to join voice — connection error",
         ),
         (
             None,
-            "Couldn't join voice. The server did not answer. Try again.",
+            "Could not join voice: the server did not answer. Try again.",
         ),
     ] {
         let got = said(&refused(code), &models, cx);
@@ -174,11 +168,11 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
     for (notice, want) in [
         (
             ended(CallEnd::Unsaid),
-            Some((Error, "You were disconnected from voice.")),
+            Some((Error, "You were disconnected from voice")),
         ),
         (
             ended(CallEnd::Moderator),
-            Some((Error, "You were disconnected from voice by a moderator.")),
+            Some((Error, "You were disconnected from voice")),
         ),
         (
             ended(CallEnd::ChannelGone),
@@ -211,7 +205,7 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
         ),
         (
             ended(CallEnd::Refused(WsErrorCode::Internal)),
-            Some((Error, "You were disconnected from voice.")),
+            Some((Error, "You were disconnected from voice")),
         ),
         (
             ended(CallEnd::OtherDevice),
@@ -229,32 +223,26 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
         ),
         (
             failed(VoiceError::Connect, false),
-            Some((
-                Error,
-                "Couldn't join voice. Check your connection and try again.",
-            )),
+            Some((Error, "Failed to join voice — connection error")),
         ),
         (
             failed(VoiceError::Connect, true),
-            Some((Error, "Couldn't reconnect to the call. Join again.")),
+            Some((Error, "Voice connection lost — failed to reconnect")),
         ),
         (failed(VoiceError::Superseded, true), None),
         (
             device(DeviceKind::AudioInput, DeviceStatus::Switched),
-            Some((
-                Info,
-                "Your microphone was disconnected. The default one is used now.",
-            )),
+            Some((Info, "Audio device disconnected — switched to default")),
         ),
         (
             device(DeviceKind::AudioInput, DeviceStatus::Missing),
-            Some((Error, "No microphone was found.")),
+            Some((Error, "No audio input device available")),
         ),
         (
             device(DeviceKind::AudioInput, DeviceStatus::Refused),
             Some((
                 Error,
-                "OwnCord may not use the microphone. Allow it in your system settings and try again.",
+                "Microphone access was denied — allow it in your system settings and try again",
             )),
         ),
         (device(DeviceKind::AudioOutput, DeviceStatus::Working), None),
@@ -346,19 +334,16 @@ fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
         ),
         (
             VoiceNotice::Camera(CameraProblem::NotAllowed),
-            "You don't have permission to use video here.",
+            "You don't have permission to use video here",
         ),
         (
             refused(Some(WsErrorCode::VideoLimit)),
-            "This channel has reached its video limit.",
+            "This channel has reached its video limit",
         ),
-        (
-            refused(Some(WsErrorCode::TimedOut)),
-            "You're timed out and can't turn on your camera right now.",
-        ),
+        (refused(Some(WsErrorCode::TimedOut)), "You're timed out"),
         (
             refused(Some(WsErrorCode::NewMemberWait)),
-            "New members can't turn on their camera yet.",
+            "New members wait a few minutes before they can do this.",
         ),
         (
             refused(Some(WsErrorCode::VoiceError)),
@@ -389,7 +374,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
         ),
         (
             VoiceNotice::ScreenShare(ScreenShareProblem::Failed),
-            "Couldn't start screen sharing. Try again.",
+            "Failed to start screen sharing",
         ),
         (
             VoiceNotice::ScreenShare(ScreenShareProblem::Stopped),
@@ -397,15 +382,12 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
         ),
         (
             refused(Some(WsErrorCode::Forbidden)),
-            "You don't have permission to share your screen here.",
+            "You don't have permission to share your screen here",
         ),
-        (
-            refused(Some(WsErrorCode::TimedOut)),
-            "You're timed out and can't share your screen right now.",
-        ),
+        (refused(Some(WsErrorCode::TimedOut)), "You're timed out"),
         (
             refused(Some(WsErrorCode::NewMemberWait)),
-            "New members can't share their screen yet.",
+            "New members wait a few minutes before they can do this.",
         ),
         (
             refused(Some(WsErrorCode::VoiceError)),
@@ -418,7 +400,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
         ),
         (
             VoiceNotice::SoundShare(SharedSound::Music, SoundShareProblem::Failed),
-            "Couldn't share this app's sound. Try again, or pick another app.",
+            "Couldn't share this app's sound",
         ),
     ] {
         let got = said(&notice, &models, cx);
@@ -426,7 +408,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     }
     // The picture goes on without its sound.
     let quiet = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::Failed);
-    let text = "Couldn't share this sound. The picture is still shared.".to_owned();
+    let text = "Couldn't share this app's sound. The picture is still shared.".to_owned();
     assert_eq!(said(&quiet, &models, cx), Some((ToastKind::Warning, text)));
     let lost = said(&VoiceNotice::ScreenShareLost, &models, cx);
     assert_eq!(lost, None, "its call is over");
@@ -435,7 +417,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     let text = "Your screen share stopped when the connection dropped".to_owned();
     assert_eq!(lost, Some((ToastKind::Warning, text)));
     let kept = said(&VoiceNotice::ScreenShareKept, &models, cx);
-    let text = "Couldn't change what you're sharing.".to_owned();
+    let text = "Couldn't change what you're sharing".to_owned();
     assert_eq!(kept, Some((ToastKind::Warning, text)));
     // Its window goes too, and that is said.
     let gone = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::AppGone);
@@ -468,7 +450,7 @@ fn what_is_said_about_a_device_goes_when_it_works_again(cx: &mut TestAppContext)
     }
     tell(DeviceKind::AudioInput, DeviceStatus::Failed, cx);
     tell(DeviceKind::AudioInput, DeviceStatus::Switched, cx);
-    let switched = "Your microphone was disconnected. The default one is used now.";
+    let switched = "Audio device disconnected — switched to default";
     assert_eq!(messages(cx.update(|cx| shown(cx))), [speakers, switched]);
 
     let call = cx.update(|cx| Toasts::of_call(px(0.), cx));

@@ -2,13 +2,12 @@
 //! button (UI-12); the Direct panel is in `super::dm_panel`. Layout and data are in `super::dm_data`;
 //! the dock's state and actions in `super::direct`.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, canvas,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::ChannelId;
 use owncord_services::{Spot, avatar_picture};
@@ -23,6 +22,7 @@ use super::direct::DirectDock;
 use super::dm_data::{
     ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, MORE_MENU_W, MORE_W, Pill, TAB_H, TAB_W,
 };
+use super::probes::{probe, tab_probe};
 
 /// The colour of a conversation's name: quiet while it is muted.
 pub(super) fn title_color(line: &ChatLine, cx: &App) -> gpui::Hsla {
@@ -35,14 +35,29 @@ pub(super) fn title_color(line: &ChatLine, cx: &App) -> gpui::Hsla {
 }
 
 /// The pill of an unread count; "99+" over 99.
-pub(super) fn count_pill(count: u32, pill: Pill, cx: &App) -> gpui::Div {
+pub(super) fn count_pill(count: u32, pill: Pill, cx: &App) -> gpui::Stateful<gpui::Div> {
     let t = Theme::of(cx);
     let (fill, ink) = match pill {
         Pill::Mention => (t.colors.danger_fill, t.colors.on_fill),
         Pill::Unread => (t.colors.accent, t.colors.on_accent),
         Pill::Muted => (t.colors.text_faint, t.colors.bg_tertiary),
     };
+    let n = if count > 99 {
+        Text::new(Key::CountOver99).resolve()
+    } else {
+        SharedString::from(count.to_string())
+    };
+    let says = match (pill, count) {
+        (Pill::Mention, 1) => Key::CountMentionOne,
+        (Pill::Mention, _) => Key::CountMentions,
+        (_, 1) => Key::CountUnreadOne,
+        _ => Key::CountUnread,
+    };
     div()
+        .id("count-pill")
+        .tooltip(owncord_ui::kit::tooltip(
+            Text::new(says).arg("n", n.clone()).resolve(),
+        ))
         .flex_none()
         .min_w(px(18.))
         .h(px(18.))
@@ -55,11 +70,7 @@ pub(super) fn count_pill(count: u32, pill: Pill, cx: &App) -> gpui::Div {
         .text_size(t.text.xxs)
         .font_weight(FontWeight::BOLD)
         .text_color(ink)
-        .child(if count > 99 {
-            Text::new(Key::CountOver99).resolve()
-        } else {
-            SharedString::from(count.to_string())
-        })
+        .child(n)
 }
 
 /// The pictures of a conversation in the list `place`: the other person's
@@ -197,7 +208,9 @@ impl DirectDock {
                 .cursor_pointer()
                 .hover(move |s| s.bg(c.bg_tertiary).text_color(c.text_normal))
                 .tooltip(owncord_ui::kit::tooltip(
-                    Text::new(Key::DmCloseTab).resolve(),
+                    Text::new(Key::DmCloseTab)
+                        .arg("name", line.title.clone())
+                        .resolve(),
                 ))
                 // The x is no handle to drag the tab by.
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -251,7 +264,9 @@ impl DirectDock {
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
             .tooltip(owncord_ui::kit::tooltip(
-                Text::new(Key::DmHiddenTabs).resolve(),
+                Text::new(Key::DmHiddenTabs)
+                    .arg("count", hidden.len().to_string())
+                    .resolve(),
             ))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.more_open = !this.more_open;
@@ -328,7 +343,9 @@ impl DirectDock {
                     .text_color(c.text_muted)
                     .hover(move |s| s.bg(c.bg_active).text_color(c.text_normal))
                     .tooltip(owncord_ui::kit::tooltip(
-                        Text::new(Key::DmCloseTab).resolve(),
+                        Text::new(Key::DmCloseTab)
+                            .arg("name", line.title.clone())
+                            .resolve(),
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -507,7 +524,7 @@ pub(super) fn tab_content<E: gpui::ParentElement + gpui::prelude::FluentBuilder>
         })
 }
 
-/// The second line of a tab, a row or a menu entry: its call, "typing…"
+/// The second line of a tab, a row or a menu entry: its call, "typing..."
 /// while someone types, else the last line.
 pub(super) fn sub_line(line: &ChatLine, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
@@ -542,52 +559,4 @@ pub(super) fn sub_line(line: &ChatLine, cx: &App) -> gpui::Div {
         } else {
             line.preview.clone()
         })
-}
-
-/// An invisible element that records its bounds in `cell` each frame.
-pub(super) fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
-    // `top_0` and `left_0`: without them an absolute child starts inside
-    // its parent's border and padding, short of the parent's own bounds.
-    canvas(move |bounds, _, _| cell.set(bounds), |_, (), _, _| {})
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-}
-
-/// An invisible element that keeps its width in `cell`: the view it is in,
-/// fitted to it, is drawn again when it changes.
-pub(super) fn width_probe(cell: Rc<Cell<f32>>) -> impl IntoElement {
-    canvas(
-        move |bounds, window, cx| {
-            let w = f32::from(bounds.size.width);
-            if (cell.get() - w).abs() > 0.5 {
-                cell.set(w);
-                let view = window.current_view();
-                // A frame asked for while this one is drawn is lost (G-583).
-                window.defer(cx, move |_, cx| cx.notify(view));
-            }
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .size_full()
-}
-
-/// An invisible element that adds the tab's bounds, and the 6 px its x
-/// sticks out by, to the strip `cell` holds each frame.
-pub(super) fn tab_probe(cell: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
-    canvas(
-        move |bounds, _, _| {
-            let mut b = bounds;
-            b.origin -= gpui::point(px(6.), px(6.));
-            b.size = b.size + gpui::size(px(12.), px(12.));
-            cell.set(Some(cell.get().map_or(b, |c| c.union(&b))));
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
 }

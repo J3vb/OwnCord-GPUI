@@ -131,6 +131,10 @@ keys! {
     KeybindsTalkModeOff = "Push to talk is off, so this key does nothing. Turn it on in Voice & video under Input mode.";
     /// While a portal push-to-talk key is picked.
     KeybindsPressFunctionKey = "Press a function key (F1-F24)...";
+    /// When the mouse rests on a key.
+    KeybindsClickToSet = "Click to set keybind";
+    /// The same, where the desktop holds the key.
+    KeybindsClickThenFunctionKey = "Click, then press a function key";
     /// While the desktop's dialog is open.
     KeybindsPortalWaiting = "Waiting for your desktop...";
     /// The push-to-talk slider.

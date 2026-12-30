@@ -107,12 +107,12 @@ fn length_label(minutes: u64) -> Text {
     }
 }
 
-/// "Until 15:30", with the date when that is not today.
+/// "Muted until 15:30", with the date when that is not today.
 pub(super) fn until(models: &ViewModels, end: i64, cx: &App) -> Option<SharedString> {
     let (time, date) = models.times.read(cx).time_and_day(end, models.tz())?;
     Some(match date {
-        None => Text::new(Key::NotifyMutedUntil).arg("time", time).resolve(),
-        Some(date) => Text::new(Key::NotifyMutedUntilDate)
+        None => Text::new(Key::MenuMutedUntil).arg("time", time).resolve(),
+        Some(date) => Text::new(Key::MenuMutedUntilDate)
             .arg("date", date)
             .arg("time", time)
             .resolve(),
@@ -272,7 +272,7 @@ impl MenuSource {
             .and_then(|key| LinkHost::new(key));
         let link = DeepLink::Channel { channel, host }.format_shared();
         MenuItem::new(Text::new(Key::MenuCopyLink), move |_, cx| {
-            toast::copy(link.clone(), Key::ToastLinkCopied, cx);
+            toast::copy(link.clone(), Key::ToastChannelLinkCopied, cx);
         })
         .icon(IconName::Link)
     }

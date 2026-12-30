@@ -1,853 +1,33 @@
-[differs]
-AboutAppName = "whatsNew.about.appName"
-AboutNotesFor = "whatsNew.about.notesFor"
-AcHere = "messaging.mention.here"
-AccessColours = "settings.accessibility.group.colors"
-AccessHighContrastDesc = "settings.accessibility.highContrast.desc"
-AccessLargeFontDesc = "settings.accessibility.largeFont.desc"
-AccessReduceMotionDesc = "settings.accessibility.reducedMotion.desc"
-AccessRoleColours = "settings.accessibility.roleColors.label"
-AccessRoleColoursDesc = "settings.accessibility.roleColors.desc"
-AccessSaturationDesc = "settings.accessibility.saturation.desc"
-AccessSyncMotion = "settings.accessibility.syncOsMotion.label"
-AccessSyncMotionOff = "settings.accessibility.syncOsMotion.notAsking"
-AccessTextSizeDesc = "settings.accessibility.textSize.desc"
-AccessUnderlineDesc = "settings.accessibility.underlineLinks.desc"
-AccountCodesAbout = "account.recovery.codesDescription"
-AccountCodesNew = "account.recovery.regenerate"
-AccountCodesSave = "account.recovery.codesWarning"
-AccountDeleteDone = "account.toast.accountDeleted"
-AccountDeleteWarning = "account.delete.warning"
-AccountKitMissing = "account.recovery.missingHint"
-AccountKitReady = "account.recovery.enrolled"
-AccountKitSave = "account.recovery.secretWarning"
-AccountKitUsed = "account.recovery.missingHint"
-AccountNameHint = "connect.limits.usernameHint"
-AccountNameLength = "connect.limits.usernameTooShort"
-AccountNameMarks = "connect.limits.usernameMarkStack"
-AccountNameRefused = "account.profile.usernameSaveFailed"
-AccountPasswordChanged = "account.password.changed"
-AccountPasswordRefused = "account.password.changeFailed"
-AccountSecretBody = "settings.unsaved.secretBody"
-AccountSecretClose = "settings.unsaved.discard"
-AccountSecretTitle = "settings.unsaved.title"
-AccountSecurityFailed = "account.recovery.requestFailed"
-AccountSecurityTooMany = "connect.error.tooManyAttempts"
-AccountSignedInAbout = "account.devices.description"
-AccountSignedInEndFailed = "account.devices.signOutFailed"
-AccountSignedInEnded = "account.devices.signedOut"
-AccountSignedInFailed = "account.devices.loadFailed"
-AccountTokensRevokeFailed = "account.apiTokens.revokeFailed"
-AccountTwoFactorBackup = "account.totp.backupWarning"
-AccountTwoFactorNowOff = "account.toast.totpDisabled"
-AccountTwoFactorNowOn = "account.toast.totpEnabled"
-AccountTwoFactorOff = "account.totp.offHint"
-AccountTwoFactorRequired = "account.totp.requiredByServer"
-AccountUnconfirmed = "connect.session.unreadableWriteReply"
-AddMenuAdd = "serverRail.add"
-AddPhoneApprove = "deviceSignIn.add.approve"
-AddPhoneCodeFailed = "deviceSignIn.common.codeFailed"
-AddPhoneFailed = "deviceSignIn.add.approveFailed"
-AddPhoneNotYours = "deviceSignIn.add.notYou"
-AddPhoneNumber = "deviceSignIn.add.numberLabel"
-AddPhoneNumberInvalid = "deviceSignIn.add.numberRequired"
-AddPhonePassword = "deviceSignIn.add.passwordHint"
-AddPhonePasswordLabel = "deviceSignIn.add.passwordLabel"
-AddPhoneRefuse = "deviceSignIn.common.cancel"
-AddPhoneShow = "deviceSignIn.add.continue"
-AddPhoneSteps = "deviceSignIn.add.steps"
-AgeFailed = "nsfwConsent.gate.failed"
-AgeWithdrawFailed = "nsfwConsent.bar.revokeFailed"
-AlarmLockFailed = "moderation.joinAlarm.lockFailed"
-AlarmTitle = "moderation.joinAlarm.title#other"
-AppearanceAccent = "settings.appearance.accentColor"
-AppearanceAccentDesc = "settings.appearance.accentNote"
-AppearanceDensityDesc = "settings.appearance.chatDensity.desc"
-AppearanceTime = "settings.appearance.section.layout"
-AttachNewMember = "connect.error.newMemberWait"
-AttachNotAllowed = "messaging.composer.noAttach"
-AttachServerDisabled = "messaging.attach.serverDisabled"
-AttachUnavailable = "messaging.attach.unavailable"
-AvatarRemoved = "account.toast.avatarRemoved"
-AvatarUpdated = "account.toast.avatarUpdated"
-BrandTagline = "connect.brand.tagline"
-CacheClearConfirm = "settings.advanced.button.confirmAgain"
-CacheClearFailed = "settings.advanced.button.failed"
-CacheClearing = "settings.advanced.button.clearing"
-CallChatResize = "shell.callChat.resize"
-CameraAutoPlayDesc = "settings.voiceAudio.autoPlayCamerasDesc"
-CameraDenied = "voice.share.cameraDenied"
-CameraFailed = "voice.share.cameraFailed"
-CameraHighDesc = "settings.voiceAudio.cameraQuality.high"
-CameraLimit = "voice.widget.control.shareVideoLimit"
-CameraLowDesc = "settings.voiceAudio.cameraQuality.low"
-CameraMediumDesc = "settings.voiceAudio.cameraQuality.medium"
-CameraMirrorDesc = "settings.voiceAudio.mirrorSelfCameraDesc"
-CameraNewMember = "connect.error.newMemberWait"
-CameraNoCamera = "voice.share.noCamera"
-CameraNotAllowed = "voice.widget.control.cameraDenied"
-CameraSourceDesc = "settings.voiceAudio.cameraQuality.source"
-CameraTimedOut = "safety.refusal.TIMED_OUT"
-CameraUnsupportedLinux = "voice.share.gstreamerMissing"
-CategoryCreate = "shell.serverMenu.createCategory"
-CategoryCreateFailed = "shell.category.createFailed"
-CategoryDelete = "shell.category.delete"
-CategoryDeleteFailed = "shell.category.deleteFailed"
-CategoryMoveDown = "shell.category.moveDown"
-CategoryMoveUp = "shell.category.moveUp"
-CategoryNameRequired = "shell.category.nameRequired"
-CategoryNameTaken = "shell.category.nameTaken"
-CategoryOrderFailed = "shell.category.reorderFailed"
-CategoryRename = "shell.category.rename"
-CategoryRenameFailed = "shell.category.renameFailed"
-CertFirstUseAccept = "connect.cert.firstUse.accept"
-CertFirstUseDescription = "connect.cert.firstUse.description"
-CertMismatchAccept = "connect.cert.mismatch.accept"
-CertMismatchDescription = "connect.cert.mismatch.description"
-CertMismatchHeading = "connect.cert.mismatch.heading"
-ChangeGone = "connect.error.notFound"
-ChannelCreateFailed = "shell.channel.createFailed"
-ChannelDelete = "shell.channel.delete"
-ChannelDeleteFailed = "shell.channel.deleteFailed"
-ChannelEdit = "shell.channel.edit"
-ChannelForumUnsaved = "forums.settings.unsaved"
-ChannelGoTo = "messaging.channel.goTo"
-ChannelJoinToCreateHint = "shell.channelForm.joinToCreateHint"
-ChannelMoveFailed = "shell.channel.moveFailed"
-ChannelNameRequired = "shell.channelForm.nameRequired"
-ChannelNsfw = "shell.channelForm.nsfw"
-ChannelNsfwHint = "shell.channelForm.nsfwHint"
-ChannelPasswordGone = "shell.channelForm.passwordRemoved"
-ChannelPasswordKeep = "shell.channelForm.passwordKeep"
-ChannelPasswordTyping = "shell.channelForm.passwordHint"
-ChannelSlowMode = "shell.channelForm.slowMode"
-ChannelSlowModeHint = "shell.channelForm.slowModeHint"
-ChannelTextChat = "shell.channelForm.textChat"
-ChannelTextChatFollow = "shell.channelForm.textChatFollow"
-ChannelTextChatHint = "shell.channelForm.textChatHint"
-ChannelUpdateFailed = "shell.channel.updateFailed"
-ChannelUserLimit = "shell.channelForm.userLimit"
-ChannelUserLimitHint = "shell.channelForm.userLimitHint"
-ChannelVideoLimit = "shell.channelForm.videoLimit"
-ChannelVideoLimitHint = "shell.channelForm.videoLimitHint"
-ChannelVoiceLimits = "shell.channelForm.voiceLimits"
-ChannelWelcome = "messaging.welcome.channel"
-ChannelWelcomeHint = "messaging.welcome.channelIntro"
-ChatChannelGone = "connect.app.channelDeleted"
-ClearAllDesc = "settings.advanced.clearAll.desc"
-ClearImagesDesc = "settings.advanced.clearImages.desc"
-ClearLogsDesc = "settings.advanced.clearLogs.desc"
-ClipFailed = "messageStatus.file.cannotPlay"
-ComposerBusy = "messaging.send.rateLimited"
-ComposerNotSent = "messaging.send.failed"
-ComposerNotSentNoText = "messaging.send.failed"
-ComposerRoomOne = "messaging.counter.left"
-ComposerSend = "messaging.send.label"
-ComposerSlowMode = "messaging.composer.slowModeNote"
-ComposerSlowModeWait = "messaging.send.slowMode"
-ComposerTooLong = "messaging.counter.over"
-ComposerTooLongOne = "messaging.counter.over"
-CopyUserId = "shell.member.copyId"
-CustomStatusNewMember = "connect.error.newMemberWait"
-DeveloperModeDesc = "settings.advanced.developerMode.desc"
-DiagIntro = "settings.diagnostics.description"
-DiagLimitsText = "settings.diagnostics.limitation"
-DiagListening = "settings.diagnostics.detail.listening"
-DiagMediaHeard = "settings.diagnostics.detail.mediaPassed"
-DiagMediaHeardAndSeen = "settings.diagnostics.detail.mediaPassed"
-DiagMediaNoCall = "settings.diagnostics.detail.joinCall"
-DiagMediaNoVoice = "settings.diagnostics.detail.restoreVoice"
-DiagMediaQuiet = "settings.diagnostics.detail.mediaMissing"
-DiagMediaSeen = "settings.diagnostics.detail.mediaPassed"
-DiagMessagesAnswered = "settings.diagnostics.detail.wsPassed"
-DiagMessagesSilent = "settings.diagnostics.detail.wsFailed"
-DiagMicrophone = "settings.diagnostics.micCheck"
-DiagMicrophoneDefaultHeard = "settings.diagnostics.detail.micNativeDefault"
-DiagMicrophoneFailed = "settings.diagnostics.detail.micFailed"
-DiagMicrophoneHeard = "settings.diagnostics.detail.micNativePresent"
-DiagMicrophoneInCall = "settings.diagnostics.detail.micNativeInCall"
-DiagMicrophoneSilent = "settings.diagnostics.detail.micSilent"
-DiagMicrophoneSkipped = "settings.diagnostics.detail.micSkipped"
-DiagMicrophoneTimeout = "settings.diagnostics.detail.micTimeout"
-DiagServerChanged = "settings.diagnostics.sessionChanged"
-DiagServerRefused = "settings.diagnostics.detail.connectionRefused"
-DiagSignInFirst = "settings.diagnostics.detail.signInAccount"
-DiagSignInRefused = "settings.diagnostics.detail.authFailed"
-DiagStepLine = "settings.diagnostics.stepDetail"
-DiagUnfinished = "settings.diagnostics.failed"
-DiagVoiceConnected = "settings.diagnostics.detail.signalingOpen"
-DiagVoiceDisconnected = "settings.diagnostics.detail.signalingClosed"
-DmChangeIcon = "requests.dm.changeGroupIcon"
-DmChats = "requests.dm.heading"
-DmCloseTab = "requests.dm.tabClose"
-DmClosedElsewhere = "connect.dm.closedActive"
-DmCreateFailed = "connect.app.dmCreateFailed"
-DmCreateGroupFailed = "connect.app.dmCreateGroupFailed"
-DmGroupLeft = "connect.dm.removedFromGroup"
-DmHeadingMember = "requests.dm.groupSubtitle"
-DmHeadingMembers = "requests.dm.groupSubtitle"
-DmHiddenTabs = "requests.dm.moreTitle"
-DmLeaveFailed = "shell.dm.leaveFailed"
-DmMute = "requests.dm.mute"
-DmPeopleNone = "peopleHome.empty.all"
-DmPeopleNoneInVoice = "peopleRoster.empty.voice"
-DmPeopleNoneOnline = "peopleHome.empty.online"
-DmPeopleNonePlaying = "peopleRoster.empty.playing"
-DmPin = "requests.dm.pin"
-DmRemoveIcon = "requests.dm.removeGroupIcon"
-DmRenameFailed = "shell.dm.renameFailed"
-DmRenameGroup = "shell.dm.renameGroup"
-DmResize = "requests.dm.popupResize"
-DmStart = "messaging.welcome.dmIntro"
-DmTyping = "requests.dm.tabTyping"
-DmUnmute = "requests.dm.unmute"
-DmUnpin = "requests.dm.unpin"
-DownloadFailed = "messageStatus.file.downloadFailed"
-DownloadFailedStatus = "messageStatus.file.downloadHttpFailed"
-DownloadNoConnection = "messageStatus.file.downloadFailed"
-DownloadSaved = "fileTransfer.savedToDownloads"
-Downloading = "fileTransfer.downloading"
-DropToUpload = "messaging.drop.title"
-EditFailed = "messaging.toast.editFailed"
-EditTooLong = "messaging.error.tooLong"
-EmojiSearch = "messaging.emoji.searchPlaceholder"
-EndedAppTooOldBody = "connect.incompatible.clientOlder"
-EndedAppealLabel = "connect.error.bannedAppeal"
-ErrorKeychain = "connect.error.savedSignInUnreadable"
-ErrorMentions = "connect.error.mentionLimit"
-ErrorNoAnswer = "connect.session.connectTimeout"
-ErrorNotOwnCord = "connect.error.notJson"
-ErrorOffline = "shell.banner.deviceOffline"
-ErrorRegistrationFailed = "connect.error.registrationFailed"
-ErrorServer = "connect.error.couldNotComplete"
-ErrorSessionFailed = "connect.error.sessionFailed"
-ErrorSignInAgain = "connect.session.expired"
-ErrorTimedOut = "safety.refusal.TIMED_OUT"
-ErrorTookTooLong = "pollComposer.createError.REQUEST_TIMEOUT"
-ErrorTotpExpired = "connect.error.totpTooManyAttempts"
-ErrorUnavailable = "connect.error.unavailable"
-ErrorUnreachable = "shell.banner.serverUnreachable"
-ErrorUnreadable = "connect.session.unreadableReply"
-EventLogDesc = "settings.logs.eventLogDesc"
-ExternalConsentBody = "externalConsent.dialog.body"
-FilterBlocks = "connect.error.gatewayBlocked"
-FolderColor = "serverRail.folderColor"
-FolderRenameSave = "connect.modal.save"
-ForumEmptyHint = "forums.empty.noneHint"
-ForumFailed = "forums.list.failed"
-ForumNewPost = "forums.newPost"
-ForumPostConflict = "forums.error.CONFLICT"
-ForumPostFailed = "forums.error.other"
-ForumPostForbidden = "forums.error.FORBIDDEN"
-ForumPostGone = "forums.error.NOT_FOUND"
-ForumPostNoMessage = "forums.error.messageRequired"
-ForumPostNoTag = "forums.error.tagRequired"
-ForumPostNoTitle = "forums.error.titleRequired"
-ForumPostOffline = "forums.error.OFFLINE"
-ForumPostRateLimited = "forums.error.RATE_LIMITED"
-ForumPostRejected = "forums.error.BAD_REQUEST"
-ForumPostSkipped = "forums.dialog.skipped#other"
-ForumPostSkippedOne = "forums.dialog.skipped#one"
-ForumPostSlowMode = "safety.refusal.SLOW_MODE"
-ForumPostTimedOut = "safety.refusal.TIMED_OUT"
-ForumPostTooLong = "forums.error.messageTooLong"
-ForumPostUnconfirmed = "forums.error.UNCONFIRMED"
-ForumPostUploadFailed = "forums.dialog.uploadFailed"
-ForumPostWaitForFiles = "forums.error.uploading"
-ForumSettingsFailed = "forums.settings.error.other"
-ForumSettingsForbidden = "forums.settings.error.other"
-ForumSettingsMerged = "forums.settings.changed"
-ForumSettingsRefused = "forums.settings.error.other"
-ForumTagEmojiWrong = "forums.settings.error.emoji"
-ForumTagNameWrong = "forums.settings.error.name"
-ForumTagTwice = "forums.settings.error.duplicate"
-ForumTagsHint = "forums.settings.tagsHint"
-ForumTagsNone = "forums.settings.error.requireTag"
-ForumTagsTooMany = "forums.settings.error.count"
-ForwardFilesGone = "forward.reason.ATTACHMENTS_UNAVAILABLE"
-ForwardForbidden = "forward.reason.FORBIDDEN"
-ForwardGone = "forward.reason.NOT_FOUND"
-ForwardNoteFailed = "forward.status.commentFailed"
-ForwardOther = "forward.reason.other"
-ForwardRateLimited = "forward.reason.RATE_LIMITED"
-ForwardSlowMode = "safety.refusal.SLOW_MODE"
-ForwardTimedOut = "safety.refusal.TIMED_OUT"
-ForwardToast = "forward.toast.sent"
-ForwardToastOne = "forward.toast.sent"
-ForwardUnconfirmed = "forward.reason.UNCONFIRMED"
-GameLooking = "gameActivity.add.loading"
-GameNoPrograms = "gameActivity.add.empty"
-GamePickDesc = "gameActivity.add.desc"
-GifDisabled = "messaging.gif.disabled"
-GifFailed = "content.gif.failed"
-GifFavorite = "gifFavorites.favorite"
-GifFavorites = "gifFavorites.tabFavorites"
-GifFavoritesEmpty = "gifFavorites.favoritesEmpty"
-GifPause = "connect.media.playPauseGif"
-GifPlay = "connect.media.playPauseGif"
-GifSaveFailed = "gifFavorites.favoriteFailed"
-GifUnfavorite = "gifFavorites.unfavorite"
-GraphicsCardDesc = "settings.voiceAudio.gpuAdapterRestart"
-GraphicsCardFailed = "settings.voiceAudio.gpuAdapterReset"
-GraphicsCardMissing = "settings.voiceAudio.gpuAdapterNotFound"
-GroupAddPeople = "requests.picker.addTitle"
-GroupErrCantAdd = "groupDm.error.cantAdd"
-GroupErrCantAddMissing = "groupDm.error.cantAddMissing"
-GroupErrFull = "groupDm.error.full"
-GroupErrNotInGroup = "groupDm.error.notInGroup"
-GroupErrNotOwner = "groupDm.error.notOwner"
-GroupErrTimedOut = "groupDm.error.timedOut"
-GroupMakeOwner = "groupDm.makeOwner"
-GroupOwnerConfirm = "groupDm.ownerConfirm"
-GroupRemoveMember = "groupDm.removeMember"
-HelpFolderFailed = "settings.logs.openFolderFailed"
-HelpNote = "settings.logs.bundleNote"
-HelpSave = "settings.logs.exportBundle"
-HelpSaveFailed = "settings.logs.exportFailed"
-HelpSaved = "settings.logs.bundleSaved"
-HostLabel = "connect.login.hostLabel"
-IdentityHelp = "shell.identity.description"
-IdentityNote = "shell.identity.acceptNote"
-IdentityPerson = "shell.identity.participant"
-IdentityTitle = "shell.identity.heading"
-IdentityTrust = "shell.identity.accept"
-IdentityTrustFailed = "shell.identity.rePinFailed"
-ImageNotShown = "messageStatus.file.imageFailed"
-ImagesAnimateDesc = "settings.images.animateGifs.desc"
-ImagesAnimateEmojiDesc = "settings.images.animateEmoji.desc"
-ImagesEmbeds = "settings.images.embeds.label"
-ImagesEmbedsDesc = "settings.images.embeds.desc"
-ImagesGifButtonDesc = "settings.images.chatBar.gif.desc"
-ImagesInline = "settings.images.inline.label"
-ImagesInlineDesc = "settings.images.inline.desc"
-ImagesLinkPreviewDesc = "settings.images.linkPreview.desc"
-ImagesPollButton = "settings.images.chatBar.poll.label"
-ImagesResetDesc = "externalConsent.reset.desc"
-ImagesResetDone = "externalConsent.reset.done"
-ImagesSendGifsDesc = "settings.images.sendGifs.desc"
-ImagesStickerButton = "settings.images.chatBar.sticker.label"
-InviteCodeLabel = "connect.login.inviteLabel"
-InviteCreateFailed = "shell.invite.createFailed"
-InviteLoadFailed = "shell.invite.loadFailed"
-InviteRevokeFailed = "shell.invite.revokeFailed"
-JoinLabel = "serverRail.joinLabel"
-JumpChannelGone = "messaging.jump.channelUnavailable"
-JumpFailed = "messaging.jump.failed"
-JumpGone = "messaging.jump.gone"
-JumpToPresent = "messaging.jumpToPresent"
-KeybindsGlobalUnsupported = "settings.keybinds.globalHintUnsupported"
-KeybindsMarkChannelRead = "settings.keybinds.action.markChannelRead"
-KeybindsMarkServerRead = "settings.keybinds.action.markServerRead"
-KeybindsPortalUnnamed = "settings.keybinds.portalUnnamed"
-KeybindsScrollChat = "settings.keybinds.action.scrollChat"
-KeybindsTalkUnsupported = "settings.keybinds.pttUnsupported"
-KeybindsToggleCamera = "settings.keybinds.action.toggleCamera"
-LaunchAtLoginDesc = "settings.advanced.launchOnLogin.desc"
-LaunchAtLoginFailed = "settings.advanced.launchOnLogin.failed"
-LeavingOtherSite = "messaging.maskedLink.body"
-LeavingTrust = "messaging.maskedLink.trust"
-LogOutNotRemoved = "connect.session.signInRemoveFailed"
-LogsLevel = "settings.logs.minLevel"
-LostDown = "shell.banner.serverUnreachable"
-LostFiltered = "connect.error.gatewayBlocked"
-LostOffline = "shell.banner.deviceOffline"
-LostSlow = "shell.banner.serverUnreachable"
-MarkUnreadFailed = "messaging.markUnread.notFound"
-MarkUnreadNotSent = "messaging.markUnread.failed"
-MarkUnreadSlowDown = "messaging.markUnread.rateLimited"
-MediaMonth = "mediaGallery.months.label"
-MembersBanned = "shell.members.bannedHeading"
-MembersInGame = "buddies.groupGame"
-MenuAddReaction = "messageMenu.addReaction"
-MenuCollapseAll = "shell.category.collapseAll"
-MenuCollapseCategory = "shell.category.collapse"
-MenuCopyChannelId = "shell.channel.copyId"
-MenuCopyId = "messageMenu.copyId"
-MenuCopyMessageLink = "messaging.action.copyLink"
-MenuCopyText = "messageMenu.copyText"
-MenuCreateThread = "messageMenu.createThread"
-MenuDelete = "messageMenu.delete"
-MenuExpandCategory = "shell.category.expand"
-MenuMarkCategoryRead = "shell.category.markRead"
-MenuMarkUnread = "messageMenu.markUnread"
-MenuMute = "shell.channel.mute"
-MenuMuteForever = "shell.mute.untilOn"
-MenuMuteHours = "shell.mute.for3h"
-MenuMuteMinutes = "shell.mute.for15m"
-MenuNotifySettings = "shell.serverMenu.notifications"
-MenuOpenLink = "imageMenu.openLink"
-MenuPin = "messageMenu.pin"
-MenuPinToTop = "shell.channel.pin"
-MenuPurge = "shell.purge.trigger"
-MenuUnmute = "shell.channel.unmute"
-MessageLinkJump = "messaging.message.jump"
-MessagesLoadFailed = "messaging.loadFailed"
-MicAfkLocked = "voice.widget.control.afkLocked"
-MicLevelNone = "settings.voiceAudio.mic.noInput"
-MicListenOnly = "voice.widget.control.listenOnly"
-MicNoiseDesc = "settings.voiceAudio.enhanced.desc"
-MicNoiseNormal = "settings.voiceAudio.noise.label"
-MicNoiseStrong = "settings.voiceAudio.enhanced.label"
-MicNotAllowed = "voice.widget.control.speakDenied"
-MicProcessingHeading = "settings.voiceAudio.card.processing"
-MicSensitivity = "settings.voiceAudio.inputSensitivity"
-MicSensitivityDesc = "settings.voiceAudio.autoSensitivity"
-MicWaitsForKey = "voice.widget.control.pttGated"
-ModActionsHint = "moderation.act.hint"
-ModAppealAction = "moderation.appeal.action.title"
-ModAppealActionAt = "moderation.appeal.action.at"
-ModAppealActionBy = "moderation.appeal.action.by"
-ModAppealLifted = "moderation.appeal.action.lifted"
-ModAppealNoStatement = "moderation.appeal.statement.none"
-ModAppealOwnAction = "moderation.appeal.work.ownAction"
-ModAppealStatement = "moderation.appeal.statement.title"
-ModAppealTakenHint = "moderation.appeal.work.other"
-ModAppealsNone = "moderation.appeal.intro"
-ModAsHigh = "moderation.act.refused"
-ModBanBody = "moderation.banDialog.body"
-ModBanPartSome = "moderation.banDialog.purgeIncomplete#other"
-ModBanReason = "moderation.banDialog.reasonLabel"
-ModBanRetryOver = "moderation.banDialog.retryExpired"
-ModBanStopped = "moderation.banDialog.purgeStopped#other"
-ModBanStoppedOne = "moderation.banDialog.purgeStopped#one"
-ModBanStoppedSome = "moderation.banDialog.purgeStopped#other"
-ModBanUnconfirmed = "moderation.banDialog.unconfirmed"
-ModBanned = "shell.members.banned"
-ModBannedDeleted = "moderation.banDialog.purgeDone#other"
-ModBannedDeletedAll = "moderation.banDialog.purgeDone#other"
-ModBannedDeletedOne = "moderation.banDialog.purgeDone#one"
-ModBannedFor = "shell.members.bannedFor"
-ModBannedKept = "moderation.banDialog.purgeUnsupported"
-ModClose = "moderation.work.close"
-ModCloseHint = "moderation.work.closedHint"
-ModDecide = "moderation.appeal.work.decide"
-ModDecideHint = "moderation.appeal.work.decideHint"
-ModDecisionNoNote = "moderation.appeal.result.noNote"
-ModDecisionNote = "moderation.appeal.work.noteLabel"
-ModDecisionSent = "moderation.appeal.result.note"
-ModDoneBan = "moderation.done.ban"
-ModDoneClose = "moderation.done.close"
-ModDoneDecide = "moderation.appeal.done.decide"
-ModDoneKick = "moderation.done.kick"
-ModDoneLift = "moderation.done.lift"
-ModDoneTake = "moderation.done.assign"
-ModDoneTimeout = "moderation.done.timeoutSkipped"
-ModDoneTimeoutVoice = "moderation.done.timeoutApplied"
-ModDoneWarn = "moderation.done.warning"
-ModEvidenceConsent = "moderation.evidence.consent"
-ModEvidenceHint = "moderation.evidence.captured"
-ModEvidenceNone = "moderation.evidence.none"
-ModHistoryLifted = "moderation.history.lifted"
-ModHistoryNoted = "moderation.history.noted"
-ModHistoryOther = "moderation.history.other"
-ModKickBody = "moderation.confirm.kick.body"
-ModKickTitle = "moderation.confirm.kick.title"
-ModKindKick = "moderation.kind.kick"
-ModLength = "moderation.act.lengthLabel"
-ModLength10m = "shell.member.timeout.10m"
-ModLength5m = "shell.member.timeout.5m"
-ModLiftTimeout = "moderation.act.lift"
-ModNicknameBody = "moderation.nicknameDialog.body"
-ModNicknameChanged = "moderation.nicknameDialog.changed"
-ModNicknameInvalid = "moderation.write.invalid"
-ModNicknameItem = "shell.member.changeNickname"
-ModNicknameRemoved = "moderation.nicknameDialog.cleared"
-ModNotePlaceholder = "moderation.work.noteHint"
-ModNotesGone = "moderation.notes.pruned"
-ModOutsideList = "moderation.detail.leftFilter"
-ModOverturn = "moderation.appeal.outcome.overturned"
-ModOverturnRemoval = "moderation.appeal.effect.removal"
-ModOverturnTimeout = "moderation.appeal.effect.timeout"
-ModOverturnWarning = "moderation.appeal.effect.warning"
-ModPurgeBody = "shell.purge.hint"
-ModPurgeFailed = "shell.purge.failed"
-ModPurgeSend = "shell.purge.confirm"
-ModPurgeTitle = "shell.purge.trigger"
-ModPurged = "shell.purge.done#other"
-ModPurgedNone = "shell.purge.none"
-ModPurgedOne = "shell.purge.done#one"
-ModReason = "moderation.act.warnLabel"
-ModReasonAdult = "reports.reason.nsfw_unlabelled"
-ModReasonKept = "moderation.enforce.label"
-ModReasonOptional = "moderation.act.reasonHint"
-ModReasonOther = "reports.reason.other"
-ModRefusedAct = "moderation.act.refusedEnforce"
-ModRefusedClose = "moderation.conflict.close"
-ModRefusedDecide = "moderation.appeal.conflict.decide"
-ModRefusedInvalid = "moderation.write.invalid"
-ModRefusedLift = "moderation.act.liftNone"
-ModRefusedNote = "moderation.conflict.note"
-ModRefusedOwn = "moderation.work.ownReport"
-ModRefusedRemoved = "moderation.enforce.removed"
-ModRefusedReversal = "moderation.appeal.reversalFailed"
-ModRefusedTaken = "moderation.conflict.assign"
-ModRefusedUnsure = "moderation.act.unknown"
-ModRemoveBody = "moderation.confirm.removal.body"
-ModReporterDetails = "moderation.detail.reporterNote"
-ModReportsNone = "moderation.intro"
-ModRoleAdded = "shell.members.roleAdded"
-ModRoleLast = "connect.error.lastRole"
-ModRoleRefused = "moderation.act.refusedEnforce"
-ModRoleRemoved = "shell.members.roleRemoved"
-ModStateWithdrawn = "moderation.appeal.state.withdrawn"
-ModTakeHint = "moderation.work.unassigned"
-ModTakenHint = "moderation.work.other"
-ModTargetFile = "reports.target.attachment"
-ModTargetUser = "reports.target.user"
-ModTimeOutBody = "moderation.act.timeoutHint"
-ModTimeOutTitle = "moderation.act.timeout"
-ModTimeoutRuns = "moderation.act.running"
-ModTitle = "navigation.moderation.title"
-ModTooLong = "moderation.warnDialog.tooLong"
-ModUnbanned = "shell.members.unbanned"
-ModUnconfirmed = "moderation.act.unknown"
-ModUpheld = "moderation.appeal.result.upheld"
-ModUphold = "moderation.appeal.outcome.upheld"
-ModWarnBody = "moderation.warnDialog.body"
-ModWithdrawn = "moderation.appeal.result.withdrawn"
-ModeratorDeafen = "voice.volume.serverDeafen"
-ModeratorMute = "voice.volume.serverMute"
-ModeratorNotConnected = "voice.volume.modNotConnected"
-ModeratorReconnecting = "voice.volume.modReconnecting"
-ModeratorUndeafen = "voice.volume.serverUndeafen"
-ModeratorUnmute = "voice.volume.serverUnmute"
-MusicFailed = "music.failed"
-MusicHint = "music.picker.hint"
-MusicLooking = "music.picker.loading"
-MusicNoList = "music.picker.loadFailed"
-MusicUnsupported = "music.reason.platform"
-NoticeStreamerMissedCall = "dmCall.missed"
-NoticeView = "safety.notice.viewSafety"
-OfflineBusy = "connect.login.serverBusyRetrying"
-OfflineReconnecting = "shell.banner.reconnecting"
-OfflineRestart = "shell.banner.restarting"
-OfflineRetryIn = "shell.banner.reconnecting"
-OfflineRetryNow = "shell.banner.retry"
-OfflineUnreadable = "connect.session.unreadableReply"
-OwnThemes = "settings.appearance.customThemes"
-OwnThemesDesc = "settings.appearance.customThemes.desc"
-OwnThemesEmpty = "settings.appearance.customThemes.empty"
-PasswordHint = "connect.validation.passwordTooShort"
-PasswordNotSaved = "connect.session.credentialsSaveFailed"
-PersonBlockFailed = "shell.members.blockFailed"
-PersonChangeRoles = "requests.profile.role.add"
-PersonCopyId = "shell.member.copyId"
-PersonMemberSince = "requests.profile.memberSince"
-PersonNoVoice = "requests.profile.deck.noVoice"
-PersonNote = "requests.profile.note"
-PersonNoteLost = "requests.profile.noteNotSaved"
-PersonNoteNotSaved = "requests.profile.noteNotSaved"
-PersonPanelClose = "requests.profile.close"
-PersonPanelToggle = "requests.dm.showProfile"
-PersonUnblockFailed = "shell.members.unblockFailed"
-PickerAddTitle = "requests.picker.addTitle"
-PickerCreateGroup = "requests.picker.createGroup"
-PictureChangeBanner = "account.profile.bannerUpload"
-PictureCopyFailed = "imageMenu.copyFailed"
-PictureFailed = "account.profile.uploadFailed"
-PictureMovingTooLarge = "account.avatar.tooWide"
-PictureNotImage = "account.avatar.notImageOrGif"
-PictureOff = "account.profile.avatarStorageOff"
-PictureRemoveFailed = "account.toast.avatarRemoveFailed"
-PictureUnreadable = "account.avatar.unreadable"
-PinsEmpty = "messaging.pins.empty"
-PinsLoadFailed = "shell.pins.loadFailed"
-PlusLabel = "messaging.attach.sheetLabel"
-PlusSticker = "messaging.attach.sticker"
-PlusUpload = "messaging.attach.upload"
-PollAnswerEmoji = "pollComposer.answer.emoji"
-PollAnswerNoEmoji = "pollComposer.answer.clearEmoji"
-PollAnswerRemove = "pollComposer.answer.remove"
-PollControl = "pollComposer.problem.control"
-PollFailed = "pollCard.error.other"
-PollForbidden = "pollCard.error.FORBIDDEN"
-PollGone = "pollCard.error.NOT_FOUND"
-PollHasEnded = "pollCard.error.POLL_ENDED"
-PollLongAnswer = "pollComposer.problem.answer-long"
-PollLongQuestion = "pollComposer.problem.question-long"
-PollPostFailed = "pollComposer.createError.other"
-PollPostForbidden = "pollComposer.createError.FORBIDDEN"
-PollPostSlowMode = "safety.refusal.SLOW_MODE"
-PollTimedOut = "safety.refusal.TIMED_OUT"
-PostAnnouncementOnly = "messaging.composer.announcementOnly"
-PostBlockedByMe = "connect.blocks.blockedByMe"
-PostNewMember = "safety.newMemberWait.composer"
-PostNotAllowed = "messaging.composer.noPermission"
-PostTimedOut = "safety.timeout.composer"
-PostVoiceChatOff = "safety.voiceChat.off"
-PrivacyRequestsDesc = "safety.dmPrivacy.requests.desc"
-PrivacySaveFailed = "safety.dmPrivacy.saveFailed"
-ProfileBannerColour = "account.profile.bannerColor"
-ProfileBannerNone = "account.profile.bannerColorClear"
-ProfileNameTooLong = "connect.limits.displayNameTooLong"
-ProfileSaveFailed = "account.profile.saveFailed"
-QrSignInCovered = "deviceSignIn.pc.covered"
-QrSignInNoCode = "deviceSignIn.common.drawFailed"
-QrSignInNumber = "deviceSignIn.pc.numberTitle"
-QrSignInNumberHint = "deviceSignIn.pc.numberHint"
-QrSignInSteps = "deviceSignIn.pc.steps"
-ReactionChannelLocked = "messaging.reaction.channelLocked"
-ReactionLimit = "connect.app.reactionLimit"
-ReactionNewMember = "safety.newMemberWait.react"
-ReactionTimedOut = "safety.timeout.react"
-RecoverFailed = "connect.error.recoveryFailed"
-RecoverSecretLabel = "recover.recover.secretLabel"
-RecoverTitle = "recover.recover.title"
-RegisterTitle = "connect.login.registerTitle"
-ReplyUnloaded = "messaging.reply.jumpTitle"
-ReportSent = "reports.dialog.sent"
-ReportTwice = "reports.error.duplicate"
-RequestsUnavailable = "messageRequests.unavailable"
-RestartIn = "shell.banner.restarting"
-RestartNow = "shell.banner.restarting"
-RetentionDay = "connect.retention.notice"
-RetentionDays = "connect.retention.notice"
-RetentionKept = "connect.retention.notice"
-RoomEdit = "shell.channel.editRoom"
-RoomEditTitle = "shell.channel.editRoomTitle"
-RoomUpdateFailed = "shell.channel.roomUpdateFailed"
-SearchFailed = "messaging.search.failed"
-SearchGroupHeader = "messaging.search.group"
-SearchInServer = "messaging.search.scope.server"
-SearchJumpPlaceholder = "shell.quickSwitcher.placeholder"
-SearchNoResults = "shell.quickSwitcher.noResults"
-SendFailExpired = "messaging.toast.retryExpired"
-SendFailForbidden = "messaging.send.forbidden"
-SendFailMentions = "connect.error.mentionLimit"
-SendFailNewMember = "connect.error.newMemberWait"
-SendFailRateLimited = "messaging.send.rateLimited"
-SendFailRecovered = "messaging.send.recovered"
-SendFailRejected = "messaging.send.rejected"
-SendFailSlowMode = "messaging.send.slowMode"
-SendFailSticker = "stickers.send.notFound"
-SendFailTimedOut = "safety.refusal.TIMED_OUT"
-SendFailUnconfirmed = "messaging.send.unconfirmed"
-ServerHideMuted = "shell.serverMenu.hideMuted"
-ServerNeedsAppUpdate = "connect.servers.clientUpdateNeeded"
-ServerNotifications = "shell.serverMenu.notifications"
-ServerRemoveAsk = "connect.servers.remove"
-ServerSettings = "shell.serverMenu.serverSettings"
-ServersAdd = "connect.servers.add.title"
-ServersAddNameLabel = "shell.common.serverNameFallback"
-ServersAddNamePlaceholder = "connect.servers.add.namePlaceholder"
-ServersAutoLoginOff = "connect.servers.autoLogin.disable"
-ServersAutoLoginOn = "connect.servers.autoLogin.enable"
-ServersEmpty = "connect.servers.empty"
-ServersNone = "connect.servers.empty"
-ServersRemoveTitle = "connect.servers.deleteConfirmTitle"
-SessionNotKept = "connect.session.credentialsSaveFailed"
-SettingAutomatic = "settings.voiceAudio.gpuAdapter.auto"
-SettingsChannelLevelsDesc = "settings.notifications.channelLevels.desc"
-SettingsDesktopNotificationsDesc = "settings.notifications.desktop.desc"
-SettingsDeviceDefault = "settings.voiceAudio.default"
-SettingsDeviceDefaultNamed = "settings.voiceAudio.defaultLive"
-SettingsDeviceMissing = "settings.voiceAudio.deviceDisconnected"
-SettingsFlashTaskbarDesc = "settings.notifications.flash.desc"
-SettingsLevelDesc = "settings.notifications.level.desc"
-SettingsMutedChannelsDesc = "settings.notifications.muted.desc"
-SettingsNoMatch = "settings.search.noResults"
-SettingsPermissionBlockedDesc = "settings.notifications.permission.denied"
-SettingsServerLevel = "settings.notifications.serverLevel.label"
-SettingsServerLevelDesc = "settings.notifications.serverLevel.desc"
-SettingsSoundJoinLeave = "settings.notifications.sound.joinLeave.label"
-SettingsSoundMention = "settings.notifications.sound.mention.label"
-SettingsSoundMuteDeafen = "settings.notifications.sound.muteDeafen.label"
-SettingsSoundPlay = "settings.notifications.sound.preview"
-SettingsSoundRing = "settings.notifications.sound.ring.label"
-SettingsSoundRingback = "settings.notifications.sound.ringback.label"
-SettingsSoundStream = "settings.notifications.sound.stream.label"
-SettingsSuppressEveryone = "settings.notifications.suppress.label"
-SettingsSuppressEveryoneDesc = "settings.notifications.suppress.desc"
-SettingsUnreadBadge = "settings.notifications.unreadBadge.label"
-SettingsUnreadBadgeDesc = "settings.notifications.unreadBadge.desc"
-ShareAllSound = "voice.picker.shareAudio"
-ShareCrispFor = "voice.picker.mode.detailHint"
-ShareDefaults = "voice.picker.qualityHint"
-ShareFailed = "voice.share.screenFailed"
-ShareFps15 = "settings.voiceAudio.fps.15"
-ShareFps30 = "settings.voiceAudio.fps.30"
-ShareFps60 = "settings.voiceAudio.fps.60"
-ShareGameDesc = "gameActivity.settings.share.desc"
-ShareGoLive = "voice.picker.goLive"
-ShareItsSound = "voice.picker.shareAppAudio"
-ShareKept = "voice.share.changeFailed"
-ShareLimitComputer = "voice.tile.senderLimitedCpu"
-ShareLimitServer = "voice.tile.senderLimitedServer"
-ShareLimitUpload = "voice.tile.senderLimitedBandwidth"
-ShareNewMember = "connect.error.newMemberWait"
-ShareNone = "voice.picker.tabEmpty"
-ShareNotAllowed = "voice.widget.control.shareDenied"
-ShareScreen = "voice.picker.screen"
-ShareSetCopy = "settings.voiceAudio.screenBackupLayer"
-ShareSetCopyDesc = "settings.voiceAudio.screenBackupLayerDesc"
-ShareSetCursor = "settings.voiceAudio.screenCursor"
-ShareSetCursorDesc = "settings.voiceAudio.screenCursorDesc"
-ShareSetModeDesc = "settings.voiceAudio.screenModeDesc"
-ShareSetQualityDesc = "settings.voiceAudio.screenQualityDesc"
-ShareSetRememberDesc = "settings.voiceAudio.rememberMutedStreamsDesc"
-ShareSmoothFor = "voice.picker.mode.motionHint"
-ShareSoundFailed = "voice.share.appAudioFailed"
-ShareTimedOut = "safety.refusal.TIMED_OUT"
-ShareTo = "voice.picker.deck.room"
-ShareWindows = "voice.picker.appsTab#other"
-ShareWindowsAsks = "voice.picker.portalNote"
-ShieldBlocked = "shell.identity.mismatch"
-ShieldUnknown = "shell.identity.unknown"
-ShieldUnverified = "shell.identity.mismatch"
-SigningOut = "shell.member.loggingOut"
-SlashNeedsText = "messaging.slash.needsText"
-SpoilerHidden = "connect.notifications.spoiler"
-StandAppealAssigned = "safety.appeal.assigned"
-StandAppealFiled = "appeals.appeals.filed"
-StandAppealOpen = "safety.appeal.open"
-StandAppealOverturned = "safety.appeal.overturned"
-StandAppealRemoval = "appeals.appeals.overturnedRemoval"
-StandAppealUpheld = "safety.appeal.upheld"
-StandAppealWithdrawn = "safety.appeal.withdrawn"
-StandAppealsFailed = "appeals.appeals.loadFailed"
-StandHistoryFailed = "safety.tab.loadFailed"
-StandHistoryHint = "safety.tab.historyHint"
-StandReportsHint = "reports.mine.desc"
-StandTimedOut = "safety.tab.timedOut"
-StandWithdraw = "appeals.withdraw.confirm"
-StandWithdrawTitle = "appeals.withdraw.title"
-StartFailedTitle = "native.STARTUP_DIALOG_TITLE"
-StartMinimized = "settings.advanced.startMinimized.label"
-StatusDnd = "shell.status.dnd"
-StatusForever = "shell.status.duration.forever"
-StatusShowMeAsNote = "account.status.hint"
-StatusTimes = "shell.status.durationsFor"
-StatusTooLong = "connect.limits.statusTooLong"
-StickerNoneHint = "stickers.picker.emptyAdminHint"
-StreamerOnObsDesc = "settings.streamer.autoObs.desc"
-TagImported = "messaging.imported.tag"
-ThemeDeleteBody = "settings.appearance.customThemes.deleteBody"
-ThemeExportFailed = "settings.appearance.customThemes.exportFailed"
-ThemeGone = "settings.appearance.customThemes.gone"
-ThemePictureDesc = "settings.appearance.customThemes.background.desc"
-ThemePictureUnreadable = "settings.appearance.customThemes.background.unreadable"
-ThemeSystem = "settings.appearance.theme.system"
-ThemeUnreadable = "settings.appearance.customThemes.importFailed"
-ThemeUnsavedBody = "settings.unsaved.themeBody"
-ThemesFull = "settings.appearance.customThemes.full"
-ThreadCreateBadRequest = "threads.create.error.BAD_REQUEST"
-ThreadCreateFailed = "threads.create.error.other"
-ThreadCreateForbidden = "threads.create.error.FORBIDDEN"
-ThreadCreateGone = "threads.create.error.NOT_FOUND"
-ThreadCreateRateLimited = "threads.create.error.RATE_LIMITED"
-ThreadCreateSubmit = "threads.create.submit"
-ThreadCreateTimedOut = "safety.refusal.TIMED_OUT"
-ThreadCreateTitle = "threads.create.title"
-ThreadCreateUnconfirmed = "threads.edit.error.UNCONFIRMED"
-ThreadEditBadTags = "threads.edit.error.BAD_REQUEST"
-ThreadEditFailed = "threads.edit.error.other"
-ThreadEditForbidden = "threads.edit.error.FORBIDDEN"
-ThreadEditGone = "threads.edit.error.gone"
-ThreadEditLocked = "threads.edit.error.locked"
-ThreadNameRequired = "threads.create.nameRequired"
-ThreadUnfollow = "shell.channel.threadUnfollow"
-ThreadsFailed = "threads.list.failed"
-ToastDeleteFailed = "messaging.toast.deleteFailed"
-ToastEditFailed = "messaging.toast.editFailed"
-ToastPinFailed = "messaging.toast.pinFailed"
-ToastUnpinFailed = "messaging.toast.pinFailed"
-TotpDescription = "connect.totp.description"
-TotpFailed = "deviceSignIn.approve.failed"
-TrayDeafen = "native.TRAY_DEAFEN"
-TrayMute = "native.TRAY_MUTE"
-TrayShowHide = "native.TRAY_SHOW_HIDE"
-TrustedKeysConfirm = "trustedKeys.confirm"
-TrustedKeysForget = "trustedKeys.forget"
-TrustedKeysHelp = "trustedKeys.intro"
-TrustedKeysInCallChanged = "trustedKeys.keyInCallChanged"
-TryingAgain = "shell.banner.reconnecting"
-TypingMany = "shell.typing.many"
-TypingOne = "shell.typing.one"
-TypingThree = "shell.typing.three"
-TypingTwo = "shell.typing.two"
-UnsavedBody = "settings.unsaved.body"
-UpdateAvailable = "connect.update.available"
-UpdateButton = "connect.update.now"
-UpdateDownloading = "connect.update.downloading"
-UpdateFailed = "connect.update.failed"
-UpdateWaiting = "connect.update.ready"
-UploadFailed = "messaging.send.uploadFailed"
-UploadFailedDetail = "messaging.error.uploadFailedDetail"
-UploadLowDisk = "connect.error.storageLowDisk"
-UploadNotAttached = "messaging.error.attachmentsNotSent"
-UploadNotStored = "connect.error.storageError"
-UploadQuotaFull = "connect.error.storageQuota"
-UploadSessionExpired = "connect.error.unauthorized"
-UploadTooLarge = "messaging.error.fileTooLarge"
-UploadTooMany = "messaging.error.tooManyAttachments"
-UploadTypeBlocked = "messaging.error.fileTypeBlocked"
-UploadTypeNotAccepted = "messaging.error.fileTypeNoExtension"
-VideoFormat = "settings.voiceAudio.videoCodec"
-VideoFormatDesc = "settings.voiceAudio.videoCodecDesc"
-VideoFormatH264 = "settings.voiceAudio.videoCodec.h264"
-VideoFormatVp8 = "settings.voiceAudio.videoCodec.vp8"
-VideoFormatVp9 = "settings.voiceAudio.videoCodec.vp9"
-ViewerCopy = "imageMenu.copy"
-ViewerFullFailed = "mediaControls.lightbox.openFailed"
-ViewerOpen = "mediaControls.lightbox.openOriginal"
-VoiceChannelFull = "connect.voice.channelFull"
-VoiceDisconnected = "voice.event.voiceDisconnected"
-VoiceInputFailed = "voice.device.micFailed"
-VoiceInputSwitched = "voice.device.inputDisconnected"
-VoiceJoinFailed = "voice.join.connectionError"
-VoiceJoinForbidden = "connect.error.forbidden"
-VoiceJoinNoAnswer = "connect.voice.joinUnanswered"
-VoiceJoinRefused = "voice.join.connectionError"
-VoiceKeyAsking = "settings.keybinds.portalWaiting"
-VoiceKeyPress = "settings.keybinds.pressKey"
-VoiceKeyPressFunction = "settings.keybinds.pressFunctionKey"
-VoiceKeyRelease = "settings.keybinds.pttReleaseDelay"
-VoiceKeyTalkOff = "settings.keybinds.pttModeOff"
-VoiceKeyUsedBy = "settings.keybinds.pttKeyInUse"
-VoiceKeysCancelled = "settings.keybinds.portalCancelled"
-VoiceKeysEverywhere = "settings.keybinds.globalHint"
-VoiceKeysFailed = "settings.keybinds.portalFailed"
-VoiceKeysHeading = "settings.keybinds.globalSection"
-VoiceKeysPortal = "settings.keybinds.portalHint"
-VoiceKeysRefused = "settings.keybinds.portalRefused"
-VoiceKeysSetUp = "settings.keybinds.portalSetUp"
-VoiceKeysUnnamed = "settings.keybinds.portalUnnamed"
-VoiceKeysWhere = "settings.keybinds.portalWhereToChange"
-VoiceKicked = "connect.voice.disconnected"
-VoiceKickedByModerator = "connect.voice.disconnected"
-VoiceLost = "voice.reconnect.voiceLost"
-VoiceMessageFailed = "voiceMessages.player.loadFailed"
-VoiceMessageSpeed = "voiceMessages.player.speed"
-VoiceNewMember = "connect.error.newMemberWait"
-VoiceNewMemberUntil = "safety.newMemberWait.voice"
-VoiceNoInput = "voice.device.noInput"
-VoiceNotSecured = "voice.join.securingTimeout"
-VoiceOutputFailed = "voice.device.speakerFailed"
-VoiceOutputSwitched = "voice.device.outputDisconnected"
-VoicePanelPing = "voice.stats.ping"
-VoicePasswordTooMany = "voice.passwordDialog.rateLimited"
-VoicePasswordWrong = "voice.passwordDialog.wrong"
-VoiceRecordBroken = "voiceMessages.error.recordingFailed"
-VoiceRecordFull = "voiceMessages.bar.limit"
-VoiceRecordLost = "voiceMessages.error.deviceLost"
-VoiceRecordNoMicrophone = "voiceMessages.error.noDevice"
-VoiceRecordNotSent = "voiceMessages.error.uploadFailed"
-VoiceRecordNotStarted = "voiceMessages.error.failed"
-VoiceRecordRefused = "voiceMessages.error.denied"
-VoiceRecordTooLarge = "voiceMessages.error.tooLarge"
-VoiceRecordTooShort = "voiceMessages.error.tooShort"
-VoiceRecordTypeRefused = "voiceMessages.error.typeRefused"
-VoiceTimedOut = "safety.refusal.TIMED_OUT"
-VoiceTimedOutUntil = "safety.timeout.voice"
-VolumeMusic = "voice.music.volume"
-VolumeMuteForMe = "voice.volume.mute"
-VolumeReset = "voice.volume.reset"
-YourGamesDesc = "gameActivity.games.desc"
+# The texts of `app/owncord-ui/src/text/` that the current client does not
+# have letter by letter (D-713). `cargo xtask update-lists` takes out what is
+# no longer needed. After a merge conflict keep the rows of both sides and run
+# it.
+#
+# kept  the current client has another text for it, and this one stays. A new
+#       row needs a decision.
+# own   the current client has nothing that says this.
+
+[[kept]]
+why = "What this client leaves out of its report, and what may still be in it."
+keys = [
+    "HelpNote",
+]
+
+[[kept]]
+why = "The server refused, so the connection is not the reason."
+keys = [
+    "VoiceJoinRefused",
+]
+
+[[kept]]
+why = "The appeals stand in the moderation history here, without a heading of their own (UI-117)."
+keys = [
+    "StandAppealSent",
+]
 
 [[kept]]
 why = "A title or note of its own; the current client's text with these words is a line of progress or a phone's notification."
 keys = [
-    "KeybindsInCallNote",
     "UpdateChecksTitle",
 ]
 
@@ -860,6 +40,8 @@ keys = [
     "NoticeTitleOn",
     "RecoveryCodesLeft",
     "RecoveryCodesNone",
+    "SettingsServerLevel",
+    "TotpDescription",
 ]
 
 [[kept]]
@@ -867,6 +49,304 @@ why = "The waving hand is part of the text here and a picture beside it in the c
 keys = [
     "Wave",
     "Waved",
+]
+
+[[kept]]
+why = "The current client has one text for any number, which is wrong for one."
+keys = [
+    "ComposerRoomOne",
+    "ComposerTooLongOne",
+    "DmHeadingMember",
+]
+
+[[kept]]
+why = "What it is dropped on brings its own sign: # for a channel, @ for a person."
+keys = [
+    "DropToUpload",
+]
+
+[[kept]]
+why = "The current client ends with the address of the server owner, which is not known here."
+keys = [
+    "EndedAppealLabel",
+]
+
+[[kept]]
+why = "The app tries again at its next start, not on a page."
+keys = [
+    "LogOutNotRemoved",
+]
+
+[[kept]]
+why = "This check takes six seconds here."
+keys = [
+    "DiagListening",
+]
+
+[[kept]]
+why = "No question of the system comes first here."
+keys = [
+    "DiagMicrophoneTimeout",
+]
+
+[[kept]]
+why = "The event log here goes by its size, not by 30 minutes, and also follows devices."
+keys = [
+    "EventLogDesc",
+]
+
+[[kept]]
+why = "The reason is not known here, so the text says what helps."
+keys = [
+    "DownloadFailed",
+    "DownloadNoConnection",
+    "HelpFolderFailed",
+    "HelpSaveFailed",
+]
+
+[[kept]]
+why = "There is no macOS build."
+keys = [
+    "KeybindsGlobalUnsupported",
+    "KeybindsTalkUnsupported",
+]
+
+[[kept]]
+why = "The desktop knows this app by another name."
+keys = [
+    "KeybindsPortalUnnamed",
+]
+
+[[kept]]
+why = "The text names the file or place it has here."
+keys = [
+    "DownloadSaved",
+    "Downloading",
+]
+
+[[kept]]
+why = "The current client draws the two parts of this apart; together they read the same."
+keys = [
+    "AccountKitMissing",
+    "AccountKitUsed",
+    "AccountTwoFactorOff",
+    "MessageLinkJump",
+    "ShareLimitServer",
+]
+
+[[kept]]
+why = "The address stands above this text, not behind it."
+keys = [
+    "LeavingOtherSite",
+]
+
+[[kept]]
+why = "The server did not say how many."
+keys = [
+    "ModBanPartSome",
+    "ModBanStoppedSome",
+    "ModBannedDeletedAll",
+]
+
+[[kept]]
+why = "It is about a nickname, not a note."
+keys = [
+    "ModNicknameInvalid",
+]
+
+[[kept]]
+why = "These windows are shown away from the history."
+keys = [
+    "ModRefusedUnsure",
+]
+
+[[kept]]
+why = "Here it is the title of a window about one member or channel."
+keys = [
+    "ModPurgeTitle",
+    "ModTimeOutTitle",
+]
+
+[[kept]]
+why = "It also covers the reported member."
+keys = [
+    "ModRefusedOwn",
+]
+
+[[kept]]
+why = "The picture can also be of a group or a banner."
+keys = [
+    "PictureFailed",
+    "PictureMovingTooLarge",
+    "PictureNotImage",
+    "PictureOff",
+    "PictureRemoveFailed",
+]
+
+[[kept]]
+why = "The switch does not ask the system in these cases."
+keys = [
+    "AccessSyncMotionOff",
+]
+
+[[kept]]
+why = "The system does not let an app ask again."
+keys = [
+    "SettingsPermissionBlockedDesc",
+]
+
+[[kept]]
+why = "The size and the speed are chosen apart here."
+keys = [
+    "ShareCrispFor",
+    "ShareSmoothFor",
+]
+
+[[kept]]
+why = "Every screen has its number."
+keys = [
+    "ShareScreen",
+]
+
+[[kept]]
+why = "The banner has room for one line."
+keys = [
+    "LostFiltered",
+]
+
+[[kept]]
+why = "Streamer mode hides who called."
+keys = [
+    "NoticeStreamerMissedCall",
+]
+
+[[kept]]
+why = "It is about the status of a room."
+keys = [
+    "StatusTooLong",
+]
+
+[[kept]]
+why = "A theme here is colours, not CSS."
+keys = [
+    "OwnThemesDesc",
+    "ThemePictureDesc",
+]
+
+[[kept]]
+why = "This names what is on this PC, which is not the same as there."
+keys = [
+    "ClearAllDesc",
+    "ClearImagesDesc",
+    "ClearLogsDesc",
+]
+
+[[kept]]
+why = "The button in the top bar is small."
+keys = [
+    "UpdateButton",
+]
+
+[[kept]]
+why = "Here it stands beside the choice and follows it."
+keys = [
+    "CameraHighDesc",
+    "CameraLowDesc",
+    "CameraMediumDesc",
+    "CameraSourceDesc",
+]
+
+[[kept]]
+why = "The plugins that this app needs."
+keys = [
+    "CameraUnsupportedLinux",
+]
+
+[[kept]]
+why = "A row of buttons with short names, and Automatic among them."
+keys = [
+    "SettingAutomatic",
+    "VideoFormatDesc",
+    "VideoFormatH264",
+    "VideoFormatVp8",
+    "VideoFormatVp9",
+]
+
+[[kept]]
+why = "Noise suppression is one choice of three here."
+keys = [
+    "MicNoiseDesc",
+    "MicNoiseNormal",
+    "MicNoiseStrong",
+]
+
+[[kept]]
+why = "This is said when it does not open at all, not only at a change."
+keys = [
+    "VoiceInputFailed",
+    "VoiceOutputFailed",
+]
+
+[[kept]]
+why = "The app blocks a new key when there is no room for it, and forgets an old one."
+keys = [
+    "IdentityHelp",
+    "IdentityNote",
+    "ShieldBlocked",
+]
+
+[[kept]]
+why = "The number stands beside it."
+keys = [
+    "VolumeMusic",
+]
+
+[[kept]]
+why = "The current client puts the count behind it apart; together they read the same."
+keys = [
+    "MembersInGame",
+]
+
+[[kept]]
+why = "It is also said about a reason or a name, not only about a note."
+keys = [
+    "ModRefusedInvalid",
+]
+
+[[kept]]
+why = "It stands there before the server is asked, so nothing is refused yet."
+keys = [
+    "ModAsHigh",
+]
+
+[[kept]]
+why = "The button to add one stands beside it, not below it."
+keys = [
+    "ServersNone",
+]
+
+[[kept]]
+why = "The server says the same for too many wrong codes and for a sign-in that took too long."
+keys = [
+    "ErrorTotpExpired",
+]
+
+[[kept]]
+why = "It is also said when the file could not be fetched."
+keys = [
+    "ClipFailed",
+]
+
+[[kept]]
+why = "It is about a note, not a reason."
+keys = [
+    "ModNoteTooLong",
+]
+
+[[kept]]
+why = "It is about an appeal, not a report."
+keys = [
+    "ModOutsideAppeals",
 ]
 
 [[own]]
@@ -926,10 +406,8 @@ keys = [
 [[own]]
 why = "The same words in another cut: the current client puts them together from parts, or this one does."
 keys = [
-    "ChannelTopicOptional",
     "DmPeopleAll",
     "DmPeopleOnline",
-    "DmPeopleVoice",
     "GameForHours",
     "GameForHoursMinutes",
     "GameForMinutes",
@@ -973,7 +451,6 @@ keys = [
     "MenuExpandAll",
     "ThreadCreateHint",
     "ThreadFewerFollowed",
-    "ThreadLast",
 ]
 
 [[own]]
@@ -989,7 +466,6 @@ keys = [
     "ComposerOffline",
     "ComposerOutboxFull",
     "ComposerWithFiles",
-    "DropLimits",
     "ListAnd",
     "UploadNoConnection",
     "UploadUnreadable",
@@ -1041,11 +517,6 @@ keys = [
 [[own]]
 why = "`dms.rs`: the current client has no text for this."
 keys = [
-    "DmAgoDays",
-    "DmAgoHours",
-    "DmAgoMinutes",
-    "DmAgoMonths",
-    "DmAgoYears",
     "DmCreateGroupUnconfirmed",
     "DmFindNone",
     "DmPinFailed",
@@ -1060,7 +531,6 @@ keys = [
     "ForumPostFailedFile",
     "ForumPostTitleTooLong",
     "ForumSettingsUnconfirmed",
-    "ForumSortActivityShort",
     "PostEditTags",
 ]
 
@@ -1082,17 +552,9 @@ keys = [
     "KeybindsAcceptCall",
     "KeybindsCallNote",
     "KeybindsDeclineCall",
-    "KeybindsEditLastNote",
-    "KeybindsMarkChannelReadNote",
     "KeybindsPickMessage",
     "KeybindsPickMessageNote",
     "KeybindsZoom",
-    "VoiceKeyDisconnectDesc",
-    "VoiceKeyHeld",
-    "VoiceKeyNotPressed",
-    "VoiceKeyReleaseDesc",
-    "VoiceKeyUnavailable",
-    "VoiceKeysHereOnly",
 ]
 
 [[own]]
@@ -1176,8 +638,6 @@ keys = [
     "ModLengthNumber",
     "ModLengthOther",
     "ModNicknameNone",
-    "ModPickAppeal",
-    "ModPickReport",
     "ModPurgeCount",
     "ModPurgeGone",
     "ModPurgeInvalid",
@@ -1191,6 +651,7 @@ keys = [
 why = "`music.rs`: the current client has no text for this."
 keys = [
     "MusicNotAllowed",
+    "MusicUnmute",
 ]
 
 [[own]]
@@ -1227,13 +688,11 @@ keys = [
     "GroupIconGone",
     "GroupIconSet",
     "LogOutForgets",
-    "PictureBanner",
     "PictureChoose",
     "PictureTooLarge",
     "PictureUse",
     "PrivacyRateLimited",
     "ProfileAboutTooLong",
-    "ProfileLeaveHint",
     "ProfileNameBadChars",
     "ProfileRateLimited",
     "ProfileRejected",
@@ -1253,17 +712,6 @@ keys = [
 why = "`search.rs`: the current client has no text for this."
 keys = [
     "SearchClosedDirect",
-    "SearchCount",
-    "SearchCountMore",
-    "SearchCountOne",
-    "SearchInThread",
-    "SearchJumpTo",
-    "SearchKeys",
-    "SearchMoreFailed",
-    "SearchNoneHint",
-    "SearchRateLimited",
-    "SearchRemoveFilter",
-    "SearchResultsTitle",
     "SuggestAddFilter",
     "SuggestChannels",
     "SuggestChannelsMatching",
@@ -1343,9 +791,6 @@ keys = [
     "ColorMix",
     "ColorWrong",
     "SettingsDevicePicked",
-    "SettingsDevices",
-    "SettingsSoundTiles",
-    "SettingsSoundTilesDesc",
     "TrustedServerBody",
     "TrustedServerForget",
     "TrustedServerGone",
@@ -1454,11 +899,8 @@ keys = [
     "CallKeyKeep",
     "CallKeyTitle",
     "CallKeyWhy",
-    "MicAutomatic",
     "MicDecibelsUnknown",
-    "MicInputModeDesc",
     "MicLevelMuted",
-    "MicManual",
     "MicModeNoKey",
     "MicModeUnseen",
     "TalkNotWorking",
@@ -1502,4 +944,10 @@ keys = [
 why = "`watching.rs`: the current client has no text for this."
 keys = [
     "TileMuteForMe",
+]
+
+[[own]]
+why = "These name parts of screens that only this client has."
+keys = [
+    "SearchInServer",
 ]

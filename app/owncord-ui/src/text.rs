@@ -45,6 +45,7 @@ macro_rules! keys {
 }
 
 mod age;
+mod busy;
 mod calls;
 mod channels;
 mod composer;
@@ -96,11 +97,12 @@ pub struct Text {
 /// How long a server keeps messages: `0` days is until they are deleted.
 #[must_use]
 pub fn retention_text(days: u32) -> Text {
-    match days {
+    let window = match days {
         0 => Text::new(Key::RetentionKept),
         1 => Text::new(Key::RetentionDay),
         n => Text::new(Key::RetentionDays).arg("days", n.to_string()),
-    }
+    };
+    Text::new(Key::RetentionNotice).arg("window", window.resolve())
 }
 
 /// A time label in words ("Today at 14:34").

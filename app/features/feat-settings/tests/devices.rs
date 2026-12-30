@@ -54,19 +54,19 @@ fn a_headset_plugged_in_while_the_page_shows_is_offered(cx: &mut TestAppContext)
     let label = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| view.read(cx).device_label(MIC).to_string())
     };
-    assert_eq!(offered(&mut vcx), ["System default", "Desk mic"]);
+    assert_eq!(offered(&mut vcx), ["Default", "Desk mic"]);
     let before = fake.devices.borrow().clone();
     let headset = device("usb-7", "Headset mic", MIC);
     fake.devices.borrow_mut().push(headset);
     soon(&mut vcx);
-    let all = ["System default", "Desk mic", "Headset mic"];
+    let all = ["Default", "Desk mic", "Headset mic"];
     assert_eq!(offered(&mut vcx), all);
 
     // Once picked it keeps its name when it is unplugged, and the next time.
     vcx.update(|_, cx| view.update(cx, |v, cx| v.pick_device(MIC, "usb-7", cx)));
     fake.devices.replace(before);
     soon(&mut vcx);
-    assert_eq!(label(&mut vcx), "Headset mic (not connected)");
+    assert_eq!(label(&mut vcx), "Headset mic (disconnected)");
     open_tab(&mut vcx, &models, SettingsTab::About);
     assert_eq!(label(&mut vcx), "Headset mic", "not read");
 
@@ -115,9 +115,9 @@ fn the_system_default_says_which_device_it_is(cx: &mut TestAppContext) {
     };
     assert_eq!(
         label(&mut vcx, DeviceKind::AudioOutput),
-        "System default (Headset)"
+        "Default (Headset)"
     );
-    assert_eq!(label(&mut vcx, DeviceKind::AudioInput), "System default");
+    assert_eq!(label(&mut vcx, DeviceKind::AudioInput), "Default");
     *fake.devices.borrow_mut().last_mut().unwrap() = headset(false);
-    assert_eq!(label(&mut vcx, DeviceKind::AudioOutput), "System default");
+    assert_eq!(label(&mut vcx, DeviceKind::AudioOutput), "Default");
 }

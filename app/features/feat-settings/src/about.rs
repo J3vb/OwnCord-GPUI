@@ -308,7 +308,8 @@ impl AboutPage {
                 cx,
             )),
         };
-        section(Key::AboutNotesFor, [body.into_any_element()], cx)
+        let title = Text::new(Key::AboutNotesFor).arg("version", self.version.clone());
+        section(title, [body.into_any_element()], cx)
     }
 
     fn history_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

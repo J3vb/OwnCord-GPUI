@@ -15,8 +15,8 @@ use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::DirectTab;
 
 use super::direct::DirectDock;
-use super::dm_bar::probe;
 use super::dm_data::PANEL_W;
+use super::probes::probe;
 
 /// The panel's tabs in their order.
 const TABS: [(DirectTab, &str, Key); 3] = [

@@ -148,7 +148,7 @@ impl MenuSource {
     }
 }
 
-/// "Create category" and "Rename category": one line. A refusal shows in
+/// "Create Category" and "Rename Category": one line. A refusal shows in
 /// place and keeps what was typed.
 struct CategoryDialog {
     chat: Rc<dyn ChatActions>,
@@ -273,9 +273,9 @@ impl Render for CategoryDialog {
             cx.entity().downgrade(),
             cx.entity().downgrade(),
         );
-        let title = match self.of {
-            Some(_) => Key::CategoryRename,
-            None => Key::CategoryCreate,
+        let (title, saving) = match self.of {
+            Some(_) => (Key::CategoryRename, Key::BusySaving),
+            None => (Key::CategoryCreate, Key::BusyCreating),
         };
         let head = closable_title(&t, Text::new(title), "category-name-close", move |_, cx| {
             shut.update(cx, |d, cx| d.close(cx)).ok();
@@ -297,7 +297,7 @@ impl Render for CategoryDialog {
             .child(buttons(
                 &t,
                 "category-name",
-                Text::new(title),
+                Text::new(title.or_busy(self.busy, saving)),
                 true,
                 self.busy,
                 move |_, cx| {

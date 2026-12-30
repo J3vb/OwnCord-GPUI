@@ -301,7 +301,7 @@ pub(crate) fn matches_but(tab: SettingsTab, query: &str, left_out: impl Fn(Key) 
     if q.is_empty() {
         return true;
     }
-    let hit = |key: Key| found_in(&Text::new(key).resolve(), &q);
+    let hit = |key: Key| found_in(Text::new(key).template(), &q);
     let rows = || page_settings(tab).iter().filter(|s| !left_out(s.label));
     let missing: Vec<Key> = (page_settings(tab).iter())
         .filter(|s| left_out(s.label))
@@ -329,18 +329,22 @@ pub const THEME_TILES: &[(&str, Key)] = &[
 ];
 
 /// A [`section_card`] under `title` in capitals.
-pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> AnyElement {
+pub fn section(
+    title: impl Into<Text>,
+    rows: impl IntoIterator<Item = AnyElement>,
+    cx: &App,
+) -> AnyElement {
     section_with(title, None, rows, cx)
 }
 
 /// [`section`] with `aside` at the right end of its heading strip.
 pub fn section_with(
-    title: Key,
+    title: impl Into<Text>,
     aside: Option<AnyElement>,
     rows: impl IntoIterator<Item = AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    let heading = marked(Text::new(title).resolve().to_uppercase().into(), cx);
+    let heading = marked(title.into().resolve().to_uppercase().into(), cx);
     section_card(heading, aside, rows, cx)
 }
 

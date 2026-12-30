@@ -107,7 +107,7 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     let label = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| view.read(cx).device_label(DeviceKind::AudioInput))
     };
-    assert_eq!(label(&mut vcx), "System default");
+    assert_eq!(label(&mut vcx), "Default");
 
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| {
@@ -124,12 +124,12 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     // nothing to the user, so it never shows.
     let kind = DeviceKind::AudioInput;
     fake.store.pick_device(kind, "gone", "").unwrap();
-    assert_eq!(label(&mut vcx), "Your device (not connected)");
+    assert_eq!(label(&mut vcx), "Your device (disconnected)");
 
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| v.pick_device(DeviceKind::AudioInput, "", cx));
     });
-    assert_eq!(label(&mut vcx), "System default");
+    assert_eq!(label(&mut vcx), "Default");
 }
 
 #[gpui::test]
@@ -506,10 +506,10 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
 fn the_permission_row_follows_what_the_system_says(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Notifications);
-    assert!(
-        vcx.debug_bounds("settings-permission").is_none(),
-        "a system without the switch has no row"
-    );
+    // Windows answers after a moment; the other systems never say it.
+    let row = vcx.debug_bounds("settings-permission");
+    assert_eq!(row.is_none(), cfg!(windows));
+    assert!(vcx.debug_bounds("settings-permission-allow").is_none());
 
     // Blocked in the system's settings while the window stood behind them.
     fake.allowed.set(Some(false));
@@ -1175,7 +1175,7 @@ fn the_level_bar_follows_the_microphone_while_its_page_shows(cx: &mut TestAppCon
     fake.level.set(level(-55., false));
     tick(&mut vcx, 1_000);
     assert!(vcx.debug_bounds("mic-level-sent").is_none());
-    assert!(vcx.debug_bounds("mic-hint").is_none());
+    bounds(&mut vcx, "mic-hint");
     fake.level.set(None);
     tick(&mut vcx, 1_500);
     assert!(vcx.debug_bounds("mic-level-held").is_none());

@@ -9,17 +9,17 @@ keys! {
     /// No restriction.
     StandGood = "Your account is in good standing.";
     /// A timeout runs.
-    StandTimedOut = "1 active restriction: timed out until {time}. You can't send messages or react until then.";
+    StandTimedOut = "You're timed out until {time}. You can't send messages, react or join voice until then.";
     /// The section with what moderators did.
     StandHistory = "Moderation history";
     /// Under its rows.
-    StandHistoryHint = "Only you see this. Moderators, reporters and internal notes are never shown.";
+    StandHistoryHint = "Warnings, timeouts, removed messages and lifted bans on your account. Moderators, reporters and internal notes are never shown.";
     /// On its way.
     StandLoading = "Loading…";
     /// It did not come.
-    StandHistoryFailed = "Couldn't load your moderation history.";
+    StandHistoryFailed = "Your moderation history couldn't be loaded.";
     /// The appeals did not come.
-    StandAppealsFailed = "Couldn't load the details of your appeals.";
+    StandAppealsFailed = "Your appeals couldn't be loaded.";
     /// The reports did not come.
     StandReportsFailed = "Couldn't load your reports.";
     /// Asks again.
@@ -43,37 +43,47 @@ keys! {
     /// Opens the appeal window.
     StandAppeal = "Appeal";
     /// An appeal's state.
-    StandAppealOpen = "Your appeal is waiting for review";
+    StandAppealOpen = "open";
     /// An appeal's state.
-    StandAppealAssigned = "Your appeal is under review";
+    StandAppealAssigned = "under review";
     /// An appeal's state.
-    StandAppealUpheld = "Your appeal was decided: the action stays";
+    StandAppealUpheld = "upheld";
     /// An appeal's state.
-    StandAppealOverturned = "Your appeal was decided: the action is undone";
+    StandAppealOverturned = "overturned";
     /// An appeal's state.
-    StandAppealWithdrawn = "You withdrew your appeal";
+    StandAppealWithdrawn = "withdrawn";
     /// An appeal's state this build does not know.
     StandAppealUnknown = "You appealed this";
     /// When it was sent.
-    StandAppealFiled = "Filed {time}. You see the decision and a note here.";
-    /// When it was sent, once it is over.
-    StandAppealFiledShort = "Filed {time}";
+    StandAppealFiled = "Filed {time}";
     /// When it was decided.
     StandAppealDecided = "Decided {time}";
+    /// Over an appeal; `{state}` is one of the words above.
+    StandAppealState = "Appeal: {state}";
+    /// The kind of an action that is erased.
+    StandKindErased = "Deleted action";
+    /// Opens how appeals work.
+    StandRules = "How appeals work";
+    /// What cannot be appealed here.
+    StandNotAppealed = "Kicks can't be appealed. While a ban is in effect you can't sign in to appeal here: contact the server's operator directly. Once a ban ends, it appears in your history and can be appealed.";
     /// What the moderators answered.
     StandAppealNote = "Moderator's note: {note}";
     /// A removal was overturned.
-    StandAppealRemoval = "The removed message does not come back.";
+    StandAppealRemoval = "Overturning a removal doesn't restore the removed message.";
     /// The action of an appeal is erased.
     StandAppealErased = "The action this appeal was about no longer exists.";
     /// Takes an appeal back.
-    StandWithdraw = "Withdraw";
+    StandWithdraw = "Withdraw appeal";
     /// Before it is taken back.
-    StandWithdrawTitle = "Withdraw your appeal?";
+    StandWithdrawTitle = "Withdraw your appeal ({kind}, {date})?";
     /// What it means.
     StandWithdrawBody = "You can't appeal this action again after withdrawing.";
     /// Does it.
     StandWithdrawSend = "Withdraw appeal";
+    /// Leaves the appeal as it is.
+    StandWithdrawKeep = "Keep appeal";
+    /// An appeal was taken back.
+    StandWithdrawDone = "Appeal withdrawn.";
     /// It did not work.
     StandWithdrawFailed = "Your appeal wasn't withdrawn. Try again.";
     /// It was decided meanwhile.
@@ -84,6 +94,10 @@ keys! {
     StandAppealRules = "Your appeal goes only to this server's moderators. You can appeal each action once, and file up to 3 appeals in 24 hours.";
     /// The empty field.
     StandAppealBody = "Why should the moderators reconsider this? (optional)";
+    /// Under that field.
+    StandAppealBodyHint = "Up to 4,000 characters, or fewer in some scripts and with many symbols. Line breaks are sent as spaces.";
+    /// An appeal was sent.
+    StandAppealSent = "Appeal sent. Its status appears under Moderation history.";
     /// Sends it.
     StandAppealSend = "Send appeal";
     /// It was appealed before.
@@ -101,7 +115,7 @@ keys! {
     /// The section with the user's reports.
     StandReports = "My reports";
     /// Under its rows.
-    StandReportsHint = "Reports you sent to this server's moderators. Only you can see this list.";
+    StandReportsHint = "Reports you sent to this server's moderators and where each one stands. Only you can see this list.";
     /// No rows.
     StandReportsNone = "You haven't reported anything on this server.";
     /// A report's state.
@@ -118,6 +132,8 @@ keys! {
     StandReportErased = "Closed: the reported account was deleted";
     /// A report's state this build does not know.
     StandReportClosed = "Closed";
+    /// When a report was closed.
+    StandReportClosedAt = "Closed {time}";
     /// The bar with a warning.
     NoticeTitle = "Warning from the moderators";
     /// The same with several servers signed in.
@@ -135,9 +151,9 @@ keys! {
     /// It did not arrive.
     NoticeRefused = "Your acknowledgement wasn't recorded. Try again.";
     /// Opens the user's own standing.
-    NoticeView = "View in settings";
+    NoticeView = "View in Privacy & safety settings";
     /// Many new accounts joined in a short time.
-    AlarmTitle = "Join alarm: {count} new members joined in {window}";
+    AlarmTitle = "{count} new members joined in {window}";
     /// The same with several servers signed in.
     AlarmTitleOn = "Join alarm on {server}: {count} new members joined in {window}";
     /// The time they joined in.
@@ -151,7 +167,7 @@ keys! {
     /// On its way.
     AlarmLocking = "Locking down…";
     /// It did not work.
-    AlarmLockFailed = "Couldn't turn on the lockdown. Try again.";
+    AlarmLockFailed = "Lockdown wasn't turned on. Try again.";
     /// The answer never came.
     AlarmLockUnconfirmed = "Couldn't confirm the lockdown. It may be on already.";
     /// Opens the server's page with its members.
@@ -163,7 +179,7 @@ keys! {
     /// The same for the text of a decision.
     ModUnsentDecision = "This text was not sent, and you can't decide this appeal any more. You can still copy it.";
     /// "alex for 7 days": who, in the line that says they are banned.
-    ModBannedFor = "{name} for {length}";
+    ModBannedFor = "Banned {name} for {hours}h";
     /// The window that reports a message.
     ReportMessageTitle = "Report message";
     /// The window that reports a member.
@@ -183,14 +199,15 @@ keys! {
     /// Sends it.
     ReportSend = "Send report";
     /// It arrived.
-    ReportSent = "Report sent. You can follow it in Settings > Privacy & safety.";
+    ReportSent = "Report sent. You can follow it in Settings, Privacy & safety.";
     /// No reason picked.
     ReportNoReason = "Choose a reason.";
     /// The details are too long.
     ReportTooLong = "Details can be at most {max} characters.";
+    /// Under the details of a report.
+    ReportDetailHint = "Up to {max} characters.";
     /// There is one already.
-    ReportTwice =
-        "You already have an open report about this. You can follow it in Settings > Privacy & safety.";
+    ReportTwice = "You already have an open report about this. You can follow it in Settings, Privacy & safety.";
     /// Too many.
     ReportLimit = "You've sent too many reports. Try again in a few minutes.";
     /// It is gone.

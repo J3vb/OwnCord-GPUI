@@ -13,7 +13,7 @@ use gpui::{
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::sounds::{SoundGroup, SoundSwitch};
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme, focus_ring};
 
 use super::{NotificationsPage, short};
@@ -41,7 +41,7 @@ fn group_text(group: SoundGroup) -> (Key, Key) {
 }
 
 /// A tile's icon and name.
-fn tile_look(switch: SoundSwitch) -> (IconName, Key) {
+pub(super) fn tile_look(switch: SoundSwitch) -> (IconName, Key) {
     match switch {
         SoundSwitch::Message => (IconName::MessageSquare, Key::SettingsSoundMessage),
         SoundSwitch::Mention => (IconName::AtSign, Key::SettingsSoundMention),
@@ -49,9 +49,24 @@ fn tile_look(switch: SoundSwitch) -> (IconName, Key) {
         SoundSwitch::Ringback => (IconName::Phone, Key::SettingsSoundRingback),
         SoundSwitch::JoinLeave => (IconName::LogIn, Key::SettingsSoundJoinLeave),
         SoundSwitch::MuteDeafen => (IconName::MicOff, Key::SettingsSoundMuteDeafen),
-        SoundSwitch::Talk => (IconName::Mic, Key::VoiceKeyTalk),
+        SoundSwitch::Talk => (IconName::Mic, Key::SettingsSoundTalk),
         SoundSwitch::Stream => (IconName::Monitor, Key::SettingsSoundStream),
         SoundSwitch::Connection => (IconName::WifiOff, Key::SettingsSoundConnection),
+    }
+}
+
+/// What a tile says when the mouse rests on it.
+pub(super) fn tile_desc(switch: SoundSwitch) -> Key {
+    match switch {
+        SoundSwitch::Message => Key::SettingsSoundMessageDesc,
+        SoundSwitch::Mention => Key::SettingsSoundMentionDesc,
+        SoundSwitch::Ring => Key::SettingsSoundRingDesc,
+        SoundSwitch::Ringback => Key::SettingsSoundRingbackDesc,
+        SoundSwitch::JoinLeave => Key::SettingsSoundJoinLeaveDesc,
+        SoundSwitch::MuteDeafen => Key::SettingsSoundMuteDeafenDesc,
+        SoundSwitch::Talk => Key::SettingsSoundTalkDesc,
+        SoundSwitch::Stream => Key::SettingsSoundStreamDesc,
+        SoundSwitch::Connection => Key::SettingsSoundConnectionDesc,
     }
 }
 
@@ -108,9 +123,20 @@ impl NotificationsPage {
             cx,
         );
         let groups = SoundGroup::ALL.map(|group| self.group(group, window, cx));
+        let about = |key| Some(Text::new(key).resolve());
         let rows = [
-            row(Key::SettingsSoundVolume, None, volume, cx),
-            row(Key::SettingsSoundStyle, None, styles, cx),
+            row(
+                Key::SettingsSoundVolume,
+                about(Key::SettingsSoundVolumeDesc),
+                volume,
+                cx,
+            ),
+            row(
+                Key::SettingsSoundStyle,
+                about(Key::SettingsSoundStyleDesc),
+                styles,
+                cx,
+            ),
         ];
         section(
             Key::SettingsSoundsHeading,
@@ -190,6 +216,7 @@ impl NotificationsPage {
             .hover(move |s| s.bg(c.bg_hover))
             .track_focus(tile)
             .on_click(cx.listener(move |this, _, _, cx| flip(this, cx)))
+            .tooltip(tooltip(Text::new(tile_desc(switch)).resolve()))
             .child(
                 div()
                     .flex_none()

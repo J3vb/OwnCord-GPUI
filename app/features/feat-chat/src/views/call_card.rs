@@ -24,9 +24,9 @@ use owncord_viewmodel::{ConnectionBadge, ViewModels, now_unix};
 
 use super::call_panel::panel_shows;
 use super::call_server::CallServer;
-use super::dm_bar::probe;
 use super::dm_data::last_message;
 use super::messages::Names;
+use super::probes::probe;
 use super::rich::NameIndex;
 use crate::ChatActions;
 

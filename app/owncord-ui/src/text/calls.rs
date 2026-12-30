@@ -108,7 +108,7 @@ keys! {
     /// Why Stage cannot be used.
     CallStageHint = "Watch a stream or show your camera to use Stage";
     /// The edge between the call and its chat.
-    CallChatResize = "Drag to resize the chat";
+    CallChatResize = "Resize call chat";
     /// "Chat": the chat beside the call.
     CallChat = "Chat";
     /// "View": the call view's menu.
@@ -134,11 +134,13 @@ keys! {
     /// The button of the preview that turns the camera on.
     CallCameraConfirm = "Turn on camera";
     /// The user's own tile until its first picture.
-    CallCameraStarting = "Turning on your camera\u{2026}";
+    CallCameraStarting = "Turning on your camera…";
     /// The arrow on the camera button.
     CallCameraPick = "Choose camera";
     /// The first entry of the camera list.
     CallCameraDefault = "Default";
+    /// A camera that gives no name.
+    CallCameraNumber = "Camera {n}";
     /// The camera list without a camera.
     CallCameraNone = "No camera found";
     /// "People" under its button.
@@ -195,6 +197,8 @@ keys! {
     CallPopOut = "Pop out";
     /// In place of a tile that is in a window of its own.
     CallPoppedOut = "Playing in a pop-out window";
+    /// It stays where it was.
+    PopOutFailed = "Couldn't open the pop-out window";
     /// Brings that tile back.
     CallBringBack = "Bring back";
     /// Shows the whole call in a window of its own.
@@ -208,7 +212,7 @@ keys! {
     /// Closes a pop-out window.
     CallCloseWindow = "Close";
     /// The title of a pop-out window, for the taskbar.
-    CallWindowTitle = "{name} \u{2014} OwnCord";
+    CallWindowTitle = "{name} — OwnCord";
     /// A call from a group that a newer call replaced: `{name}`.
     CallMissedGroup = "Missed call in {name}";
     /// What `{text}` says of a call, and the server it is on: `{server}`.

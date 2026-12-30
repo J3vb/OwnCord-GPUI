@@ -16,11 +16,10 @@ use gpui::{
 };
 use owncord_client::types::{
     ActionOutcome, ClientMessageId, MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS,
-    MAX_POLL_QUESTION_CHARS, MIN_POLL_ANSWERS, PollAction, PollDraft, PollProblem, WsErrorCode,
+    MAX_POLL_QUESTION_CHARS, MIN_POLL_ANSWERS, PollAction, PollDraft,
 };
 use owncord_ui::components::{emoji_or_text, label_text};
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
-use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
@@ -34,6 +33,9 @@ use crate::ChatActions;
 
 mod kept;
 mod options;
+mod problems;
+
+use self::problems::{answer_hint, outcome_error, problem_text};
 
 /// How long a poll runs unless another time is chosen.
 const DEFAULT_HOURS: u32 = 24;
@@ -76,45 +78,6 @@ pub(crate) struct CreatePollDialog {
     again: bool,
     posted: bool,
     _events: [Subscription; 3],
-}
-
-/// The dialog's line for how a post ended, and whether sending the same
-/// poll again can help; `None` when it was posted.
-fn outcome_error(outcome: Option<ActionOutcome>) -> Option<(Key, bool)> {
-    Some(match outcome {
-        Some(ActionOutcome::Done) => return None,
-        Some(ActionOutcome::Refused(code)) => {
-            let key = refusal(
-                code,
-                &[
-                    (WsErrorCode::BadRequest, Key::PollRefused),
-                    (WsErrorCode::Forbidden, Key::PollPostForbidden),
-                    (WsErrorCode::RateLimited, Key::PollPostRateLimited),
-                    (WsErrorCode::SlowMode, Key::PollPostSlowMode),
-                    (WsErrorCode::TimedOut, Key::PollTimedOut),
-                ],
-                Key::PollPostFailed,
-            );
-            (key, false)
-        }
-        Some(ActionOutcome::Unconfirmed) => (Key::PollPostUnconfirmed, true),
-        Some(ActionOutcome::NotSent) | None => (Key::ErrorNotConnected, true),
-    })
-}
-
-/// "Answer 1" in the first empty field.
-fn answer_hint(at: usize) -> Text {
-    Text::new(Key::PollAnswerHint).arg("n", (at + 1).to_string())
-}
-
-/// What is wrong that the empty fields do not show by themselves.
-fn problem_text(problem: PollProblem) -> Option<Key> {
-    match problem {
-        PollProblem::NoQuestion | PollProblem::FewAnswers => None,
-        PollProblem::LongQuestion => Some(Key::PollLongQuestion),
-        PollProblem::LongAnswer => Some(Key::PollLongAnswer),
-        PollProblem::Control => Some(Key::PollControl),
-    }
 }
 
 impl CreatePollDialog {
@@ -406,6 +369,7 @@ impl CreatePollDialog {
         } else {
             Key::PollAnswerEmoji
         };
+        let number = SharedString::from((n + 1).to_string());
         let can_go = !self.busy && self.answers.len() > MIN_POLL_ANSWERS;
         let used = a.field.value(cx).trim().chars().count();
         let input = SharedString::from(format!("poll-answer-{n}"));
@@ -420,7 +384,7 @@ impl CreatePollDialog {
                 pressable(small("emoji"), cx)
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover))
-                    .tooltip(tooltip(Text::new(tip).resolve()))
+                    .tooltip(tooltip(Text::new(tip).arg("n", number.clone()).resolve()))
                     .child(face)
                     .on_click(cx.listener(move |d, ev: &ClickEvent, window, cx| {
                         if set && !d.busy {
@@ -448,7 +412,11 @@ impl CreatePollDialog {
                         pressable(d, cx)
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover))
-                            .tooltip(tooltip(Text::new(Key::PollAnswerRemove).resolve()))
+                            .tooltip(tooltip(
+                                Text::new(Key::PollAnswerRemove)
+                                    .arg("n", number.clone())
+                                    .resolve(),
+                            ))
                             .on_click(cx.listener(move |d, _, window, cx| {
                                 d.remove_answer(id, window, cx);
                             }))
@@ -462,7 +430,11 @@ impl Render for CreatePollDialog {
         let t = *Theme::of(cx);
         let (cancel, post) = (cx.entity().downgrade(), cx.entity().downgrade());
         let problem = self.draft(cx).problem();
-        let error = self.error.or_else(|| problem.and_then(problem_text));
+        // Nothing is wrong with a window nobody typed in yet.
+        let typed = !self.question.value(cx).trim().is_empty()
+            || (self.answers.iter()).any(|a| !a.field.value(cx).trim().is_empty());
+        let shown = problem.filter(|_| typed).map(problem_text);
+        let error = self.error.or(shown);
         let heading = |key: Key| {
             div()
                 .mt(t.space.s4)
@@ -544,34 +516,5 @@ impl Render for CreatePollDialog {
                 move |_, cx| drop(cancel.update(cx, |d, cx| d.cancel(cx))),
                 move |_, cx| drop(post.update(cx, |d, cx| d.submit(cx))),
             ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::options::duration;
-    use super::*;
-    use owncord_client::types::POLL_HOURS;
-
-    #[test]
-    fn a_failed_post_says_why_and_whether_sending_again_helps() {
-        let refused = |c| Some(ActionOutcome::Refused(Some(c)));
-        assert_eq!(outcome_error(Some(ActionOutcome::Done)), None);
-        assert_eq!(
-            outcome_error(refused(WsErrorCode::BadRequest)),
-            Some((Key::PollRefused, false))
-        );
-        assert_eq!(
-            outcome_error(Some(ActionOutcome::Unconfirmed)),
-            Some((Key::PollPostUnconfirmed, true))
-        );
-        assert_eq!(outcome_error(None), Some((Key::ErrorNotConnected, true)));
-        let words: Vec<_> = POLL_HOURS.map(|h| duration(h).resolve()).into();
-        assert_eq!(
-            words,
-            [
-                "1 hour", "4 hours", "8 hours", "24 hours", "3 days", "1 week"
-            ]
-        );
     }
 }

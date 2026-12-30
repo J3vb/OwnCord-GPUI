@@ -4,14 +4,17 @@
 //! The server keeps all of it: the page reads it when it shows and again
 //! when something may have changed, and drops it when the window closes.
 
+mod appeals;
+mod parts;
+
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, Styled as _, Subscription, Task, Window,
+    div, px,
 };
 use owncord_client::moderation::{ActionKind, ModerationError, QueueState, ReportOutcome};
 use owncord_client::standing::{MyAppeal, MyReport, OwnAction, StandingApi};
@@ -19,11 +22,12 @@ use owncord_client::types::SessionId;
 use owncord_ui::components::body_text;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::moderation_words::{kind_key, report_title};
-use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Theme, time_text};
+use owncord_ui::{Key, OverlayHost, Text, Theme, time_text};
 use owncord_viewmodel::{
     ViewModels, local_time, now_unix, now_unix_ms, parse_server_time, server_time_label, today,
 };
 
+use self::parts::{failed_row, headline, line, quiet, small_button};
 use crate::SettingsActions;
 use crate::appeal_dialog::AppealDialog;
 use crate::pages::section;
@@ -80,6 +84,9 @@ pub struct Standing {
     /// The appeal being taken back, and what went wrong with the last one.
     withdrawing: Option<String>,
     refused: Option<(String, Key)>,
+    /// "How appeals work" is open.
+    rules_open: bool,
+    rules_focus: FocusHandle,
     /// Draws again when the timeout on screen ends.
     expiry: Option<Task<()>>,
     _changes: Subscription,
@@ -107,6 +114,8 @@ impl Standing {
             reports: Part::default(),
             withdrawing: None,
             refused: None,
+            rules_open: false,
+            rules_focus: cx.focus_handle(),
             expiry: None,
             _changes,
         }
@@ -226,13 +235,13 @@ impl Standing {
     }
 
     /// The sections, top to bottom; none on a server that has none.
-    pub(crate) fn sections(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn sections(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.api.is_none() {
             return Vec::new();
         }
         vec![
             section(Key::StandHeading, [self.standing_line(cx)], cx),
-            self.history_section(cx),
+            self.history_section(window, cx),
             self.reports_section(cx),
         ]
     }
@@ -282,7 +291,7 @@ impl Standing {
             .into_any_element()
     }
 
-    fn history_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn history_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = Vec::new();
         if self.history.failed {
             rows.push(failed_row(
@@ -315,25 +324,8 @@ impl Standing {
                 ));
             }
         }
+        rows.push(self.rules(window, cx));
         section(Key::StandHistory, rows, cx)
-    }
-
-    /// The appeals whose action is erased: they stand on their own.
-    fn orphans(&self, history: &[OwnAction], cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let of_a_row = |id: &str| {
-            let mut refs = history.iter().filter_map(|a| a.appeal.as_ref());
-            refs.any(|a| a.id == id)
-        };
-        let all = self.appeals.rows.iter().flatten();
-        all.filter(|a| a.action_kind == ActionKind::Unknown && !of_a_row(&a.id))
-            .map(|a| {
-                div()
-                    .py(px(8.))
-                    .child(line(Text::new(Key::StandAppealErased).resolve(), false, cx))
-                    .child(self.appeal(&a.id, a.state, a.action_kind, cx))
-                    .into_any_element()
-            })
-            .collect()
     }
 
     fn action(&self, a: &OwnAction, cx: &mut Context<Self>) -> AnyElement {
@@ -383,7 +375,7 @@ impl Standing {
             .children(
                 a.appeal
                     .as_ref()
-                    .map(|r| self.appeal(&r.id, r.state, a.kind, cx)),
+                    .map(|r| self.appeal(&r.id, r.state, (a.kind, &a.created_at.0), cx)),
             )
             .into_any_element()
     }
@@ -409,95 +401,6 @@ impl Standing {
             Key::StandEnded
         };
         Some(self.with_time(key, &at.0, cx))
-    }
-
-    /// The appeal `id` under what it is about. Its own row has the dates
-    /// and the answer; without it the state still shows.
-    fn appeal(
-        &self,
-        id: &str,
-        state: QueueState,
-        kind: ActionKind,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let own = self.appeals.rows.iter().flatten().find(|a| a.id == id);
-        let state = own.map_or(state, |a| a.state);
-        let runs = matches!(state, QueueState::Open | QueueState::Assigned);
-        let title = match state {
-            QueueState::Open => Key::StandAppealOpen,
-            QueueState::Assigned => Key::StandAppealAssigned,
-            QueueState::Upheld => Key::StandAppealUpheld,
-            QueueState::Overturned => Key::StandAppealOverturned,
-            QueueState::Withdrawn => Key::StandAppealWithdrawn,
-            _ => Key::StandAppealUnknown,
-        };
-        let mut lines = Vec::new();
-        if let Some(own) = own {
-            let filed = if runs {
-                Key::StandAppealFiled
-            } else {
-                Key::StandAppealFiledShort
-            };
-            lines.push(self.with_time(filed, &own.created_at.0, cx));
-            if let Some(at) = &own.decided_at {
-                lines.push(self.with_time(Key::StandAppealDecided, &at.0, cx));
-            }
-            if let Some(note) = own.decision_note.as_ref().filter(|n| !n.is_empty()) {
-                let note = body_text(note);
-                lines.push(Text::new(Key::StandAppealNote).arg("note", note).resolve());
-            }
-        }
-        if state == QueueState::Overturned && kind == ActionKind::Removal {
-            lines.push(Text::new(Key::StandAppealRemoval).resolve());
-        }
-        let refused = self.refused.as_ref().filter(|(of, _)| of == id);
-        let (me, appeal) = (cx.weak_entity(), id.to_owned());
-        let busy = self.withdrawing.is_some();
-        div()
-            .mt(px(6.))
-            .px(px(10.))
-            .py(px(8.))
-            .border_l_2()
-            .border_color(if runs { c.text_link } else { c.border_control })
-            .bg(c.bg_tertiary)
-            .flex()
-            .items_center()
-            .gap(t.space.s3)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text_normal)
-                            .child(Text::new(title).resolve()),
-                    )
-                    .children(lines.into_iter().map(|l| line(l, false, cx)))
-                    .children(refused.map(|(_, key)| {
-                        div()
-                            .debug_selector(|| "standing-withdraw-error".into())
-                            .text_size(t.text.xs)
-                            .text_color(c.text_danger)
-                            .child(Text::new(*key).resolve())
-                    })),
-            )
-            .when(runs, |d| {
-                d.child(small_button(
-                    format!("standing-withdraw-{id}"),
-                    Key::StandWithdraw,
-                    busy,
-                    move |window, cx| {
-                        let id = appeal.clone();
-                        me.update(cx, |this, cx| this.ask_withdraw(id, window, cx))
-                            .ok();
-                    },
-                ))
-            })
-            .into_any_element()
     }
 
     fn ask_appeal(
@@ -540,57 +443,6 @@ impl Standing {
         );
     }
 
-    fn ask_withdraw(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let (me, session) = (cx.weak_entity(), self.session);
-        ConfirmDialog::ask(
-            &self.overlay,
-            "standing-withdraw",
-            crate::questions::withdraw_appeal(),
-            ButtonKind::Primary,
-            move |_, cx| {
-                me.update(cx, |this, cx| {
-                    if this.session == session {
-                        this.withdraw(id.clone(), cx);
-                    }
-                })
-                .ok();
-            },
-            window,
-            cx,
-        );
-    }
-
-    fn withdraw(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone().filter(|_| self.withdrawing.is_none()) else {
-            return;
-        };
-        self.withdrawing = Some(id.clone());
-        self.refused = None;
-        let (session, appeal) = (self.session, id.clone());
-        let call = async move { api.withdraw(appeal).await };
-        let answer = crate::ask_or(&*self.actions, ModerationError::Failed, call, cx);
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if this.session != session {
-                    return;
-                }
-                this.withdrawing = None;
-                this.refused = match answer {
-                    Ok(()) => None,
-                    Err(ModerationError::Changed | ModerationError::Gone) => {
-                        Some((id, Key::StandWithdrawClosed))
-                    }
-                    Err(_) => Some((id, Key::StandWithdrawFailed)),
-                };
-                this.read_own(cx);
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
-    }
-
     fn reports_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = Vec::new();
         if self.reports.failed {
@@ -608,11 +460,15 @@ impl Standing {
                 rows.extend(all.iter().map(|r| {
                     let id = r.id.clone();
                     let title = report_title(r.target_type, r.reason);
+                    let closed = r.closed_at.as_ref();
+                    let closed =
+                        closed.map(|at| self.with_time(Key::StandReportClosedAt, &at.0, cx));
                     div()
                         .debug_selector(move || format!("standing-report-{id}"))
                         .py(px(8.))
                         .child(headline(title, self.time(&r.created_at.0, cx), cx))
                         .child(line(Text::new(report_state(r)).resolve(), false, cx))
+                        .children(closed.map(|at| line(at, false, cx)))
                         .into_any_element()
                 }));
                 rows.push(quiet(
@@ -640,108 +496,4 @@ fn report_state(r: &MyReport) -> Key {
         (_, ReportOutcome::SubjectErased) => Key::StandReportErased,
         (_, ReportOutcome::Unknown) => Key::StandReportClosed,
     }
-}
-
-/// "Timeout Today at 9:55".
-fn headline(title: SharedString, time: SharedString, cx: &App) -> AnyElement {
-    let t = Theme::of(cx);
-    div()
-        .flex()
-        .flex_wrap()
-        .items_baseline()
-        .gap_x(px(6.))
-        .child(
-            div()
-                .text_size(t.text.sm)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.colors.text_normal)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(t.text.xs)
-                .text_color(t.colors.text_muted)
-                .child(time),
-        )
-        .into_any_element()
-}
-
-/// A line under a headline; `main` is what somebody wrote.
-fn line(text: SharedString, main: bool, cx: &App) -> AnyElement {
-    let t = Theme::of(cx);
-    div()
-        .text_size(if main { t.text.sm } else { t.text.xs })
-        .text_color(if main {
-            t.colors.text_normal
-        } else {
-            t.colors.text_muted
-        })
-        .child(text)
-        .into_any_element()
-}
-
-fn quiet(key: Key, cx: &App) -> AnyElement {
-    let t = Theme::of(cx);
-    div()
-        .py(px(8.))
-        .text_size(t.text.xs)
-        .text_color(t.colors.text_muted)
-        .child(Text::new(key).resolve())
-        .into_any_element()
-}
-
-fn small_button(
-    id: String,
-    label: Key,
-    busy: bool,
-    run: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let sel = id.clone();
-    div()
-        .debug_selector(move || sel.clone())
-        .flex_none()
-        .child(
-            Button::new(
-                SharedString::from(id),
-                ButtonKind::Secondary,
-                Text::new(label),
-            )
-            .small()
-            .disabled(busy)
-            .on_click(run),
-        )
-        .into_any_element()
-}
-
-/// A list did not come, with a way to ask again.
-fn failed_row(
-    id: &'static str,
-    key: Key,
-    again: fn(&mut Standing, &mut Context<Standing>),
-    cx: &mut Context<Standing>,
-) -> AnyElement {
-    let t = *Theme::of(cx);
-    let me = cx.weak_entity();
-    div()
-        .py(px(8.))
-        .flex()
-        .items_center()
-        .gap(t.space.s3)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(t.text.sm)
-                .text_color(t.colors.text_danger)
-                .child(Text::new(key).resolve()),
-        )
-        .child(small_button(
-            id.to_owned(),
-            Key::StandRetry,
-            false,
-            move |_, cx| {
-                me.update(cx, again).ok();
-            },
-        ))
-        .into_any_element()
 }

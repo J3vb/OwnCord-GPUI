@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
     ChannelId, MessageId, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
@@ -677,12 +677,16 @@ impl Render for ThreadPanel {
         let me = cx.entity().downgrade();
         let follow = {
             let me = me.clone();
-            let label = if following {
-                Key::ThreadFollowing
+            let (label, hint) = if following {
+                (Key::ThreadFollowing, Key::ThreadUnfollowHint)
             } else {
-                Key::ThreadFollow
+                (Key::ThreadFollow, Key::ThreadFollowHint)
             };
-            div().debug_selector(|| "thread-follow".into()).child(
+            let follow = div()
+                .id("thread-follow-tip")
+                .tooltip(owncord_ui::kit::tooltip(Text::new(hint).resolve()))
+                .debug_selector(|| "thread-follow".into());
+            follow.child(
                 Button::new("thread-follow", ButtonKind::Secondary, Text::new(label))
                     .small()
                     .disabled(super::offline::is_offline(&self.models, cx))

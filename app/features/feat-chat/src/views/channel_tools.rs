@@ -14,7 +14,7 @@ use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::Popout;
 
 use super::call_panel::{HeaderCall, call_header_button};
-use super::dm_bar::probe;
+use super::probes::probe;
 use super::shell::ServerShell;
 use crate::actions::ToggleMembers;
 
@@ -47,7 +47,7 @@ fn search_box(shell: &ServerShell, cx: &Context<ServerShell>) -> AnyElement {
         .cursor_pointer()
         .on_click(cx.listener(|this, _, window, cx| this.focus_message_search(window, cx)))
         .relative()
-        .child(super::dm_bar::probe(search_header))
+        .child(super::probes::probe(search_header))
         .child(icon(IconName::Search).size(px(14.)))
         .child(
             div()

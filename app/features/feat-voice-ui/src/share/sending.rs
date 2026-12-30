@@ -125,11 +125,11 @@ mod tests {
         let well = Said::Well("Sending 720p, 41 fps, 2.1 Mbps".into());
         assert_eq!(said(&info(None)), well);
         for (limit, why) in [
-            (StreamLimit::Upload, "Your upload is the limit."),
-            (StreamLimit::Computer, "Your PC can't keep up."),
+            (StreamLimit::Upload, "Limited by bandwidth"),
+            (StreamLimit::Computer, "Limited by CPU"),
             (
                 StreamLimit::Server(4_000_000),
-                "The server allows no more than 4.0 Mbps.",
+                "Limited by server to 4.0 Mbps",
             ),
         ] {
             let sending = "Sending 720p, 41 fps, 2.1 Mbps.".into();

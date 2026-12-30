@@ -2,8 +2,8 @@
 //! item or the center is closed before the answer comes.
 
 use gpui::{App, Context, Entity, Window};
+use owncord_ui::ComposerEditor;
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{ComposerEditor, Text};
 
 use super::list::Drafts;
 use super::queue::{Queue, Said};
@@ -78,8 +78,8 @@ impl ModerationCenter {
                 (Ok(_), None) => {}
                 (Err(e), _) => {
                     let shown = queue.upgrade().is_some_and(|q| shows(q.read(cx), &item));
-                    if let Some((key, _)) = S::say(&Said::Refused(write, e)).filter(|_| !shown) {
-                        Toast::new(ToastKind::Error, Text::new(key)).show(cx);
+                    if let Some((text, _)) = S::say(&Said::Refused(write, e)).filter(|_| !shown) {
+                        Toast::new(ToastKind::Error, text).show(cx);
                     }
                 }
             });

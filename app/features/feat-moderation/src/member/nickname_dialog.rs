@@ -101,6 +101,7 @@ impl NicknameDialog {
                 Key::ModNicknameRemoved
             },
         );
+        let who = self.member.name.clone();
         let answer = call(
             &self.actions,
             self.member.session,
@@ -109,9 +110,14 @@ impl NicknameDialog {
         );
         cx.spawn(async move |this, cx| {
             let (kind, said) = match answer.await {
-                Ok(()) => (ToastKind::Success, done),
-                Err(ModerationError::Invalid) => (ToastKind::Error, Key::ModNicknameInvalid),
-                Err(e) => (ToastKind::Error, refused(e)),
+                Ok(()) => (ToastKind::Success, Text::new(done).arg("username", who)),
+                Err(ModerationError::Invalid) => {
+                    (ToastKind::Error, Text::new(Key::ModNicknameInvalid))
+                }
+                Err(e) => (
+                    ToastKind::Error,
+                    Text::new(refused(e, Key::ModNicknameFailed)),
+                ),
             };
             let in_window = this.update(cx, |this, cx| {
                 this.busy = false;
@@ -120,12 +126,12 @@ impl NicknameDialog {
                     close_later(&this.host, cx.entity_id(), this.window, cx);
                     return false;
                 }
-                this.error = Some(Text::new(said));
+                this.error = Some(said.clone());
                 true
             });
             // The window may be closed already: how it ended is told anyway.
             if !in_window.unwrap_or(false) {
-                cx.update(|cx| Toast::new(kind, Text::new(said)).show(cx));
+                cx.update(|cx| Toast::new(kind, said).show(cx));
             }
         })
         .detach();
@@ -172,7 +178,7 @@ impl Render for NicknameDialog {
                         buttons(
                             &t,
                             "mod-nickname",
-                            Text::new(Key::ModNicknameSave),
+                            Text::new(Key::ModNicknameSave.or_busy(self.busy, Key::BusySaving)),
                             true,
                             self.busy,
                             move |_, cx| {

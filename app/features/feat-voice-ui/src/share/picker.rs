@@ -35,6 +35,8 @@ const LARGE: PictureSize = PictureSize {
 /// Narrower than this the sources are above how to send them, without the
 /// large picture.
 const NARROW: f32 = 600.;
+/// In less height than this the choices leave out what the sound is.
+const LOW: f32 = 480.;
 /// How long a source stays picked before its large picture is taken: with a
 /// key held down the list runs past many.
 const SETTLED: Duration = Duration::from_millis(150);
@@ -236,7 +238,7 @@ impl SharePicker {
         cx.notify();
     }
 
-    /// What "Go live" shares, and its name where that is known.
+    /// What "Go Live" shares, and its name where that is known.
     fn chosen(&self) -> Option<(ScreenSource, SharedString)> {
         let asked = self.asks.map(|source| (source, SharedString::default()));
         asked.or_else(|| self.picked().map(|s| (s.source, name(s))))
@@ -263,7 +265,7 @@ impl SharePicker {
         self.shares.update(cx, ScreenShares::close_picker).ok();
     }
 
-    /// "Go live".
+    /// "Go Live".
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
         if !self.ready(cx) {
             return;

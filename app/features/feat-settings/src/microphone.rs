@@ -7,20 +7,20 @@
 //! scale is the current client's (J3vb/OwnCord
 //! `Client/src/lib/voice/gateScale.ts`, AGPL-3.0): -70 to -10 dBFS.
 
+mod level;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Pixels, Styled as _, Subscription, Task, WeakEntity, Window,
+    div, px,
 };
 use owncord_client::SettingValue;
 use owncord_client::platform::global_keys::KeyCode;
 use owncord_client::settings::registry;
-use owncord_ui::voice::mic_closed;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -56,6 +56,10 @@ const TICK: Duration = Duration::from_millis(50);
 const FALL: f32 = 6.0;
 /// Ticks without a level before the bar says why it is empty.
 const QUIET_TICKS: u8 = 20;
+/// Ticks that something the microphone picked up counts as heard.
+const HEARD_TICKS: u8 = 20;
+/// The level from which it picks something up, in dBFS.
+const HEARD_DB: f32 = -46.0;
 /// The bar's ends, in dBFS.
 const BOTTOM_DB: f32 = -70.0;
 const TOP_DB: f32 = -10.0;
@@ -111,6 +115,8 @@ struct Bar {
     open: bool,
     /// No level for a while.
     quiet: bool,
+    /// The microphone picked something up a moment ago.
+    heard: bool,
 }
 
 #[expect(
@@ -136,6 +142,8 @@ pub struct MicrophoneSettings {
     /// The bar's length now, falling after a peak.
     shown: f32,
     quiet: u8,
+    /// Ticks since the microphone picked something up.
+    unheard: u8,
     /// Where the bar was drawn, for the handle's drag.
     bounds: Rc<Cell<Bounds<Pixels>>>,
     dragging: bool,
@@ -182,6 +190,7 @@ impl MicrophoneSettings {
             bar: Bar::default(),
             shown: 0.0,
             quiet: 0,
+            unheard: HEARD_TICKS,
             bounds: Rc::default(),
             dragging: false,
             handle: cx.focus_handle().tab_stop(true),
@@ -256,6 +265,11 @@ impl MicrophoneSettings {
             Some(_) => 0,
             None => self.quiet.saturating_add(1),
         };
+        self.unheard = if level.is_some_and(|l| l.level_db >= HEARD_DB) {
+            0
+        } else {
+            self.unheard.saturating_add(1)
+        };
         let now = level.map_or(0.0, |l| percent_of(l.level_db));
         self.shown = now.max(self.shown - FALL);
         let bar = Bar {
@@ -265,6 +279,7 @@ impl MicrophoneSettings {
             }),
             open: level.is_some_and(|l| l.open),
             quiet: self.quiet >= QUIET_TICKS,
+            heard: self.unheard < HEARD_TICKS,
         };
         if bar != self.bar {
             self.bar = bar;
@@ -291,163 +306,6 @@ impl MicrophoneSettings {
         };
         self.set_manual(to, cx);
         cx.stop_propagation();
-    }
-
-    /// The bar: yellow up to the handle and green past it, all yellow while
-    /// the microphone is closed. A key has no level to show a handle at.
-    fn level_bar(&self, opens: Opens, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let (auto, manual) = (opens == Opens::Automatic, opens == Opens::Manual);
-        let threshold = match opens {
-            Opens::Automatic => self.bar.threshold,
-            Opens::Manual => Some(self.manual()).filter(|p| *p > 0),
-            Opens::Key => None,
-        };
-        let at = threshold.unwrap_or(0);
-        let share = |p: u8| relative(f32::from(p) / 100.0);
-        let level = self.bar.level;
-        let value = match threshold {
-            Some(p) => Text::new(Key::MicDecibels).arg("db", format!("{:.0}", db_at(f32::from(p)))),
-            None if auto => Text::new(Key::MicDecibelsUnknown),
-            None => Text::new(Key::SettingOff),
-        };
-        let bounds = Rc::clone(&self.bounds);
-        let (moving, ending) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let dragging = self.dragging;
-        let fill = |from: u8, to: u8, color, name: &'static str| {
-            div()
-                .debug_selector(move || name.into())
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(share(from))
-                .w(share(to - from))
-                .bg(color)
-        };
-        let track = div()
-            .absolute()
-            .top(px(8.))
-            .h(px(8.))
-            .w_full()
-            .rounded_full()
-            .overflow_hidden()
-            .bg(c.bg_tertiary)
-            .border_1()
-            .border_color(c.border)
-            .when(level > 0, |d| {
-                d.child(fill(0, level.min(at), c.yellow, "mic-level-held"))
-            })
-            .when(level > at, |d| {
-                let past = if self.bar.open { c.green } else { c.yellow };
-                d.child(fill(at, level, past, "mic-level-sent"))
-            });
-        let bar = div()
-            .id("mic-bar")
-            .debug_selector(|| "mic-bar".into())
-            .relative()
-            .flex_1()
-            .h(px(24.))
-            .child(track)
-            .child(
-                canvas(
-                    move |b, _, _| bounds.set(b),
-                    move |_, (), window, _| {
-                        if !dragging {
-                            return;
-                        }
-                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture {
-                                let down = ev.pressed_button == Some(MouseButton::Left);
-                                let x = ev.position.x;
-                                drop(moving.update(cx, |m, cx| {
-                                    m.dragging = down;
-                                    if down {
-                                        m.drag_to(x, cx);
-                                    }
-                                }));
-                            }
-                        });
-                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture {
-                                drop(ending.update(cx, |m, cx| {
-                                    m.dragging = false;
-                                    cx.notify();
-                                }));
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_full(),
-            )
-            .when(manual || threshold.is_some(), |d| {
-                let focused = self.handle.is_focused(window);
-                d.child(
-                    div()
-                        .debug_selector(|| "mic-handle".into())
-                        .absolute()
-                        .top(px(2.))
-                        .left(share(at))
-                        .ml(px(-5.))
-                        .w(px(10.))
-                        .h(px(20.))
-                        .rounded(t.radius.sm)
-                        .bg(if auto { c.interactive_muted } else { c.on_fill })
-                        .border_2()
-                        .border_color(if focused {
-                            c.focus_ring
-                        } else {
-                            c.bg_secondary
-                        }),
-                )
-            })
-            .when(manual, |d| {
-                d.cursor_pointer()
-                    .track_focus(&self.handle)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
-                            window.focus(&this.handle, cx);
-                            this.dragging = true;
-                            this.drag_to(ev.position.x, cx);
-                        }),
-                    )
-                    .on_key_down(cx.listener(|this, ev, _, cx| this.handle_key(ev, cx)))
-            });
-        let hint = self.bar.quiet.then(|| {
-            let closed = mic_closed(self.models.read(cx).voice.read(cx));
-            Text::new(closed.unwrap_or(Key::MicLevelNone)).resolve()
-        });
-        div()
-            .py(px(10.))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s4)
-                    .child(bar)
-                    .children((opens != Opens::Key).then(|| {
-                        div()
-                            .debug_selector(|| "mic-threshold".into())
-                            .min_w(px(56.))
-                            .text_right()
-                            .text_size(t.text.sm)
-                            .text_color(c.text_normal)
-                            .child(value.resolve())
-                    })),
-            )
-            .children(hint.map(|h| {
-                div()
-                    .debug_selector(|| "mic-hint".into())
-                    .text_size(t.text.xs)
-                    .text_color(c.text_muted)
-                    .child(h)
-            }))
-            .into_any_element()
     }
 }
 

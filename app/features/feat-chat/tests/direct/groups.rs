@@ -281,7 +281,7 @@ fn the_main_pane_on_a_group_shows_its_members_with_a_crown(cx: &mut TestAppConte
     assert!(r.drawn("group-member-actions-2") && r.drawn("group-member-actions-3"));
     assert!(!r.drawn("group-member-actions-1"), "not on yourself");
     let others = r.member_menu(2);
-    assert_eq!(labels(&others), ["Make group owner", "Remove from group"]);
+    assert_eq!(labels(&others), ["Make Group Owner", "Remove From Group"]);
     assert!(r.member_menu(1).is_empty(), "no menu on yourself");
 
     // Someone else owns it: the same people, the crown moves, no owner
@@ -338,13 +338,13 @@ fn the_member_panel_is_only_where_the_right_panel_is(cx: &mut TestAppContext) {
 fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
     let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
     let menu = r.member_menu(2);
-    r.pick(&menu, "Remove from group");
+    r.pick(&menu, "Remove From Group");
     assert!(r.drawn("group-remove-confirm"), "it asks first");
     assert!(r.asked().is_empty());
     r.click("group-remove-cancel");
     assert!(!r.drawn("group-remove-confirm") && r.asked().is_empty());
 
-    r.pick(&menu, "Remove from group");
+    r.pick(&menu, "Remove From Group");
     r.click("group-remove-confirm");
     assert!(!r.drawn("group-remove-confirm"));
     assert_eq!(
@@ -356,10 +356,10 @@ fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
     );
     // The server says no: its words show where the owner is looking.
     r.answer(Err(DmError::Refused));
-    assert_eq!(r.toasts(), ["Only the group owner can do that."]);
+    assert_eq!(r.toasts(), ["Only the group owner can do that"]);
 
     let menu = r.member_menu(3);
-    r.pick(&menu, "Make group owner");
+    r.pick(&menu, "Make Group Owner");
     assert!(r.drawn("group-owner-confirm"));
     r.click("group-owner-confirm");
     assert_eq!(
@@ -373,8 +373,8 @@ fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
     assert_eq!(
         r.toasts(),
         [
-            "Only the group owner can do that.",
-            "That person isn't in this group any more."
+            "Only the group owner can do that",
+            "That person isn't in this group anymore"
         ]
     );
 }
@@ -398,10 +398,10 @@ fn a_group_icon_is_changed_and_removed(cx: &mut TestAppContext) {
         owncord_services::init_picture_upload(Rc::new(send), cx);
     });
     let menu = r.dm_menu(GROUP);
-    r.pick(&menu, "Remove group icon");
+    r.pick(&menu, "Remove Group Icon");
     assert_eq!(*sent.borrow(), [(PicturePlace::GroupIcon(GROUP), false)]);
     assert_eq!(r.toasts(), ["Group icon removed"]);
-    r.pick(&menu, "Change group icon");
+    r.pick(&menu, "Change Group Icon");
     assert!(r.vcx.did_prompt_for_paths());
     r.vcx.simulate_path_prompt_response(|_| None);
 
@@ -409,7 +409,7 @@ fn a_group_icon_is_changed_and_removed(cx: &mut TestAppContext) {
     let menu = r.dm_menu(GROUP);
     assert_eq!(
         labels(&menu),
-        ["Mute conversation", "Rename group", "Leave group"]
+        ["Mute Conversation", "Rename Group", "Leave group"]
     );
 }
 
@@ -421,22 +421,19 @@ fn the_dm_menus_offer_what_exists(cx: &mut TestAppContext) {
     assert_eq!(
         labels(&r.dm_menu(GROUP)),
         [
-            "Mute conversation",
-            "Rename group",
-            "Change group icon",
+            "Mute Conversation",
+            "Rename Group",
+            "Change Group Icon",
             "Leave group"
         ]
     );
     let one = r.dm_menu(DM);
-    assert_eq!(labels(&one), ["Mute conversation", "Close DM"]);
+    assert_eq!(labels(&one), ["Mute Conversation", "Close DM"]);
     assert!(r.dm_menu(999).is_empty(), "no DM, no menu");
     r.pick(&one, "Close DM");
     assert_eq!(r.asked(), [DmAction::Close { channel: ch(DM) }]);
     r.answer(Err(DmError::Failed));
-    assert_eq!(
-        r.toasts(),
-        ["Couldn't leave the conversation. You are still in it. Try again."]
-    );
+    assert_eq!(r.toasts(), ["Could not leave that conversation"]);
 
     // A refusal that arrives after the server left the screen says nothing.
     r.pick(&one, "Close DM");
@@ -477,7 +474,7 @@ fn the_rename_dialog_sends_the_trimmed_name(cx: &mut TestAppContext) {
         group(Some(2), "Trip", &[2, 3]),
     );
     let menu = r.dm_menu(GROUP);
-    r.pick(&menu, "Rename group");
+    r.pick(&menu, "Rename Group");
     assert_eq!(r.rename(), Some(("Trip".to_owned(), None)));
     assert!(r.drawn("group-rename-confirm"));
     let focused = r
@@ -491,7 +488,7 @@ fn the_rename_dialog_sends_the_trimmed_name(cx: &mut TestAppContext) {
     assert!(r.asked().is_empty());
 
     // Enter sends the name as the server stores it.
-    r.pick(&menu, "Rename group");
+    r.pick(&menu, "Rename Group");
     r.vcx.simulate_keystrokes("ctrl-a");
     r.vcx.simulate_input("  Lake \t trip  ");
     r.vcx.simulate_keystrokes("enter");
@@ -506,10 +503,7 @@ fn the_rename_dialog_sends_the_trimmed_name(cx: &mut TestAppContext) {
     // dialog stays to try again.
     r.answer(Err(DmError::Rejected));
     let (typed, line) = r.rename().unwrap();
-    assert_eq!(
-        line.as_deref(),
-        Some("Couldn't rename the group. It keeps its old name. Try again.")
-    );
+    assert_eq!(line.as_deref(), Some("Failed to rename group"));
     assert_eq!(
         typed.split_whitespace().collect::<Vec<_>>(),
         ["Lake", "trip"]
@@ -532,10 +526,10 @@ fn the_rename_dialog_sends_the_trimmed_name(cx: &mut TestAppContext) {
     );
 
     // Cancel sends nothing; a name over 100 characters is not sent.
-    r.pick(&menu, "Rename group");
+    r.pick(&menu, "Rename Group");
     r.click("group-rename-cancel");
     assert!(!r.drawn("group-rename-confirm"));
-    r.pick(&menu, "Rename group");
+    r.pick(&menu, "Rename Group");
     r.vcx.simulate_keystrokes("ctrl-a");
     r.vcx.simulate_input(&"x".repeat(101));
     r.click("group-rename-confirm");
@@ -591,7 +585,7 @@ fn add_people_excludes_the_members_and_adds_the_picked(cx: &mut TestAppContext) 
         Some((
             vec!["lynx".to_owned(), "otter".to_owned()],
             vec![u(5), u(4)],
-            Some("This group is full.".to_owned())
+            Some("This group is full".to_owned())
         ))
     );
     r.click("group-pick-confirm");
@@ -612,7 +606,7 @@ fn add_people_excludes_the_members_and_adds_the_picked(cx: &mut TestAppContext) 
     r.click("group-pick-cancel");
     assert!(!r.drawn("group-pick-confirm"));
     r.answer(Err(DmError::Full));
-    assert_eq!(r.toasts(), ["This group is full."]);
+    assert_eq!(r.toasts(), ["This group is full"]);
 }
 
 /// A group with room for one more takes one pick: the group stays at ten.
@@ -687,7 +681,7 @@ fn a_group_that_closes_takes_its_panel_and_dialogs_with_it(cx: &mut TestAppConte
     // A confirm of the owner's.
     let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
     let menu = r.member_menu(2);
-    r.pick(&menu, "Remove from group");
+    r.pick(&menu, "Remove From Group");
     assert!(r.drawn("group-remove-confirm"));
     gone(&mut r);
     assert!(
@@ -704,7 +698,7 @@ fn a_group_that_closes_takes_its_panel_and_dialogs_with_it(cx: &mut TestAppConte
         group(Some(2), "Trip", &[2, 3]),
     );
     let menu = r.dm_menu(GROUP);
-    r.pick(&menu, "Rename group");
+    r.pick(&menu, "Rename Group");
     assert!(r.drawn("group-rename-confirm"));
     gone(&mut r);
     assert!(!r.drawn("group-rename-confirm") && r.rename().is_none());
@@ -731,7 +725,7 @@ fn a_group_that_closes_takes_its_panel_and_dialogs_with_it(cx: &mut TestAppConte
     // The menu of a 1:1 DM that is gone offers nothing, and a pick from an
     // old menu does nothing.
     let old = r.dm_menu(DM);
-    assert_eq!(labels(&old), ["Mute conversation", "Close DM"]);
+    assert_eq!(labels(&old), ["Mute Conversation", "Close DM"]);
 }
 
 /// The viewer stops being the owner while the owner's confirm is open: the
@@ -741,7 +735,7 @@ fn a_confirm_does_not_send_for_a_viewer_who_stopped_owning_the_group(cx: &mut Te
     let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
     let old_menu = r.member_menu(2);
     let again = r.member_menu(3);
-    r.pick(&old_menu, "Remove from group");
+    r.pick(&old_menu, "Remove From Group");
     assert!(r.drawn("group-remove-confirm"));
     // heron is the owner now (a `dm_channel_open` with the new owner).
     set_dms(
@@ -764,8 +758,8 @@ fn a_confirm_does_not_send_for_a_viewer_who_stopped_owning_the_group(cx: &mut Te
         "the owner's buttons went with the role"
     );
     // A menu that was open when the role moved: its entries do nothing.
-    r.pick(&old_menu, "Remove from group");
-    r.pick(&again, "Make group owner");
+    r.pick(&old_menu, "Remove From Group");
+    r.pick(&again, "Make Group Owner");
     assert!(
         !r.drawn("group-remove-confirm") && !r.drawn("group-owner-confirm"),
         "an entry of an old menu asks nothing"
@@ -775,7 +769,7 @@ fn a_confirm_does_not_send_for_a_viewer_who_stopped_owning_the_group(cx: &mut Te
     // The member the confirm was about leaves: the same.
     let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
     let menu = r.member_menu(3);
-    r.pick(&menu, "Make group owner");
+    r.pick(&menu, "Make Group Owner");
     assert!(r.drawn("group-owner-confirm"));
     set_dms(
         &mut r,
@@ -847,7 +841,7 @@ fn the_dm_menu_reads_and_mutes(cx: &mut TestAppContext) {
         .vcx
         .update(|_, cx| owncord_viewmodel::ViewModels::follow_levels(&models, cx));
     let items = r.dm_menu(DM);
-    assert_eq!(labels(&items), ["Mute conversation", "Close DM"]);
+    assert_eq!(labels(&items), ["Mute Conversation", "Close DM"]);
     r.vcx
         .update(|_, cx| fixtures::set_unread(&models, session(), DM, 3, 1, cx));
     let direct = |r: &mut Rig| {
@@ -858,13 +852,13 @@ fn the_dm_menu_reads_and_mutes(cx: &mut TestAppContext) {
     let items = r.dm_menu(DM);
     assert_eq!(
         labels(&items),
-        ["Mark as read", "Mute conversation", "Close DM"]
+        ["Mark as read", "Mute Conversation", "Close DM"]
     );
     r.pick(items[1].items(), "For 1 hour");
     assert_eq!(direct(&mut r), 1, "muted: its mention only");
     let items = r.dm_menu(DM);
-    assert_eq!(items[1].label(), "Unmute conversation");
-    r.pick(&items, "Unmute conversation");
+    assert_eq!(items[1].label(), "Unmute Conversation");
+    r.pick(&items, "Unmute Conversation");
     assert_eq!(direct(&mut r), 3);
     r.pick(&items, "Mark as read");
     assert_eq!(r.sent.16.borrow().as_slice(), [vec![ch(DM)]]);
@@ -889,11 +883,11 @@ fn an_open_dm_that_goes_away_says_why(cx: &mut TestAppContext) {
         r.vcx.run_until_parked();
     };
     gone(&mut r, GROUP);
-    assert_eq!(r.toasts(), ["You're no longer in this group conversation."]);
+    assert_eq!(r.toasts(), ["You're no longer in this group conversation"]);
 
     r.nav(|n| n.open_dm_popup(ch(DM)));
     gone(&mut r, DM);
-    assert_eq!(r.toasts().last().unwrap(), "This conversation was closed.");
+    assert_eq!(r.toasts().last().unwrap(), "This conversation was closed");
     r.vcx.update(|_, cx| owncord_ui::toast::clear(cx));
 
     // Closed here: refused once, then done.
@@ -906,7 +900,7 @@ fn an_open_dm_that_goes_away_says_why(cx: &mut TestAppContext) {
     gone(&mut r, DM);
     assert_eq!(
         r.toasts(),
-        ["This conversation was closed."],
+        ["This conversation was closed"],
         "a refused close is not the user's: this one came from elsewhere"
     );
     r.vcx.update(|_, cx| owncord_ui::toast::clear(cx));
@@ -945,7 +939,7 @@ fn a_dm_menu_acts_on_its_own_server_only(cx: &mut TestAppContext) {
     go(&mut r, other);
     r.pick(&menu, "Leave group");
     assert!(!r.drawn("dm-leave-confirm"));
-    r.pick(&menu, "Rename group");
+    r.pick(&menu, "Rename Group");
     assert_eq!(r.rename(), None);
     assert!(r.asked().is_empty());
 

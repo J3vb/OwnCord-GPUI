@@ -15,8 +15,8 @@ fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
         [
             "#games",
             "Mark as read",
-            "Mute channel",
-            "Notification settings",
+            "Mute Channel",
+            "Notification Settings",
             "Copy link"
         ]
     );
@@ -26,21 +26,21 @@ fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
     choose(&mut vcx, &items, &["Mark as read"]);
     assert_eq!(sent.marks_read.borrow().as_slice(), [vec![ch(2)]]);
 
-    choose(&mut vcx, &items, &["Mute channel", "For 1 hour"]);
+    choose(&mut vcx, &items, &["Mute Channel", "For 1 hour"]);
     let items = menu(&mut vcx);
     let unmute = &items[2];
-    assert_eq!(unmute.label(), "Unmute channel");
-    assert!(unmute.detail_text().unwrap().starts_with("Until "));
-    choose(&mut vcx, &items, &["Unmute channel"]);
+    assert_eq!(unmute.label(), "Unmute Channel");
+    assert!(unmute.detail_text().unwrap().starts_with("Muted until "));
+    choose(&mut vcx, &items, &["Unmute Channel"]);
 
     let picked = |items: &[owncord_ui::kit::MenuItem]| {
         let on = items[3].items().iter().filter(|i| i.is_picked());
         on.map(|i| i.label().to_owned()).collect::<Vec<_>>()
     };
     let items = menu(&mut vcx);
-    assert_eq!(items[2].label(), "Mute channel");
+    assert_eq!(items[2].label(), "Mute Channel");
     assert_eq!(picked(&items), ["Use server default (Only @mentions)"]);
-    choose(&mut vcx, &items, &["Notification settings", "Nothing"]);
+    choose(&mut vcx, &items, &["Notification Settings", "Nothing"]);
     assert_eq!(picked(&menu(&mut vcx)), ["Nothing"]);
 
     choose(&mut vcx, &items, &["Copy link"]);
@@ -170,13 +170,13 @@ fn a_folded_category_keeps_what_needs_the_user(cx: &mut TestAppContext) {
     assert_eq!(
         labels(&items),
         [
-            "Mark category as read",
-            "Expand category",
-            "Collapse all categories",
+            "Mark Category as Read",
+            "Expand Category",
+            "Collapse All Categories",
             "Expand all categories"
         ]
     );
-    choose(&mut vcx, &items, &["Mark category as read"]);
+    choose(&mut vcx, &items, &["Mark Category as Read"]);
     assert_eq!(sent.marks_read.borrow().as_slice(), [vec![ch(2), ch(3)]]);
     vcx.simulate_keystrokes("alt-down");
     assert_eq!(
@@ -185,15 +185,15 @@ fn a_folded_category_keeps_what_needs_the_user(cx: &mut TestAppContext) {
         "all are folded"
     );
 
-    choose(&mut vcx, &items, &["Collapse all categories"]);
+    choose(&mut vcx, &items, &["Collapse All Categories"]);
     assert_eq!(
         drawn(&mut vcx),
         [true, true, false, true, false],
         "a room with people in it stays"
     );
-    choose(&mut vcx, &items, &["Expand category"]);
+    choose(&mut vcx, &items, &["Expand Category"]);
     assert_eq!(drawn(&mut vcx), [true, true, true, true, false]);
-    assert_eq!(labels(&menu(&mut vcx))[1], "Collapse category");
+    assert_eq!(labels(&menu(&mut vcx))[1], "Collapse Category");
     choose(&mut vcx, &items, &["Expand all categories"]);
     assert_eq!(drawn(&mut vcx), [true; 5]);
 }

@@ -102,6 +102,7 @@ mod popout;
 mod post_tags;
 pub(crate) mod posting;
 mod press_bar;
+mod probes;
 mod questions;
 pub mod reaction_picker;
 pub(crate) mod reactors;

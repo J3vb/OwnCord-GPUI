@@ -493,7 +493,7 @@ fn a_call_that_ends_with_its_group_says_so(cx: &mut TestAppContext) {
             said
         })
     };
-    let text = [("You're no longer in this group conversation.".to_owned(), 1)];
+    let text = [("You're no longer in this group conversation".to_owned(), 1)];
     assert_eq!(taken_out(true, false, DM), text);
     assert_eq!(taken_out(false, false, DM), text);
     assert_eq!(taken_out(false, false, GROUP), text, "on screen: once");

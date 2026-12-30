@@ -2,6 +2,7 @@
 //! the title, what it does, and the button.
 
 use gpui::SharedString;
+use owncord_client::member_actions::MAX_PURGE;
 use owncord_client::moderation::ActionKind;
 use owncord_ui::{ButtonKind, Key, Question, Text};
 
@@ -63,7 +64,9 @@ pub(crate) fn ban(name: SharedString, again: bool) -> Question {
 pub(crate) fn purge(channel: SharedString) -> Question {
     Question::new(
         Text::new(Key::ModPurgeTitle).arg("channel", channel),
-        Text::new(Key::ModPurgeBody),
+        Text::new(Key::ModPurgeBody)
+            .arg("min", "1")
+            .arg("max", MAX_PURGE.to_string()),
         Key::ModPurgeSend,
     )
 }
@@ -101,7 +104,13 @@ mod tests {
         let title = Text::new(Key::ModPurgeTitle).arg("channel", "#general");
         assert_eq!(
             purge("#general".into()),
-            Question::new(title, Text::new(Key::ModPurgeBody), Key::ModPurgeSend)
+            Question::new(
+                title,
+                Text::new(Key::ModPurgeBody)
+                    .arg("min", "1")
+                    .arg("max", "100"),
+                Key::ModPurgeSend
+            )
         );
     }
 

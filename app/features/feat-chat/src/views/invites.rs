@@ -470,7 +470,9 @@ impl Invites {
                                 Button::new(
                                     "invite-create",
                                     ButtonKind::Secondary,
-                                    Text::new(Key::InviteCreate),
+                                    Text::new(
+                                        Key::InviteCreate.or_busy(self.creating, Key::BusyCreating),
+                                    ),
                                 )
                                 .loading(self.creating)
                                 .on_click(move |_, cx| {

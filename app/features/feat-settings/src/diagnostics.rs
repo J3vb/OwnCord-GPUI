@@ -515,7 +515,9 @@ impl DiagnosticsPage {
         };
         let mut body = div().py(px(10.)).flex().flex_col().gap(px(10.));
         if self.ended == Ended::Never && !running {
-            body = body.child(muted(Key::DiagIntro, cx));
+            body = body
+                .child(muted(Key::DiagIntro, cx))
+                .child(muted(Key::DiagReady, cx));
         } else {
             body = body.child(self.answer(cx));
         }
@@ -525,14 +527,14 @@ impl DiagnosticsPage {
         if let Some(step) = self.told() {
             let line = Text::new(Key::DiagStepLine)
                 .arg("step", Text::new(step_name(step.stage)).resolve())
-                .arg("status", Text::new(status_name(step.status)).resolve())
-                .arg("detail", Text::new(finding(step.detail)).resolve());
+                .arg("status", Text::new(status_name(step.status)).resolve());
             body = body.child(
                 div()
                     .debug_selector(|| "diag-detail".into())
                     .text_size(t.text.sm)
                     .text_color(c.text_muted)
-                    .child(line.resolve()),
+                    .child(div().text_color(c.text_normal).child(line.resolve()))
+                    .child(finding(step.detail).resolve()),
             );
         }
         if !running {
@@ -923,8 +925,12 @@ const fn step_name(stage: TestStage) -> Key {
 }
 
 /// What a step found, in words.
-const fn finding(detail: StageDetail) -> Key {
-    match detail {
+fn finding(detail: StageDetail) -> Text {
+    let decoded = |kinds| Text::new(Key::DiagMediaPassed).arg("kinds", Text::new(kinds).resolve());
+    Text::new(match detail {
+        StageDetail::MediaHeard => return decoded(Key::DiagKindAudio),
+        StageDetail::MediaSeen => return decoded(Key::DiagKindVideo),
+        StageDetail::MediaHeardAndSeen => return decoded(Key::DiagKindBoth),
         StageDetail::Checking => Key::DiagChecking,
         StageDetail::Listening => Key::DiagListening,
         StageDetail::ServerReached => Key::DiagServerReached,
@@ -948,12 +954,9 @@ const fn finding(detail: StageDetail) -> Key {
         StageDetail::VoiceConnected => Key::DiagVoiceConnected,
         StageDetail::VoiceDisconnected => Key::DiagVoiceDisconnected,
         StageDetail::VoiceNoCall => Key::DiagVoiceNoCall,
-        StageDetail::MediaHeard => Key::DiagMediaHeard,
-        StageDetail::MediaSeen => Key::DiagMediaSeen,
-        StageDetail::MediaHeardAndSeen => Key::DiagMediaHeardAndSeen,
         StageDetail::MediaQuiet => Key::DiagMediaQuiet,
         StageDetail::MediaCallChanged => Key::DiagMediaCallChanged,
         StageDetail::MediaNoCall => Key::DiagMediaNoCall,
         StageDetail::MediaNoVoice => Key::DiagMediaNoVoice,
-    }
+    })
 }

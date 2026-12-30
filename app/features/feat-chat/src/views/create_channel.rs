@@ -509,7 +509,7 @@ impl Render for CreateChannel {
                     buttons(
                         &t,
                         "create-channel",
-                        Text::new(Key::ChannelCreate),
+                        Text::new(Key::ChannelCreate.or_busy(self.busy, Key::BusyCreating)),
                         fits,
                         self.busy,
                         move |_, cx| {

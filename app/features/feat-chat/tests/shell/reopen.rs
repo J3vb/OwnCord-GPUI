@@ -64,7 +64,7 @@ fn an_open_dialog_is_let_go_with_its_window(cx: &mut TestAppContext) {
         let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(fixtures::GENERAL), cx));
         let item = match dialog {
             "invites" => "Invite people",
-            _ => "Edit channel",
+            _ => "Edit Channel",
         };
         choose(&mut vcx, &items, &[item]);
         assert!(vcx.debug_bounds(dialog).is_some(), "{dialog}");

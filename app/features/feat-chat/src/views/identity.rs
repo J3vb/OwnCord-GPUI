@@ -366,6 +366,11 @@ impl IdentityDialog {
                 d.child(error_line(t, "trusted-keys-error", Text::new(e)))
             })
             .child(
+                div()
+                    .mt(t.space.s3)
+                    .child(help(t, Text::new(Key::TrustedKeysFootnote))),
+            )
+            .child(
                 div().mt(t.space.s5).flex().justify_end().child(
                     div().debug_selector(|| "trusted-keys-done".into()).child(
                         Button::new(

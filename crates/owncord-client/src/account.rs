@@ -80,6 +80,9 @@ pub enum AccountError {
     /// The user is timed out and may not change their name.
     #[error("you are timed out")]
     TimedOut,
+    /// This sign-in may not change it: it takes one with the password.
+    #[error("a sign-in with the password is needed")]
+    PasswordSignIn,
     /// Too many attempts.
     #[error("too many attempts")]
     RateLimited,
@@ -122,8 +125,7 @@ fn refused(route: Route, e: &TransportError) -> AccountError {
         (_, 429, _) => AccountError::RateLimited,
         (Route::Read, 404 | 405, _) => AccountError::NotFound,
         (_, 403, Some(Code::TimedOut)) => AccountError::TimedOut,
-        // An API token cannot do these; this client never signs in with one.
-        (_, 403, Some(Code::LoginSessionRequired)) => AccountError::Failed,
+        (_, 403, Some(Code::LoginSessionRequired)) => AccountError::PasswordSignIn,
         (Route::Password, 403, _) => AccountError::WrongPassword,
         (Route::Password, 400, _) => AccountError::NewPassword,
         (Route::TotpConfirm, 401, Some(Code::Unauthorized)) => AccountError::WrongCode,

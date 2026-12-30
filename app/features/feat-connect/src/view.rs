@@ -1488,7 +1488,7 @@ impl ConnectView {
             .collect()
     }
 
-    /// "Account deleted.", after the user deleted theirs.
+    /// "Account deleted successfully", after the user deleted theirs.
     fn deleted_banner(&self, cx: &App) -> Option<AnyElement> {
         let t = Theme::of(cx);
         self.backend.account_deleted().then(|| {

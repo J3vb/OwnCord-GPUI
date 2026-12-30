@@ -81,7 +81,7 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
             ),
             (
                 refused(WsErrorCode::NotFound),
-                "That message no longer exists.",
+                "That message no longer exists",
             ),
             (
                 refused(WsErrorCode::RateLimited),
@@ -97,11 +97,11 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
     }
     assert_eq!(
         said(refused(WsErrorCode::Internal), "delete").as_deref(),
-        Some("Couldn't delete the message. It is still there. Try again.")
+        Some("Couldn't delete the message")
     );
     assert_eq!(
         said(refused(WsErrorCode::ReactionLimit), "react").as_deref(),
-        Some("This message has reached the reaction limit (20).")
+        Some("This message has reached the reaction limit (20)")
     );
     assert_eq!(
         said(refused(WsErrorCode::RateLimited), "react").as_deref(),
@@ -194,7 +194,7 @@ fn reactions_say_why_they_are_off(cx: &mut TestAppContext) {
         models.update(cx, |m, cx| m.apply_group(group, cx));
     });
     vcx.run_until_parked();
-    assert_eq!(why(&mut vcx), "You can't add reactions in this channel.");
+    assert_eq!(why(&mut vcx), "You can't add reactions in this channel");
 }
 
 /// The handle on the thread panel's left edge resizes it, by mouse and by

@@ -60,21 +60,21 @@ fn what_is_missing_is_said(cx: &mut TestAppContext) {
     f.set_forum(board);
     f.click("forum-new-post");
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Give your post a title.");
+    assert_eq!(f.error(), "Give your post a title");
     f.vcx.simulate_input("Chairs");
     f.settle();
     assert_eq!(f.error(), "", "writing it takes the line away");
     f.vcx.simulate_keystrokes("enter");
-    assert_eq!(f.error(), "Pick at least one tag.");
+    assert_eq!(f.error(), "Pick at least one tag");
     f.press("space");
     assert_eq!(f.error(), "", "the keyboard is on the first tag");
     f.click("new-post-tag-1");
     f.click("new-post-tag-2");
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Write a message or attach a file.");
+    assert_eq!(f.error(), "Write a message or attach a file");
     f.files(PostFiles::Uploading);
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Wait for the uploads to finish.");
+    assert_eq!(f.error(), "Wait for the uploads to finish");
     f.files(PostFiles::Failed);
     f.click("new-post-submit");
     assert_eq!(f.error(), "Remove the file that failed, or try it again.");
@@ -117,12 +117,9 @@ fn a_refusal_shows_and_the_post_is_kept(cx: &mut TestAppContext) {
     f.click("new-post-message");
     f.vcx.simulate_input("Some");
     for (code, says) in [
-        (WsErrorCode::Forbidden, "You can't post in this forum."),
+        (WsErrorCode::Forbidden, "You can't post in this forum"),
         (WsErrorCode::RateLimited, "You're posting too fast"),
-        (
-            WsErrorCode::Internal,
-            "Couldn't create the post. Your text is still here. Try again.",
-        ),
+        (WsErrorCode::Internal, "Couldn't create the post"),
     ] {
         f.click("new-post-submit");
         f.answer(PostOutcome::Refused {
@@ -236,7 +233,7 @@ fn a_post_with_files_says_when_none_may_go(cx: &mut TestAppContext) {
     f.files(PostFiles::Ready(vec!["up-1".into()]));
     f.may_attach(false);
     f.click("new-post-submit");
-    assert_eq!(f.error(), "You can't attach files in this channel.");
+    assert_eq!(f.error(), "You can't attach files in this channel");
     assert!(f.sent().is_empty());
     f.files(PostFiles::Ready(vec![]));
     f.click("new-post-submit");
@@ -270,7 +267,7 @@ fn the_tray_keeps_what_was_written(cx: &mut TestAppContext) {
     assert_eq!(f.ended(), [(false, 0)]);
     f.click("forum-new-post");
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Give your post a title.");
+    assert_eq!(f.error(), "Give your post a title");
 
     // Nothing written: nothing to keep.
     f.through_the_tray(|_| {});
@@ -292,7 +289,7 @@ fn an_answer_that_came_in_the_tray_counts(cx: &mut TestAppContext) {
         });
     });
     f.click("forum-new-post");
-    assert_eq!(f.error(), "You can't post in this forum.");
+    assert_eq!(f.error(), "You can't post in this forum");
 
     // Still waiting when the window is back: the answer ends New Post.
     f.click("new-post-submit");
@@ -315,7 +312,7 @@ fn an_answer_that_came_in_the_tray_counts(cx: &mut TestAppContext) {
     f.click("forum-new-post");
     assert_eq!(f.ended(), [(true, 1)], "the file left out is withdrawn");
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Give your post a title.");
+    assert_eq!(f.error(), "Give your post a title");
 }
 
 /// Edge case: the forum goes while the post waits.

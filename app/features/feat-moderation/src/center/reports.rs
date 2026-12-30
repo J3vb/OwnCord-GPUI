@@ -186,6 +186,7 @@ impl Drafts for Reports {
     const LIST_FAILED: Key = Key::ModReportsFailed;
     const INTRO: Key = Key::ModIntro;
     const DETAIL_FAILED: Key = Key::ModReportFailed;
+    const OUTSIDE_LIST: Key = Key::ModOutsideList;
 
     fn count(filter: ReportFilter, count: usize) -> Text {
         report_count(filter, count)
@@ -205,12 +206,12 @@ impl Drafts for Reports {
         }
     }
 
-    fn say(said: &Said<Self>) -> Option<(Key, bool)> {
+    fn say(said: &Said<Self>) -> Option<(Text, bool)> {
         Some(match said {
             Said::Done(write, voice) => (report_done(write, *voice)?, true),
-            Said::Refused(write, e) => (report_refused(write, *e), false),
-            Said::Gone => (Key::ModReportGone, false),
-            Said::OwnCase => (Key::ModRefusedOwn, false),
+            Said::Refused(write, e) => (report_refused(write, *e).into(), false),
+            Said::Gone => (Key::ModReportGone.into(), false),
+            Said::OwnCase => (Key::ModRefusedOwn.into(), false),
         })
     }
 

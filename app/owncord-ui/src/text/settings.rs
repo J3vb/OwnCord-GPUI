@@ -214,7 +214,7 @@ keys! {
     /// The search field of the settings window.
     SettingsSearch = "Search";
     /// No tab matches the search.
-    SettingsNoMatch = "No settings match";
+    SettingsNoMatch = "No results";
     /// "Close settings".
     SettingsClose = "Close settings";
     /// "Version {version}".
@@ -311,7 +311,7 @@ keys! {
     /// "Level for {server}".
     SettingsServerLevel = "Level for {server}";
     /// Its description.
-    SettingsServerLevelDesc = "Only for this server";
+    SettingsServerLevelDesc = "Override the level for the server you are connected to";
     /// Every message alerts.
     NotifyLevelAll = "All messages";
     /// Only mentions alert.
@@ -361,6 +361,10 @@ keys! {
     SettingsPermissionBlockedDesc = "Allow OwnCord in your system settings.";
     /// Opens the system's settings.
     SettingsPermissionAllow = "Allow notifications";
+    /// This system does not say it.
+    SettingsPermissionUnknown = "Unknown";
+    /// Its description.
+    SettingsPermissionUnknownDesc = "If notifications don't appear, check your system notification settings.";
     /// The popup switch's description while the system blocks them.
     SettingsDesktopNotificationsBlocked = "Blocked by your system. Allow notifications above.";
     /// Unread badge switch.
@@ -399,15 +403,15 @@ keys! {
     /// Slider: how loud a call plays here.
     SettingsOutputVolume = "Output volume";
     /// The OS default device.
-    SettingsDeviceDefault = "System default";
+    SettingsDeviceDefault = "Default";
     /// A saved device whose name is not known.
     SettingsDevicePicked = "Your device";
     /// The same with the device it is now ({name}).
-    SettingsDeviceDefaultNamed = "System default ({name})";
+    SettingsDeviceDefaultNamed = "Default ({name})";
     /// One of several devices with one name ({name}, {n}).
     DeviceNumbered = "{name} ({n})";
     /// A saved device that is not plugged in ({name}).
-    SettingsDeviceMissing = "{name} (not connected)";
+    SettingsDeviceMissing = "{name} (disconnected)";
     /// Advanced section.
     AdvancedGeneral = "General";
     /// Row label.
@@ -449,13 +453,13 @@ keys! {
     /// The button of Clear all cache & restart.
     CacheClearRestart = "Clear & restart";
     /// That button after the first click.
-    CacheClearConfirm = "Click again to confirm";
+    CacheClearConfirm = "Are you sure? Click again";
     /// The clear button.
     CacheClear = "Clear";
     /// The clear button while it runs.
-    CacheClearing = "Clearing\u{2026}";
+    CacheClearing = "Clearing...";
     /// The clear button after it worked.
     CacheCleared = "Cleared!";
     /// The clear button after a file could not be removed.
-    CacheClearFailed = "Couldn't clear. Try again.";
+    CacheClearFailed = "Failed";
 }

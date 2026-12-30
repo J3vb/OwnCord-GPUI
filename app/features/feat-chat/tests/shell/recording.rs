@@ -193,7 +193,7 @@ fn a_recording_that_is_not_wanted_closes_the_microphone(cx: &mut TestAppContext)
     click(&mut r.vcx, "voice-bar-send");
     assert_eq!(
         r.error().as_deref(),
-        Some("That recording was too short to send.")
+        Some("That recording was too short to send")
     );
     assert!(!mic.is_open());
 
@@ -348,17 +348,16 @@ fn a_microphone_that_goes_away_gives_the_box_back(cx: &mut TestAppContext) {
     mic.set(MicState::Failed(MicFault::Lost));
     r.tick();
     assert!(!r.drawn("voice-bar") && !mic.is_open());
-    let lost = "The microphone was disconnected, so the recording was discarded.";
+    let lost = "The microphone was disconnected — the recording was discarded";
     assert_eq!(r.error().as_deref(), Some(lost));
     mic.set(MicState::Failed(MicFault::Missing));
     click(&mut r.vcx, "voice-record");
     r.tick();
-    assert_eq!(r.error().as_deref(), Some("No microphone was found."));
+    assert_eq!(r.error().as_deref(), Some("No microphone was found"));
     mic.set(MicState::Failed(MicFault::Refused));
     click(&mut r.vcx, "voice-record");
     r.tick();
-    let refused =
-        "OwnCord may not use the microphone. Allow it in your system settings and try again.";
+    let refused = "Microphone access was denied — allow it in your system settings and try again";
     assert_eq!(r.error().as_deref(), Some(refused));
 }
 
@@ -394,7 +393,7 @@ fn no_recording_where_it_could_not_be_sent(cx: &mut TestAppContext) {
     let (mut r, mic) = with_mic(cx);
     r.policy(1, |p| p.blocked_extensions = vec!["ogg".into()]);
     click(&mut r.vcx, "voice-record");
-    let refused = "This server doesn't accept voice messages in this format (.ogg).";
+    let refused = "This server doesn't accept voice messages in this format (.ogg)";
     assert_eq!(r.error().as_deref(), Some(refused));
     r.permission(2, false);
     assert!(!r.drawn("voice-record"), "a recording is a file");
