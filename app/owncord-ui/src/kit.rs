@@ -11,6 +11,7 @@ mod menu_head;
 mod menu_mark;
 mod short_placeholder;
 mod slider_line;
+mod switch;
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -26,7 +27,6 @@ use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::switch::Switch as KitSwitch;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
 use crate::server_marks::AwaySign;
@@ -48,6 +48,7 @@ pub use gpui_kit::base::{FocusTrapElement, Root};
 pub use menu_wrap::MenuWrap;
 pub use over_picture::{on_dark_fill, scrim, scrim_strong};
 pub use paste::Pasting;
+pub use switch::Toggle;
 
 mod menu_slider;
 mod menu_wrap;
@@ -173,6 +174,8 @@ gpui_kit::assets::icon_assets!(
         FolderMinus,
         Palette,
         Settings2,
+        Settings,
+        User,
         SquareCheck,
         ChartBar,
         Forward,
@@ -301,11 +304,8 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_success_active = c.success_fill_hover();
     k.button_success_foreground = c.on_fill;
     k.link = c.text_link;
-    // The knob is the same on both: black or white, as the accent takes it.
-    k.switch = c.border_control;
-    k.switch_thumb = c.on_accent;
     k.slider_bar = c.accent;
-    k.slider_thumb = c.on_fill;
+    k.slider_thumb = c.accent;
     k.scrollbar_thumb = c.scrollbar_thumb;
     k.scrollbar_thumb_hover = c.text_muted;
     k.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
@@ -1847,36 +1847,6 @@ impl CheckBox {
 
 impl IntoElement for CheckBox {
     type Element = <KitCheckbox as IntoElement>::Element;
-
-    fn into_element(self) -> Self::Element {
-        self.inner.into_element()
-    }
-}
-
-/// An on/off switch without a label of its own (the row beside it says
-/// what it does).
-pub struct Toggle {
-    inner: KitSwitch,
-}
-
-impl Toggle {
-    /// A switch.
-    pub fn new(id: impl Into<ElementId>, on: bool) -> Self {
-        Self {
-            inner: KitSwitch::new(id).checked(on),
-        }
-    }
-
-    /// Called with the new state on a click or Space.
-    #[must_use]
-    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.inner = self.inner.on_change(move |on, w, cx| f(*on, w, cx));
-        self
-    }
-}
-
-impl IntoElement for Toggle {
-    type Element = <KitSwitch as IntoElement>::Element;
 
     fn into_element(self) -> Self::Element {
         self.inner.into_element()

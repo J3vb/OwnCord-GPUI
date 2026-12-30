@@ -46,10 +46,10 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     open_tab(&mut vcx, &models, SettingsTab::ALL[0]);
     let w = bounds(&mut vcx, "settings-window");
     assert!((f32::from(w.size.width) - (1280. - 2. * 115.2)).abs() < 1.);
-    bounds(&mut vcx, "settings-profile-name");
+    bounds(&mut vcx, "profile-edit-toggle");
     assert_eq!(feat_settings::pages::BUILT, SettingsTab::ALL);
     open_tab(&mut vcx, &models, SettingsTab::StreamerMode);
-    assert!(vcx.debug_bounds("settings-profile-name").is_none());
+    assert!(vcx.debug_bounds("profile-edit-toggle").is_none());
     bounds(&mut vcx, "settings-tab-streamer-mode");
 
     click(&mut vcx, "settings-tab-about");
@@ -341,6 +341,7 @@ fn the_profile_starts_from_the_own_row_and_saves_only_what_changed(cx: &mut Test
     let (view, fake, mut vcx, models) = open(cx);
     own_row_changes(&mut vcx, &models, owl());
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     assert_eq!(name_value(&mut vcx, &view), "Owl");
     let banner = vcx.update(|_, cx| view.read(cx).profile(cx).current(cx).banner_color);
     assert_eq!(
@@ -383,6 +384,7 @@ fn leaving_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
     own_row_changes(&mut vcx, &models, owl());
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     type_name(&mut vcx, "Owlet");
 
     click(&mut vcx, "settings-tab-about");
@@ -399,6 +401,7 @@ fn leaving_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
 
     // Nothing changed: no question.
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     click(&mut vcx, "settings-tab-about");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
     click(&mut vcx, "settings-edit-profile");
@@ -412,6 +415,7 @@ fn the_server_colour_stays_on_offer_and_spaces_alone_change_nothing(cx: &mut Tes
     custom.banner_color = Some(Arc::from("#123456"));
     own_row_changes(&mut vcx, &models, custom);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     click(&mut vcx, "settings-banner-none");
     bounds(&mut vcx, "settings-banner-123456");
     click(&mut vcx, "settings-banner-123456");
@@ -439,6 +443,7 @@ fn a_change_elsewhere_fills_untouched_fields_and_one_save_runs_at_a_time(cx: &mu
     let (view, fake, mut vcx, models) = open(cx);
     own_row_changes(&mut vcx, &models, owl());
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     type_name(&mut vcx, "Owlet");
 
     let mut elsewhere = owl();
@@ -819,6 +824,7 @@ fn show_me_as_picks_a_status_and_follows_the_member_list(cx: &mut TestAppContext
     let (view, fake, mut vcx, models) = open(cx);
     vcx.simulate_resize(size(px(1280.), px(1600.)));
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     let shown = |vcx: &mut VisualTestContext| {
         vcx.run_until_parked();
         vcx.update(|_, cx| view.read(cx).status_shown(cx))
@@ -847,6 +853,7 @@ fn message_retention_shows_once_the_server_said_it(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
     vcx.simulate_resize(size(px(1280.), px(1600.)));
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     bounds(&mut vcx, "settings-retention");
     vcx.update(|_, cx| {
         let servers = models.read(cx).servers.clone();
@@ -864,6 +871,8 @@ fn message_retention_shows_once_the_server_said_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_call_volumes_save_at_once(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
+    // Both sliders in view.
+    vcx.simulate_resize(size(px(1280.), px(1600.)));
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     for (name, key) in [
         ("settings-input_volume-slider", registry::INPUT_VOLUME),
@@ -1166,7 +1175,7 @@ fn the_input_mode_shows_what_opens_the_microphone(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     let mode = || fake.store.get(registry::INPUT_MODE);
-    let manual = "settings-sensitivity-manual";
+    let manual = "settings-sensitivity-off";
     assert!(vcx.debug_bounds(manual).is_some());
     click(&mut vcx, "settings-input_mode-key");
     assert_eq!(
@@ -1222,7 +1231,7 @@ fn the_microphone_choices_are_saved(cx: &mut TestAppContext) {
     };
     press(&mut vcx, 0.2);
     assert_eq!(int(registry::SENSITIVITY), Some(50), "automatic");
-    click(&mut vcx, "settings-sensitivity-manual");
+    click(&mut vcx, "settings-sensitivity-off");
     assert_eq!(on(registry::AUTO_SENSITIVITY), Some(false));
     press(&mut vcx, 0.2);
     assert_eq!(int(registry::SENSITIVITY), Some(80));

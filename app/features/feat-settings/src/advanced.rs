@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Styled as _, Task, Window, div, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Styled as _, Task, Window, div, px,
 };
 use owncord_client::games::SEES_GAMES;
 use owncord_client::settings::registry;
@@ -109,7 +109,6 @@ struct LoginRow {
     refused: bool,
     /// A change is under way: the system has not answered yet.
     changing: bool,
-    focus: [FocusHandle; 2],
     /// The read or change under way. A newer one replaces it, so an answer
     /// that comes late cannot undo a click.
     work: Option<Task<()>>,
@@ -132,13 +131,12 @@ pub struct AdvancedState {
 }
 
 impl AdvancedState {
-    pub(crate) fn new(cx: &App) -> Self {
+    pub(crate) fn new(_cx: &App) -> Self {
         Self {
             login: LoginRow {
                 on: None,
                 refused: false,
                 changing: false,
-                focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
                 work: None,
             },
             offer: Vec::new(),
@@ -244,11 +242,11 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn login_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn login_row(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let login = &self.advanced.login;
         let set: SetSwitch<Self> = Rc::new(|this, on, cx| this.set_launch_at_login(on, cx));
         let name = "launch_at_login";
-        let control = on_off(name, &login.focus, login.on?, true, set, window, cx);
+        let control = on_off(name, login.on?, true, set, cx);
         let note = if login.refused {
             Key::LaunchAtLoginFailed
         } else {

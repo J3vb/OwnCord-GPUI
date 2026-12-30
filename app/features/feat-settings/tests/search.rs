@@ -215,14 +215,14 @@ fn the_search_follows_marks_and_scrolls_to_the_first_hit(cx: &mut TestAppContext
     open_tab(&mut vcx, &models, SettingsTab::About);
     // The open page has no hit, so the first tab that has one shows, and
     // the hit, far down the page, is brought into view.
-    search(&mut vcx, "coloured names");
+    search(&mut vcx, "colored names");
     assert_eq!(
         open_now(&mut vcx, &models),
         Some(SettingsTab::Accessibility)
     );
     let text = catalog()
         .into_iter()
-        .find(|t| t.to_lowercase().contains("coloured names"))
+        .find(|t| t.to_lowercase().contains("colored names"))
         .unwrap();
     let page = bounds(&mut vcx, "settings-page");
     let found = hit(&mut vcx, &text).unwrap();
@@ -286,6 +286,7 @@ fn the_search_keys(cx: &mut TestAppContext) {
 fn a_banner_colour_has_a_name_on_hover(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     assert!(vcx.debug_bounds("tooltip").is_none());
     for dot in ["settings-banner-none", "settings-banner-6c5fc7"] {
         let at = bounds(&mut vcx, dot).center();
@@ -307,6 +308,7 @@ fn a_banner_colour_has_a_name_on_hover(cx: &mut TestAppContext) {
 fn the_search_does_not_leave_unsaved_edits(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     click(&mut vcx, "settings-banner-6c5fc7");
     search(&mut vcx, "headphones");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
@@ -341,6 +343,7 @@ fn a_click_beside_the_window_closes_it(cx: &mut TestAppContext) {
 fn the_banner_takes_any_colour(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     let banner = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| view.read(cx).profile(cx).current(cx).banner_color)
     };
@@ -396,4 +399,14 @@ fn the_graphics_card_row_is_found_by_what_it_is_about(cx: &mut TestAppContext) {
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::VoiceVideo));
     search(&mut vcx, "graphics card");
     assert!(hit(&mut vcx, "Graphics card for video").is_some());
+}
+
+/// A search for a field of the folded profile editor shows the fields.
+#[gpui::test]
+fn searching_for_a_folded_field_shows_it(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    assert!(vcx.debug_bounds("settings-banner-6c5fc7").is_none());
+    search(&mut vcx, "banner col");
+    assert!(vcx.debug_bounds("settings-banner-6c5fc7").is_some());
 }

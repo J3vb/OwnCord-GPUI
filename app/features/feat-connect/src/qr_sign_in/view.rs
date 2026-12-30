@@ -18,8 +18,8 @@ const NUMBER: f32 = 48.;
 fn heading(key: Key, cx: &App) -> impl IntoElement + use<> {
     let t = Theme::of(cx);
     div()
-        .text_size(t.text.xl)
-        .font_weight(FontWeight::BOLD)
+        .text_size(t.text.lg)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.colors.header_primary)
         .child(Text::new(key).resolve())
 }
@@ -87,7 +87,7 @@ impl Render for QrSignIn {
             .flex_col()
             .items_center()
             .gap(t.space.s3)
-            .text_size(t.text.md)
+            .text_size(t.text.sm)
             .text_color(t.colors.text_muted)
             .text_center()
             .children(parts)
