@@ -1,12 +1,13 @@
-//! What the reader uncovered in a message: spoilers in its text and files
-//! marked as a spoiler.
+//! What the reader opened in a message: spoilers in its text, files marked
+//! as a spoiler and unfolded file previews.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use gpui::ScrollHandle;
 use owncord_ui::RichText;
 
-/// What the reader uncovered in one message.
+/// What the reader opened in one message.
 #[derive(Default)]
 pub(crate) struct Opened {
     /// The spoilers of its text, by their number in it, with that text: an
@@ -14,6 +15,8 @@ pub(crate) struct Opened {
     spoilers: Option<(RichText, Rc<HashSet<u32>>)>,
     /// Its files, by id.
     files: HashSet<String>,
+    /// Its unfolded previews, by file id, each with where it is scrolled to.
+    unfolded: HashMap<String, ScrollHandle>,
 }
 
 impl Opened {
@@ -40,6 +43,18 @@ impl Opened {
     /// Uncovers the file `id`.
     pub(crate) fn open_file(&mut self, id: &str) {
         self.files.insert(id.to_owned());
+    }
+
+    /// Where the preview of the file `id` is scrolled to, if it is unfolded.
+    pub(crate) fn unfolded(&self, id: &str) -> Option<ScrollHandle> {
+        self.unfolded.get(id).cloned()
+    }
+
+    /// Unfolds the preview of the file `id`, at its first line, or folds it.
+    pub(crate) fn toggle_fold(&mut self, id: &str) {
+        if self.unfolded.remove(id).is_none() {
+            self.unfolded.insert(id.to_owned(), ScrollHandle::new());
+        }
     }
 }
 

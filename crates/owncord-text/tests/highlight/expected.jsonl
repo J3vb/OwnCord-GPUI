@@ -1,0 +1,1045 @@
+["js","const a = `multi\nline ${x}` + 'it\\'s'; /* open",[["const","keyword"],[" a = ",null],["`multi\nline ${x}`","string"],[" + ",null],["'it\\'s'","string"],["; ",null],["/* open","comment"]]]
+["JavaScript","async function f(){ return await import(\"x\") } // tail",[["async","keyword"],[" ",null],["function","keyword"],[" f(){ ",null],["return","keyword"],[" ",null],["await","keyword"],[" ",null],["import","keyword"],["(",null],["\"x\"","string"],[") } ",null],["// tail","comment"]]]
+["typescript","interface A<T> { readonly id: number; kind: 'a' | 'b' }\nconst n = 1_000.5e-3n;",[["interface","keyword"],[" A<T> { ",null],["readonly","keyword"],[" id: ",null],["number","keyword"],["; kind: ",null],["'a'","string"],[" | ",null],["'b'","string"],[" }\n",null],["const","keyword"],[" n = ",null],["1_000.5e-3n","number"],[";",null]]]
+["ts","0x 0xFF 0b10 0o7 1.2.3 1. .5 1e 1e+ 12px $dollar _x1",[["0x","number"],[" ",null],["0xFF","number"],[" ",null],["0b10","number"],[" ",null],["0o7","number"],[" ",null],["1.2","number"],[".",null],["3","number"],[" ",null],["1","number"],[". .",null],["5","number"],[" ",null],["1e","number"],[" ",null],["1e","number"],["+ ",null],["12px","number"],[" $dollar _x1",null]]]
+["go","func main() {\n\tfmt.Println(`raw\nstring`, 'r', 42) // ok\n}",[["func","keyword"],[" main() {\n\tfmt.Println(",null],["`raw\nstring`","string"],[", ",null],["'r'","string"],[", ",null],["42","number"],[") ",null],["// ok","comment"],["\n}",null]]]
+["py","def f(x):\n    \"\"\"doc\n    string\"\"\"\n    return f'{x}' + rb\"b\" # c\n'''open",[["def","keyword"],[" f(x):\n    ",null],["\"\"\"doc\n    string\"\"\"","string"],["\n    ",null],["return","keyword"],[" ",null],["f'{x}'","string"],[" + ",null],["rb\"b\"","string"],[" ",null],["# c","comment"],["\n",null],["''","string"],["'open","string"]]]
+["rust","fn main() { let c = 'a'; let l: &'static str = r#\"raw \"q\" here\"#; println!(\"{c}\\\n\"); }\n'😀' '\\''",[["fn","keyword"],[" main() { ",null],["let","keyword"],[" c = ",null],["'a'","string"],["; ",null],["let","keyword"],[" l: &'",null],["static","keyword"],[" ",null],["str","keyword"],[" = ",null],["r#\"raw \"","string"],["q",null],["\" here\"","string"],["#; println!(",null],["\"{c}","string"],["\\\n",null],["\"); }","string"],["\n'😀",null],["' '","string"],["\\''",null]]]
+["json","{\"a\": [1, -2.5e3, true, false, null], \"b\\\"\": \"\"}",[["{",null],["\"a\"","string"],[": [",null],["1","number"],[", -",null],["2.5e3","number"],[", ",null],["true","keyword"],[", ",null],["false","keyword"],[", ",null],["null","keyword"],["], ",null],["\"b\\\"\"","string"],[": ",null],["\"\"","string"],["}",null]]]
+["bash","#!/bin/sh\nfor f in *.txt; do echo \"$f ${HOME} $1 $? ${open\"; done # end",[["#!/bin/sh","comment"],["\n",null],["for","keyword"],[" f ",null],["in","keyword"],[" *.txt; ",null],["do","keyword"],[" ",null],["echo","keyword"],[" ",null],["\"$f ${HOME} $1 $? ${open\"","string"],["; ",null],["done","keyword"],[" ",null],["# end","comment"]]]
+["css","@media screen { .a-b:hover { margin : -0.5em 0 !important; color: #fff; width: 100vmin; } }\n#abcd1234f #ab #abcde_",[["@media","keyword"],[" screen { .",null],["a-b","keyword"],[":hover { ",null],["margin","keyword"],[" : ",null],["-0.5em","number"],[" ",null],["0","number"],[" ",null],["!important","keyword"],["; ",null],["color","keyword"],[": ",null],["#fff","number"],["; ",null],["width","keyword"],[": ",null],["100vmin","number"],["; } }\n#abcd1234f #ab #abcde_",null]]]
+["html","<!DOCTYPE html>\n<!-- note -->\n<div class=\"a\" data-x='b'></div>\n<svg:path/> < 3 <!-- open",[["<!DOCTYPE html>","keyword"],["\n",null],["<!-- note -->","comment"],["\n",null],["<div","keyword"],[" class=",null],["\"a\"","string"],[" data-x=",null],["'b'","string"],[">",null],["</div","keyword"],[">\n",null],["<svg:path","keyword"],["/> < 3 ",null],["<!-- open","comment"]]]
+["xml","<!doctype x><a:b-c d=\"e\">text</a:b-c>",[["<!doctype x>","keyword"],["<a:b-c","keyword"],[" d=",null],["\"e\"","string"],[">text",null],["</a:b-c","keyword"],[">",null]]]
+["c","#include <stdio.h>\n  # define X 1\nint main(void) { return 0; /* c */ }",[["#include","keyword"],[" <stdio.h>\n  ",null],["# define","keyword"],[" X ",null],["1","number"],["\n",null],["int","keyword"],[" main(",null],["void","keyword"],[") { ",null],["return","keyword"],[" ",null],["0","number"],["; ",null],["/* c */","comment"],[" }",null]]]
+["cpp","template <typename T> class A : public B { auto f() -> std::string; };",[["template","keyword"],[" <",null],["typename","keyword"],[" T> ",null],["class","keyword"],[" A : ",null],["public","keyword"],[" B { ",null],["auto","keyword"],[" f() -> ",null],["std","keyword"],["::string; };",null]]]
+["java","String s = \"\"\"\n  text\"\"\";\nvar x = 'c'; \"\"\"open",[["String","keyword"],[" s = ",null],["\"\"\"\n  text\"\"\"","string"],[";\n",null],["var","keyword"],[" x = ",null],["'c'","string"],["; ",null],["\"\"\"open","string"]]]
+["c#","var p = @\"C:\\a \"\"b\"\" \nc\"; // x\nasync Task F() => await G(); @\"open",[["var","keyword"],[" p = ",null],["@\"C:\\a \"\"b\"\" \nc\"","string"],["; ",null],["// x","comment"],["\n",null],["async","keyword"],[" Task F() => ",null],["await","keyword"],[" G(); ",null],["@\"open","string"]]]
+["sql","SELECT * FROM t WHERE a = 'it''s' AND b LIKE \"c\" -- d\n/* e */ Order By 1;",[["SELECT","keyword"],[" * ",null],["FROM","keyword"],[" t ",null],["WHERE","keyword"],[" a = ",null],["'it'","string"],["'s'","string"],[" ",null],["AND","keyword"],[" b ",null],["LIKE","keyword"],[" ",null],["\"c\"","string"],[" ",null],["-- d","comment"],["\n",null],["/* e */","comment"],[" ",null],["Order","keyword"],[" ",null],["By","keyword"],[" ",null],["1","number"],[";",null]]]
+["yaml","# top\nname: don't\nlist: [ 'a', 'b''c' ]\n- key.with/dots: \"v\" #c\nurl: http://x#frag\nk:v\n  'q': 1 , 'r'",[["# top","comment"],["\n",null],["name","keyword"],[": don't\n",null],["list","keyword"],[": [ ",null],["'a'","string"],[", ",null],["'b''c'","string"],[" ]\n- ",null],["key.with/dots","keyword"],[": ",null],["\"v\"","string"],[" ",null],["#c","comment"],["\n",null],["url","keyword"],[": http://x#frag\nk:v\n  ",null],["'q'","string"],[": ",null],["1","number"],[" , ",null],["'r'","string"]]]
+["diff","diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n a-b+c\n---\n+++\r\n--x",[["diff --git a/x b/x","keyword"],["\n",null],["index 1..2 100644","keyword"],["\n",null],["--- a/x","keyword"],["\n",null],["+++ b/x","keyword"],["\n",null],["@@ -1 +1 @@","keyword"],["\n",null],["-old","deleted"],["\n",null],["+new","inserted"],["\n a-b+c\n",null],["---","keyword"],["\n",null],["+++\r","keyword"],["\n",null],["--x","deleted"]]]
+["ansi","\u001b[1;4;31;44mbold\u001b[22mstill\u001b[24;39;49m plain\u001b[0m",[["bold",null,"ansi-31 ansi-44 ansi-b ansi-u"],["still",null,"ansi-31 ansi-44 ansi-u"],[" plain",null]]]
+["ansi","a\u001b[38;5;196mb\u001b[48;2;1;2;3mc\u001b[38;31md\u001b[2Je\u001b[mf\u001bg\u001b[31",[["abc",null],["de",null,"ansi-31"],["f\u001bg\u001b[31",null]]]
+["ansi","\u001b[31mred\u001b[31m still red\u001b\u001b[;32m;green\u001b[999999999999m\u001b[031m!",[["red still red\u001b",null,"ansi-31"],[";green",null,"ansi-32"],["!",null,"ansi-31"]]]
+["text","const x = 1 // no language",[["const x = 1 // no language",null]]]
+["constructor","let x",[["let x",null]]]
+["md","# title",[["# title",null]]]
+["js","=1&]%ifx\\,\t",[["=",null],["1","number"],["&]%ifx\\,\t",null]]]
+["ts","//x!\r+$numbera-\r# `{!+-)1$!\"f ",[["//x!\r+$numbera-\r# `{!+-)1$!\"f ","comment"]]]
+["go","_`*/.\n#\n<!\rfunc",[["_",null],["`*/.\n#\n<!\rfunc","string"]]]
+["py",")%|=@\"a{ [ *r!%e&b'''fr\" ",[[")%|=@",null],["\"a{ [ *r!%e&b'''fr\"","string"],[" ",null]]]
+["rs","(]\r \"#}r#[#!",[["(]\r ",null],["\"#}r#[#!","string"]]]
+["json","> r/b@(",[["> r/b@(",null]]]
+["sh","\recho*${e#;>-",[["\r",null],["echo","keyword"],["*${e",null],["#;>-","comment"]]]
+["css",")|> %",[[")|> %",null]]]
+["html",",1/  é>_`<!--\tb<!DOCTYPE}<{,#x",[[",1/  é>_`",null],["<!--\tb<!DOCTYPE}<{,#x","comment"]]]
+["c","ax * 0 &[//`",[["ax * ",null],["0","number"],[" &[",null],["//`","comment"]]]
+["cpp","%{1{1]r$r;[",[["%{",null],["1","number"],["{",null],["1","number"],["]r$r;[",null]]]
+["java","{]#`0%{",[["{]#`",null],["0","number"],["%{",null]]]
+["cs",".=[]1:%<,x` rvar!",[[".=[]",null],["1","number"],[":%<,x` rvar!",null]]]
+["sql","$/u=+*(#\\}'{0%%r\\Oré /é\"/",[["$/u=+*(#\\}",null],["'{0%%r\\Oré /é\"/","string"]]]
+["yaml","]_|*1u-\" ,\rx",[["]_|*",null],["1u","number"],["-",null],["\" ,\rx","string"]]]
+["diff","\n-|.\n&./diff --git ",[["\n",null],["-|.","deleted"],["\n&./diff --git ",null]]]
+["ansi","+0, #\u001beJ;\u001b[31mx\u001ba!\u001b[0m",[["+0, #\u001beJ;",null],["x\u001ba!",null,"ansi-31"]]]
+["js","/const-if",[["/",null],["const","keyword"],["-",null],["if","keyword"]]]
+["ts","\n<numberb[  f%\\x!+\r}=}\n}ba-'\n",[["\n<numberb[  f%\\x!+\r}=}\n}ba-",null],["'","string"],["\n",null]]]
+["go","}%)/:} \n@",[["}%)/:} \n@",null]]]
+["py","(1[ [))]$😀\t}($",[["(",null],["1","number"],["[ [))]$😀\t}($",null]]]
+["rs","-{# { |😀\n\n\n%\"#",[["-{# { |😀\n\n\n%",null],["\"#","string"]]]
+["json","\n",[["\n",null]]]
+["sh","$*`r%/r*0.x#r> <$x+\t${ ` ",[["$*","keyword"],["`r%/r*",null],["0","number"],[".x",null],["#r> <$x+\t${ ` ","comment"]]]
+["css","u",[["u",null]]]
+["html","*  [-",[["*  [-",null]]]
+["c","@#include0,er*\"){xr# [_int&-`}r [!",[["@",null],["#include","keyword"],["0","number"],[",er*",null],["\"){xr# [_int&-`}r [!","string"]]]
+["cpp","x\\=$$; ]&éu:+# ",[["x\\=$$; ]&éu:+# ",null]]]
+["java"," +<&@😀 [/{\"e)-:<_, [&",[[" +<&@😀 [/{",null],["\"e)-:<_, [&","string"]]]
+["cs","xfr1&]`&u😀\r]*.(\\||uex",[["xfr1&]`&u😀\r]*.(\\||uex",null]]]
+["sql","OrOr'''-f''\nf$_ ",[["OrOr",null],["''","string"],["'-f'","string"],["'","string"],["\nf$_ ",null]]]
+["yaml","\n &%./<_]>},@1-[=`'- \t",[["\n &%./<_]>},@",null],["1","number"],["-[=`'- \t",null]]]
+["diff","er\"r\n+",[["er\"r\n",null],["+","inserted"]]]
+["ansi"," }b- 😀>1(😀\"/m",[[" }b- 😀>1(😀\"/m",null]]]
+["js","0[)+1! aconsté-ax0x%|/*\n-:",[["0","number"],["[)+",null],["1","number"],["! aconsté-ax0x%|",null],["/*\n-:","comment"]]]
+["ts",";[",[[";[",null]]]
+["go",":(!a.func_*",[[":(!a.func_*",null]]]
+["py","u &\"be$%>x]:; \"erb_;def",[["u &",null],["\"be$%>x]:; \"","string"],["erb_;",null],["def","keyword"]]]
+["rs","$! \t*];'a')e ;letealet]r#\nf",[["$! \t*];",null],["'a'","string"],[")e ;letealet]r#\nf",null]]]
+["json","é&>-\n-true0`true-",[["é&>-\n-true0`",null],["true","keyword"],["-",null]]]
+["sh","<';\\!1",[["<",null],["';\\!1","string"]]]
+["css","&.pxms$b*",[["&.pxms$b*",null]]]
+["html","<!DOCTYPEée<,",[["<!DOCTYPEée<,","keyword"]]]
+["c","&//0 ",[["&",null],["//0 ","comment"]]]
+["cpp","#if😀x{f: [$u %=#\\u&,\r&]+",[["#if","keyword"],["😀x{f: [$u %=#\\u&,\r&]+",null]]]
+["java","\t)[]\tx\n  %bx=;",[["\t)[]\tx\n  %bx=;",null]]]
+["cs","/!re'r%\"#,\r\"\"'/var+1😀_=#\"\"",[["/!re",null],["'r%\"#,\r\"\"'","string"],["/",null],["var","keyword"],["+",null],["1","number"],["😀_=#",null],["\"\"","string"]]]
+["sql","%\"u:/(",[["%",null],["\"u:/(","string"]]]
+["yaml","]'+.é-",[["]'+.é-",null]]]
+["diff","]a<; +|@!:#'//e#e)[{}\n-\\_",[["]a<; ",null],["+|@!:#'//e#e)[{}","inserted"],["\n",null],["-\\_","deleted"]]]
+["ansi","\n(/ér.}J+f>",[["\n(/ér.}J+f>",null]]]
+["js","}(_:<$x1ee+e{]f\r",[["}(_:<$x1ee+e{]f\r",null]]]
+["ts","e///r\n ##\n!//",[["e",null],["///r","comment"],["\n ##\n!",null],["//","comment"]]]
+["go","<()b\n}e]rb\n \"  ]e[,/",[["<()b\n}e]rb\n ",null],["\"  ]e[,/","string"]]]
+["py"," f <x.0xé&} ) 😀\t,\rdefé <",[[" f <x.",null],["0x","number"],["é&} ) 😀\t,\r",null],["def","keyword"],["é <",null]]]
+["rs","\\",[["\\",null]]]
+["json","!\n/\\x:/\n`b\n\n;'`#null)x0null& ",[["!\n/\\x:/\n`b\n\n;'`#",null],["null","keyword"],[")x0null& ",null]]]
+["sh",":$ @1'😀|//x\rrx*;r`\t _'",[[":$ @",null],["1","number"],["'😀|//x\rrx*;r`\t _'","string"]]]
+["css","}é*.f",[["}é*.f",null]]]
+["html","😀-</.😀uu😀-->/; >",[["😀-</.😀uu😀-->/; >",null]]]
+["c","a('=$.)>r(+f<*a>1;>|.f",[["a(",null],["'=$.)>r(+f<*a>1;>|.f","string"]]]
+["cpp","f\t\n)]#b;/*=`)",[["f\t\n)]",null],["#b","keyword"],[";",null],["/*=`)","comment"]]]
+["java","\n{(",[["\n{(",null]]]
+["cs","$u\"\"<\n-*(;)'*<{er@\"-var,b",[["$u",null],["\"\"","string"],["<\n-*(;)",null],["'*<{er@\"-var,b","string"]]]
+["sql","SELECT;'Or Or",[["SELECT","keyword"],[";",null],["'Or Or","string"]]]
+["yaml","+ : :",[["+ : :",null]]]
+["diff","index f>.\r; \n@@u{xa%)ra%+",[["index f>.\r; ","keyword"],["\n",null],["@@u{xa%)ra%+","keyword"]]]
+["ansi","-;r😀-&@}m\n",[["-;r😀-&@}m\n",null]]]
+["js","0x: <\r😀u(",[["0x","number"],[": <\r😀u(",null]]]
+["ts","[&1\\&r$+}b] e-😀é ",[["[&",null],["1","number"],["\\&r$+}b] e-😀é ",null]]]
+["go","!%\t)\t.\\",[["!%\t)\t.\\",null]]]
+["py","[@\"\n\"1,",[["[@",null],["\"","string"],["\n",null],["\"1,","string"]]]
+["rs","r\"#-",[["r",null],["\"#-","string"]]]
+["json","null>-",[["null","keyword"],[">-",null]]]
+["sh","done|br>>r\\",[["done","keyword"],["|br>>r\\",null]]]
+["css","$]",[["$]",null]]]
+["html","f+\"*@\rb{>-<<a':<!DOCTYPE)<*e+*=",[["f+",null],["\"*@\rb{>-<<a':<!DOCTYPE)<*e+*=","string"]]]
+["c",".ue] _#$//#include 0\" \t",[[".ue] _#$",null],["//#include 0\" \t","comment"]]]
+["cpp","=[%#",[["=[%#",null]]]
+["java","1",[["1","number"]]]
+["cs"," ",[[" ",null]]]
+["sql"," *\t; é{",[[" *\t; é{",null]]]
+["yaml",".😀\n\n@b,'\nr@!\t|é1_,1`\r: ",[[".😀\n\n@b,",null],["'","string"],["\nr@!\t|é",null],["1_","number"],[",",null],["1","number"],["`\r: ",null]]]
+["diff"," )}u@ \t\r{{f<index +x",[[" )}u@ \t\r{{f<index +x",null]]]
+["ansi","/;",[["/;",null]]]
+["js","if(ifer%)@=!\rconst\"*/<>(f'<)/*!",[["if","keyword"],["(ifer%)@=!\r",null],["const","keyword"],["\"*/<>(f'<)/*!","string"]]]
+["ts"," /*$b",[[" ",null],["/*$b","comment"]]]
+["go","r:'<*+*/\"f%\\}/*r`&,\n*.] //\\",[["r:",null],["'<*+*/\"f%\\}/*r`&,","string"],["\n*.] ",null],["//\\","comment"]]]
+["py","|\r0}a{x\r[u",[["|\r",null],["0","number"],["}a{x\r[u",null]]]
+["rs","\r😀**0:'a'x:b\"@ ;/!1=\n\"é}:)",[["\r😀**",null],["0","number"],[":",null],["'a'","string"],["x:b",null],["\"@ ;/!1=","string"],["\n",null],["\"é}:)","string"]]]
+["json","null\n[:",[["null","keyword"],["\n[:",null]]]
+["sh","{",[["{",null]]]
+["css"," margin:,\\>\t\\-*(;:é",[[" ",null],["margin","keyword"],[":,\\>\t\\-*(;:é",null]]]
+["html","u{.ae|*-<a;:</-->",[["u{.ae|*-",null],["<a","keyword"],[";:</-->",null]]]
+["c","'1);$ <😀a\na",[["'1);$ <😀a","string"],["\na",null]]]
+["cpp","😀",[["😀",null]]]
+["java","é>%/(| |<u_\r#-\"\"\"ba)1",[["é>%/(| |<u_\r#-",null],["\"\"\"ba)1","string"]]]
+["cs",";/@\" a 'f\\!)😀.[e\"\"var:'r!",[[";/",null],["@\" a 'f\\!)😀.[e\"\"var:'r!","string"]]]
+["sql","--'1)%--😀''  a%Or+{ : é}  %[",[["--'1)%--😀''  a%Or+{ : é}  %[","comment"]]]
+["yaml","key:[- 0",[["key:[- ",null],["0","number"]]]
+["diff","f😀;;\\",[["f😀;;\\",null]]]
+["ansi",",ueJ38;5;",[[",ueJ38;5;",null]]]
+["js","$é #\"\"!-:\"e]`[.\n\n'",[["$é #",null],["\"\"","string"],["!-:",null],["\"e]`[.","string"],["\n\n",null],["'","string"]]]
+["ts","<%] ",[["<%] ",null]]]
+["go"," b%",[[" b%",null]]]
+["py","<=*0[. \"\t`]'''-' x",[["<=*",null],["0","number"],["[. ",null],["\"\t`]'''-' x","string"]]]
+["rs","{fb}",[["{fb}",null]]]
+["json","]*true>\r> ]!`+null e\r  \n",[["]*",null],["true","keyword"],[">\r> ]!`+",null],["null","keyword"],[" e\r  \n",null]]]
+["sh","{!:b@\"]echo1+[:;.;`,:%*+",[["{!:b@",null],["\"]echo1+[:;.;`,:%*+","string"]]]
+["css","😀=é$ea<#fff<|😀[ae+&  11\t]}+",[["😀=é$ea<",null],["#fff","number"],["<|😀[ae+&  ",null],["11","number"],["\t]}+",null]]]
+["html",".'=\"\n@@e[ | ru\n<!DOCTYPE[:0}a",[[".",null],["'=\"","string"],["\n@@e[ | ru\n",null],["<!DOCTYPE[:0}a","keyword"]]]
+["c","a, [# xar';0@a`&inta",[["a, [",null],["# xar","keyword"],["';0@a`&inta","string"]]]
+["cpp","\" +class\r# $😀",[["\" +class\r# $😀","string"]]]
+["java","f ;e| \te\rbu_[%\\",[["f ;e| \te\rbu_[%\\",null]]]
+["cs","% _b",[["% _b",null]]]
+["sql","SELECT ,}f_>f\t].er#`$\nu",[["SELECT","keyword"],[" ,}f_>f\t].er#`$\nu",null]]]
+["yaml","{- <!e😀é  !+x ( \n\r",[["{- <!e😀é  !+x ( \n\r",null]]]
+["diff","] diff --git |'0>:%>_]@{b ",[["] diff --git |'0>:%>_]@{b ",null]]]
+["ansi","> :;x\r_f\u001b*/$ ",[["> :;x\r_f\u001b*/$ ",null]]]
+["js","/%\n. a>",[["/%\n. a>",null]]]
+["ts","r#$.|[`# %ef,:a !\\",[["r#$.|[",null],["`# %ef,:a !","string"],["\\",null]]]
+["go","u#>)*/>b>%&.f😀#)",[["u#>)*/>b>%&.f😀#)",null]]]
+["py","*/&fr",[["*/&fr",null]]]
+["rs","\"#%😀",[["\"#%😀","string"]]]
+["json","xnull.x\"}\t`   )\n\t{';",[["xnull.x",null],["\"}\t`   )","string"],["\n\t{';",null]]]
+["sh",";{! [\\[done",[[";{! [\\[",null],["done","keyword"]]]
+["css","! %[#",[["! %[#",null]]]
+["html","&a@==0(<!--<a%[",[["&a@==0(",null],["<!--<a%[","comment"]]]
+["c"," x\\.1()",[[" x\\.",null],["1","number"],["()",null]]]
+["cpp",";!]_",[[";!]_",null]]]
+["java","\n",[["\n",null]]]
+["cs","',r\"\"& }-)f",[["',r\"\"& }-)f","string"]]]
+["sql","Or!",[["Or","keyword"],["!",null]]]
+["yaml","😀- [key:  \\:/\"**- ",[["😀- [",null],["key","keyword"],[":  \\:/",null],["\"**- ","string"]]]
+["diff","!x\n+ -1.\r\"/&\n-\n@@\n-",[["!x\n",null],["+ -1.\r\"/&","inserted"],["\n",null],["-","deleted"],["\n",null],["@@","keyword"],["\n",null],["-","deleted"]]]
+["ansi",">#",[[">#",null]]]
+["js","f/* \"0-*/;*/.(r(] ",[["f",null],["/* \"0-*/","comment"],[";*/.(r(] ",null]]]
+["ts","= e😀 a@+/*[ //-{[type}:<r",[["= e😀 a@+",null],["/*[ //-{[type}:<r","comment"]]]
+["go","&a;\":b[+ \\[ 1f",[["&a;",null],["\":b[+ \\[ 1f","string"]]]
+["py",")_\nx,'''fr \r\t '''0\t&\"\"\" \"",[[")_\nx,",null],["'''fr \r\t '''","string"],["0","number"],["\t&",null],["\"\"","string"],["\" \"","string"]]]
+["rs","  let''a'\\#%fr0let..",[["  ",null],["let","keyword"],["'",null],["'a'","string"],["\\#%fr0let..",null]]]
+["json","\\\",-:null,.<{[-r%\"*%-,'",[["\\",null],["\",-:null,.<{[-r%\"","string"],["*%-,'",null]]]
+["sh","+`1 ]\r\"\r1${\\${$done)a\r#u",[["+`",null],["1","number"],[" ]\r",null],["\"\r1${\\${$done)a\r#u","string"]]]
+["css","&\tmargin:u",[["&\t",null],["margin","keyword"],[":u",null]]]
+["html","-->+\n-->e&< *]fu\t+<!--.",[["-->+\n-->e&< *]fu\t+",null],["<!--.","comment"]]]
+["c","b*:|:fu1\t",[["b*:|:fu1\t",null]]]
+["cpp","0",[["0","number"]]]
+["java","\"b }ffr%\\é]}{",[["\"b }ffr%\\é]}{","string"]]]
+["cs",";var ",[[";",null],["var","keyword"],[" ",null]]]
+["sql","--('''$u=`\\>|($b\" |{é",[["--('''$u=`\\>|($b\" |{é","comment"]]]
+["yaml","@\r_true'uf|%-[ ]\r1 ",[["@\r_true'uf|%-[ ]\r",null],["1","number"],[" ",null]]]
+["diff","\n-+\t \"😀!,//a\\",[["\n",null],["-+\t \"😀!,//a\\","deleted"]]]
+["ansi","%|4*}[😀/>;\n1;4",[["%|4*}[😀/>;\n1;4",null]]]
+["js","b=|0xb! \t\nif**\\1#{`  %\tf",[["b=|",null],["0xb","number"],["! \t\n",null],["if","keyword"],["**\\",null],["1","number"],["#{",null],["`  %\tf","string"]]]
+["ts"," u-+\t*1r#:$};:number!",[[" u-+\t*",null],["1r","number"],["#:$};:",null],["number","keyword"],["!",null]]]
+["go","$/#",[["$/#",null]]]
+["py","  1f}&\n-'\nx",[["  ",null],["1f","number"],["}&\n-",null],["'","string"],["\nx",null]]]
+["rs","\n$!; &]é;} =",[["\n$!; &]é;} =",null]]]
+["json","\tré%\n'\nub11'b@{[.",[["\tré%\n'\nub11'b@{[.",null]]]
+["sh","',&ba",[["',&ba","string"]]]
+["css","(`,r11:,,&_-(ms(@}@media*rvm &\"",[["(`,r11:,,&_-(ms(@}",null],["@media","keyword"],["*rvm &",null],["\"","string"]]]
+["html","\t\r\n<a#u #][{",[["\t\r\n",null],["<a","keyword"],["#u #][{",null]]]
+["c","(>\"[}@ (intu/, /=>=\\}e",[["(>",null],["\"[}@ (intu/, /=>=\\}e","string"]]]
+["cpp","(%[x:%$class\n\r-\r`r",[["(%[x:%$class\n\r-\r`r",null]]]
+["java",",\"'\"\"\"-é*]a",[[",",null],["\"'\"","string"],["\"\"","string"],["-é*]a",null]]]
+["cs","',\"  ru/(😀f0",[["',\"  ru/(😀f0","string"]]]
+["sql","-- !|- ",[["-- !|- ","comment"]]]
+["yaml","#|[[",[["#|[[","comment"]]]
+["diff",";|]` ' }$;",[[";|]` ' }$;",null]]]
+["ansi","u38;5;00:'>  &-é(1;}&;[+| }",[["u38;5;00:'>  &-é(1;}&;[+| }",null]]]
+["js","\\e>$if (+|//0x1|r]_ b",[["\\e>$if (+|",null],["//0x1|r]_ b","comment"]]]
+["ts","\r>😀\r!x([-_[ \";] ",[["\r>😀\r!x([-_[ ",null],["\";] ","string"]]]
+["go","|*/xu@+}\n* \n+*+*@=[\na}f]&",[["|*/xu@+}\n* \n+*+*@=[\na}f]&",null]]]
+["py","😀!)01{'%\n\n&b-!\"\"\"😀`fr \"",[["😀!)",null],["01","number"],["{",null],["'%","string"],["\n\n&b-!",null],["\"\"","string"],["\"😀`fr \"","string"]]]
+["rs","f",[["f",null]]]
+["json",",.]\": 0 &{+@1#\n _😀\n% | =",[[",.]",null],["\": 0 &{+@1#","string"],["\n _😀\n% | =",null]]]
+["sh","\t\"-_>|} $<\t |eecho_.[\t!! done'",[["\t",null],["\"-_>|} $<\t |eecho_.[\t!! done'","string"]]]
+["css","\"#fff/@media\r{  ",[["\"#fff/@media\r{  ","string"]]]
+["html","\t;</+<!DOCTYPE😀",[["\t;</+",null],["<!DOCTYPE😀","keyword"]]]
+["c","*0",[["*",null],["0","number"]]]
+["cpp",",&$",[[",&$",null]]]
+["java","😀\\f1[|._b",[["😀\\f1[|._b",null]]]
+["cs","(#(",[["(#(",null]]]
+["sql","Or((",[["Or","keyword"],["((",null]]]
+["yaml","-key:# =\"\n@;:+\nu:  @x=",[["-key:# =",null],["\"","string"],["\n@;:+\n",null],["u","keyword"],[":  @x=",null]]]
+["diff",">&ré---(",[[">&ré---(",null]]]
+["ansi","\\-\u001b[31m\u001b[31mb)`%'--1x} (<e}:\n1",[["\\-",null],["b)`%'--1x} (<e}:\n1",null,"ansi-31"]]]
+["js","!ifbf😀e+,:\rifb_</*&) \n",[["!ifbf😀e+,:\rifb_<",null],["/*&) \n","comment"]]]
+["ts","*#.>é &@|number+ \r]&>",[["*#.>é &@|",null],["number","keyword"],["+ \r]&>",null]]]
+["go","func -]`| r|\\0]!+_f%$`#",[["func","keyword"],[" -]",null],["`| r|\\0]!+_f%$`","string"],["#",null]]]
+["py","10-1😀%<|b,def0`>defdef\t/",[["10","number"],["-",null],["1","number"],["😀%<|b,def0`>defdef\t/",null]]]
+["rs","*[_😀/1>;/0  -[1#e \"#é;!u",[["*[_😀/",null],["1","number"],[">;/",null],["0","number"],["  -[",null],["1","number"],["#e ",null],["\"#é;!u","string"]]]
+["json","[ true0)😀1,[&<b[",[["[ true0)😀",null],["1","number"],[",[&<b[",null]]]
+["sh","|u.\"é* u${ré1 '{1f{,-:é\r",[["|u.",null],["\"é* u${ré1 '{1f{,-:é\r","string"]]]
+["css","!important0",[["!important","keyword"],["0","number"]]]
+["html"," [1\"0- #`:😀b}",[[" [1",null],["\"0- #`:😀b}","string"]]]
+["c","\n@r(}\"int#include`\r[==b{`#include\n)\t-+&",[["\n@r(}",null],["\"int#include`\r[==b{`#include","string"],["\n)\t-+&",null]]]
+["cpp","/%*#=(./\t;#+#if}#'  ",[["/%*#=(./\t;#+",null],["#if","keyword"],["}#",null],["'  ","string"]]]
+["java","e@;,<\\-{-#1 /, [",[["e@;,<\\-{-#",null],["1","number"],[" /, [",null]]]
+["cs","\t:]\nba  /x\n |];001 u\t_ _",[["\t:]\nba  /x\n |];",null],["001","number"],[" u\t_ _",null]]]
+["sql","+😀b&\\}-0 \\%(Or",[["+😀b&\\}-",null],["0","number"],[" \\%(",null],["Or","keyword"]]]
+["yaml",">|\n*\t",[[">|\n*\t",null]]]
+["diff","\n+",[["\n",null],["+","inserted"]]]
+["ansi"," /",[[" /",null]]]
+["js","_x +>|u//.,'0xif*",[["_x +>|u",null],["//.,'0xif*","comment"]]]
+["ts","u| \n='",[["u| \n=",null],["'","string"]]]
+["go","ré!0,",[["ré!",null],["0","number"],[",",null]]]
+["py","\né[ :",[["\né[ :",null]]]
+["rs"," \n r# f`'a'#`+'a'\"#`let&",[[" \n r# f`",null],["'a'","string"],["#`+",null],["'a'","string"],["\"#`let&","string"]]]
+["json","]\":,\t')",[["]",null],["\":,\t')","string"]]]
+["sh","😀=0!$x)😀$r ",[["😀=",null],["0","number"],["!",null],["$x","keyword"],[")😀",null],["$r","keyword"],[" ",null]]]
+["css","@\t{ \nms 'e%#> (#!",[["@\t{ \nms ",null],["'e%#> (#!","string"]]]
+["html","[`&}=!\n$x-'$}b!",[["[`&}=!\n$x-",null],["'$}b!","string"]]]
+["c",";\nx[#\n\"",[[";\nx[#\n",null],["\"","string"]]]
+["cpp","<)=+",[["<)=+",null]]]
+["java","& \nr>*  #\\\t.@class",[["& \nr>*  #\\\t.@",null],["class","keyword"]]]
+["cs",",r1\\a,(@\"b\r: &] ] \"\"var",[[",r1\\a,(",null],["@\"b\r: &] ] \"\"var","string"]]]
+["sql","#\n:e[!0@b\\0%a`{[\t ! [=",[["#\n:e[!",null],["0","number"],["@b\\",null],["0","number"],["%a`{[\t ! [=",null]]]
+["yaml","# .'_=>@key:`😀%'r} %-]%\t bb",[["# .'_=>@key:`😀%'r} %-]%\t bb","comment"]]]
+["diff","1#f{\"):*r<\"\n@@\n\n/0%]!",[["1#f{\"):*r<\"\n",null],["@@","keyword"],["\n\n/0%]!",null]]]
+["ansi","/, e!$#",[["/, e!$#",null]]]
+["js","\r%-.+-*#//*/eébb!\t.",[["\r%-.+-*#",null],["//*/eébb!\t.","comment"]]]
+["ts","\t1.;-",[["\t",null],["1","number"],[".;-",null]]]
+["go","/$[e",[["/$[e",null]]]
+["py","u  f][e_.0x@1\n0@e]*']",[["u  f][e_.",null],["0x","number"],["@",null],["1","number"],["\n",null],["0","number"],["@e]*",null],["']","string"]]]
+["rs","-b'\n/,,1:",[["-b'\n/,,",null],["1","number"],[":",null]]]
+["json","(😀",[["(😀",null]]]
+["sh","0&}:",[["0","number"],["&}:",null]]]
+["css","}1|{#fff`!vm!a[$ margin:\n_@a$'!important';px",[["}",null],["1","number"],["|{",null],["#fff","number"],["`!vm!a[$ ",null],["margin","keyword"],[":\n_",null],["@a","keyword"],["$",null],["'!important'","string"],[";px",null]]]
+["html"," `",[[" `",null]]]
+["c","xint _",[["xint _",null]]]
+["cpp","/*>$)!\nclassu😀class,[\n ",[["/*>$)!\nclassu😀class,[\n ","comment"]]]
+["java","'\"\"f=f%|\r!",[["'\"\"f=f%|\r!","string"]]]
+["cs","_b-\\😀_-}$=\"\"@\"1'}x|",[["_b-\\😀_-}$=",null],["\"\"","string"],["@\"1'}x|","string"]]]
+["sql","*=SELECT{.<",[["*=",null],["SELECT","keyword"],["{.<",null]]]
+["yaml","é(",[["é(",null]]]
+["diff"," #;&(",[[" #;&(",null]]]
+["ansi",";e'r;#.J4u\u001b!/:<\\*",[[";e'r;#.J4u\u001b!/:<\\*",null]]]
+["js","\n{a\n}x_!const&,-<.<`:u@",[["\n{a\n}x_!",null],["const","keyword"],["&,-<.<",null],["`:u@","string"]]]
+["ts","<",[["<",null]]]
+["go","}a}1/*////+]>|:b\r.\r1",[["}a}",null],["1","number"],["/*////+]>|:b\r.\r1","comment"]]]
+["py","|)\"!{/[ #",[["|)",null],["\"!{/[ #","string"]]]
+["rs","0/::{}&",[["0","number"],["/::{}&",null]]]
+["json","]a)\tnull\"  #=",[["]a)\t",null],["null","keyword"],["\"  #=","string"]]]
+["sh",";!e@':=-\t1 frr`x>&0\\+r,-",[[";!e@",null],["':=-\t1 frr`x>&0\\+r,-","string"]]]
+["css","px px}%",[["px px}%",null]]]
+["html","\n|<ae]\r>\n $ ",[["\n|",null],["<ae","keyword"],["]\r>\n $ ",null]]]
+["c","  >intr/$\n;* 1@ .%=&//ué",[["  >intr/$\n;* ",null],["1","number"],["@ .%=&",null],["//ué","comment"]]]
+["cpp","0}r}=#if.\n& ) , a#if' !&}",[["0","number"],["}r}=",null],["#if","keyword"],[".\n& ) , a",null],["#if","keyword"],["' !&}","string"]]]
+["java","<\n;f},!class%u\\ \" {",[["<\n;f},!",null],["class","keyword"],["%u\\ ",null],["\" {","string"]]]
+["cs",",#x\"\"(.:\" &\r._u+{b\\",[[",#x",null],["\"\"","string"],["(.:",null],["\" &\r._u+{b","string"],["\\",null]]]
+["sql","-$😀\n@ --]Or\t",[["-$😀\n@ ",null],["--]Or\t","comment"]]]
+["yaml",":  - ",[[":  - ",null]]]
+["diff","<---\r\r 1\"[---%diff --git $x[ %index r+/]",[["<---\r\r 1\"[---%diff --git $x[ %index r+/]",null]]]
+["ansi","b $\u001b[31m\"'38;5;(1r \\| \t😀b&b)",[["b $",null],["\"'38;5;(1r \\| \t😀b&b)",null,"ansi-31"]]]
+["js","\t.-#.constaconst<\te+!.*/\\,",[["\t.-#.constaconst<\te+!.*/\\,",null]]]
+["ts","/*@$",[["/*@$","comment"]]]
+["go","&*/%x}!*/)0b=\n)%-\"b \"& *'",[["&*/%x}!*/)",null],["0b","number"],["=\n)%-",null],["\"b \"","string"],["& *",null],["'","string"]]]
+["py","e\r.\t \r)\nx\n.\\{|",[["e\r.\t \r)\nx\n.\\{|",null]]]
+["rs","letfr#r +/ &#)",[["letfr#r +/ &#)",null]]]
+["json","&(",[["&(",null]]]
+["sh","f_%\naa}1e)xx ",[["f_%\naa}",null],["1e","number"],[")xx ",null]]]
+["css","*{_b",[["*{_b",null]]]
+["html"," :</ f+.",[[" :</ f+.",null]]]
+["c","\"",[["\"","string"]]]
+["cpp","-\na!`(",[["-\na!`(",null]]]
+["java"," 1! ",[[" ",null],["1","number"],["! ",null]]]
+["cs","}\"\"{* )@\",'+\\\t@\"b($ea@\"#",[["}",null],["\"\"","string"],["{* )",null],["@\",'+\\\t@\"","string"],["b($ea",null],["@\"#","string"]]]
+["sql","'Or` &&.u1",[["'Or` &&.u1","string"]]]
+["yaml","@key:_[",[["@key:_[",null]]]
+["diff","r! $>{)+!\n@@\nindex ;';<(\n-a\n",[["r! $>{)+!\n",null],["@@","keyword"],["\n",null],["index ;';<(","keyword"],["\n",null],["-a","deleted"],["\n",null]]]
+["ansi","#b <+f}}\n\tb0!%",[["#b <+f}}\n\tb0!%",null]]]
+["js","!e+{:}:*.ur\r!}x]'|%😀\t@\r",[["!e+{:}:*.ur\r!}x]",null],["'|%😀\t@\r","string"]]]
+["ts","!&%",[["!&%",null]]]
+["go","]\\f\r\r%/*  {{ &1|,",[["]\\f\r\r%",null],["/*  {{ &1|,","comment"]]]
+["py","rb]=b+rbé",[["rb]=b+rbé",null]]]
+["rs","[r#=[e:r#x\t\"re;|`*r#>",[["[r#=[e:r#x\t",null],["\"re;|`*r#>","string"]]]
+["json","/!\\:(}['b%) +!@& /1true<x",[["/!\\:(}['b%) +!@& /",null],["1true","number"],["<x",null]]]
+["sh","e@x\"$;$echo{`@&%${f\t",[["e@x",null],["\"$;$echo{`@&%${f\t","string"]]]
+["css","&!\n= |< ;#fff é{a",[["&!\n= |< ;",null],["#fff","number"],[" é{a",null]]]
+["html",";#u %",[[";#u %",null]]]
+["c","a&\r=\"$%>!].@f///-",[["a&\r=",null],["\"$%>!].@f///-","string"]]]
+["cpp","\t#if/0:]-\n\n\n",[["\t",null],["#if","keyword"],["/",null],["0","number"],[":]-\n\n\n",null]]]
+["java","@:_classclassu+ ]",[["@:_classclassu+ ]",null]]]
+["cs","<<r{xxé0 /}{ \nr+{var",[["<<r{xxé",null],["0","number"],[" /}{ \nr+{",null],["var","keyword"]]]
+["sql",",}>),|f(@[,😀<+ SELECT_ *&Or%",[[",}>),|f(@[,😀<+ SELECT_ *&",null],["Or","keyword"],["%",null]]]
+["yaml","&\na- {}( #  fe\tau\\\n(/\\-@,",[["&\na- {}( ",null],["#  fe\tau\\","comment"],["\n(/\\-@,",null]]]
+["diff",")1[é1 \\)+e\n+\n@@/\n@@ 0' \n",[[")1[é1 \\)+e\n",null],["+","inserted"],["\n",null],["@@/","keyword"],["\n",null],["@@ 0' ","keyword"],["\n",null]]]
+["ansi","'%1;4|😀 '=]u%><+:% \\#_e",[["'%1;4|😀 '=]u%><+:% \\#_e",null]]]
+["js","-",[["-",null]]]
+["ts",";br",[[";br",null]]]
+["go",")'0$\rfunc|& &a&ra_[:0=\r@-",[[")",null],["'0$\rfunc|& &a&ra_[:0=\r@-","string"]]]
+["py","%#>f`#0 :fr%#😀)@",[["%",null],["#>f`#0 :fr%#😀)@","comment"]]]
+["rs","%r",[["%r",null]]]
+["json","/\":$ '@\re",[["/",null],["\":$ '@\re","string"]]]
+["sh","ab'*-:echo e{b'{#x",[["ab",null],["'*-:echo e{b'","string"],["{",null],["#x","comment"]]]
+["css","eba]\tvm `/margin:)*<-$'",[["eba]\tvm `/",null],["margin","keyword"],[":)*<-$",null],["'","string"]]]
+["html","; )@%0}-u%>/",[["; )@%0}-u%>/",null]]]
+["c","*(@#",[["*(@#",null]]]
+["cpp","{'}ru\t//\t[;\n&$;\\:#ife\n+#if",[["{",null],["'}ru\t//\t[;","string"],["\n&$;\\:",null],["#ife","keyword"],["\n+",null],["#if","keyword"]]]
+["java","+>&[!\t",[["+>&[!\t",null]]]
+["cs","{\\)&,+😀1b|.*",[["{\\)&,+😀",null],["1b","number"],["|.*",null]]]
+["sql","}\t-;a\\rr0}$",[["}\t-;a\\rr0}$",null]]]
+["yaml","\t\n\ne<(0\\|<",[["\t\n\ne<(",null],["0","number"],["\\|<",null]]]
+["diff",":\"(1r)",[[":\"(1r)",null]]]
+["ansi","_\n\u001b[0m&0`|[}re",[["_\n&0`|[}re",null]]]
+["js","<e+(/&(&{ b=x\" @\n\\*/\r",[["<e+(/&(&{ b=x",null],["\" @","string"],["\n\\*/\r",null]]]
+["ts","number type|{{é[>*/\r:r*<$/*!:x:",[["number","keyword"],[" ",null],["type","keyword"],["|{{é[>*/\r:r*<$",null],["/*!:x:","comment"]]]
+["go","*/<r']{:)a",[["*/<r",null],["']{:)a","string"]]]
+["py","'''{%[x--u}x\" fr\t =}rb<|xé",[["''","string"],["'{%[x--u}x\" fr\t =}rb<|xé","string"]]]
+["rs","{&!+\"#`}*\"#=)`+a_.\n1/*\"",[["{&!+",null],["\"#`}*\"","string"],["#=)`+a_.\n",null],["1","number"],["/*\"","comment"]]]
+["json",">  ",[[">  ",null]]]
+["sh","echo/0$_)",[["echo","keyword"],["/",null],["0","number"],["$_","keyword"],[")",null]]]
+["css","#\"vm.<px",[["#",null],["\"vm.<px","string"]]]
+["html","{0)b-->x&e)(",[["{0)b-->x&e)(",null]]]
+["c",">e//!int$',%;)\n_> <`:;&#include#include",[[">e",null],["//!int$',%;)","comment"],["\n_> <`:;&",null],["#include","keyword"],["#include","keyword"]]]
+["cpp","{>\"éa:a@b\r+}}{[",[["{>",null],["\"éa:a@b\r+}}{[","string"]]]
+["java","=\"\"\"\t<\n",[["=",null],["\"\"\"\t<\n","string"]]]
+["cs","/b=é+/b)] @\\@\n+ * 0< ",[["/b=é+/b)] @\\@\n+ * ",null],["0","number"],["< ",null]]]
+["sql","(/😀>+,].\n|%\\{_- ;--:af%%",[["(/😀>+,].\n|%\\{_- ;",null],["--:af%%","comment"]]]
+["yaml","| f \ne\\:_%b/[./\n%'||#",[["| f \ne\\:_%b/[./\n%'||#",null]]]
+["diff","[]é*\t\nx,a😀\n-a_ \r ",[["[]é*\t\nx,a😀\n",null],["-a_ \r ","deleted"]]]
+["ansi","\u001bm{38;5;(&f0J| \r+-J\u001b[x/ *x='x",[["\u001bm{38;5;(&f0J| \r+-J/ *x='x",null]]]
+["js","(*+!<b(0'e0#fif} ",[["(*+!<b(",null],["0","number"],["'e0#fif} ","string"]]]
+["ts"," '`fb1&eu😀<'number<&\"number/*@b.'}",[[" ",null],["'`fb1&eu😀<'","string"],["number","keyword"],["<&",null],["\"number/*@b.'}","string"]]]
+["go",":\né-func\t@\"'\n",[[":\né-",null],["func","keyword"],["\t@",null],["\"'","string"],["\n",null]]]
+["py","a\\ \"\"\"` fue rbe}=",[["a\\ ",null],["\"\"","string"],["\"` fue rbe}=","string"]]]
+["rs","\"_",[["\"_","string"]]]
+["json","\tux%&=",[["\tux%&=",null]]]
+["sh","a0]0 .!)_,r#${0(/x)",[["a0]",null],["0","number"],[" .!)_,r",null],["#${0(/x)","comment"]]]
+["css",")#\n([<@_",[[")#\n([<@_",null]]]
+["html",":%/  !<!DOCTYPE <!DOCTYPE%|</ ",[[":%/  !",null],["<!DOCTYPE <!DOCTYPE%|</ ","keyword"]]]
+["c","%+[,😀r(fx=%\n*0<x//x@[",[["%+[,😀r(fx=%\n*",null],["0","number"],["<x",null],["//x@[","comment"]]]
+["cpp",":-:=)\\.`]",[[":-:=)\\.`]",null]]]
+["java","\nb\"e_a\n@\r\n\"\"\"\t.",[["\nb",null],["\"e_a","string"],["\n@\r\n",null],["\"\"\"\t.","string"]]]
+["cs",")r .+{\" a] {var{",[[")r .+{",null],["\" a] {var{","string"]]]
+["sql","$Or;-e|  1\r($-- 😀=u",[["$Or;-e|  ",null],["1","number"],["\r($",null],["-- 😀=u","comment"]]]
+["yaml","_# &&_#a( '1&true \n)}😀1\r : #)",[["_# &&_#a( '",null],["1","number"],["&",null],["true","keyword"],[" \n)}😀",null],["1","number"],["\r : ",null],["#)","comment"]]]
+["diff",")index  f!&---*+! f};/{:`+++*\n+",[[")index  f!&---*+! f};/{:`+++*\n",null],["+","inserted"]]]
+["ansi","*é|\"\u001b\u001b[31m",[["*é|\"\u001b",null]]]
+["js"," ;x:*\n",[[" ;x:*\n",null]]]
+["ts","#=/ <%,\tr",[["#=/ <%,\tr",null]]]
+["go",">\\._f[u!1",[[">\\._f[u!",null],["1","number"]]]
+["py","\nfr( #\t=😀@e` &\\",[["\nfr( ",null],["#\t=😀@e` &\\","comment"]]]
+["rs","),@( <-let(é😀@ b1[rr#]/",[["),@( <-",null],["let","keyword"],["(é😀@ b1[rr#]/",null]]]
+["json","+%\":+:+au-]_😀\t_\ntrue   /. b",[["+%",null],["\":+:+au-]_😀\t_","string"],["\n",null],["true","keyword"],["   /. b",null]]]
+["sh","@ub>\t😀: '=]xxfé>",[["@ub>\t😀: ",null],["'=]xxfé>","string"]]]
+["css","émargin:@&/$ms[}\">margin:+%a{.;",[["é",null],["margin","keyword"],[":@&/$ms[}",null],["\">margin:+%a{.;","string"]]]
+["html","x0[(%;.b&#@",[["x0[(%;.b&#@",null]]]
+["c","intu-<\t\n,*//>#  #include",[["intu-<\t\n,*",null],["//>#  #include","comment"]]]
+["cpp","0/:\n/e ",[["0","number"],["/:\n/e ",null]]]
+["java","&fé é*\n\n$ :\n ",[["&fé é*\n\n$ :\n ",null]]]
+["cs","x_'é|",[["x_",null],["'é|","string"]]]
+["sql","[+[\"r0;[;",[["[+[",null],["\"r0;[;","string"]]]
+["yaml","é# )# $ ",[["é# )# $ ",null]]]
+["diff","\n![)$+e)%')=(\n-e0",[["\n![)$+e)%')=(\n",null],["-e0","deleted"]]]
+["ansi","u &\r#%0😀,'\u001b",[["u &\r#%0😀,'\u001b",null]]]
+["js","f!@(u .x#-&é-<",[["f!@(u .x#-&é-<",null]]]
+["ts","[\\ ,@b#\n a[)@r>\n}u\"f|$",[["[\\ ,@b#\n a[)@r>\n}u",null],["\"f|$","string"]]]
+["go","*{0/*/*)func%!_ xfunc{]1/*`\\)) }#",[["*{",null],["0","number"],["/*/*)func%!_ xfunc{]1/*`\\)) }#","comment"]]]
+["py",">(1u{é*\rdef )0|\\!#[",[[">(",null],["1u","number"],["{é*\r",null],["def","keyword"],[" )",null],["0","number"],["|\\!",null],["#[","comment"]]]
+["rs","=ueéxf.=/r.é[%b'\n &)\n>\r,",[["=ueéxf.=/r.é[%b'\n &)\n>\r,",null]]]
+["json","_[_+😀\":\r<\t1/(f[\rx\r$ ue']",[["_[_+😀",null],["\":\r<\t1/(f[\rx\r$ ue']","string"]]]
+["sh"," &= ${(.\n_ b){b%",[[" &= ${(.\n_ b){b%",null]]]
+["css","}>@media,é",[["}>",null],["@media","keyword"],[",é",null]]]
+["html","\".x]u.e",[["\".x]u.e","string"]]]
+["c","\"\n-ee\t[",[["\"","string"],["\n-ee\t[",null]]]
+["cpp","r#if+<😀x",[["r",null],["#if","keyword"],["+<😀x",null]]]
+["java","(*]{)\t\n*:0}\"\"\"=e|u& +|f;`@",[["(*]{)\t\n*:",null],["0","number"],["}",null],["\"\"\"=e|u& +|f;`@","string"]]]
+["cs","][( }@\"%u@$=$x@.  *(#😀",[["][( }",null],["@\"%u@$=$x@.  *(#😀","string"]]]
+["sql","#*{!.\n-\\\"(,",[["#*{!.\n-\\",null],["\"(,","string"]]]
+["yaml","\n1# =!-_`a",[["\n",null],["1","number"],["# =!-_`a",null]]]
+["diff","\n-\tu1:f",[["\n",null],["-\tu1:f","deleted"]]]
+["ansi","{||1`/%\u001b[+ #f\u001b[0mm1@x,\"",[["{||1`/%\u001b[+ #fm1@x,\"",null]]]
+["js","_",[["_",null]]]
+["ts",")/*",[[")",null],["/*","comment"]]]
+["go","=1[[:+*/1$|\na+`\"=./.",[["=",null],["1","number"],["[[:+*/",null],["1","number"],["$|\na+",null],["`\"=./.","string"]]]
+["py",";;,;]@def %",[[";;,;]@",null],["def","keyword"],[" %",null]]]
+["rs","😀  +)|😀a$\n\\u",[["😀  +)|😀a$\n\\u",null]]]
+["json","1'\t",[["1","number"],["'\t",null]]]
+["sh","<'echoxu>`b}echo|`a;1\t(  \r[\r#",[["<",null],["'echoxu>`b}echo|`a;1\t(  \r[\r#","string"]]]
+["css","ms",[["ms",null]]]
+["html",":\t-> 😀\"u{é0}\t' ;{( ",[[":\t-> 😀",null],["\"u{é0}\t' ;{( ","string"]]]
+["c",",.*}. )x1[\\|'*",[[",.*}. )x1[\\|",null],["'*","string"]]]
+["cpp","a:é",[["a:é",null]]]
+["java","e} e <@\r'#;,(-\"",[["e} e <@\r",null],["'#;,(-\"","string"]]]
+["cs","r0&/  u \n{@\">*\r[",[["r0&/  u \n{",null],["@\">*\r[","string"]]]
+["sql","@\nOr\r! ]Or%[\\",[["@\n",null],["Or","keyword"],["\r! ]",null],["Or","keyword"],["%[\\",null]]]
+["yaml","😀]$1}1f@r/!key:_}",[["😀]$1}",null],["1f","number"],["@r/!key:_}",null]]]
+["diff","+++;\n@@0be\n )@",[["+++;","inserted"],["\n",null],["@@0be","keyword"],["\n )@",null]]]
+["ansi","b11;;<%(!b-`\u001b[@}#\t\u001bx,*>\u001b[0m",[["b11;;<%(!b-`}#\t\u001bx,*>",null]]]
+["js","b*1 !bfa$éif -<!'e<!\t+:/*",[["b*",null],["1","number"],[" !bfa$é",null],["if","keyword"],[" -<!",null],["'e<!\t+:/*","string"]]]
+["ts","(\r`{-  1 @\rtypenumber[a\\",[["(\r",null],["`{-  1 @\rtypenumber[a","string"],["\\",null]]]
+["go","|:&//[+😀*func@",[["|:&",null],["//[+😀*func@","comment"]]]
+["py",")#  b: (1*\r_'''",[[")",null],["#  b: (1*\r_'''","comment"]]]
+["rs","letux%",[["letux%",null]]]
+["json","\\|*]%_>,][f!0",[["\\|*]%_>,][f!",null],["0","number"]]]
+["sh","{1echo|😀😀%",[["{",null],["1echo","number"],["|😀😀%",null]]]
+["css","pxvm& px_( ",[["pxvm& px_( ",null]]]
+["html","-->",[["-->",null]]]
+["c",":0]]/\"//& \"/+ ",[[":",null],["0","number"],["]]/",null],["\"//& \"","string"],["/+ ",null]]]
+["cpp","f'u@:class[$class\n\\-,1+",[["f",null],["'u@:class[$class","string"],["\n\\-,",null],["1","number"],["+",null]]]
+["java",")<_@\n#:.:;{é\"\"\"{\n",[[")<_@\n#:.:;{é",null],["\"\"\"{\n","string"]]]
+["cs","'",[["'","string"]]]
+["sql","0",[["0","number"]]]
+["yaml","]\r$./]$e'=: \r\n| true|'<\rb_",[["]\r$./]$e'=: \r\n| ",null],["true","keyword"],["|'<\rb_",null]]]
+["diff","😀&|],<\t!-fb\n#é>",[["😀&|],<\t!-fb\n#é>",null]]]
+["ansi","1\u001b;  ",[["1\u001b;  ",null]]]
+["js","]=@\re+/,",[["]=@\re+/,",null]]]
+["ts","*a@|=]#\t\t😀\ne &//\na:]",[["*a@|=]#\t\t😀\ne &",null],["//","comment"],["\na:]",null]]]
+["go","+';_\\func, .f- '*",[["+",null],["';_\\func, .f- '","string"],["*",null]]]
+["py","] /,\r1\n|\n'''",[["] /,\r",null],["1","number"],["\n|\n",null],["''","string"],["'","string"]]]
+["rs","0.a|\"{@ \\a1&",[["0","number"],[".a|",null],["\"{@ \\a1&","string"]]]
+["json","truex",[["truex",null]]]
+["sh","${<#]",[["${<",null],["#]","comment"]]]
+["css","`e",[["`e",null]]]
+["html","=:😀&$]#/}b-",[["=:😀&$]#/}b-",null]]]
+["c","😀e {,'\r%\n+\r;int&`\r😀😀\\!_",[["😀e {,",null],["'\r%","string"],["\n+\r;",null],["int","keyword"],["&`\r😀😀\\!_",null]]]
+["cpp","[:class)/ /*x#if|0a #ifb",[["[:",null],["class","keyword"],[")/ ",null],["/*x#if|0a #ifb","comment"]]]
+["java","bu0",[["bu0",null]]]
+["cs","r.",[["r.",null]]]
+["sql","_|#%\t#'&+ & '",[["_|#%\t#",null],["'&+ & '","string"]]]
+["yaml","$+r.,($+\n",[["$+r.,($+\n",null]]]
+["diff","+++\n+édiff --git ",[["+++","keyword"],["\n",null],["+édiff --git ","inserted"]]]
+["ansi","\n!;\u001b é\rm`%a 😀r😀-)r(\té😀;",[["\n!;\u001b é\rm`%a 😀r😀-)r(\té😀;",null]]]
+["js","//:=é 0x/*\"_0x}(",[["//:=é 0x/*\"_0x}(","comment"]]]
+["ts"," [e\n:atypeb\\# typeé|é)=* //",[[" [e\n:atypeb\\# ",null],["type","keyword"],["é|é)=* ",null],["//","comment"]]]
+["go","a",[["a",null]]]
+["py","}(&\n*\"\"\".<fr| uu0",[["}(&\n*",null],["\"\"","string"],["\".<fr| uu0","string"]]]
+["rs","<#'a'$\r& >let]0\n",[["<#",null],["'a'","string"],["$\r& >",null],["let","keyword"],["]",null],["0","number"],["\n",null]]]
+["json","]+{ > `'%\n !\r fb0true\n<[",[["]+{ > `'%\n !\r fb0true\n<[",null]]]
+["sh","adone|-",[["adone|-",null]]]
+["css","\t0@)1f<",[["\t",null],["0","number"],["@)",null],["1","number"],["f<",null]]]
+["html"," %:}->]{\né\r&+<!DOCTYPE[%]",[[" %:}->]{\né\r&+",null],["<!DOCTYPE[%]","keyword"]]]
+["c","e;int#include>>\"int&😀be]é)\"a\n\nint-/",[["e;",null],["int","keyword"],["#include","keyword"],[">>",null],["\"int&😀be]é)\"","string"],["a\n\n",null],["int","keyword"],["-/",null]]]
+["cpp",":>*=)<|]\r+#if] xru;\",\"]",[[":>*=)<|]\r+",null],["#if","keyword"],["] xru;",null],["\",\"","string"],["]",null]]]
+["java","\\éé{b+ %b",[["\\éé{b+ %b",null]]]
+["cs","@\"\"#$ x!|x f.\nf|->",[["@\"\"","string"],["#$ x!|x f.\nf|->",null]]]
+["sql","\n$|) --u@!'😀>\tOr",[["\n$|) ",null],["--u@!'😀>\tOr","comment"]]]
+["yaml",",\r:.|0{ &/(: 😀x[,{`😀",[[",\r:.|",null],["0","number"],["{ &/(: 😀x[,{`😀",null]]]
+["diff","//\n",[["//\n",null]]]
+["ansi","a\n`]'!38;5;J@)=_|+x😀<f[,",[["a\n`]'!38;5;J@)=_|+x😀<f[,",null]]]
+["js","1.$!'#- - \n#0x;\"1 if{",[["1","number"],[".$!",null],["'#- - ","string"],["\n#",null],["0x","number"],[";",null],["\"1 if{","string"]]]
+["ts","//)1-``e@<u",[["//)1-``e@<u","comment"]]]
+["go","(%=[é)a,_/* é{a_",[["(%=[é)a,_",null],["/* é{a_","comment"]]]
+["py",",*a$,},|fr",[[",*a$,},|fr",null]]]
+["rs","|{ r_\t'`letr#let$\n",[["|{ r_\t'`letr#let$\n",null]]]
+["json","{\t#%\n'\\ true`!\\*$a}}=\"\r;u",[["{\t#%\n'\\ ",null],["true","keyword"],["`!\\*$a}}=",null],["\"\r;u","string"]]]
+["sh"," !u1[}]",[[" !u1[}]",null]]]
+["css","/",[["/",null]]]
+["html","f+f</@[\\}1]0`:-;]#\n{['+",[["f+f</@[\\}1]0`:-;]#\n{[",null],["'+","string"]]]
+["c","]{-@e",[["]{-@e",null]]]
+["cpp","e\\.$!",[["e\\.$!",null]]]
+["java","b=class",[["b=",null],["class","keyword"]]]
+["cs","){ !b+1[#/:}@\"\";$@%|😀0",[["){ !b+",null],["1","number"],["[#/:}",null],["@\"\"","string"],[";$@%|😀",null],["0","number"]]]
+["sql"," \nux é'é>#u;\\%--,|--]",[[" \nux é",null],["'é>#u;\\%--,|--]","string"]]]
+["yaml","b",[["b",null]]]
+["diff","- 😀\"xindex @\\}/a/e;",[["- 😀\"xindex @\\}/a/e;","deleted"]]]
+["ansi","aJ a;éé).1;r-\u001b[31m\u001b[0m-\\\n}",[["aJ a;éé).1;r--\\\n}",null]]]
+["js","\t}\t/*const\\\n\rif_f( a",[["\t}\t",null],["/*const\\\n\rif_f( a","comment"]]]
+["ts","-:é%\n,(..0`;",[["-:é%\n,(..",null],["0","number"],["`;","string"]]]
+["go",":u",[[":u",null]]]
+["py","\r\n{,,b{@e'+",[["\r\n{,,b{@e",null],["'+","string"]]]
+["rs","[1a\\) !\"_::é\"f'a'",[["[",null],["1a","number"],["\\) !",null],["\"_::é\"","string"],["f",null],["'a'","string"]]]
+["json","|@}#/true&\t(null<-{f>",[["|@}#/",null],["true","keyword"],["&\t(",null],["null","keyword"],["<-{f>",null]]]
+["sh","]",[["]",null]]]
+["css","]e",[["]e",null]]]
+["html","b(_,> {",[["b(_,> {",null]]]
+["c","r0<#include :",[["r0<",null],["#include","keyword"],[" :",null]]]
+["cpp","bx ",[["bx ",null]]]
+["java","({class#u&\"\"\"[:x:.<]-)",[["({",null],["class","keyword"],["#u&",null],["\"\"\"[:x:.<]-)","string"]]]
+["cs","ar<uxfvar 0a=",[["ar<uxfvar ",null],["0a","number"],["=",null]]]
+["sql","`",[["`",null]]]
+["yaml","1|[b*:|@&$$  [!@+1` e",[["1","number"],["|[b*:|@&$$  [!@+",null],["1","number"],["` e",null]]]
+["diff","{r)\rf\n->diff --git \n-+++(x\\*1@r`",[["{r)\rf\n",null],["->diff --git ","deleted"],["\n",null],["-+++(x\\*1@r`","deleted"]]]
+["ansi","f(=01#38;5;\n\ru4m0u\n'\\><|",[["f(=01#38;5;\n\ru4m0u\n'\\><|",null]]]
+["js","%",[["%",null]]]
+["ts","u\r+e*\"@@&f\t😀{e%1type$' ",[["u\r+e*",null],["\"@@&f\t😀{e%1type$' ","string"]]]
+["go","1 :f_\t\n=func*x,\"/*a +",[["1","number"],[" :f_\t\n=",null],["func","keyword"],["*x,",null],["\"/*a +","string"]]]
+["py","<,*`{\n(😀)",[["<,*`{\n(😀)",null]]]
+["rs",">fu|\"#r#\t #uf 'a'r,{\n{ x!f[-",[[">fu|",null],["\"#r#\t #uf 'a'r,{","string"],["\n{ x!f[-",null]]]
+["json","\nutrue\"\n[ \r:\n_{,ée<",[["\nutrue",null],["\"","string"],["\n[ \r:\n_{,ée<",null]]]
+["sh"," 'echodoneechox`-@)&= a}(!_rfre$x[",[[" ",null],["'echodoneechox`-@)&= a}(!_rfre$x[","string"]]]
+["css","f(##fff1)\n",[["f(#",null],["#fff1","number"],[")\n",null]]]
+["html"," \n",[[" \n",null]]]
+["c","b1:1 . :-$",[["b1:",null],["1","number"],[" . :-$",null]]]
+["cpp","&/*;  ",[["&",null],["/*;  ","comment"]]]
+["java","]$:$f\t😀 x.(0)class.%,0 r`e\n",[["]$:$f\t😀 x.(",null],["0","number"],[")",null],["class","keyword"],[".%,",null],["0","number"],[" r`e\n",null]]]
+["cs","\n\r",[["\n\r",null]]]
+["sql","'`",[["'`","string"]]]
+["yaml",":;f: +{\"true  # \tb# true\t\\true=",[[":;",null],["f","keyword"],[": +{",null],["\"true  # \tb# true\t\\true=","string"]]]
+["diff","_b\\!\n+*`!f$$[index diff --git u>é[f;r",[["_b\\!\n",null],["+*`!f$$[index diff --git u>é[f;r","inserted"]]]
+["ansi","1\\`'u\\.\u001b[31m[*\r1; 0*+:😀&(\\!",[["1\\`'u\\.",null],["[*\r1; 0*+:😀&(\\!",null,"ansi-31"]]]
+["js","<|}\r[+ a(x<-0x\rxe+\"\tif",[["<|}\r[+ a(x<-",null],["0x","number"],["\rxe+",null],["\"\tif","string"]]]
+["ts","=number*>#`'(fb$}a-",[["=",null],["number","keyword"],["*>#",null],["`'(fb$}a-","string"]]]
+["go","</{f#,-<\" \n:-/1 0<_-/",[["</{f#,-<",null],["\" ","string"],["\n:-/",null],["1","number"],[" ",null],["0","number"],["<_-/",null]]]
+["py"," {][ \"\"\"def:,\t",[[" {][ ",null],["\"\"","string"],["\"def:,\t","string"]]]
+["rs",":]u]'a'u= <,\"#\t1}fr# 1!|0>:",[[":]u]",null],["'a'","string"],["u= <,",null],["\"#\t1}fr# 1!|0>:","string"]]]
+["json","\\'$ ",[["\\'$ ",null]]]
+["sh","}0%\\<",[["}",null],["0","number"],["%\\<",null]]]
+["css",">),vm",[[">),vm",null]]]
+["html","\n😀 ",[["\n😀 ",null]]]
+["c","/",[["/",null]]]
+["cpp","$\"f#if%%]-e&<&\n#.,e_b[ ",[["$",null],["\"f#if%%]-e&<&","string"],["\n#.,e_b[ ",null]]]
+["java","\n,|\t\n$>\"0\"\"\"_x10:#",[["\n,|\t\n$>",null],["\"0\"","string"],["\"\"","string"],["_x10:#",null]]]
+["cs","u😀\\`'&,| var|'/=u)%é\n[\\.",[["u😀\\`",null],["'&,| var|'","string"],["/=u)%é\n[\\.",null]]]
+["sql","_eex\r&. Or",[["_eex\r&. ",null],["Or","keyword"]]]
+["yaml","\t@true# ** 'x\\) \"}f0`\n true|,",[["\t@",null],["true","keyword"],["# ** 'x\\) ",null],["\"}f0`","string"],["\n ",null],["true","keyword"],["|,",null]]]
+["diff","<]*",[["<]*",null]]]
+["ansi","\u001b[ !=u\u001b[31mx\u001b[* \u001brm\u001b[31mre|#me\n",[["\u001b[ !=u",null],["x\u001b[* \u001brmre|#me\n",null,"ansi-31"]]]
+["js","\t#\n\r\"\t$\n.\r .",[["\t#\n\r",null],["\"\t$","string"],["\n.\r .",null]]]
+["ts"," )u({ b",[[" )u({ b",null]]]
+["go","e%\t&é}&\\",[["e%\t&é}&\\",null]]]
+["py","$1[\\__'|\n[\n \t+{_|<}bf\n}",[["$1[\\__",null],["'|","string"],["\n[\n \t+{_|<}bf\n}",null]]]
+["rs"," :\n f; r# ",[[" :\n f; r# ",null]]]
+["json","e]x1=<f\na\":1u[",[["e]x1=<f\na",null],["\":1u[","string"]]]
+["sh","}e,>a\t*@$xecho`, $}\tr#",[["}e,>a\t*@",null],["$xecho","keyword"],["`, $}\tr",null],["#","comment"]]]
+["css"," \n[+@media$ ms@media ,0{&_r",[[" \n[+",null],["@media","keyword"],["$ ms",null],["@media","keyword"],[" ,",null],["0","number"],["{&_r",null]]]
+["html","\"%</fu\"x1{#",[["\"%</fu\"","string"],["x1{#",null]]]
+["c","*# [#include$\")&.1😀\":",[["*# [",null],["#include","keyword"],["$",null],["\")&.1😀\"","string"],[":",null]]]
+["cpp","class{}\";é0:e ;\r\n<_",[["class","keyword"],["{}",null],["\";é0:e ;\r","string"],["\n<_",null]]]
+["java","-é):%",[["-é):%",null]]]
+["cs","a=;@u\";b _\n *\n{{",[["a=;@u",null],["\";b _","string"],["\n *\n{{",null]]]
+["sql","\n😀.]SELECT",[["\n😀.]",null],["SELECT","keyword"]]]
+["yaml",";`a--# x'# -  +>",[[";`a--# x'# -  +>",null]]]
+["diff"," =\n->\")#+++ ",[[" =\n",null],["->\")#+++ ","deleted"]]]
+["ansi","(!r 38;5; *(,&<",[["(!r 38;5; *(,&<",null]]]
+["js","///'.=;\"0x/* 1 0x1{);e+<] =",[["///'.=;\"0x/* 1 0x1{);e+<] =","comment"]]]
+["ts","type -\n 1r\")`.😀( \\{<.\rx",[["type","keyword"],[" -\n ",null],["1r","number"],["\")`.😀( \\{<.\rx","string"]]]
+["go","&\r$#&'+",[["&\r$#&",null],["'+","string"]]]
+["py","é\t)b _0$@}]",[["é\t)b _0$@}]",null]]]
+["rs","'x_\\!let#b'a'a'aa>leta`;'-|,} ",[["'x_\\!",null],["let","keyword"],["#b",null],["'a'","string"],["a'aa>leta`;'-|,} ",null]]]
+["json","ab+>*;r\t[b",[["ab+>*;r\t[b",null]]]
+["sh","echo-|@\"!",[["echo","keyword"],["-|@",null],["\"!","string"]]]
+["css","+*ms$|!>!\t0_\n.\r'x!important",[["+*ms$|!>!\t",null],["0","number"],["_\n.\r",null],["'x!important","string"]]]
+["html","\n\n0\")|$\n|1r` ",[["\n\n0",null],["\")|$","string"],["\n|1r` ",null]]]
+["c","#r\t*int+\n%>}f😀\n_+# !\r",[["#r","keyword"],["\t*",null],["int","keyword"],["+\n%>}f😀\n_+# !\r",null]]]
+["cpp","[f_\nr[{e=* _\r},_+_ ",[["[f_\nr[{e=* _\r},_+_ ",null]]]
+["java","u",[["u",null]]]
+["cs","=\t}`é`\\+",[["=\t}`é`\\+",null]]]
+["sql"," (]: f_}-",[[" (]: f_}-",null]]]
+["yaml","fé{u- #%+&\">-: a",[["fé{u- ",null],["#%+&\">-: a","comment"]]]
+["diff","+++$>'éa)\na",[["+++$>'éa)","inserted"],["\na",null]]]
+["ansi","x((\\_x1[ 😀r\"&$=\u001b[",[["x((\\_x1[ 😀r\"&$=\u001b[",null]]]
+["js","//$+0%😀//\n",[["//$+0%😀//","comment"],["\n",null]]]
+["ts","] x\n\"\n}r number&{",[["] x\n",null],["\"","string"],["\n}r ",null],["number","keyword"],["&{",null]]]
+["go","a@,%//\n([[r#*/$ /@>func+\n-]\t}",[["a@,%",null],["//","comment"],["\n([[r#*/$ /@>",null],["func","keyword"],["+\n-]\t}",null]]]
+["py","\\[b&!(",[["\\[b&!(",null]]]
+["rs","<;{#b'$b'# -\"*!,let- let [#b",[["<;{#b'$b'# -",null],["\"*!,let- let [#b","string"]]]
+["json","(%\tee #<\\+ur}e1",[["(%\tee #<\\+ur}e1",null]]]
+["sh","/%0%xé-.",[["/%",null],["0","number"],["%xé-.",null]]]
+["css",";{{(@mediabmargin::\\$:}'#}0 ;",[[";{{(",null],["@mediabmargin","keyword"],["::\\$:}",null],["'#}0 ;","string"]]]
+["html","$0%\n%`-<!DOCTYPE_",[["$0%\n%`-",null],["<!DOCTYPE_","keyword"]]]
+["c","\\int !int!\"(fué{u%'$\n*%😀😀# [😀",[["\\",null],["int","keyword"],[" !",null],["int","keyword"],["!",null],["\"(fué{u%'$","string"],["\n*%😀😀# [😀",null]]]
+["cpp","-😀1 .|b$$&] ;/#iff&",[["-😀",null],["1","number"],[" .|b$$&] ;/",null],["#iff","keyword"],["&",null]]]
+["java",")@'u\r/0u)1# f\n",[[")@",null],["'u\r/0u)1# f","string"],["\n",null]]]
+["cs","@\"}-' |\\<  a{{*{",[["@\"}-' |\\<  a{{*{","string"]]]
+["sql","  ae\nr😀]`%,\r\"}uOrf;`{",[["  ae\nr😀]`%,\r",null],["\"}uOrf;`{","string"]]]
+["yaml","e",[["e",null]]]
+["diff","b:)bindex >>.<é+@+\n\n|x.]",[["b:)bindex >>.<é+@+\n\n|x.]",null]]]
+["ansi","b\\38;5;`%]$a.%f[ /'/fe>\u001b[[",[["b\\38;5;`%]$a.%f[ /'/fe>",null]]]
+["js","<\" ",[["<",null],["\" ","string"]]]
+["ts","x\tr%\n\nb: 😀//>}<  ",[["x\tr%\n\nb: 😀",null],["//>}<  ","comment"]]]
+["go","_$!\n>,",[["_$!\n>,",null]]]
+["py","\\ér\"\"\"ax_.\\]rb]_$}*#''';é_/(",[["\\é",null],["r\"\"","string"],["\"ax_.\\]rb]_$}*#''';é_/(","string"]]]
+["rs","\\`b'>=0]}]a}0",[["\\`b'>=",null],["0","number"],["]}]a}",null],["0","number"]]]
+["json","f&",[["f&",null]]]
+["sh","!]@$\"x . &`\\xé',;=,`",[["!]@$",null],["\"x . &`\\xé',;=,`","string"]]]
+["css","  #xa=f\n\t/@b\\#",[["  #xa=f\n\t/",null],["@b","keyword"],["\\#",null]]]
+["html","r]{\"b]@\n-->",[["r]{",null],["\"b]@","string"],["\n-->",null]]]
+["c","int )\"éintint\\ |:!  ",[["int","keyword"],[" )",null],["\"éintint\\ |:!  ","string"]]]
+["cpp","'/# ",[["'/# ","string"]]]
+["java","$😀a\te{_;;:[/\n()_$",[["$😀a\te{_;;:[/\n()_$",null]]]
+["cs","]\t[",[["]\t[",null]]]
+["sql",": 😀</{a-- SELECT\\;0*]!#<]@--b)e",[[": 😀</{a",null],["-- SELECT\\;0*]!#<]@--b)e","comment"]]]
+["yaml","0uu# x\n\\,`,_x0 : {# ",[["0uu","number"],["# x\n\\,`,",null],["_x0","keyword"],[" : {# ",null]]]
+["diff","#:)b#😀.|+}\n+\t( ---.'index b",[["#:)b#😀.|+}\n",null],["+\t( ---.'index b","inserted"]]]
+["ansi","%%u;é1,",[["%%u;é1,",null]]]
+["js","b😀}rr'x",[["b😀}rr",null],["'x","string"]]]
+["ts","(&.-}%#*>\n=x a/*é,/number_ ",[["(&.-}%#*>\n=x a",null],["/*é,/number_ ","comment"]]]
+["go","]e --f\")>x+`]u |%};x",[["]e --f",null],["\")>x+`]u |%};x","string"]]]
+["py","😀\n$|a*rb1`]@` ,%rb`fr| =a ",[["😀\n$|a*rb1`]@` ,%rb`fr| =a ",null]]]
+["rs","#+(0",[["#+(",null],["0","number"]]]
+["json","> b😀\t.",[["> b😀\t.",null]]]
+["sh","< x$:!0!😀a\r}a=]]{#echox\\${done!",[["< x$:!",null],["0","number"],["!😀a\r}a=]]{",null],["#echox\\${done!","comment"]]]
+["css","!+!))",[["!+!))",null]]]
+["html"," $/>_b[\n<!--`&>r,\"b",[[" $/>_b[\n",null],["<!--`&>r,\"b","comment"]]]
+["c","+# / b%&x](😀😀\"&*{ #:, é@-",[["+# / b%&x](😀😀",null],["\"&*{ #:, é@-","string"]]]
+["cpp","}a'#if+'-|][r",[["}a",null],["'#if+'","string"],["-|][r",null]]]
+["java","},`\t>",[["},`\t>",null]]]
+["cs","+%@\"\t@",[["+%",null],["@\"\t@","string"]]]
+["sql","--ae;a) _-.a$#/=xux[,a&!''",[["--ae;a) _-.a$#/=xux[,a&!''","comment"]]]
+["yaml","!  -  \" ,{0f)-0 truee",[["!  -  ",null],["\" ,{0f)-0 truee","string"]]]
+["diff","+ ub=😀]\n+)+++,",[["+ ub=😀]","inserted"],["\n",null],["+)+++,","inserted"]]]
+["ansi"," e%\u001b\n!@\t`éf@",[[" e%\u001b\n!@\t`éf@",null]]]
+["js","fe+a @_+ if{",[["fe+a @_+ ",null],["if","keyword"],["{",null]]]
+["ts","=x",[["=x",null]]]
+["go","&$\"\t$:{,|`==ff#\n*x'",[["&$",null],["\"\t$:{,|`==ff#","string"],["\n*x",null],["'","string"]]]
+["py",":@ {\n_!;;).def\"",[[":@ {\n_!;;).",null],["def","keyword"],["\"","string"]]]
+["rs",";\n:",[[";\n:",null]]]
+["json","r",[["r",null]]]
+["sh","{ ${done/r",[["{ ${",null],["done","keyword"],["/r",null]]]
+["css","(margin:[&\\1@/ <@media",[["(",null],["margin","keyword"],[":[&\\",null],["1","number"],["@/ <",null],["@media","keyword"]]]
+["html","$-😀😀\n\")1>:0",[["$-😀😀\n",null],["\")1>:0","string"]]]
+["c","f \n[#include*\n><@{ \ne]",[["f \n[",null],["#include","keyword"],["*\n><@{ \ne]",null]]]
+["cpp",";\n%é😀|}@&]",[[";\n%é😀|}@&]",null]]]
+["java",":)><={/0au#0,x0[+  ",[[":)><={/",null],["0au","number"],["#",null],["0","number"],[",x0[+  ",null]]]
+["cs"," . ",[[" . ",null]]]
+["sql",":<;#",[[":<;#",null]]]
+["yaml","éé a}=uu\r# x.,é\\a",[["éé a}=uu\r",null],["# x.,é\\a","comment"]]]
+["diff","\n@@\"1 =\rx😀 b%\r%",[["\n",null],["@@\"1 =\rx😀 b%\r%","keyword"]]]
+["ansi","\u001b[0m .\r",[[" .\r",null]]]
+["js",",é\\!#_@/*\\",[[",é\\!#_@",null],["/*\\","comment"]]]
+["ts"," ub(a1b<\t.b",[[" ub(a1b<\t.b",null]]]
+["go","),\n/*\re_:!@@ /e!(é[0",[["),\n",null],["/*\re_:!@@ /e!(é[0","comment"]]]
+["py","*#/\n \t",[["*",null],["#/","comment"],["\n \t",null]]]
+["rs","#\\[@;}=a /\"#[letb''a'* %\t\"#0'a')",[["#\\[@;}=a /",null],["\"#[letb''a'* %\t\"","string"],["#",null],["0","number"],["'a'","string"],[")",null]]]
+["json",":)1`=<=true",[[":)",null],["1","number"],["`=<=",null],["true","keyword"]]]
+["sh","x{]x1:bx%#",[["x{]x1:bx%",null],["#","comment"]]]
+["css",">{\"vm",[[">{",null],["\"vm","string"]]]
+["html","e0(+eé😀,#f* <!--u`--> ",[["e0(+eé😀,#f* ",null],["<!--u`-->","comment"],[" ",null]]]
+["c","fb}#include={):<!int\t;",[["fb}",null],["#include","keyword"],["={):<!",null],["int","keyword"],["\t;",null]]]
+["cpp","f\r{  - ]f",[["f\r{  - ]f",null]]]
+["java","%\nx#*$#;&}b>  r>\r\"(",[["%\nx#*$#;&}b>  r>\r",null],["\"(","string"]]]
+["cs","<:}#_\t#+ ",[["<:}#_\t#+ ",null]]]
+["sql","::SELECTr_.",[["::SELECTr_.",null]]]
+["yaml","$|b 😀<+1!;(/(1",[["$|b 😀<+",null],["1","number"],["!;(/(",null],["1","number"]]]
+["diff","a+++'\n@@;$+\n-{%+++*\n}]1",[["a+++'\n",null],["@@;$+","keyword"],["\n",null],["-{%+++*","deleted"],["\n}]1",null]]]
+["ansi",",\u001b#(r+:>>x1\"\r)/\"+\u001b.mé(",[[",\u001b#(r+:>>x1\"\r)/\"+\u001b.mé(",null]]]
+["js","'-\n;([ + u/.//==",[["'-","string"],["\n;([ + u/.",null],["//==","comment"]]]
+["ts","(\nnumberf[number/*%.!a[1",[["(\nnumberf[",null],["number","keyword"],["/*%.!a[1","comment"]]]
+["go","//\r{a////r),]",[["//\r{a////r),]","comment"]]]
+["py"," .00u",[[" .",null],["00u","number"]]]
+["rs","-😀 \\;('a'r#`'`'a'\r0:`\n<",[["-😀 \\;(",null],["'a'","string"],["r#`",null],["'`'","string"],["a'\r",null],["0","number"],[":`\n<",null]]]
+["json","\n <&_é)'",[["\n <&_é)'",null]]]
+["sh","'\n*echo",[["'","string"],["\n*",null],["echo","keyword"]]]
+["css",">!.$ x@mediaf\nmargin:,@*<' \n*#0( ms ",[[">!.$ x",null],["@mediaf","keyword"],["\n",null],["margin","keyword"],[":,@*<",null],["' ","string"],["\n*#",null],["0","number"],["( ms ",null]]]
+["html",".\\'1]\t",[[".\\",null],["'1]\t","string"]]]
+["c","e *,r,//}u## e<]}//\n",[["e *,r,",null],["//}u## e<]}//","comment"],["\n",null]]]
+["cpp","@{;",[["@{;",null]]]
+["java"," 0",[[" ",null],["0","number"]]]
+["cs",")\\:x /-r&**]é+",[[")\\:x /-r&**]é+",null]]]
+["sql","/\t1 u\n--{r<",[["/\t",null],["1","number"],[" u\n",null],["--{r<","comment"]]]
+["yaml","'@éa 0# `1ux ;;<\n' :f.",[["'@éa 0# `1ux ;;<","string"],["\n",null],["' :f.","string"]]]
+["diff","éa'0 =\n@@diff --git [@/ r-\t-\r\t\n",[["éa'0 =\n",null],["@@diff --git [@/ r-\t-\r\t","keyword"],["\n",null]]]
+["ansi","\\1;",[["\\1;",null]]]
+["js",".*/x//😀",[[".*/x",null],["//😀","comment"]]]
+["ts","!&)b>\nrf_\ra%`.1(\\],%a\na%",[["!&)b>\nrf_\ra%",null],["`.1(\\],%a\na%","string"]]]
+["go","' x=<'  \\é\"_\r*",[["' x=<'","string"],["  \\é",null],["\"_\r*","string"]]]
+["py","$=b=+,1 \ré}",[["$=b=+,",null],["1","number"],[" \ré}",null]]]
+["rs","b# a",[["b# a",null]]]
+["json","={,+\\_0\": ru\\\\:\ré( \":",[["={,+\\_0",null],["\": ru\\\\:\ré( \"","string"],[":",null]]]
+["sh","}$@%>.;!adone \r{}echo",[["}",null],["$@","keyword"],["%>.;!adone \r{}",null],["echo","keyword"]]]
+["css","!@`}px%>-/(\n\r;@,😀'e%@vm;>u",[["!@`}px%>-/(\n\r;@,😀",null],["'e%@vm;>u","string"]]]
+["html","]]e_'x<a$&*",[["]]e_",null],["'x<a$&*","string"]]]
+["c","=}😀#\"@<'_:)|.+<$",[["=}😀#",null],["\"@<'_:)|.+<$","string"]]]
+["cpp","\n'<.{\\x#u @r/*\\ \ne",[["\n",null],["'<.{\\x#u @r/*\\ ","string"],["\ne",null]]]
+["java","1}{é\\|;`\r_\"\"\" ",[["1","number"],["}{é\\|;`\r_",null],["\"\"\" ","string"]]]
+["cs",";>b1@\" <\n",[[";>b1",null],["@\" <\n","string"]]]
+["sql","\r('''r`&x .{;--+\t`| .@a",[["\r(",null],["''","string"],["'r`&x .{;--+\t`| .@a","string"]]]
+["yaml"," : # )<a: é\n>r`*|x ",[[" : ",null],["# )<a: é","comment"],["\n>r`*|x ",null]]]
+["diff","f./ub f",[["f./ub f",null]]]
+["ansi"," |},r\t+('_ _4\t +xJ1",[[" |},r\t+('_ _4\t +xJ1",null]]]
+["js","e</]\\//(1_//> const",[["e</]\\",null],["//(1_//> const","comment"]]]
+["ts","typeu\\0\t&b=",[["typeu\\",null],["0","number"],["\t&b=",null]]]
+["go",";]{\"_+😀1>/0",[[";]{",null],["\"_+😀1>/0","string"]]]
+["py","rb:|)\r@<r1-1;>def",[["rb:|)\r@<r1-",null],["1","number"],[";>",null],["def","keyword"]]]
+["rs","\r>\r0\r<=]'*'a'/; r",[["\r>\r",null],["0","number"],["\r<=]",null],["'*'","string"],["a'/; r",null]]]
+["json",":'x-\t}[ =@",[[":'x-\t}[ =@",null]]]
+["sh",":done\n]><,< - }\"!/ ",[[":",null],["done","keyword"],["\n]><,< - }",null],["\"!/ ","string"]]]
+["css","`_\"",[["`_",null],["\"","string"]]]
+["html","='\n'\t% <!--a# +\\</-}*.",[["=",null],["'","string"],["\n",null],["'\t% <!--a# +\\</-}*.","string"]]]
+["c",":\n}b[&1# `/#include\n[[}int\t\n# ",[[":\n}b[&",null],["1","number"],["# `/",null],["#include","keyword"],["\n[[}",null],["int","keyword"],["\t\n# ",null]]]
+["cpp","& #if\r\r %!",[["& ",null],["#if","keyword"],["\r\r %!",null]]]
+["java","$ \"@😀😀\\é]& \\",[["$ ",null],["\"@😀😀\\é]& ","string"],["\\",null]]]
+["cs","{\"\"u=_#",[["{",null],["\"\"","string"],["u=_#",null]]]
+["sql",",=\\!a --!.-0&x\n{}\\  ",[[",=\\!a ",null],["--!.-0&x","comment"],["\n{}\\  ",null]]]
+["yaml","\"<  - ;@;]@_+- true<\t- \r(e",[["\"<  - ;@;]@_+- true<\t- \r(e","string"]]]
+["diff","\n@@0,diff --git ru\nx;\n+#/x#}|<e*é\n@@",[["\n",null],["@@0,diff --git ru","keyword"],["\nx;\n",null],["+#/x#}|<e*é","inserted"],["\n",null],["@@","keyword"]]]
+["ansi","@_@r<;J$e.e\n",[["@_@r<;J$e.e\n",null]]]
+["js","]",[["]",null]]]
+["ts","*<10\r$;\n`)\t0\n",[["*<",null],["10","number"],["\r$;\n",null],["`)\t0\n","string"]]]
+["go","$b;\n;*/😀b} }%\"<&x&\n",[["$b;\n;*/😀b} }%",null],["\"<&x&","string"],["\n",null]]]
+["py",")/\r\t%def|/-a&x==}\t",[[")/\r\t%",null],["def","keyword"],["|/-a&x==}\t",null]]]
+["rs",">1(b'-😀/\"b'\\*`(let",[[">",null],["1","number"],["(b'-😀/",null],["\"b'\\*`(let","string"]]]
+["json","!%a1xr\":true",[["!%a1xr",null],["\":true","string"]]]
+["sh","]{$é]  1\"|-\"`+ `u!;\nerx",[["]{$é]  ",null],["1","number"],["\"|-\"","string"],["`+ `u!;\nerx",null]]]
+["css"," ]/: b!margin:-axxmargin:e]@",[[" ]/: b!",null],["margin","keyword"],[":",null],["-axxmargin","keyword"],[":e]@",null]]]
+["html","fx&}[}",[["fx&}[}",null]]]
+["c","`0.",[["`",null],["0","number"],[".",null]]]
+["cpp","[-*#$<0-a/*😀-+ {",[["[-*#$<",null],["0","number"],["-a",null],["/*😀-+ {","comment"]]]
+["java","!/1&éu,\tclass=\n0&%b",[["!/",null],["1","number"],["&éu,\t",null],["class","keyword"],["=\n",null],["0","number"],["&%b",null]]]
+["cs","var% )|\n[é %!,\r[;&\n e_\n%/;",[["var","keyword"],["% )|\n[é %!,\r[;&\n e_\n%/;",null]]]
+["sql",";f}\n*eée",[[";f}\n*eée",null]]]
+["yaml"," a|+",[[" a|+",null]]]
+["diff",">(/\n\n-é,0[==<@é|1\t\\0 😀<",[[">(/\n\n",null],["-é,0[==<@é|1\t\\0 😀<","deleted"]]]
+["ansi","\u001b[31m|\\/{<\"38;5;b",[["|\\/{<\"38;5;b",null,"ansi-31"]]]
+["js","&;\"a|",[["&;",null],["\"a|","string"]]]
+["ts","x 1😀'\té'[  [1",[["x ",null],["1","number"],["😀",null],["'\té'","string"],["[  [",null],["1","number"]]]
+["go","#e<@\tu]e,]{,-😀\n}@*/é:",[["#e<@\tu]e,]{,-😀\n}@*/é:",null]]]
+["py","\r\"\"\"$\n>\"]+(<, r\n",[["\r",null],["\"\"","string"],["\"$","string"],["\n>",null],["\"]+(<, r","string"],["\n",null]]]
+["rs","1\"#\\< +\r= xb'😀,(😀\t'a'é%😀!",[["1","number"],["\"#\\< +\r= xb'😀,(😀\t'a'é%😀!","string"]]]
+["json","+😀:\t\t/;],@\tb😀\r<%(😀('",[["+😀:\t\t/;],@\tb😀\r<%(😀('",null]]]
+["sh","😀'{$x,$x\n+[",[["😀",null],["'{$x,$x","string"],["\n+[",null]]]
+["css","-",[["-",null]]]
+["html","<!DOCTYPE)u\\ &",[["<!DOCTYPE)u\\ &","keyword"]]]
+["c","*)/-&##eu`'\n# \\%{(",[["*)/-&#",null],["#eu","keyword"],["`",null],["'","string"],["\n# \\%{(",null]]]
+["cpp"," \r1a",[[" \r",null],["1a","number"]]]
+["java","\t` !-!",[["\t` !-!",null]]]
+["cs","|fe",[["|fe",null]]]
+["sql","(/SELECT \nxx|",[["(/",null],["SELECT","keyword"],[" \nxx|",null]]]
+["yaml"," \\é0x:",[[" \\é",null],["0x","keyword"],[":",null]]]
+["diff","\t ux,!,😀>f---({",[["\t ux,!,😀>f---({",null]]]
+["ansi","\u001b[_!\r[;`J\":*;:bb\\",[["!\r[;`J\":*;:bb\\",null]]]
+["js"," }@e\nconst@;/*+]éé\n+0",[[" }@e\n",null],["const","keyword"],["@;",null],["/*+]éé\n+0","comment"]]]
+["ts","(😀\t fe\n`${]/*-*(+\"-!type",[["(😀\t fe\n",null],["`${]/*-*(+\"-!type","string"]]]
+["go","_/*é,//",[["_",null],["/*é,//","comment"]]]
+["py","frx}{%0#'''+/}'x-_r!\\",[["frx}{%",null],["0","number"],["#'''+/}'x-_r!\\","comment"]]]
+["rs","'a']\\",[["'a'","string"],["]\\",null]]]
+["json","_😀!`,ax_}:@\": f}]{;ux",[["_😀!`,ax_}:@",null],["\": f}]{;ux","string"]]]
+["sh"," (\r|( [😀 )",[[" (\r|( [😀 )",null]]]
+["css","; fé <:>$\re!importantu\t",[["; fé <:>$\re",null],["!important","keyword"],["u\t",null]]]
+["html","\n\"!*b<!DOCTYPE\n< %e,e*\tu_\t-')0r@",[["\n",null],["\"!*b<!DOCTYPE","string"],["\n< %e,e*\tu_\t-",null],["')0r@","string"]]]
+["c"," .`😀(# <.] )(+;,",[[" .`😀(# <.] )(+;,",null]]]
+["cpp",";`.=0ef,.\r",[[";`.=",null],["0ef","number"],[",.\r",null]]]
+["java","a},",[["a},",null]]]
+["cs","var0f(:\rvar|&}éu(\n#ué",[["var0f(:\r",null],["var","keyword"],["|&}éu(\n#ué",null]]]
+["sql","'''\t\n,a)$ 😀]é0]/ )[:1;.\n",[["''","string"],["'\t","string"],["\n,a)$ 😀]é",null],["0","number"],["]/ )[:",null],["1","number"],[";.\n",null]]]
+["yaml","-,%r%! é+b{{😀0$*[\t\"=uu- [",[["-,%r%! é+b{{😀",null],["0","number"],["$*[\t",null],["\"=uu- [","string"]]]
+["diff","diff --git <\n('(\"\"&-\n@@ .}' ,|_!- ",[["diff --git <","keyword"],["\n('(\"\"&-\n",null],["@@ .}' ,|_!- ","keyword"]]]
+["ansi","`",[["`",null]]]
+["js","\" /*|'b/).!",[["\" /*|'b/).!","string"]]]
+["ts","{([>*a(0=\r$e//type#0",[["{([>*a(",null],["0","number"],["=\r$e",null],["//type#0","comment"]]]
+["go","😀}/funcé.func\r<''/& xu_=",[["😀}/",null],["func","keyword"],["é.",null],["func","keyword"],["\r<",null],["''","string"],["/& xu_=",null]]]
+["py","0|#r0\rx$\"x\"\"\"/> \n\n!;f",[["0","number"],["|",null],["#r0\rx$\"x\"\"\"/> ","comment"],["\n\n!;f",null]]]
+["rs","é`'};|\"\tu&b' ,,. \n/",[["é`'};|",null],["\"\tu&b' ,,. ","string"],["\n/",null]]]
+["json","#😀\t😀",[["#😀\t😀",null]]]
+["sh"," @\n",[[" @\n",null]]]
+["css","margin:\r`\t@`#fff",[["margin","keyword"],[":\r`\t@`",null],["#fff","number"]]]
+["html","/<!DOCTYPE'$<//+<!--",[["/",null],["<!DOCTYPE'$<//+<!--","keyword"]]]
+["c","1[]",[["1","number"],["[]",null]]]
+["cpp","1\\<,1=;,\"%$`) =`!é>$",[["1","number"],["\\<,",null],["1","number"],["=;,",null],["\"%$`) =`!é>$","string"]]]
+["java","\",)_f/{` \\==..",[["\",)_f/{` \\==..","string"]]]
+["cs","e😀",[["e😀",null]]]
+["sql","\nf",[["\nf",null]]]
+["yaml","/|key:",[["/|",null],["key","keyword"],[":",null]]]
+["diff",".'\tdiff --git ++++%",[[".'\tdiff --git ++++%",null]]]
+["ansi",",a\u001b[0mu\u001b[0mm😀* *'/\n$é%a`'(+a<",[[",aum😀* *'/\n$é%a`'(+a<",null]]]
+["js","😀e+u*/*/u+",[["😀e+u*",null],["/*/u+","comment"]]]
+["ts","//@\t:)/",[["//@\t:)/","comment"]]]
+["go","u)[😀r",[["u)[😀r",null]]]
+["py",";(&\"\n=)\t-\n}-'''!\n@(@!def]",[[";(&",null],["\"","string"],["\n=)\t-\n}-",null],["''","string"],["'!","string"],["\n@(@!",null],["def","keyword"],["]",null]]]
+["rs",";u\n{&\n}+0)[f 'a'r  $ _]",[[";u\n{&\n}+",null],["0","number"],[")[f ",null],["'a'","string"],["r  $ _]",null]]]
+["json","!\r1é+xr\n(\néx \r",[["!\r",null],["1","number"],["é+xr\n(\néx \r",null]]]
+["sh","|`!>,]echof f/,\nu${<@",[["|`!>,]echof f/,\nu${<@",null]]]
+["css","\n)😀 1.'x+|+[margin:@mediaf;",[["\n)😀 ",null],["1.","number"],["'x+|+[margin:@mediaf;","string"]]]
+["html"," \\# 'é;😀_\r](é😀!😀.1  ;-;-",[[" \\# ",null],["'é;😀_\r](é😀!😀.1  ;-;-","string"]]]
+["c","@\t\"/\\{<*11",[["@\t",null],["\"/\\{<*11","string"]]]
+["cpp","% (%$& _ \"",[["% (%$& _ ",null],["\"","string"]]]
+["java","($",[["($",null]]]
+["cs","+\"",[["+",null],["\"","string"]]]
+["sql","#@é!,{,SELECT:Or]}>}(!$",[["#@é!,{,",null],["SELECT","keyword"],[":",null],["Or","keyword"],["]}>}(!$",null]]]
+["yaml","true(",[["true","keyword"],["(",null]]]
+["diff","u a@;😀}1]-f+++\n@@1u\n@@b.(",[["u a@;😀}1]-f+++\n",null],["@@1u","keyword"],["\n",null],["@@b.(","keyword"]]]
+["ansi","'(e\\#'b<@$",[["'(e\\#'b<@$",null]]]
+["js","| e+[é,}|;",[["| e+[é,}|;",null]]]
+["ts","] ]+u'fa)r-😀 u!1",[["] ]+u",null],["'fa)r-😀 u!1","string"]]]
+["go",",|\\@\n=%\r(>|\n&\nx\\_/*@",[[",|\\@\n=%\r(>|\n&\nx\\_",null],["/*@","comment"]]]
+["py","\"\"\"1 ( #=",[["\"\"","string"],["\"1 ( #=","string"]]]
+["rs","#'a': =\r0 1\t\n bfr#{=\t#'a'",[["#",null],["'a'","string"],[": =\r",null],["0","number"],[" ",null],["1","number"],["\t\n bfr#{=\t#",null],["'a'","string"]]]
+["json","\":e%0baa_.}@ 😀)!x.>`f%>)",[["\":e%0baa_.}@ 😀)!x.>`f%>)","string"]]]
+["sh","<'a`😀echou\r\r :f@😀!!!\n!`",[["<",null],["'a`😀echou\r\r :f@😀!!!","string"],["\n!`",null]]]
+["css","😀_\r'=-\t;u+|][/+!{\r 😀 #fff#+",[["😀_\r",null],["'=-\t;u+|][/+!{\r 😀 #fff#+","string"]]]
+["html","$: +fu>u}.<!--+x&\\) 10\n{",[["$: +fu>u}.",null],["<!--+x&\\) 10\n{","comment"]]]
+["c","-@\"\n//u`!\n ]\n:#->}",[["-@",null],["\"","string"],["\n",null],["//u`!","comment"],["\n ]\n:#->}",null]]]
+["cpp","|]_/<|é/*@b0%\r@e",[["|]_/<|é",null],["/*@b0%\r@e","comment"]]]
+["java","\n\"\"\"b\r:`\t.>a% =.]\r;\"\"\"\n,",[["\n",null],["\"\"\"b\r:`\t.>a% =.]\r;\"\"\"","string"],["\n,",null]]]
+["cs","e\"\"r;#e(= {=#@u<\"\"[!:x,\t",[["e",null],["\"\"","string"],["r;#e(= {=#@u<",null],["\"\"","string"],["[!:x,\t",null]]]
+["sql","b`--{>%> /_#* 0%`( ]SELECT.u&:",[["b`",null],["--{>%> /_#* 0%`( ]SELECT.u&:","comment"]]]
+["yaml","true`@!",[["true","keyword"],["`@!",null]]]
+["diff","<(\n\"",[["<(\n\"",null]]]
+["ansi","*<",[["*<",null]]]
+["js","{bif/#,< //*",[["{bif/#,< ",null],["//*","comment"]]]
+["ts","<numberé_",[["<",null],["number","keyword"],["é_",null]]]
+["go","#\n😀/\t<%#[",[["#\n😀/\t<%#[",null]]]
+["py","a",[["a",null]]]
+["rs","()",[["()",null]]]
+["json"," $`x",[[" $`x",null]]]
+["sh","*>${,1%",[["*>${,",null],["1","number"],["%",null]]]
+["css","`)> ms. _]]r>xa@",[["`)> ms. _]]r>xa@",null]]]
+["html","%('&\nu",[["%(",null],["'&","string"],["\nu",null]]]
+["c","f ",[["f ",null]]]
+["cpp","= /*@/\":\"\n",[["= ",null],["/*@/\":\"\n","comment"]]]
+["java","_%!&,\"\"\"e@],:0/\nx`=\n\r] 0",[["_%!&,",null],["\"\"\"e@],:0/\nx`=\n\r] 0","string"]]]
+["cs","-$ \"'&x,!\t/#",[["-$ ",null],["\"'&x,!\t/#","string"]]]
+["sql"," \n\"\n-+)#>`- a %",[[" \n",null],["\"","string"],["\n-+)#>`- a %",null]]]
+["yaml"," ;&`u0\t|é_ba`'>r",[[" ;&`u0\t|é_ba`'>r",null]]]
+["diff","e\\(u\n+<%}+=\t",[["e\\(u\n",null],["+<%}+=\t","inserted"]]]
+["ansi","[-",[["[-",null]]]
+["js","é aconst#;=)",[["é aconst#;=)",null]]]
+["ts","-#b \n@e:,|#'a",[["-#b \n@e:,|#",null],["'a","string"]]]
+["go","=aa('}_'😀f\r: /*.//😀}@\\\n \n@",[["=aa(",null],["'}_'","string"],["😀f\r: ",null],["/*.//😀}@\\\n \n@","comment"]]]
+["py","\" é*+ &/@ r\t'''`e_>'/!-",[["\" é*+ &/@ r\t'''`e_>'/!-","string"]]]
+["rs","!>'a'let",[["!>",null],["'a'","string"],["let","keyword"]]]
+["json","f $[`b'<_`!xx}}>\n\r true\t",[["f $[`b'<_`!xx}}>\n\r ",null],["true","keyword"],["\t",null]]]
+["sh","r\" )a.>+<u.!@}-ae%$x",[["r",null],["\" )a.>+<u.!@}-ae%$x","string"]]]
+["css","-}\n\r`.x+)!%\n\\ ",[["-}\n\r`.x+)!%\n\\ ",null]]]
+["html","<-->[. %`#;{<!DOCTYPE'é&<!--& r0>x{;",[["<-->[. %`#;{",null],["<!DOCTYPE'é&<!--& r0>","keyword"],["x{;",null]]]
+["c",",;<=(>e{_@.'😀%( r%\n\t[{;",[[",;<=(>e{_@.",null],["'😀%( r%","string"],["\n\t[{;",null]]]
+["cpp","é, }!`$class",[["é, }!`$class",null]]]
+["java","@@\\u*{\n%\"\\<]&&+u[-class,",[["@@\\u*{\n%",null],["\"\\<]&&+u[-class,","string"]]]
+["cs","r|/({'ée*#`=>\rf",[["r|/({",null],["'ée*#`=>\rf","string"]]]
+["sql","\tb 11]<}!\\ =",[["\tb ",null],["11","number"],["]<}!\\ =",null]]]
+["yaml","!\"0[@",[["!",null],["\"0[@","string"]]]
+["diff"," x\"\n+\te\n-`",[[" x\"\n",null],["+\te","inserted"],["\n",null],["-`","deleted"]]]
+["ansi","!😀r\u001b\\038;5;\r#|\\rr!+J",[["!😀r\u001b\\038;5;\r#|\\rr!+J",null]]]
+["js","x${|u{",[["x${|u{",null]]]
+["ts","number)/r(-f u: \t é,r\"({$",[["number","keyword"],[")/r(-f u: \t é,r",null],["\"({$","string"]]]
+["go","'e\r //|=\t`xa#\néé `&.é``😀u",[["'e\r //|=\t`xa#","string"],["\néé ",null],["`&.é`","string"],["`😀u","string"]]]
+["py","}: { 0:b}e'''*]érb`é<  |😀]r",[["}: { ",null],["0","number"],[":b}e",null],["''","string"],["'*]érb`é<  |😀]r","string"]]]
+["rs","a=\n{;é>\r]<b[e=0'}=\tu'a'b'b*",[["a=\n{;é>\r]<b[e=",null],["0","number"],["'}=\tu",null],["'a'","string"],["b'b*",null]]]
+["json","[_u)`\\#{0 '\\ * (\tnull,-\n,*:",[["[_u)`\\#{",null],["0","number"],[" '\\ * (\t",null],["null","keyword"],[",-\n,*:",null]]]
+["sh","done%/\n-\r",[["done","keyword"],["%/\n-\r",null]]]
+["css"," é 1=\\",[[" é ",null],["1","number"],["=\\",null]]]
+["html","\n",[["\n",null]]]
+["c","\r%%\t=|[1.int.\r/int{ \n=\">int)%b",[["\r%%\t=|[",null],["1","number"],[".",null],["int","keyword"],[".\r/",null],["int","keyword"],["{ \n=",null],["\">int)%b","string"]]]
+["cpp","(%!_bu\n[1]/_=1b#!e",[["(%!_bu\n[",null],["1","number"],["]/_=",null],["1b","number"],["#!e",null]]]
+["java","$\r\ne\n0|,&\r_",[["$\r\ne\n",null],["0","number"],["|,&\r_",null]]]
+["cs","*@'%b&+",[["*@",null],["'%b&+","string"]]]
+["sql","!`f eb",[["!`f eb",null]]]
+["yaml","&>\r`%- key:#r'`- !- ",[["&>\r`%- key:#r'`- !- ",null]]]
+["diff"," ",[[" ",null]]]
+["ansi","`%/{b1r\nr1b=\u001b",[["`%/{b1r\nr1b=\u001b",null]]]
+["js","`",[["`","string"]]]
+["ts","/*:",[["/*:","comment"]]]
+["go","/u<&",[["/u<&",null]]]
+["py","b/u|<=:ue+; |",[["b/u|<=:ue+; |",null]]]
+["rs","-)😀:f/&let0<<],]}(\"$'_\n-a&",[["-)😀:f/&let0<<],]}(",null],["\"$'_","string"],["\n-a&",null]]]
+["json","-null",[["-",null],["null","keyword"]]]
+["sh",";a._=.+u%.<;  echo,",[[";a._=.+u%.<;  ",null],["echo","keyword"],[",",null]]]
+["css"," !b\\",[[" !b\\",null]]]
+["html","\n a, e>",[["\n a, e>",null]]]
+["c",")",[[")",null]]]
+["cpp","class-+1<",[["class","keyword"],["-+",null],["1","number"],["<",null]]]
+["java","\t0e@</ \t\\f } r+e",[["\t",null],["0e","number"],["@</ \t\\f } r+e",null]]]
+["cs",";r(\n&\t \"\n  *e%<[,.-😀\n\t ",[[";r(\n&\t ",null],["\"","string"],["\n  *e%<[,.-😀\n\t ",null]]]
+["sql","SELECTax\\x😀{''}1\\] ",[["SELECTax\\x😀{",null],["''","string"],["}",null],["1","number"],["\\] ",null]]]
+["yaml","- .\r 1_x,%u`}\":],- b*key:$$ : ",[["- .\r ",null],["1_x","number"],[",%u`}",null],["\":],- b*key:$$ : ","string"]]]
+["diff","\n+ *\n}*index a*",[["\n",null],["+ *","inserted"],["\n}*index a*",null]]]
+["ansi","a",[["a",null]]]
+["js","_\"f*;\naconsté \\ !@-\"1#:const/*{0x",[["_",null],["\"f*;","string"],["\naconsté \\ !@-",null],["\"1#:const/*{0x","string"]]]
+["ts","\r\\ )(\\$",[["\r\\ )(\\$",null]]]
+["go","/a'\r@b.``>`/_)r`//r",[["/a",null],["'\r@b.``>`/_)r`//r","string"]]]
+["py"," |\\,",[[" |\\,",null]]]
+["rs","u\n&\n |b'.x )a'a' xr1",[["u\n&\n |b'.x )a",null],["'a'","string"],[" xr1",null]]]
+["json","\rnull +é`'\t😀!]**0\t=a!}_",[["\r",null],["null","keyword"],[" +é`'\t😀!]**",null],["0","number"],["\t=a!}_",null]]]
+["sh","_0={()\\ ]`(é ",[["_0={()\\ ]`(é ",null]]]
+["css"," ):_#ms",[[" ):_#ms",null]]]
+["html","%><!-- <!DOCTYPE-<u😀-->-😀\\<x[:`*|(<!--a",[["%>",null],["<!-- <!DOCTYPE-<u😀-->","comment"],["-😀\\",null],["<x","keyword"],["[:`*|(",null],["<!--a","comment"]]]
+["c","`_0'>)$ 1//`1&\t@|@`'😀<",[["`_0",null],["'>)$ 1//`1&\t@|@`'","string"],["😀<",null]]]
+["cpp","&b}u\r _%;,u-u>b\\$\"]éxu",[["&b}u\r _%;,u-u>b\\$",null],["\"]éxu","string"]]]
+["java","\r--1é😀\"%",[["\r--",null],["1","number"],["é😀",null],["\"%","string"]]]
+["cs","r )#\t@é1",[["r )#\t@é",null],["1","number"]]]
+["sql","\\,=>\t \"#!@--1",[["\\,=>\t ",null],["\"#!@--1","string"]]]
+["yaml","<`",[["<`",null]]]
+["diff","_",[["_",null]]]
+["ansi","b\u001b[@%{=!:\t\"={😀%'! ;#  /@",[["b%{=!:\t\"={😀%'! ;#  /@",null]]]
+["js","<[*//) #\n]` [&<\\a (\t 😀",[["<[*",null],["//) #","comment"],["\n]",null],["` [&<\\a (\t 😀","string"]]]
+["ts","😀 ",[["😀 ",null]]]
+["go","!`//1😀/*#{}b,=x\n&(b}é#*/ r:",[["!",null],["`//1😀/*#{}b,=x\n&(b}é#*/ r:","string"]]]
+["py","'''",[["''","string"],["'","string"]]]
+["rs","_(r)+😀",[["_(r)+😀",null]]]
+["json","*(:;0#😀0;f.;f\nx1_(",[["*(:;",null],["0","number"],["#😀",null],["0","number"],[";f.;f\nx1_(",null]]]
+["sh","b%f-*\\.\r<",[["b%f-*\\.\r<",null]]]
+["css","margin:{$+vm!important%px@$#+#😀#fff@-.)[@media+é",[["margin","keyword"],[":{$+vm",null],["!important","keyword"],["%px@$#+#😀",null],["#fff","number"],["@-","keyword"],[".)[",null],["@media","keyword"],["+é",null]]]
+["html","`0u(>0  <!DOCTYPE,;\n",[["`0u(>0  ",null],["<!DOCTYPE,;","keyword"],["\n",null]]]
+["c"," >",[[" >",null]]]
+["cpp","!: )class'`'é\n\\:,%_#![",[["!: )",null],["class","keyword"],["'`'","string"],["é\n\\:,%_#![",null]]]
+["java","&{\t>$a$_ ;&x\\}\r,",[["&{\t>$a$_ ;&x\\}\r,",null]]]
+["cs","😀\"}_e$\t*\n:varf@\"&\tr:. '_*",[["😀",null],["\"}_e$\t*","string"],["\n:varf",null],["@\"&\tr:. '_*","string"]]]
+["sql","😀!\t<<}x\r|##f\">!,1---bOr ",[["😀!\t<<}x\r|##f",null],["\">!,1---bOr ","string"]]]
+["yaml","{%; $",[["{%; $",null]]]
+["diff","u\\x\n@@$=< u",[["u\\x\n",null],["@@$=< u","keyword"]]]
+["ansi","\n",[["\n",null]]]
+["js",":]  \r<> 1 #\r `_]f!",[[":]  \r<> ",null],["1","number"],[" #\r ",null],["`_]f!","string"]]]
+["ts","[!>+.|r|é0 u<,>$number/%\nx",[["[!>+.|r|é",null],["0","number"],[" u<,>$number/%\nx",null]]]
+["go","$.`0.=func<)\\#f/f!-",[["$.",null],["`0.=func<)\\#f/f!-","string"]]]
+["py","fr0\\frfr\n./1e\r@=1",[["fr0\\frfr\n./",null],["1e","number"],["\r@=",null],["1","number"]]]
+["rs","x`+}-|b':`\n&} ,\"#&!\\  a\"#}0",[["x`+}-|b':`\n&} ,",null],["\"#&!\\  a\"","string"],["#}",null],["0","number"]]]
+["json","null \r1\t'+e\r${",[["null","keyword"],[" \r",null],["1","number"],["\t'+e\r${",null]]]
+["sh","\nb #`",[["\nb ",null],["#`","comment"]]]
+["css","!important +u\n/\n 0%$[fvm@media)<!1",[["!important","keyword"],[" +u\n/\n ",null],["0%","number"],["$[fvm",null],["@media","keyword"],[")<!",null],["1","number"]]]
+["html","<!--a-\"|1*&#</>b`_\\\n\"&",[["<!--a-\"|1*&#</>b`_\\\n\"&","comment"]]]
+["c","b\rf b\t1  fa:/`",[["b\rf b\t",null],["1","number"],["  fa:/`",null]]]
+["cpp",".'$_},\t]:#if=)%|/*)#if\n$/'e",[[".",null],["'$_},\t]:#if=)%|/*)#if","string"],["\n$/",null],["'e","string"]]]
+["java","\"\"\"r@",[["\"\"\"r@","string"]]]
+["cs","/(var)0[@\"-**:}> u +%",[["/(",null],["var","keyword"],[")",null],["0","number"],["[",null],["@\"-**:}> u +%","string"]]]
+["sql","Or\nx]:e",[["Or","keyword"],["\nx]:e",null]]]
+["yaml","/\n!'x=1\\{f#\nu>$😀\"",[["/\n!'x=",null],["1","number"],["\\{f#\nu>$😀",null],["\"","string"]]]
+["diff",")<&index  \r+++ \té<e_\n@@xu",[[")<&index  \r",null],["+++ \té<e_","keyword"],["\n",null],["@@xu","keyword"]]]
+["ansi","&\u001b],\n \n$'/_,\"a\u001b[ 4\n\u001b[",[["&\u001b],\n \n$'/_,\"a\u001b[ 4\n\u001b[",null]]]
+["js","!#f.e+const /*+]é*0xr=<*/",[["!#f.e+",null],["const","keyword"],[" ",null],["/*+]é*0xr=<*/","comment"]]]
+["ts","a+*/x@''//`={\n.0\r*\t}\"",[["a+*/x@",null],["''","string"],["//`={","comment"],["\n.",null],["0","number"],["\r*\t}",null],["\"","string"]]]
+["go","*\"//`func>/x )/*/rfunc😀 r\")a",[["*",null],["\"//`func>/x )/*/rfunc😀 r\"","string"],[")a",null]]]
+["py",">(def>|\t,;x 0!,0'def\t'*1\n! ",[[">(",null],["def","keyword"],[">|\t,;x ",null],["0","number"],["!,",null],["0","number"],["'def\t'","string"],["*",null],["1","number"],["\n! ",null]]]
+["rs",",`e]eb'' \t`\r ",[[",`e]eb'' \t`\r ",null]]]
+["json","+/[*(<+ \n$=\":`",[["+/[*(<+ \n$=",null],["\":`","string"]]]
+["sh","*",[["*",null]]]
+["css","=!important,😀-- -a\\!importantéxmargin:.!é!important\\ur 😀e",[["=",null],["!important","keyword"],[",😀-- -a\\",null],["!important","keyword"],["é",null],["xmargin","keyword"],[":.!é",null],["!important","keyword"],["\\ur 😀e",null]]]
+["html","\r[[ @<ab:b<!DOCTYPEe\na&'\\}b ",[["\r[[ @",null],["<ab:b","keyword"],["<!DOCTYPEe","keyword"],["\na&",null],["'\\}b ","string"]]]
+["c",":\n1u#include +<=!😀#include/|e#\"## ",[[":\n",null],["1u","number"],["#include","keyword"],[" +<=!😀",null],["#include","keyword"],["/|e#",null],["\"## ","string"]]]
+["cpp","_ '=é  }f,]\"%#if|  e=)=` $",[["_ ",null],["'=é  }f,]\"%#if|  e=)=` $","string"]]]
+["java","*1a\\x)#,x$e*]+$",[["*",null],["1a","number"],["\\x)#,x$e*]+$",null]]]
+["cs","@\"\")\n =&:;%*=\n<$:\\< #$`e ",[["@\"\"","string"],[")\n =&:;%*=\n<$:\\< #$`e ",null]]]
+["sql","''$+0)r=+!! :",[["''","string"],["$+",null],["0","number"],[")r=+!! :",null]]]
+["yaml","\n@)#' =é!",[["\n@)#' =é!",null]]]
+["diff","#diff --git $f!f\tré  \n+|0<1*\t\t_ ---\n\r",[["#diff --git $f!f\tré  \n",null],["+|0<1*\t\t_ ---","inserted"],["\n\r",null]]]
+["ansi","]&,*\\1",[["]&,*\\1",null]]]
+["js",";0x//\n10xiffe==!r",[[";",null],["0x","number"],["//","comment"],["\n",null],["10xiffe","number"],["==!r",null]]]
+["ts","<)` ue{@\tf)-😀0 `b",[["<)",null],["` ue{@\tf)-😀0 `","string"],["b",null]]]
+["go","#x<;\n,b,😀&_x$#`[r,:",[["#x<;\n,b,😀&_x$#",null],["`[r,:","string"]]]
+["py","]rfr\\]+%`_}a:",[["]rfr\\]+%`_}a:",null]]]
+["rs","=,>( 😀f b'\nf;0|e00",[["=,>( 😀f b'\nf;",null],["0","number"],["|e00",null]]]
+["json","😀!!|\n@u\n]",[["😀!!|\n@u\n]",null]]]
+["sh","$x f{_\\",[["$x","keyword"],[" f{_\\",null]]]
+["css","`\\)#(xa\r\\[\ré&># ;*r",[["`\\)#(xa\r\\[\ré&># ;*r",null]]]
+["html","<!--%\t\t/> [<a",[["<!--%\t\t/> [<a","comment"]]]
+["c"," 😀$be_\r0😀:- $f# [# },[\té[",[[" 😀$be_\r",null],["0","number"],["😀:- $f# [# },[\té[",null]]]
+["cpp","#;.>}*é\n!<#(\t!`]",[["#;.>}*é\n!<#(\t!`]",null]]]
+["java","!\n\n;`0u\re x",[["!\n\n;`",null],["0u","number"],["\re x",null]]]
+["cs","é{\t\"\"\t-})[\"\n",[["é{\t",null],["\"\"","string"],["\t-})[",null],["\"","string"],["\n",null]]]
+["sql","(1 \n &\re\"[",[["(",null],["1","number"],[" \n &\re",null],["\"[","string"]]]
+["yaml","1$$uf: e\n:*)r# \t\"",[["1","number"],["$$uf: e\n:*)r# \t",null],["\"","string"]]]
+["diff","\r};\" \nbé! (&\\+++/.index ",[["\r};\" \nbé! (&\\+++/.index ",null]]]
+["ansi","+raé{_)",[["+raé{_)",null]]]
+["js","{const\t",[["{",null],["const","keyword"],["\t",null]]]
+["ts","(",[["(",null]]]
+["go","@>*",[["@>*",null]]]
+["py","<}fu\nrx😀1!%$_1!=urb",[["<}fu\nrx😀",null],["1","number"],["!%$_1!=urb",null]]]
+["rs","\n{1)b' fé$$=&))r",[["\n{",null],["1","number"],[")b' fé$$=&))r",null]]]
+["json","!a!b<`true",[["!a!b<`",null],["true","keyword"]]]
+["sh","echo/$ \n.]$&{>f'= \té}:a#]\n",[["echo","keyword"],["/$ \n.]$&{>f",null],["'= \té}:a#]","string"],["\n",null]]]
+["css","\nx\\]\\/0margin::margin:vm\n",[["\nx\\]\\/",null],["0","number"],["margin","keyword"],["::",null],["margin","keyword"],[":vm\n",null]]]
+["html","@>f/r@x{ }\r}",[["@>f/r@x{ }\r}",null]]]
+["c","+*\\:.-\n\\: \t@f+;<int[int% *",[["+*\\:.-\n\\: \t@f+;<",null],["int","keyword"],["[",null],["int","keyword"],["% *",null]]]
+["cpp","/\r+ `%<(;\n",[["/\r+ `%<(;\n",null]]]
+["java","-_!*e++ =😀$<r 0\n1\r!é",[["-_!*e++ =😀$<r ",null],["0","number"],["\n",null],["1","number"],["\r!é",null]]]
+["cs","\nfu:'r😀<@=)b",[["\nfu:",null],["'r😀<@=)b","string"]]]
+["sql",")!/&f '' \r:_,{😀=< } \te{",[[")!/&f ",null],["''","string"],[" \r:_,{😀=< } \te{",null]]]
+["yaml","-=$(\n",[["-=$(\n",null]]]
+["diff","&$\ra,r:index \n@@u &\n@@,!/",[["&$\ra,r:index \n",null],["@@u &","keyword"],["\n",null],["@@,!/","keyword"]]]
+["ansi","$4>😀'=);\n'\u001b}}4!ax<*",[["$4>😀'=);\n'\u001b}}4!ax<*",null]]]
+["js","#//*/b\\ ",[["#",null],["//*/b\\ ","comment"]]]
+["ts","&\\$} x @ @\\<>]&.%\"",[["&\\$} x @ @\\<>]&.%",null],["\"","string"]]]
+["go","$*/:",[["$*/:",null]]]
+["py","'''\\({\r,b`def;|u'\ne1_x é`",[["''","string"],["'\\({\r,b`def;|u'","string"],["\ne1_x é`",null]]]
+["rs",";\n\"#[😀xf1\t%  e\r{0#'a'\n_",[[";\n",null],["\"#[😀xf1\t%  e\r{0#'a'","string"],["\n_",null]]]
+["json"," >",[[" >",null]]]
+["sh","echo)0$xdone<#<#{< ",[["echo","keyword"],[")",null],["0","number"],["$xdone","keyword"],["<",null],["#<#{< ","comment"]]]
+["css","{%\\!ux#*!px`ux#fff@media\\$e😀1",[["{%\\!ux#*!px`ux",null],["#fff","number"],["@media","keyword"],["\\$e😀",null],["1","number"]]]
+["html"," <a11\t.<a;]*u[(r<+0{[",[[" ",null],["<a11","keyword"],["\t.",null],["<a","keyword"],[";]*u[(r<+0{[",null]]]
+["c","\r😀>%{e.# éa' <e>;+ue#,0xf",[["\r😀>%{e.# éa",null],["' <e>;+ue#,0xf","string"]]]
+["cpp","\t _ ,) >f[\n[_%,:éb r&",[["\t _ ,) >f[\n[_%,:éb r&",null]]]
+["java","{!xclass",[["{!xclass",null]]]
+["cs","]#;&>-\tf*\"\"",[["]#;&>-\tf*",null],["\"\"","string"]]]
+["sql","😀u\n1\nSELECT r@\\  a,\r,#0(Oref",[["😀u\n",null],["1","number"],["\n",null],["SELECT","keyword"],[" r@\\  a,\r,#",null],["0","number"],["(Oref",null]]]
+["yaml",")+#true\\a[",[[")+#",null],["true","keyword"],["\\a[",null]]]
+["diff","r",[["r",null]]]
+["ansi","e\n\r  >`=1 >-\u001b[31m😀 =\u001b[31m0*e14 ",[["e\n\r  >`=1 >-",null],["😀 =0*e14 ",null,"ansi-31"]]]
+["js","😀%😀!r \n}/f0x{)*/|0,%'+'",[["😀%😀!r \n}/f0x{)*/|",null],["0","number"],[",%",null],["'+'","string"]]]
+["ts",":'😀%@é)=0numberbu!\"",[[":",null],["'😀%@é)=0numberbu!\"","string"]]]
+["go","b*.func|<",[["b*.",null],["func","keyword"],["|<",null]]]
+["py"," \n{}_ \"\"\"|",[[" \n{}_ ",null],["\"\"","string"],["\"|","string"]]]
+["rs","e\t{éf\rb]\r fx\tb,!)r#",[["e\t{éf\rb]\r fx\tb,!)r#",null]]]
+["json","\n\n]| |f@=/u",[["\n\n]| |f@=/u",null]]]
+["sh",">+\n (\n'|${&[${-\r echo\nrf)\n&",[[">+\n (\n",null],["'|${&[${-\r echo","string"],["\nrf)\n&",null]]]
+["css"," -ums",[[" -ums",null]]]
+["html","\\ \rx r,-@{\n <!--;",[["\\ \rx r,-@{\n ",null],["<!--;","comment"]]]
+["c",",u$",[[",u$",null]]]
+["cpp","*<😀0[",[["*<😀",null],["0","number"],["[",null]]]
+["java","\n*@#*😀$\"\"\"é",[["\n*@#*😀$",null],["\"\"\"é","string"]]]
+["cs","é; `fvar+0,;0}{var\"\"[\"",[["é; `fvar+",null],["0","number"],[",;",null],["0","number"],["}{",null],["var","keyword"],["\"\"","string"],["[",null],["\"","string"]]]
+["sql"," ée&a(@/1@ u'$Or_>\n",[[" ée&a(@/",null],["1","number"],["@ u",null],["'$Or_>","string"],["\n",null]]]
+["yaml",",ré\t+\"\nb&ub) !./x! *",[[",ré\t+",null],["\"","string"],["\nb&ub) !./x! *",null]]]
+["diff","-u\n-+++😀fa$_index @% r",[["-u","deleted"],["\n",null],["-+++😀fa$_index @% r","deleted"]]]
+["ansi","\u001b[>!/0!uu(!*1;%\u001b[0m($ .0é\"",[["\u001b[>!/0!uu(!*1;%($ .0é\"",null]]]
+["js","_0😀const\rxf\r|*/const",[["_0😀",null],["const","keyword"],["\rxf\r|*/",null],["const","keyword"]]]
+["ts","$\n\t=0\r @1,'.== e;ab`",[["$\n\t=",null],["0","number"],["\r @",null],["1","number"],[",",null],["'.== e;ab`","string"]]]
+["go","\n: f;\t#{$,]e]u/\r\"|@+!u+",[["\n: f;\t#{$,]e]u/\r",null],["\"|@+!u+","string"]]]
+["py",",]😀$-_%;)0\n) rb'''/%<\n",[[",]😀$-_%;)",null],["0","number"],["\n) ",null],["rb''","string"],["'/%<","string"],["\n",null]]]
+["rs","\n*\r1.%😀,u >r#e. :éa}a(@",[["\n*\r",null],["1","number"],[".%😀,u >r#e. :éa}a(@",null]]]
+["json","`}'😀e|[😀.!; (é#\r$\t<😀",[["`}'😀e|[😀.!; (é#\r$\t<😀",null]]]
+["sh","]#$",[["]",null],["#$","comment"]]]
+["css","margin:-",[["margin","keyword"],[":-",null]]]
+["html",". ;\n`%+*11<a\\+<a<!DOCTYPE\r\"{r}",[[". ;\n`%+*11",null],["<a","keyword"],["\\+",null],["<a","keyword"],["<!DOCTYPE\r\"{r}","keyword"]]]
+["c","%\t*)",[["%\t*)",null]]]
+["cpp",".x {)\\,\r`  &x* u(|",[[".x {)\\,\r`  &x* u(|",null]]]
+["java","\n0e>&=\n",[["\n",null],["0e","number"],[">&=\n",null]]]
+["cs"," é%;|e'*\n}:ba@`\t😀a0`",[[" é%;|e",null],["'*","string"],["\n}:ba@`\t😀a0`",null]]]
+["sql","/ }\\ é* -]SELECTu * & ",[["/ }\\ é* -]SELECTu * & ",null]]]
+["yaml","😀#|\\😀",[["😀#|\\😀",null]]]
+["diff","{{\t😀\r\n-+++index bu0+++`#&",[["{{\t😀\r\n",null],["-+++index bu0+++`#&","deleted"]]]
+["ansi","++\u001b[31m0\u001b[31m]|<",[["++",null],["0]|<",null,"ansi-31"]]]
+["js",">\\e 0) ,_😀",[[">\\e ",null],["0","number"],[") ,_😀",null]]]
+["ts","+(r@@{'{a\r.%;x\\ (é{e):\n",[["+(r@@{",null],["'{a\r.%;x\\ (é{e):","string"],["\n",null]]]
+["go","|0e+",[["|",null],["0e","number"],["+",null]]]
+["py","@<fra]",[["@<fra]",null]]]
+["rs","`",[["`",null]]]
+["json","_'! true 😀=(x ,`]e\\ ",[["_'! ",null],["true","keyword"],[" 😀=(x ,`]e\\ ",null]]]
+["sh","b-_<\"= a,/done",[["b-_<",null],["\"= a,/done","string"]]]
+["css","\" -a!0.]0+@",[["\" -a!0.]0+@","string"]]]
+["html","\n</\né\n1([|{%b</",[["\n</\né\n1([|{%b</",null]]]
+["c","@//{}*bx;{/r *%au*$!u//$)# ",[["@",null],["//{}*bx;{/r *%au*$!u//$)# ","comment"]]]
+["cpp","/: *.\n_+ <f+[b\r(x {",[["/: *.\n_+ <f+[b\r(x {",null]]]
+["java","@ {",[["@ {",null]]]
+["cs","b_< u\n1varr .\\\n # \t\r]1",[["b_< u\n",null],["1varr","number"],[" .\\\n # \t\r]",null],["1","number"]]]
+["sql"," xaf\n.e+`--%é*é \n",[[" xaf\n.e+`",null],["--%é*é ","comment"],["\n",null]]]
+["yaml","- : %#;b>",[["-","keyword"],[" : %#;b>",null]]]
+["diff",";<}index <-@---,f(|e}&)&r&é",[[";<}index <-@---,f(|e}&)&r&é",null]]]
+["ansi",":b",[[":b",null]]]

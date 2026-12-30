@@ -13,6 +13,7 @@
 //! `.msg-codeblock`). GPUI text runs have no padding or corner radius, so
 //! chips are a tinted run without the 2 px side padding (G-225).
 
+mod code_block;
 mod invites;
 mod tip;
 
@@ -20,14 +21,13 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Corners, ElementId, EntityId, FontStyle, FontWeight,
-    Hsla, InteractiveElement as _, InteractiveText, IntoElement, MouseDownEvent,
-    ParentElement as _, RenderImage, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    StrikethroughStyle, Styled as _, StyledText, Task, TextLayout, TextRun, UnderlineStyle, Window,
-    canvas, div, point, prelude::FluentBuilder as _, px, relative, size,
+    AnyElement, App, Bounds, Corners, ElementId, EntityId, FontStyle, FontWeight, Hsla,
+    InteractiveElement as _, InteractiveText, IntoElement, MouseDownEvent, ParentElement as _,
+    RenderImage, RenderOnce, SharedString, StrikethroughStyle, Styled as _, StyledText, TextLayout,
+    TextRun, UnderlineStyle, Window, canvas, div, point, prelude::FluentBuilder as _, px, relative,
+    size,
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
 use owncord_text::deep_link::{InviteCode, InviteInput, LinkHost};
@@ -37,7 +37,7 @@ use owncord_text::{
     TimestampStyle, is_bidi_control, is_zero_width,
 };
 
-use crate::row_focus::{focus_ring, pressable_if, stops};
+use crate::row_focus::stops;
 use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
@@ -49,6 +49,7 @@ use crate::theme::Theme;
 mod chips;
 mod links;
 pub(crate) use chips::{chip_colors, spoiler_bar};
+use code_block::{code_block, ground};
 use links::{closed_spoilers, follow_spoilers, stops_of, with_layers};
 
 /// What the renderer looks up. Every method answers from the live stores;
@@ -719,13 +720,6 @@ pub fn selected_in(order: u64, window: &mut Window, cx: &mut App) -> Option<Stri
     crate::selectable::selected_in(&blocks, window, cx)
 }
 
-/// How much of the text's colour the ground of code has. The colours of the
-/// theme's surfaces are too near the chat's, in Midnight the same.
-const CODE_GROUND: f32 = 0.1;
-
-/// How long a code block's button says "Copied!".
-const COPIED_FOR: Duration = Duration::from_secs(2);
-
 impl Ctx {
     /// `child`, which draws block `b` (the `ix`th) with `layout`, with its
     /// tooltips and as a part of what the mouse can select.
@@ -887,121 +881,6 @@ fn block(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App)
     }
 }
 
-fn code_block(
-    ctx: &Ctx,
-    b: &LaidBlock,
-    ix: usize,
-    language: Option<&str>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let group: SharedString = format!("code-{ix}").into();
-    let copy_text = b.text.clone();
-    let child_id = |name: &str| {
-        ElementId::NamedChild(
-            std::sync::Arc::new(ctx.id.clone()),
-            format!("{name}-{ix}").into(),
-        )
-    };
-    let ring = focus_ring(cx);
-    // The click whose "Copied!" still shows.
-    let copied = window.use_keyed_state(child_id("code-copied"), cx, |_, _| None::<Task<()>>);
-    let label = if copied.read(cx).is_some() {
-        Key::CodeCopied
-    } else {
-        Key::CodeCopy
-    };
-    let shown = invites::code(b, cx);
-    let code = StyledText::new(shown.text.clone());
-    let layout = code.layout().clone();
-    let code = ctx.finish(ix, &shown, layout, code, Vec::new(), cx);
-    div()
-        .id(ElementId::NamedChild(
-            std::sync::Arc::new(ctx.id.clone()),
-            format!("code-{ix}").into(),
-        ))
-        .group(group.clone())
-        .relative()
-        .mt(px(4.))
-        .child(
-            div()
-                .id(ElementId::NamedChild(
-                    std::sync::Arc::new(ctx.id.clone()),
-                    format!("code-body-{ix}").into(),
-                ))
-                .bg(c.text_normal.opacity(CODE_GROUND))
-                .border_1()
-                .border_color(c.border)
-                .rounded(t.radius.md)
-                .p(px(12.))
-                .when(language.is_some(), |d| d.pt(px(20.)))
-                .font_family(MONO_FONT)
-                .text_size(t.text.sm)
-                .line_height(relative(1.5))
-                .whitespace_nowrap()
-                .overflow_x_scroll()
-                .restrict_scroll_to_axis()
-                .child(code),
-        )
-        .when_some(language, |d, lang| {
-            d.child(
-                div()
-                    .absolute()
-                    .top(px(4.))
-                    .left(px(10.))
-                    .font_family(MONO_FONT)
-                    .text_size(t.text.xxs)
-                    .text_color(c.text_muted)
-                    .child(UserText::new(lang.to_uppercase()).0),
-            )
-        })
-        .child(
-            pressable_if(ctx.stops, div().id(child_id("code-copy")), cx)
-                .absolute()
-                .top(px(4.))
-                .right(px(4.))
-                .px(px(8.))
-                .py(px(2.))
-                .text_size(t.text.xs)
-                .bg(c.bg_tertiary)
-                .border_1()
-                .border_color(c.border)
-                .rounded(t.radius.sm)
-                .text_color(c.text_muted)
-                // Not invisible, which Tab would pass by.
-                .opacity(0.)
-                .group_hover(group, |s| s.opacity(1.))
-                .focus_visible(move |s| s.opacity(1.).shadow(ring))
-                .hover(|s| s.bg(c.bg_hover).text_color(c.text_normal))
-                .cursor_pointer()
-                .debug_selector(move || {
-                    if label == Key::CodeCopied {
-                        "code-copied"
-                    } else {
-                        "code-copy"
-                    }
-                    .into()
-                })
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                    copied.update(cx, |copied, cx| {
-                        *copied = Some(cx.spawn(async |this, cx| {
-                            cx.background_executor().timer(COPIED_FOR).await;
-                            let _ = this.update(cx, |copied, cx| {
-                                *copied = None;
-                                cx.notify();
-                            });
-                        }));
-                        cx.notify();
-                    });
-                })
-                .child(Text::new(label).resolve()),
-        )
-        .into_any_element()
-}
-
 /// A block's text as styled runs, with its clickable spans.
 fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = *Theme::of(cx);
@@ -1036,9 +915,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             let (mut color, mut background) = match s.chip {
                 Some(chip) => chip_colors(chip, normal, cx),
                 None if s.link => (c.text_link, None),
-                None if s.style.contains(Style::CODE) => {
-                    (normal, Some(c.text_normal.opacity(CODE_GROUND)))
-                }
+                None if s.style.contains(Style::CODE) => (normal, Some(ground(&c))),
                 None => (normal, None),
             };
             if let Some(id) = s.spoiler {

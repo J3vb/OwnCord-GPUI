@@ -16,7 +16,7 @@ use owncord_client::images::{
 use owncord_client::types::{ImageHash, SessionId};
 use owncord_viewmodel::{ConnectionBadge, ViewModels};
 
-/// Bumped whenever a picture or a preview finished loading or failed.
+/// Bumped whenever a picture, a preview or a text file arrived or failed.
 pub struct PictureTick;
 
 /// The app's pictures.
@@ -412,7 +412,9 @@ impl Pictures {
         let stores = cx
             .try_global::<Self>()
             .map(|p| (p.store.clone(), p.previews.clone()));
+        let text_files = crate::text_files::session_ender(cx);
         move |session| {
+            text_files(session);
             if let Some((store, previews)) = &stores {
                 store.end_session(session);
                 previews.end_session(session);
@@ -441,6 +443,7 @@ pub fn follow_reconnects(models: &Entity<ViewModels>, cx: &mut App) {
         for &session in now.difference(&connected) {
             p.store.retry_unavailable(session);
             p.previews.retry_unavailable(session);
+            crate::text_files::retry_unavailable(session, cx);
         }
         connected = now;
     })
