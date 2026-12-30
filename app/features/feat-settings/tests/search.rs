@@ -215,14 +215,14 @@ fn the_search_follows_marks_and_scrolls_to_the_first_hit(cx: &mut TestAppContext
     open_tab(&mut vcx, &models, SettingsTab::About);
     // The open page has no hit, so the first tab that has one shows, and
     // the hit, far down the page, is brought into view.
-    search(&mut vcx, "coloured names");
+    search(&mut vcx, "colored names");
     assert_eq!(
         open_now(&mut vcx, &models),
         Some(SettingsTab::Accessibility)
     );
     let text = catalog()
         .into_iter()
-        .find(|t| t.to_lowercase().contains("coloured names"))
+        .find(|t| t.to_lowercase().contains("colored names"))
         .unwrap();
     let page = bounds(&mut vcx, "settings-page");
     let found = hit(&mut vcx, &text).unwrap();
