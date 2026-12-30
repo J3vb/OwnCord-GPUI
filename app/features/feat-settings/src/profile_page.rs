@@ -1,32 +1,30 @@
-//! Account > Profile as drawn and saved: the fields of [`ProfileEditor`],
-//! the banner swatches and the preview card.
+//! Account > Profile as saved and edited: the fields of [`ProfileEditor`]
+//! and the banner swatches.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px, size,
+    App, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use owncord_client::types::{PicturePlace, SessionId, UserId};
-use owncord_services::{Spot, banner_picture, change_picture, moving_picture, remove_picture};
+use owncord_services::{change_picture, remove_picture};
+use owncord_ui::OverlayHost;
 use owncord_ui::kit::{icon, tooltip};
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{Avatar, Banner, OverlayHost};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use owncord_ui::FieldEvent;
 
 use crate::SettingsActions;
-use crate::narrow::{BESIDE_ROWS, narrow};
-use crate::pages::section;
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
 use crate::search::marked;
-use crate::window::window_size;
 
+mod card;
 mod picture_rows;
 
 /// The page's own state.
@@ -38,6 +36,8 @@ pub(crate) struct ProfilePage {
     /// The banner swatches: "No colour", each swatch, then a current
     /// colour that is not a swatch.
     banner_focus: Vec<FocusHandle>,
+    /// Edit profile is open under the card.
+    open: bool,
 }
 
 impl ProfilePage {
@@ -86,7 +86,20 @@ impl ProfilePage {
             banner_focus: (0..=profile::BANNER_SWATCHES.len() + 1)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
+            open: false,
         }
+    }
+
+    /// Opens Edit profile, with the keyboard on the display name.
+    pub(crate) fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        self.editor.name.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Folds Edit profile; what was typed stays.
+    pub(crate) fn close_editor(&mut self) {
+        self.open = false;
     }
 
     /// The fields and where a save stands.
@@ -277,14 +290,15 @@ impl ProfilePage {
     }
 
     /// The buttons that change and remove the user's picture at `place`;
-    /// `has` tells whether there is one.
+    /// `has` tells whether there is one to remove.
     fn picture_buttons(
         &self,
         id: &'static str,
         place: PicturePlace,
-        (change, has): (Key, bool),
+        [change, away]: [Key; 2],
+        has: bool,
         cx: &App,
-    ) -> impl IntoElement + use<> {
+    ) -> Div {
         let session = self.own_row(cx).map(|(session, ..)| session);
         let overlay = self.overlay.clone();
         let button = |what: &str, kind, label| {
@@ -302,7 +316,7 @@ impl ProfilePage {
                 change_picture(&overlay, session, place, window, cx);
             }
         });
-        let (gone_sel, gone) = button("remove", ButtonKind::Ghost, Key::PictureRemove);
+        let (gone_sel, gone) = button("remove", ButtonKind::Ghost, away);
         let gone = gone.on_click(move |_, cx| {
             if let Some(session) = session {
                 remove_picture(session, place, cx);
@@ -315,104 +329,7 @@ impl ProfilePage {
             .when(has, |d| d.child(shown((gone_sel, gone))))
     }
 
-    /// The preview card: banner strip, avatar, name, handle, about me.
-    fn profile_preview(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let v = self.editor.current(cx);
-        let own = self.own_row(cx);
-        let username = (own.as_ref())
-            .map(|(_, _, row)| row.username.to_string())
-            .unwrap_or_default();
-        let spot = Spot("profile-preview", 0);
-        let (picture, banner) = own.map_or((None, None), |(session, _, row)| {
-            let avatar = row.avatar.as_ref();
-            let banner = row.banner.as_ref();
-            (
-                avatar.and_then(|a| moving_picture(session, a, spot)),
-                banner.and_then(|b| banner_picture(session, b, spot)),
-            )
-        });
-        let shown = if v.display_name.trim().is_empty() {
-            username.clone()
-        } else {
-            v.display_name.clone()
-        };
-        let strip = v
-            .banner_color
-            .as_deref()
-            .and_then(parse_hex)
-            .unwrap_or(c.accent);
-        // Under the fields it is as wide as they are.
-        let width = if narrow(cx) {
-            let area = window.viewport_size();
-            window_size(f32::from(area.width), f32::from(area.height)).0 - BESIDE_ROWS
-        } else {
-            280.
-        };
-        div()
-            .debug_selector(|| "settings-profile-preview".into())
-            .w(px(width))
-            .max_w_full()
-            .flex_none()
-            .overflow_hidden()
-            .rounded(t.radius.sm)
-            .border_1()
-            .border_color(c.border)
-            .bg(c.bg_secondary)
-            .child(Banner::new(size(px(width - 2.), px(111.)), strip, banner))
-            .child(
-                div()
-                    .px(px(14.))
-                    .pb(px(14.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .mt(px(-24.))
-                            .child(Avatar::new(shown.clone(), px(56.)).picture(picture)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(UserText::new(shown).0),
-                    )
-                    .child(
-                        div().text_size(t.text.sm).text_color(c.text_muted).child(
-                            Text::new(Key::ProfileHandle)
-                                .arg("username", username)
-                                .resolve(),
-                        ),
-                    )
-                    .when(!v.about.trim().is_empty(), |d| {
-                        d.child(
-                            div()
-                                .mt(px(8.))
-                                .text_size(t.text.xs)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(c.text_muted)
-                                .child(Text::new(Key::ProfileAbout).resolve().to_uppercase()),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.text.sm)
-                                .text_color(c.text_normal)
-                                .child(UserText::new(v.about.clone()).0),
-                        )
-                    }),
-            )
-    }
-
-    /// The profile section, ending with `username_row` while signed in.
-    pub(crate) fn section(
-        &self,
-        username_row: Option<AnyElement>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn fields(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = *Theme::of(cx);
         let c = t.colors;
         let v = self.editor.current(cx);
@@ -436,14 +353,26 @@ impl ProfilePage {
         .on_click(move |_, cx| {
             me.update(cx, |s, cx| s.save_profile(cx)).ok();
         });
-        let pictures = self.picture_rows(cx);
-        let fields = div()
-            .flex_1()
-            .min_w_0()
+        let (avatar, banner) = self.picture_rows(cx);
+        let colours = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(t.text.sm)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c.text_normal)
+                    .child(marked(Text::new(Key::ProfileBannerColour).resolve(), cx)),
+            )
+            .child(self.banner_swatches(window, cx));
+        div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(pictures)
+            .child(avatar)
+            .child(colours)
+            .child(banner)
             .child(
                 div()
                     .flex()
@@ -483,20 +412,6 @@ impl ProfilePage {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text_normal)
-                            .child(marked(Text::new(Key::ProfileBannerColour).resolve(), cx)),
-                    )
-                    .child(self.banner_swatches(window, cx)),
-            )
-            .child(
-                div()
-                    .flex()
                     .items_center()
                     .gap(px(12.))
                     .child(
@@ -514,23 +429,6 @@ impl ProfilePage {
                             .child(Text::new(k).resolve())
                     })),
             )
-            .child(
-                div()
-                    .text_size(t.text.xs)
-                    .text_color(c.text_muted)
-                    .child(Text::new(Key::ProfileLeaveHint).resolve()),
-            );
-        let body = div()
-            .py(px(10.))
-            .flex()
-            .gap(px(20.))
-            .when(narrow(cx), |d| d.flex_col())
-            .child(fields)
-            .child(self.profile_preview(window, cx))
-            .into_any_element();
-        let mut rows = vec![body];
-        rows.extend(username_row);
-        section(Key::ProfileHeading, rows, cx)
     }
 
     /// The signed-in user of the active server: session, user and member

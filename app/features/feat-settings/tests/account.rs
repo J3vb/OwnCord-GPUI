@@ -276,6 +276,7 @@ fn a_device_goes_at_once_and_comes_back_when_refused(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_username_change_lands_after_the_page_is_left(cx: &mut TestAppContext) {
     let mut p = Page::open(cx, |f| f.account.hold());
+    p.click("profile-edit-toggle");
     p.click("account-name");
     p.vcx.simulate_keystrokes("ctrl-a");
     p.vcx.simulate_input("-owl");
@@ -308,6 +309,7 @@ fn a_display_name_is_not_taken_for_the_username(cx: &mut TestAppContext) {
         let servers = models.read(cx).servers.clone();
         servers.update(cx, |s, _| s.set_user_name(session(), "Barn Owl"));
     });
+    p.click("profile-edit-toggle");
     p.click("account-name");
     p.click("account-send");
     assert_eq!(

@@ -66,6 +66,7 @@ impl SettingsWindow {
                                 .hover(|s| s.underline())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.pick(SettingsTab::Account, window, cx);
+                                    this.profile.update(cx, |p, cx| p.open_editor(window, cx));
                                 }))
                                 .child(Text::new(Key::EditProfile).resolve()),
                         )

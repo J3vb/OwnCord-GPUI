@@ -684,6 +684,12 @@ impl SettingsWindow {
             keys.update(cx, |k, cx| k.show(shown, window, cx));
         }
         let navigator = self.models.read(cx).navigator.clone();
+        if self.shown_tab(cx) != Some(SettingsTab::Account) {
+            self.profile.update(cx, |p, _| p.close_editor());
+        } else if navigator.update(cx, |n, _| n.take_profile_editor_request()) {
+            self.uncover(window, cx);
+            self.profile.update(cx, |p, cx| p.open_editor(window, cx));
+        }
         // A request the page cannot take now waits until it can.
         if session.is_some()
             && self.account.read(cx).may_review_devices()
@@ -1138,7 +1144,9 @@ impl SettingsWindow {
             SettingsTab::Account => {
                 let username = (self.active_session_id(cx))
                     .map(|_| self.account.update(cx, |a, cx| a.username_row(cx)));
-                let profile = (self.profile).update(cx, |p, cx| p.section(username, window, cx));
+                let status = self.status_shown(cx);
+                let profile =
+                    (self.profile).update(cx, |p, cx| p.section(status, username, window, cx));
                 let mut page = vec![profile];
                 let mut account = self.account.update(cx, |a, cx| a.sections(cx));
                 // Deleting the account stays last.

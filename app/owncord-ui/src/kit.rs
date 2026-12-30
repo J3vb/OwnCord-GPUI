@@ -301,7 +301,7 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_success_foreground = c.on_fill;
     k.link = c.text_link;
     k.slider_bar = c.accent;
-    k.slider_thumb = c.on_fill;
+    k.slider_thumb = c.accent;
     k.scrollbar_thumb = c.scrollbar_thumb;
     k.scrollbar_thumb_hover = c.text_muted;
     k.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;

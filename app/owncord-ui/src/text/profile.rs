@@ -20,8 +20,8 @@ keys! {
     ProfileAbout = "About me";
     /// "A little about you".
     ProfileAboutPlaceholder = "A little about you";
-    /// "Banner colour".
-    ProfileBannerColour = "Banner colour";
+    /// "Banner color".
+    ProfileBannerColour = "Banner color";
     /// "No colour".
     ProfileBannerNone = "No colour";
     /// "Save profile".
@@ -50,16 +50,14 @@ keys! {
     ProfileCounter = "{count} / {max}";
     /// "@{username}".
     ProfileHandle = "@{username}";
-    /// "Leaving with unsaved changes asks first".
-    ProfileLeaveHint = "Leaving with unsaved changes asks first";
     /// Picks another profile picture, banner or group icon.
-    PictureChange = "Change picture";
-    /// Takes the profile picture or banner away.
-    PictureRemove = "Remove";
+    PictureChange = "Change avatar";
+    /// Takes the profile picture away.
+    PictureRemove = "Remove avatar";
+    /// Takes the banner away.
+    PictureRemoveBanner = "Remove banner";
     /// The banner's row: picks a picture for it.
-    PictureChangeBanner = "Change banner";
-    /// The banner's label.
-    PictureBanner = "Banner";
+    PictureChangeBanner = "Upload banner";
     /// The title of the window that cuts a picture.
     PictureChoose = "Choose what shows";
     /// How that window works.
