@@ -87,6 +87,16 @@ impl PartFile {
         self.written
     }
 
+    /// Syncs what was written, which leaves [`Self::commit`] little to do.
+    /// Blocking.
+    ///
+    /// # Errors
+    ///
+    /// [`PersistError::Io`].
+    pub fn sync(&self) -> Result<(), PersistError> {
+        self.temp.as_file().sync_all().map_err(io_err)
+    }
+
     /// Syncs the file, marks it as downloaded (Windows) and renames it over
     /// the target (replacing a file the user chose to overwrite). Blocking.
     ///
