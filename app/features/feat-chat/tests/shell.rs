@@ -1252,6 +1252,8 @@ mod editing;
 mod emoji;
 #[path = "shell/external.rs"]
 mod external;
+#[path = "shell/file_preview.rs"]
+mod file_preview;
 #[path = "shell/files.rs"]
 mod files;
 #[path = "shell/floating.rs"]

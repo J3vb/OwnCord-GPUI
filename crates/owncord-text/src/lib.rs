@@ -2,8 +2,8 @@
 //!
 //! Owns: Message markup tokenizer and parser to `RichText`, mentions, custom
 //! emoji tokens, timestamps, link classification, unicode sanitising (bidi,
-//! zero-width, combining marks), file-name sanitising and the deep-link
-//! grammar.
+//! zero-width, combining marks), file-name sanitising, the deep-link
+//! grammar, the colours of code and the text of a file preview.
 //!
 //! Never: No rendering, no network, no backtracking regexes on user text.
 //!
@@ -11,8 +11,8 @@
 //!
 //! Entry points: [`parse`] (message markup to [`RichText`]; [`parse_cut`] for
 //! the start of a message that was cut), the [`link`]
-//! policy, the deep-link grammar ([`deep_link`]) and the plain-text
-//! sanitiser ([`sanitize_plain`]).
+//! policy, the deep-link grammar ([`deep_link`]), the plain-text
+//! sanitiser ([`sanitize_plain`]), [`highlight`] and [`file_preview`].
 
 #![cfg_attr(
     not(test),
@@ -22,7 +22,9 @@
 pub mod deep_link;
 pub mod embed_link;
 pub mod file_name;
+pub mod file_preview;
 pub mod format;
+pub mod highlight;
 pub mod link;
 mod markup;
 pub mod profile_input;

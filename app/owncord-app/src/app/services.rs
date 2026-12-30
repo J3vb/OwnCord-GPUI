@@ -23,6 +23,7 @@ pub(super) fn start(
     cx: &mut App,
 ) -> (Entity<ViewModels>, [Task<()>; 2]) {
     owncord_services::init_pictures(handle.media_fetch(), cx);
+    owncord_services::init_text_files(handle.text_fetch(), cx);
     owncord_services::init_downloads(handle.file_saver(), cx);
     owncord_services::init_uploads(std::sync::Arc::new(handle.uploads()), cx);
     let uploads = handle.uploads();
