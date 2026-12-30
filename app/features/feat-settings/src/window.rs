@@ -42,7 +42,6 @@ use crate::controls::slider_place;
 use crate::devices::Devices;
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keep_focus::Lost;
-use crate::keybinds;
 use crate::microphone::MicrophoneSettings;
 use crate::my_uploads::UploadsPage;
 use crate::narrow::{narrow, tight};
@@ -67,6 +66,20 @@ mod nav;
 mod sliders;
 mod theme_tiles;
 mod voice_page;
+
+/// A focus stop for each option of every choice setting.
+fn choice_focus(cx: &mut App) -> HashMap<&'static str, Vec<FocusHandle>> {
+    registry::all()
+        .iter()
+        .filter_map(|d| match d.kind {
+            SettingKind::Choice(ids) => {
+                let stop = |_| cx.focus_handle().tab_stop(true);
+                Some((d.key, ids.iter().map(stop).collect()))
+            }
+            _ => None,
+        })
+        .collect()
+}
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -156,7 +169,7 @@ pub struct SettingsWindow {
     account: Entity<AccountPage>,
     uploads: Entity<UploadsPage>,
     diagnostics: Entity<DiagnosticsPage>,
-    voice_keys: Option<Entity<VoiceKeys>>,
+    voice_keys: Entity<VoiceKeys>,
     /// Newest and Largest.
     uploads_sort_focus: [FocusHandle; 2],
     /// Account > Profile.
@@ -214,9 +227,10 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             DiagnosticsPage::new(models, actions, cx)
         });
-        let voice_keys = actions
-            .voice_keys(cx)
-            .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
+        let voice_keys = {
+            let (actions, keys) = (Rc::clone(&actions), actions.voice_keys(cx));
+            cx.new(|cx| VoiceKeys::new(actions, keys, window, cx))
+        };
         let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), cx));
         let trusted_servers = cx.new(|cx| TrustedServersList::new(overlay.clone(), cx));
         let your_games = cx.new(|_| YourGames::new());
@@ -308,7 +322,7 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             cx.new(|cx| NotificationsPage::new(models, actions, window, cx))
         };
-        subs.extend((voice_keys.iter()).map(|k| cx.observe(k, |_, _, cx| cx.notify())));
+        subs.push(cx.observe(&voice_keys, |_, _, cx| cx.notify()));
         let mut this = Self {
             models,
             actions,
@@ -326,16 +340,7 @@ impl SettingsWindow {
             overlay,
             devices: Devices::default(),
             privacy,
-            choice_focus: registry::all()
-                .iter()
-                .filter_map(|d| match d.kind {
-                    SettingKind::Choice(ids) => {
-                        let stop = |_| cx.focus_handle().tab_stop(true);
-                        Some((d.key, ids.iter().map(stop).collect()))
-                    }
-                    _ => None,
-                })
-                .collect(),
+            choice_focus: choice_focus(cx),
             accent_focus: (0..appearance::ACCENT_CHOICES)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
@@ -682,10 +687,9 @@ impl SettingsWindow {
         let logs =
             (self.shown_tab(cx) == Some(SettingsTab::Logs)).then(|| self.active_session_id(cx));
         self.diagnostics.update(cx, |d, cx| d.show(logs, cx));
-        if let Some(keys) = &self.voice_keys {
-            let shown = self.shown_tab(cx) == Some(SettingsTab::Keybinds);
-            keys.update(cx, |k, cx| k.show(shown, window, cx));
-        }
+        let shown = self.shown_tab(cx) == Some(SettingsTab::Keybinds);
+        self.voice_keys
+            .update(cx, |k, cx| k.show(shown, window, cx));
         let navigator = self.models.read(cx).navigator.clone();
         if self.shown_tab(cx) != Some(SettingsTab::Account) {
             self.profile.update(cx, |p, _| p.close_editor());
@@ -1134,13 +1138,7 @@ impl SettingsWindow {
             SettingsTab::Accessibility => accessibility::page(self, window, cx),
             SettingsTab::TextImages => text_images::page(self, window, cx),
             SettingsTab::StreamerMode => crate::streamer::page(self, window, cx),
-            SettingsTab::Keybinds => {
-                let mut page = (self.voice_keys.as_ref())
-                    .map(|k| k.update(cx, |k, cx| k.sections(cx)))
-                    .unwrap_or_default();
-                page.extend(keybinds_page(self.voice_keys.is_some(), cx));
-                page
-            }
+            SettingsTab::Keybinds => self.voice_keys.update(cx, |k, cx| k.sections(cx)),
             SettingsTab::Advanced => self.advanced_page(window, cx),
             SettingsTab::MyUploads => self.uploads_page(window, cx),
             SettingsTab::Logs => self.diagnostics_page(window, cx),
@@ -1170,41 +1168,6 @@ impl SettingsWindow {
                 .collect(),
         }
     }
-}
-
-/// The Keybinds page's shortcuts: each group with a key. With the voice keys
-/// on the page, their section has the ones of a call.
-fn keybinds_page(voice_keys: bool, cx: &App) -> Vec<AnyElement> {
-    keybinds::GROUPS
-        .iter()
-        .filter(|g| !(voice_keys && g.title == Key::KeybindsCommunication))
-        .filter_map(|group| {
-            let rows = shortcut_rows(group, cx);
-            (!rows.is_empty()).then(|| section(group.title, rows, cx))
-        })
-        .collect()
-}
-
-/// The rows of `group` that have a key, each with its key chips.
-pub(crate) fn shortcut_rows(group: &keybinds::ShortcutGroup, cx: &App) -> Vec<AnyElement> {
-    group
-        .rows
-        .iter()
-        .filter_map(|r| {
-            let chips = keybinds::chips(r.keys, cx);
-            if chips.is_empty() {
-                return None;
-            }
-            let control = div()
-                .debug_selector(move || format!("keybind-{:?}", r.label))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .children(chips.into_iter().map(|k| pages::key_chip(k, cx)));
-            let note = r.note.map(|n| Text::new(n).resolve());
-            Some(row(r.label, note, control, cx))
-        })
-        .collect()
 }
 
 impl Render for SettingsWindow {

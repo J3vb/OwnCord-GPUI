@@ -5,6 +5,7 @@
 //! `Client/src/features/settings/GlobalKeybinds.ts`.
 
 use gpui::{App, KeyDownEvent, Modifiers};
+use owncord_client::keybinds::KeyCombo;
 use owncord_client::platform::global_keys::{Held, KeyCode};
 
 use super::{Toggle, VoiceKeys, show_held, toggle};
@@ -13,35 +14,35 @@ use super::{Toggle, VoiceKeys, show_held, toggle};
 /// whether it was one of these shortcuts; a held key counts once.
 pub fn key_down(event: &KeyDownEvent, cx: &mut App) -> bool {
     let m = event.keystroke.modifiers;
-    if !m.control || m.alt || m.platform || m.function {
+    if m.platform || m.function {
         return false;
     }
     let Some(keys) = cx.try_global::<VoiceKeys>() else {
         return false;
     };
     let name = event.keystroke.key.as_str();
-    let (what, leave) = if m.shift {
-        let Some(key) = KeyCode::from_key_name(name) else {
-            return false;
-        };
-        let picked = keys.picked();
-        let twice = keys.seen_twice(key);
-        let key = Some(key);
-        if key == picked.mute {
-            (Toggle::Mute, twice)
-        } else if key == picked.deafen {
-            (Toggle::Deafen, twice)
-        } else if key == picked.disconnect {
-            (Toggle::Disconnect, false)
-        } else if key == picked.streamer {
-            (Toggle::Streamer, false)
-        } else {
-            return false;
-        }
+    let key = KeyCode::from_key_name(name);
+    let picked = keys.picked();
+    let held_with = key.map(|key| KeyCombo {
+        key,
+        ctrl: m.control,
+        shift: m.shift,
+        alt: m.alt,
+    });
+    let voice = key.filter(|_| m.control && m.shift && !m.alt);
+    let is = |combo: Option<KeyCombo>| combo.is_some() && combo == held_with;
+    let (what, leave) = if let Some(key) = voice.filter(|k| Some(*k) == picked.mute) {
+        (Toggle::Mute, keys.seen_twice(key))
+    } else if let Some(key) = voice.filter(|k| Some(*k) == picked.deafen) {
+        (Toggle::Deafen, keys.seen_twice(key))
+    } else if is(picked.disconnect) {
+        (Toggle::Disconnect, false)
+    } else if is(picked.streamer) {
+        (Toggle::Streamer, false)
     } else {
         match name {
-            "m" => (Toggle::Mute, false),
-            "d" => (Toggle::Deafen, false),
+            "m" if m.control && !m.shift && !m.alt => (Toggle::Mute, false),
+            "d" if m.control && !m.shift && !m.alt => (Toggle::Deafen, false),
             _ => return false,
         }
     };
@@ -74,10 +75,9 @@ pub fn key_up(key: Option<&str>, cx: &mut App) {
     }
 }
 
-/// The modifiers changed: every shortcut needs Ctrl, so without it none is
-/// down.
+/// The modifiers changed: without Ctrl and Alt no shortcut is down.
 pub fn modifiers_changed(now: Modifiers, cx: &mut App) {
-    if !now.control {
+    if !now.control && !now.alt {
         key_up(None, cx);
     }
 }
