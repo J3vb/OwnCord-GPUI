@@ -38,6 +38,7 @@ pub mod graphics;
 pub mod images;
 pub mod import;
 pub mod invites;
+pub mod keybinds;
 pub mod last_run;
 pub mod layout;
 pub mod leftovers;
@@ -51,8 +52,10 @@ pub mod notify_choices;
 pub mod peer_volumes;
 pub mod persistence;
 pub mod platform;
+pub mod players;
 pub mod profiles;
 pub mod recorder;
+mod saved_choices;
 mod sealed_secrets;
 pub mod server_icons;
 pub mod servers;
@@ -83,8 +86,8 @@ pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use calls::DmCallOutcome;
 pub use channel_error::ChannelError;
 pub use client::{
-    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MessageReply, MicWatch,
-    PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,
+    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MessageReply, MicTest,
+    MicWatch, PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,
     VOICE_SIGNAL_QUEUE,
 };
 pub use consent::Consent;

@@ -19,6 +19,7 @@ use gpui::{
     Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
+use owncord_ui::theme::DM_POPUP_FROM;
 use owncord_ui::{FieldEvent, Key, MessageList, OverlayHost, Text, TextField, Theme, name_width};
 use owncord_viewmodel::{Date, Navigator, OnScreen, ViewModels, now_unix};
 
@@ -26,8 +27,7 @@ use super::call_panel::CallPanel;
 use super::conversation::PaneShared;
 use super::dm_bar::width_probe;
 use super::dm_data::{
-    ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, NARROW_BELOW, PANEL_H, PANEL_W, chat_line,
-    direct_width, tab_right, tabs_fit,
+    ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, PANEL_H, chat_line, direct_width, tab_right, tabs_fit,
 };
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
@@ -257,9 +257,11 @@ impl DirectDock {
         dock
     }
 
-    /// Whether `window` is too narrow for tabs and the popup.
+    /// Whether `window` is too narrow for tabs and the popup: a pick in the
+    /// Direct panel then opens the conversation in the main chat (as the
+    /// current client).
     pub(crate) fn narrow(window: &Window) -> bool {
-        f32::from(window.viewport_size().width) < NARROW_BELOW
+        window.viewport_size().width < DM_POPUP_FROM
     }
 
     /// The popup's conversation (tests).
@@ -665,11 +667,6 @@ impl Render for DirectDock {
             self.popup_max = self.popup_room(right, window, cx);
         }
         let popup_right = popup_right.filter(|_| !narrow);
-        let taken = popup_right
-            .filter(|_| self.popup.is_some())
-            .map_or(0., |right| right + self.popup_size_now(cx).w)
-            .max(if panel.is_some() { PANEL_W } else { 0. });
-        super::call_card::corner_taken(taken, cx);
         let popup = popup_right.and_then(|right| self.popup(right, bottom, window, cx));
         div()
             .id("direct-dock")

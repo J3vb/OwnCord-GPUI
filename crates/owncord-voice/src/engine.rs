@@ -5,6 +5,7 @@
 //! owns, and the E2EE machine is driven from it. Nothing is shared under a
 //! lock with that task.
 
+mod camera_flow;
 mod own_speaking;
 mod speakers;
 mod task;
@@ -153,8 +154,8 @@ impl VoiceEngine for LiveKitEngine {
         self.devices.sounds.apps().map_err(problem)
     }
 
-    fn desktop_picks(&self) -> Option<ScreenSource> {
-        self.devices.screens.desktop_picks()
+    fn desktop_picks(&self, wanted: bool) -> Option<ScreenSource> {
+        self.devices.screens.desktop_picks(wanted)
     }
 
     fn screens(&self) -> Result<Vec<ShareableScreen>, ScreenShareProblem> {
@@ -183,6 +184,10 @@ impl VoiceEngine for LiveKitEngine {
 
     fn mic_level(&self) -> Option<MicLevel> {
         self.devices.audio.mic_level()
+    }
+
+    fn mic_preview_failed(&self) -> bool {
+        self.devices.audio.preview_failed()
     }
 
     fn set_talk(&self, gate: TalkGate) {

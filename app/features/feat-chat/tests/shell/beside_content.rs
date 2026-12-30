@@ -110,7 +110,7 @@ fn forward_and_report(cx: &mut TestAppContext, channel: i64) {
     let [theirs, _] = show(&models, &mut vcx, channel);
     let weak = shell.downgrade();
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &theirs, cx));
-    pick(&mut vcx, &menu, "Report");
+    pick(&mut vcx, &menu, "Report Message");
     let (id, on) = (theirs.server_id().unwrap().get(), session().get());
     assert_eq!(
         *sent.server_calls.borrow(),

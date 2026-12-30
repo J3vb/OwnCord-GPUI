@@ -22,7 +22,10 @@ use crate::text::{Key, Text, UserText};
 use crate::theme::{Density, Theme, ThemeTokens};
 use tinted::tinted;
 
+mod dividers;
 mod tinted;
+
+pub use dividers::{DAY_SEPARATOR, day_divider, new_divider, under_dividers};
 
 /// How a list draws its rows now: the user's density, as far as the list's
 /// place and width allow it.
@@ -80,7 +83,7 @@ pub struct MessageRowView {
     time: SharedString,
     starts_group: bool,
     day: Option<SharedString>,
-    new_line: bool,
+    new_line: Option<SharedString>,
     tag: Option<AuthorTag>,
     highlight: bool,
     detail: Option<(ElementId, SharedString)>,
@@ -112,7 +115,7 @@ impl MessageRowView {
             time,
             starts_group,
             day: None,
-            new_line: false,
+            new_line: None,
             tag: None,
             highlight: false,
             detail: None,
@@ -186,8 +189,8 @@ impl MessageRowView {
 
     /// The NEW line above the row (UI-51), under the day divider; the row
     /// then starts a group.
-    pub fn new_line(mut self, on: bool) -> Self {
-        self.new_line = on;
+    pub fn new_line(mut self, count: Option<SharedString>) -> Self {
+        self.new_line = count;
         self
     }
 
@@ -241,101 +244,6 @@ impl MessageRowView {
 }
 
 pub(crate) const ROW_GROUP: &str = "message-row";
-
-/// The line with a day's name that opens a day in a message list; a label
-/// in a box before one line in the Log looks.
-pub fn day_divider(
-    label: SharedString,
-    look: RowLook,
-    t: &ThemeTokens,
-) -> impl IntoElement + use<> {
-    let c = t.colors;
-    let line = || div().flex_1().h(px(1.)).bg(c.border);
-    let row = div()
-        .flex()
-        .items_center()
-        .ml(t.space.s4)
-        .mr(t.layout.message_content_right);
-    if look.is_log() {
-        return row
-            .h(px(32.))
-            .pt(px(4.))
-            .gap(px(10.))
-            .child(
-                div()
-                    .px(t.space.s2)
-                    .py(px(1.))
-                    .border_1()
-                    .border_color(c.border_strong)
-                    .rounded(t.radius.sm)
-                    .bg(c.bg_secondary)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(c.text_muted)
-                    .child(SharedString::from(label.to_uppercase())),
-            )
-            .child(line());
-    }
-    let row = match look {
-        RowLook::Compact => row.pt(px(4.)).pb(px(6.)),
-        _ => row.mt(t.layout.message_group_spacing),
-    };
-    row.gap(t.space.s2)
-        .child(line())
-        .child(
-            div()
-                .text_size(t.text.xs)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.text_muted)
-                .child(label),
-        )
-        .child(line())
-}
-
-/// The line above the first message the reader has not seen (UI-51).
-pub fn new_divider(t: &ThemeTokens) -> impl IntoElement {
-    let c = t.colors;
-    let line = || div().flex_1().h(px(1.)).bg(c.red);
-    div()
-        .debug_selector(|| "new-line".into())
-        .flex()
-        .items_center()
-        .gap(t.space.s2)
-        .pt(t.space.s2)
-        .ml(t.space.s4)
-        .mr(t.layout.message_content_right)
-        .child(line())
-        .child(
-            div()
-                .px(px(6.))
-                .py(px(1.))
-                .rounded(t.radius.sm)
-                .bg(c.danger_fill)
-                .text_color(c.on_fill)
-                .text_size(t.text.xxs)
-                .font_weight(FontWeight::BOLD)
-                .child(Text::new(Key::NewLine).resolve()),
-        )
-        .child(line())
-}
-
-/// `row` under its day divider and the NEW line, where it has them.
-pub fn under_dividers(
-    row: impl IntoElement,
-    day: Option<SharedString>,
-    new_line: bool,
-    look: RowLook,
-    t: &ThemeTokens,
-) -> AnyElement {
-    if day.is_none() && !new_line {
-        return row.into_any_element();
-    }
-    div()
-        .children(day.map(|label| day_divider(label, look, t)))
-        .children(new_line.then(|| new_divider(t)))
-        .child(row)
-        .into_any_element()
-}
 
 /// The sizes a look draws a row with.
 struct Metrics {
@@ -495,7 +403,7 @@ impl RenderOnce for MessageRowView {
                 (left, top, avatar)
             });
             let row = row
-                .mt(if self.day.is_some() || self.new_line {
+                .mt(if self.day.is_some() || self.new_line.is_some() {
                     m.head_space_after_day
                 } else {
                     m.head_space
@@ -609,7 +517,7 @@ impl RenderOnce for MessageRowView {
                 .child(body)
                 .into_any_element()
         };
-        under_dividers(row, self.day, self.new_line, look, t)
+        under_dividers(row, self.day, self.new_line.as_deref(), look, cx)
     }
 }
 

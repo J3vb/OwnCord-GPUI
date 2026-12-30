@@ -1,34 +1,25 @@
-//! A video this client does not play (D-703): a 16:9 card with a round play
-//! button that opens it in the system's player (D-157), and its name and
-//! size.
+//! A video this client does not play (D-703): a black box of its shape with a
+//! round play button that opens it in the system's player (D-157), and its
+//! name and size.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{Attachment, SessionId};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, Key, Text, Theme, UserText, over_picture, over_picture_button};
+use owncord_ui::{Key, Text, Theme, UserText, over_picture, over_picture_button};
 use owncord_viewmodel::files::size_text;
-use owncord_viewmodel::media_layout::MAX_WIDTH;
 
-/// The 16:9 box of a video.
-pub(super) fn poster_box(cx: &App) -> Div {
-    let t = *Theme::of(cx);
-    super::shaped(MAX_WIDTH, 16. / 9.)
-        .bg(t.colors.bg_tertiary)
-        .border_1()
-        .border_color(t.colors.border)
-        .rounded(t.radius.md)
-}
+use super::{Shown, save_button};
 
 /// A video's poster: the play button opens it in the system's player
 /// (downloading it into the account's cache first), a button at the top
-/// right saves it. `unknown`: this client tried, and does not know its
-/// format.
+/// right saves it and shows under the pointer or on focus. `unknown`: this
+/// client tried, and does not know its format.
 pub(super) fn poster(
     session: SessionId,
     a: &Attachment,
@@ -63,8 +54,9 @@ pub(super) fn poster(
         _ => unknown.then(|| Text::new(Key::VideoFormatUnknown)),
     };
     let on_play = a.clone();
-    let on_save = a.clone();
-    poster_box(cx)
+    let group: SharedString = format!("video-{row}-{ix}").into();
+    super::sized(super::size_of(session, a, cx), cx)
+        .group(group.clone())
         .debug_selector(move || format!("video-poster-{row}-{ix}"))
         .child(
             div()
@@ -76,7 +68,9 @@ pub(super) fn poster(
                 .child(
                     over_picture_button(div().id(id("play")), cx)
                         .debug_selector(move || format!("video-play-{row}-{ix}"))
-                        .size(px(56.))
+                        .h(px(48.))
+                        .min_w(px(48.))
+                        .px(t.space.s2)
                         .rounded_full()
                         .flex()
                         .items_center()
@@ -91,12 +85,7 @@ pub(super) fn poster(
                         .child(center),
                 ),
         )
-        .child(
-            div().absolute().top(px(6.)).right(px(6.)).child(
-                Button::icon(id("save"), IconName::Download, Text::new(Key::Download))
-                    .on_click(move |_, cx| Downloads::save(session, &on_save, cx)),
-            ),
-        )
+        .child(save_button(session, a, id("save"), Shown::Under(group), cx))
         .child(
             div()
                 .absolute()

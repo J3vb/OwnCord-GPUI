@@ -210,6 +210,22 @@ fn a_video_fills_the_screen_and_plays_on(cx: &mut TestAppContext) {
     assert!(!vcx.update(|w, _| w.is_fullscreen()));
 }
 
+/// The button that saves a video stops that while it runs, and is no press on
+/// the video.
+#[gpui::test]
+fn saving_a_video_can_be_stopped(cx: &mut TestAppContext) {
+    let saver = Arc::new(super::files::Endless::default());
+    cx.update(|cx| owncord_services::init_downloads(saver, cx));
+    let (_, mut vcx) = with_videos(cx, &["one.mp4"]);
+    assert!(has_poster(&mut vcx, "video-player-12-0"));
+    click(&mut vcx, "download-save-one-mp4");
+    vcx.simulate_new_path_selection(|_| Some("one.mp4".into()));
+    assert!(drawn_soon(&mut vcx, "download-stop-one-mp4"));
+    click(&mut vcx, "download-stop-one-mp4");
+    assert!(vcx.debug_bounds("download-stop-one-mp4").is_none());
+    assert!(matches!(state(&mut vcx, "one-mp4"), ClipView::Idle));
+}
+
 /// Edge case: signing out, or the window going away, while a video fills the
 /// screen.
 #[gpui::test]

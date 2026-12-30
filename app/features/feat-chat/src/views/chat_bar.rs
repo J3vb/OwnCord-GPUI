@@ -13,7 +13,7 @@ use gpui::{
 };
 use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::components::key_chip;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, Key, Text, Theme, pressable};
 
@@ -24,7 +24,8 @@ use super::upload_tray::UploadTray;
 pub(super) const TOOL: (f32, f32) = (36., 20.);
 
 /// The room between a message box and the popup over it.
-const POPUP_GAP: f32 = 8.;
+/// Room for the popup's arrow between it and the buttons.
+const POPUP_GAP: f32 = 10.;
 
 /// What the user chose about the message box's buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,11 +93,16 @@ impl UploadTray {
     pub(super) fn field(&self) -> Option<Field> {
         let at = self.at.filter(|_| !self.composer.is_locked())?;
         let end = self.buttons.get();
+        let emoji = self.emoji_at.get();
+        let button = (emoji.size.width > px(0.)).then_some(emoji);
+        // Over the emoji button, or at the box's end where it is switched off.
+        let x = button.map_or_else(|| end.right(), |b| b.center().x);
         Some(Field {
             composer: self.composer.clone(),
             session: at.session,
             message_box: self.message_box.clone(),
-            at: point(end.right(), end.top() - px(POPUP_GAP)),
+            at: point(x, end.top() - px(POPUP_GAP)),
+            button,
         })
     }
 
@@ -106,6 +112,8 @@ impl UploadTray {
         session: SessionId,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        // The emoji button notes its place again when it is drawn.
+        self.emoji_at.set(Bounds::default());
         if self.composer.is_locked() {
             return Vec::new();
         }
@@ -154,6 +162,10 @@ impl UploadTray {
         let name = self.name(name);
         let (id, selector) = (SharedString::from(name.clone()), name);
         div()
+            .relative()
+            .when(tab == PickerTab::Emoji, |d| {
+                d.child(note_place(&self.emoji_at))
+            })
             .debug_selector(move || selector)
             .child(
                 Button::tool(id, glyph, Text::new(label), TOOL, cx)
@@ -207,13 +219,12 @@ pub(super) fn key_hints(window: &Window, cx: &App) -> Option<AnyElement> {
             .items_center()
             .gap(t.space.s1)
             .child(
-                div()
+                key_chip(Text::new(keys).resolve(), cx)
                     .px(px(5.))
-                    .font_family(MONO_FONT)
-                    .rounded(t.radius.sm)
-                    .border_1()
+                    .py_0()
                     .border_color(c.border_control)
-                    .child(Text::new(keys).resolve()),
+                    .text_size(t.text.xxs)
+                    .text_color(c.text_muted),
             )
             .child(Text::new(does).resolve())
     };

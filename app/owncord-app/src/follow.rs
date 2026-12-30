@@ -2,6 +2,7 @@
 //! change.
 
 pub mod appearance;
+pub(crate) mod keys;
 pub mod notifications;
 pub(crate) mod save_notice;
 pub(crate) mod saved_files;

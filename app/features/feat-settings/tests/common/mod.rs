@@ -15,6 +15,7 @@ pub mod fake_phones;
 mod fake_standing;
 pub mod fake_updates;
 mod fake_uploads;
+pub mod shares;
 
 pub use fake_account::FakeAccount;
 pub use fake_keys::FakeKeys;
@@ -27,7 +28,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use feat_settings::{MicMeter, SettingsActions, SettingsWindow, StepHeard, VoiceKeysApi};
+use feat_settings::{
+    MicMeter, RunningMicTest, SettingsActions, SettingsWindow, StepHeard, VoiceKeysApi,
+};
 use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
     Pixels, Render, RenderImage, SharedString, Styled as _, Subscription, Task, TestAppContext,
@@ -101,6 +104,8 @@ pub struct Fake {
     pub test_hold: std::cell::Cell<bool>,
     /// What the watched microphone hears; each watcher holds a clone.
     pub level: Rc<std::cell::Cell<Option<MicLevel>>>,
+    /// Whether a microphone test can be heard; each test holds a clone.
+    pub mic_test: Rc<std::cell::Cell<bool>>,
     pub keys: std::cell::OnceCell<Rc<FakeKeys>>,
     /// The camera; each preview holds a clone.
     pub camera: Rc<()>,
@@ -121,6 +126,14 @@ struct Meter(Rc<std::cell::Cell<Option<MicLevel>>>);
 impl MicMeter for Meter {
     fn level(&self) -> Option<MicLevel> {
         self.0.get()
+    }
+}
+
+struct MicTest(Rc<std::cell::Cell<bool>>);
+
+impl RunningMicTest for MicTest {
+    fn failed(&self) -> bool {
+        !self.0.get()
     }
 }
 
@@ -146,6 +159,9 @@ impl SettingsActions for Actions {
     }
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         Some(Box::new(Meter(Rc::clone(&self.0.level))))
+    }
+    fn test_microphone(&self) -> Option<Box<dyn RunningMicTest>> {
+        Some(Box::new(MicTest(Rc::clone(&self.0.mic_test))))
     }
     fn graphics_cards(&self, _: &mut App) -> (Task<Vec<GraphicsCard>>, Option<CardProblem>) {
         let (cards, problem) = self.0.cards.borrow().clone();
@@ -424,6 +440,7 @@ pub fn fake() -> Fake {
         steps: RefCell::default(),
         test_hold: std::cell::Cell::default(),
         level: Rc::default(),
+        mic_test: Rc::new(std::cell::Cell::new(true)),
         keys: std::cell::OnceCell::new(),
         camera: Rc::default(),
         cards: RefCell::default(),
@@ -493,6 +510,11 @@ pub fn bounds(vcx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels>
         .unwrap_or_else(|| panic!("{name} was not drawn"))
 }
 
+/// Opens Edit profile on the Account page.
+pub fn open_editor(vcx: &mut VisualTestContext) {
+    click(vcx, "profile-edit-toggle");
+}
+
 /// Scrolls the open page until `name` is in view.
 pub fn reveal(vcx: &mut VisualTestContext, name: &'static str) {
     let Some(pane) = vcx.debug_bounds("settings-window") else {
@@ -500,7 +522,11 @@ pub fn reveal(vcx: &mut VisualTestContext, name: &'static str) {
     };
     let b = bounds(vcx, name);
     let low = b.bottom() + px(24.) - pane.bottom();
-    let high = pane.top() + px(66.) - b.top();
+    // The sample chat stays over the Appearance page: what is scrolled under
+    // it cannot be pressed.
+    let top = (vcx.debug_bounds("settings-appearance-preview"))
+        .map_or(pane.top() + px(66.), |preview| preview.bottom() + px(8.));
+    let high = top - b.top();
     let dy = if low > px(0.) {
         -low
     } else if high > px(0.) {

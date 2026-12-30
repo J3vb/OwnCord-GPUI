@@ -27,8 +27,8 @@ use owncord_core::VoiceSignal;
 use owncord_proto::payloads::VoiceStateRow;
 use owncord_testserver::FakeServer;
 use owncord_voice_api::{
-    CallOwnership, DeviceId, DeviceSelection, EngineState, MicLevel, SharedSound, SoundSource,
-    TalkGate, VoiceDirective, VoiceOutput, VoiceOutputKind, test_security,
+    CallOwnership, DeviceId, DeviceSelection, EngineState, MicLevel, MicPreview, SharedSound,
+    SoundSource, TalkGate, VoiceDirective, VoiceOutput, VoiceOutputKind, test_security,
 };
 
 /// Volumes belong to the server: every later session on it starts its calls
@@ -316,10 +316,39 @@ async fn a_saved_microphone_is_told_before_it_is_watched() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     let sent = engine.take_directives();
     assert!(
-        matches!(&sent[..], [VoiceDirective::SetDevices(d), VoiceDirective::WatchMicrophone(true)]
+        matches!(&sent[..], [VoiceDirective::SetDevices(d), VoiceDirective::PreviewMicrophone(MicPreview::Level)]
             if *d == mic),
         "{sent:?}"
     );
+    client.handle().shutdown().await;
+}
+
+/// The test plays on the speakers until it is dropped; the level that the
+/// page shows goes on, and only then the microphone closes.
+#[tokio::test(start_paused = true)]
+async fn a_microphone_test_goes_back_to_the_level_when_it_ends() {
+    let (client, engine) = start(ClientTimings::default());
+    let mut told = Vec::new();
+    let mut next = async || {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        for sent in engine.take_directives() {
+            match sent {
+                VoiceDirective::PreviewMicrophone(what) => told.push(what),
+                other => panic!("{other:?}"),
+            }
+        }
+        std::mem::take(&mut told)
+    };
+    let watch = client.handle().watch_microphone();
+    let test = client.handle().test_microphone();
+    assert_eq!(next().await, [MicPreview::Hear]);
+    assert!(!test.failed());
+    engine.set_mic_preview_failed(true);
+    assert!(test.failed(), "the page can say that it does not play");
+    drop(test);
+    assert_eq!(next().await, [MicPreview::Level]);
+    drop(watch);
+    assert_eq!(next().await, [MicPreview::Off]);
     client.handle().shutdown().await;
 }
 
@@ -341,7 +370,10 @@ async fn the_microphone_is_watched_until_the_last_watcher_is_gone() {
     wait().await;
     let sent = engine.take_directives();
     assert!(
-        matches!(sent[..], [VoiceDirective::WatchMicrophone(true)]),
+        matches!(
+            sent[..],
+            [VoiceDirective::PreviewMicrophone(MicPreview::Level)]
+        ),
         "{sent:?}"
     );
     assert_eq!(two.level(), None);
@@ -362,7 +394,10 @@ async fn the_microphone_is_watched_until_the_last_watcher_is_gone() {
     wait().await;
     let sent = engine.take_directives();
     assert!(
-        matches!(sent[..], [VoiceDirective::WatchMicrophone(false)]),
+        matches!(
+            sent[..],
+            [VoiceDirective::PreviewMicrophone(MicPreview::Off)]
+        ),
         "{sent:?}"
     );
     client.handle().shutdown().await;

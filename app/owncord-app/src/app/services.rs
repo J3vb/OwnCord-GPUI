@@ -71,5 +71,6 @@ pub(super) fn start(
         cx,
     );
     owncord_services::init_games(Arc::clone(&persistence.games), handle, &models, cx);
+    owncord_services::init_music(Arc::clone(&persistence.players), handle, &models, cx);
     (models, followed)
 }

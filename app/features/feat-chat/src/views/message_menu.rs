@@ -10,6 +10,7 @@ use owncord_client::types::{ChannelId, MessageId, MessageKey, MessageRow};
 use owncord_ui::{EmojiPicture, Key, MenuItem, MenuMark, MenuTile, Text, UserText};
 use owncord_viewmodel::{DateTime, WindowRow};
 
+use super::channel_menu::target_name;
 use super::messages::{EMOJI_DECODE, RowContext, author_names, row_element};
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
@@ -94,9 +95,17 @@ impl Head {
             return items;
         }
         let (name, _) = author_names(&self.row, &self.ctx.names.borrow());
-        let times = self.ctx.models.read(cx).times.read(cx);
+        let models = self.ctx.models.read(cx);
+        let times = models.times.read(cx);
         let time = self.at.map(|at| times.clock(at)).unwrap_or_default();
-        let mut all = vec![MenuItem::about(UserText::new(name), time.into())];
+        let mut target = format!("{name} \u{b7} {time}");
+        if let Some(channel) = models.shown_tree().read(cx).channel(self.row.channel) {
+            target = format!("{target} \u{b7} {}", target_name(channel));
+        }
+        let mut all = vec![MenuItem::header(
+            Text::new(Key::MenuMessage),
+            UserText::new(target),
+        )];
         let tiles = self.tiles(cx);
         if !tiles.is_empty() {
             all.push(MenuItem::tiles(tiles));

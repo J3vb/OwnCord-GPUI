@@ -25,9 +25,9 @@ use owncord_ui::voice::call_name;
 pub use owncord_ui::voice::{
     PhaseTone, extra_text, phase_line, phase_text, secured_text, tone_color,
 };
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{CardButton, Key, Text, Theme};
 use owncord_viewmodel::{
-    CallExtra, CallQuality, PanelPhase, ViewModels, VoicePanel, WhyOff, format_call_timer,
+    CallExtra, CallQuality, OwnMic, PanelPhase, ViewModels, VoicePanel, WhyOff, format_call_timer,
     now_unix_ms,
 };
 
@@ -38,6 +38,7 @@ use crate::ChatActions;
 
 mod chip;
 mod controls;
+mod grant_mic;
 mod link;
 mod signal;
 mod strip;
@@ -52,6 +53,7 @@ type Shown = Option<(
     [Option<WhyOff>; 3],
     Option<(Option<CallQuality>, Option<u32>)>,
     Option<CallServer>,
+    bool,
 )>;
 
 /// The buttons and the bar of calls with video, from the feature that draws
@@ -62,6 +64,8 @@ pub(crate) struct CallButtons {
     pub(crate) camera: super::call::Press,
     /// The share button; without a handler it is not there.
     pub(crate) screen: Option<super::call::Press>,
+    /// The share button, for the card above it.
+    pub(crate) share_button: Entity<CardButton>,
     /// The music button.
     pub(crate) music: super::call::Press,
     /// Whose music the user listens to.
@@ -93,8 +97,11 @@ pub struct VoicePanelView {
     ping_at: Rc<Cell<Bounds<Pixels>>>,
     /// The panel's left edge in the window.
     panel_left: Rc<Cell<Pixels>>,
+    /// What came of asking for the microphone.
+    grant: grant_mic::Grant,
     /// `None` without calls with video.
     calls: Option<CallButtons>,
+    _share: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -113,6 +120,7 @@ fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
             CallExtra::ALL.map(|what| call.why_off(what)),
             call.link().map(|l| (l.quality, l.ping_ms)),
             server,
+            call.own_mic() == OwnMic::NoMicrophone,
         )
     })
 }
@@ -143,7 +151,9 @@ impl VoicePanelView {
             card: None,
             ping_at: Rc::default(),
             panel_left: Rc::default(),
+            grant: grant_mic::Grant::default(),
             calls: None,
+            _share: None,
             _subscriptions: subs,
         }
     }
@@ -153,6 +163,9 @@ impl VoicePanelView {
         if now != self.shown {
             if now.is_none() {
                 self.card = None;
+            }
+            if !now.as_ref().is_some_and(|s| s.6) {
+                self.grant = grant_mic::Grant::default();
             }
             self.shown = now;
             cx.notify();
@@ -185,6 +198,7 @@ impl VoicePanelView {
 
     /// Shows the buttons of calls with video.
     pub(crate) fn set_call_buttons(&mut self, calls: CallButtons, cx: &mut Context<Self>) {
+        self._share = Some(cx.observe(&calls.share_button, |_, _, cx| cx.notify()));
         self.calls = Some(calls);
         cx.notify();
     }
@@ -286,6 +300,7 @@ impl Render for VoicePanelView {
                     .child(place)
                     .children(self.server(cx)),
             )
+            .children(self.grant_mic(cx))
             .child(self.controls(panel.session, cx))
             .children(self.card(window, cx))
             .into_any_element()

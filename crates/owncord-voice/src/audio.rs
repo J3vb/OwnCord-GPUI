@@ -21,6 +21,7 @@ mod device_name;
 mod device_thread;
 mod frames;
 mod gate;
+mod hear_self;
 mod host;
 mod lane;
 mod lookahead;
@@ -44,7 +45,8 @@ use std::sync::Arc;
 
 use owncord_proto::UserId;
 use owncord_voice_api::{
-    AudioProcessing, DeviceInfo, DeviceReport, DeviceSelection, MicLevel, PeerVolume, TalkGate,
+    AudioProcessing, DeviceInfo, DeviceReport, DeviceSelection, MicLevel, MicPreview, PeerVolume,
+    TalkGate,
 };
 use tokio::sync::mpsc;
 
@@ -127,8 +129,15 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     /// How the microphone is processed and how loud the call plays, from now
     /// on (also between calls).
     fn set_processing(&self, _processing: &AudioProcessing) {}
-    /// Keeps the microphone open outside a call, for its level only.
-    fn watch_microphone(&self, _on: bool) {}
+    /// What the microphone does outside a call.
+    fn preview_microphone(&self, _what: MicPreview) {}
+    /// Tries the microphones that did not open once more, now.
+    fn retry_microphone(&self) {}
+    /// The user cannot hear themselves: no device plays
+    /// ([`MicPreview::Hear`]).
+    fn preview_failed(&self) -> bool {
+        false
+    }
     /// The open microphone's level since the last call.
     fn mic_level(&self) -> Option<MicLevel> {
         None

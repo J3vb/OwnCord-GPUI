@@ -1,12 +1,13 @@
 //! How the kinds of menu entries are drawn.
 
 use gpui::{
-    App, FontWeight, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div,
+    App, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_kit::component::menu::PopupMenuItem;
 
 use super::{IconName, MenuItem, MenuKey, ServerRow, icon, mention_pill};
+use crate::components::key_chip;
 use crate::server_marks::{Ground, ServerFace};
 use crate::theme::Theme;
 
@@ -25,15 +26,17 @@ pub(super) fn keyed_entry(item: &MenuItem, key: MenuKey) -> PopupMenuItem {
             .gap(t.space.s4)
             .child(entry_label(&label, red, cx))
             .child(
-                div()
+                key_chip(key.label(), cx)
                     .debug_selector(move || format!("menu-key-{}", key.label()))
-                    .px(px(5.))
-                    .rounded(t.radius.sm)
-                    .border_1()
-                    .border_color(c.border_strong)
-                    .text_size(t.text.xs)
-                    .text_color(c.text_muted)
-                    .child(key.label()),
+                    .min_w(px(18.))
+                    .px(px(4.))
+                    .py_0()
+                    .flex()
+                    .justify_center()
+                    .border_color(c.border_control)
+                    .text_size(t.text.xxs)
+                    .line_height(px(16.))
+                    .text_color(c.text_muted),
             )
     })
     .accessibility_label(item.label.clone())
@@ -109,37 +112,6 @@ pub(super) fn server_entry(name: SharedString, server: ServerRow) -> PopupMenuIt
 
 /// The room the kit keeps for icons, which a heading does not use.
 pub(super) const ICON_ROOM: f32 = 16.;
-
-pub(super) fn header_row(
-    kind: SharedString,
-    name: SharedString,
-    icons: bool,
-    cx: &App,
-) -> gpui::Div {
-    let t = Theme::of(cx);
-    div()
-        .flex()
-        .items_center()
-        .gap(t.space.s2)
-        .max_w(px(260.))
-        .when(icons, |d| d.ml(px(-ICON_ROOM)))
-        .child(
-            div()
-                .flex_none()
-                .text_size(t.text.xs)
-                .font_weight(FontWeight::BOLD)
-                .text_color(t.colors.text_muted)
-                .child(kind),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.colors.header_primary)
-                .child(name),
-        )
-}
 
 pub(super) fn detailed_row(
     label: &SharedString,

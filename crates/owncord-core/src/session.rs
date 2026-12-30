@@ -80,8 +80,9 @@ pub use connection::{
 pub use dms::GroupDmOp;
 pub use handle::{CommandRoom, HeldFiles, SendTicket, SessionHandle, new_request_id};
 pub use own_status::{
-    GameOut, MAX_GAME_NAME_CHARS, PRESENCE_GAP, PRESENCE_RETRY, PlayedGame, PresenceChange,
-    PresenceOut, TYPING_SEND_INTERVAL, TypingOut, Waiting,
+    GameOut, MAX_GAME_NAME_CHARS, MAX_PLAYER_NAME_CHARS, MAX_SONG_CHARS, PRESENCE_GAP,
+    PRESENCE_RETRY, PlayedGame, PlayedSong, PresenceChange, PresenceOut, SongOut,
+    TYPING_SEND_INTERVAL, TypingOut, Waiting,
 };
 pub use server_session::{ServerSession, SessionParams};
 pub use signals::{
@@ -303,8 +304,8 @@ struct Task {
     /// The last `voice_camera` and `voice_screenshare` written, newest last,
     /// and whether they turn it on.
     video_frames: Vec<(OwnVideo, RequestId, bool)>,
-    /// The video limit last signalled.
-    video_cap: u64,
+    /// The video limit and the video repair last signalled.
+    video_rules: (u64, bool),
     /// The watch sets last signalled.
     watching: Arc<[VoiceWatching]>,
     /// The next `voice_roster` says all watch sets anew, after a resume. The
@@ -314,6 +315,8 @@ struct Task {
     presence: crate::session::PresenceOut,
     /// The game this device shares.
     game: crate::session::GameOut,
+    /// The song this device shares.
+    song: crate::session::SongOut,
     typing_out: crate::session::TypingOut,
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
     pings: Vec<oneshot::Sender<()>>,

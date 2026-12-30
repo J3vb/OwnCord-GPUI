@@ -119,8 +119,8 @@ use owncord_voice_api::{
     CallOwnership, CallSecurity, CameraProblem, DeviceReport, DeviceSelection, DisconnectReason,
     EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
     PeerTrust, PinBook, ScreenShareProblem, ScreenShareState, SharedSound, SoundShareProblem,
-    SoundShareState, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
-    VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
+    SoundShareState, VideoRules, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent,
+    VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -528,9 +528,8 @@ struct SessionVoice {
     /// The call in this channel was left before its refresh was answered:
     /// until then a token for the channel is that answer, and of no use.
     late_refresh: Option<(ChannelId, Instant)>,
-    /// The most the server lets a person send in video, in bit/s (`0`: no
-    /// limit).
-    video_cap: u64,
+    /// What the server says of the video in its calls.
+    video_rules: VideoRules,
     /// As [`CallMedia::watching`]: told before the call is held here, too.
     watching: Arc<[VoiceWatching]>,
 }
@@ -565,7 +564,7 @@ struct State {
     /// order; nothing is handed to the engine before them. At most the
     /// `Disconnect` of a call the engine joined, then the `Connect`, one
     /// `Resumed`, one `RefreshToken`, one `SetMicBitrate`, one `SetMuted`,
-    /// one `SetDeafened`, one `SetVideoCap`, one `SetCamera`, one `Hear`,
+    /// one `SetDeafened`, one `SetVideoRules`, one `SetCamera`, one `Hear`,
     /// one `ShareSound` per sound, one
     /// `SetPeerVolumes` and one `SetPeerVolume` and `PinsChanged` per peer
     /// changed since of the current call.
@@ -909,7 +908,11 @@ impl VoiceOrchestrator {
                         session: *id,
                         channel: o.channel,
                         moved: o.moved,
-                        resumes: Resumes::default(),
+                        // The camera of a call joined with video.
+                        resumes: Resumes {
+                            camera: st.videos.camera_back,
+                            ..Resumes::default()
+                        },
                     })
             })
             .unwrap_or_default()
@@ -1063,7 +1066,7 @@ impl VoiceOrchestrator {
                     | VoiceDirective::SetMuted { owner: o, .. }
                     | VoiceDirective::SetDeafened { owner: o, .. }
                     | VoiceDirective::PinsChanged { owner: o, .. }
-                    | VoiceDirective::SetVideoCap { owner: o, .. }
+                    | VoiceDirective::SetVideoRules { owner: o, .. }
                     | VoiceDirective::SetCamera { owner: o, .. }
                     | VoiceDirective::ShareScreen { owner: o, .. }
                     | VoiceDirective::ScreenWatched { owner: o, .. }
@@ -1106,10 +1109,10 @@ impl VoiceOrchestrator {
                     |p| !matches!(p, VoiceDirective::SetDeafened { owner: o, .. } if *o == owner),
                 );
             }
-            VoiceDirective::SetVideoCap { owner, .. } => {
+            VoiceDirective::SetVideoRules { owner, .. } => {
                 let owner = *owner;
                 st.pending.retain(
-                    |p| !matches!(p, VoiceDirective::SetVideoCap { owner: o, .. } if *o == owner),
+                    |p| !matches!(p, VoiceDirective::SetVideoRules { owner: o, .. } if *o == owner),
                 );
             }
             VoiceDirective::SetCamera { owner, .. } => {
@@ -1416,7 +1419,7 @@ impl VoiceOrchestrator {
                 resumed_at: None,
                 refreshed_at: None,
                 late_refresh: None,
-                video_cap: 0,
+                video_rules: VideoRules::default(),
                 watching: Arc::default(),
             },
         );
@@ -1705,9 +1708,9 @@ impl VoiceOrchestrator {
         self.submit(st, VoiceDirective::SetMuted { owner, muted });
         self.submit(st, VoiceDirective::SetDeafened { owner, deafened });
         let session = st.sessions.get(&owner.session_id);
-        let bps = session.map_or(0, |s| s.video_cap);
-        if bps != 0 {
-            self.submit(st, VoiceDirective::SetVideoCap { owner, bps });
+        let rules = session.map_or_else(VideoRules::default, |s| s.video_rules);
+        if rules != VideoRules::default() {
+            self.submit(st, VoiceDirective::SetVideoRules { owner, rules });
         }
         self.start_videos(st, owner);
         self.start_sounds(st, owner);
@@ -2093,8 +2096,16 @@ impl VoiceOrchestrator {
                         self.notify_user(VoiceNotice::ScreenShare(*problem));
                     }
                 }
-                VoiceOutputKind::Error(VoiceError::ScreenShareKept { picked, kept }) => {
-                    self.share_kept(&mut st, output.owner, *picked, *kept);
+                VoiceOutputKind::Error(VoiceError::ScreenShareKept {
+                    picked,
+                    kept,
+                    declined,
+                }) => {
+                    let went = self.share_kept(&mut st, output.owner, *picked, *kept);
+                    // The user knows that they picked nothing.
+                    if went && !declined {
+                        self.notify_user(VoiceNotice::ScreenShareKept);
+                    }
                 }
                 VoiceOutputKind::ScreenShare(state) => {
                     if *state != ScreenShareState::Off {
@@ -2439,13 +2450,8 @@ impl VoiceOrchestrator {
             VoiceSignal::Watching(watching) => {
                 self.set_others_watching(st, session, held_here, watching);
             }
-            VoiceSignal::VideoCap(bps) => {
-                if let Some(s) = st.sessions.get_mut(&session) {
-                    s.video_cap = bps;
-                }
-                if let Some(owner) = held_here {
-                    self.submit(st, VoiceDirective::SetVideoCap { owner, bps });
-                }
+            VoiceSignal::VideoRules { cap, repair } => {
+                self.set_video_rules(st, session, held_here, VideoRules { cap, repair });
             }
             VoiceSignal::VideoRefused {
                 video,

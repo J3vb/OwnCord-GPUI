@@ -1,5 +1,6 @@
 //! The audio path against a scripted device host (no audio device in CI).
 
+mod hear_self;
 mod lost_microphone;
 
 use std::collections::HashSet;
@@ -11,7 +12,7 @@ use owncord_proto::UserId;
 use owncord_testutil::{nap, until_blocking};
 use owncord_voice_api::{
     AudioProcessing, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    PeerVolume, Sensitivity, TalkGate,
+    MicPreview, PeerVolume, Sensitivity, TalkGate,
 };
 
 use super::backend::{
@@ -1393,7 +1394,7 @@ fn capture_on_a_44_1_khz_device_sends_whole_48_khz_frames() {
 fn a_watched_microphone_opens_outside_a_call_and_never_against_a_mute() {
     let rig = rig();
     let a = audio(&rig);
-    a.watch_microphone(true);
+    a.preview_microphone(MicPreview::Level);
     until_blocking("the watched microphone", || open_input(&rig).is_some());
     assert!(open_output(&rig).is_none(), "nothing plays");
     // The call starts muted: no microphone, whoever watches it.
@@ -1416,7 +1417,7 @@ fn a_watched_microphone_opens_outside_a_call_and_never_against_a_mute() {
         open_input(&rig).is_some() && open_output(&rig).is_none()
     });
     assert!(speak(&rig, FRAME, 0.25));
-    a.watch_microphone(false);
+    a.preview_microphone(MicPreview::Off);
     until_blocking("closed", || open_input(&rig).is_none());
     assert_eq!(frames.count(), 1);
 }
@@ -1427,7 +1428,7 @@ fn a_watched_microphone_opens_outside_a_call_and_never_against_a_mute() {
 fn a_call_opens_its_own_microphone_stream() {
     let rig = rig();
     let a = audio(&rig);
-    a.watch_microphone(true);
+    a.preview_microphone(MicPreview::Level);
     until_blocking("the watched microphone", || open_input(&rig).is_some());
     let frames = Arc::new(Frames::default());
     {
@@ -1467,7 +1468,7 @@ fn processing_settings_apply_and_the_level_survives_a_muted_call() {
             a.mic_level().is_some_and(|l| want(&l))
         });
     };
-    a.watch_microphone(true);
+    a.preview_microphone(MicPreview::Level);
     heard("an automatic threshold", &|l| l.threshold_db.is_some());
     a.set_processing(&AudioProcessing {
         sensitivity: owncord_voice_api::Sensitivity::Manual(100),

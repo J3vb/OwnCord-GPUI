@@ -1,24 +1,52 @@
-//! One tile of the call view (UI-70): the picture, whose it is, and its
-//! buttons while the pointer is on it.
+//! One tile of the call view (UI-222): the picture, whose it is, and its
+//! buttons while the pointer is on it. It looks and works like that of
+//! J3vb/OwnCord (AGPL-3.0) `Client/src/features/voice/videoGrid/`.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, black, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, black,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{VideoKind, VideoSource, VideoState};
 use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
-use owncord_ui::components::live_badge;
-use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, Key, MenuSide, Text, Theme, UserText};
+use owncord_ui::kit::context_menu;
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{CallPerson, TileKey};
 
 use super::call_view::CallView;
+use super::people::PersonPlace;
+use super::plate::{STAGE_PLATE, cam_mark, name_plate, sound_badge, tile_line};
 use super::surface::Surface;
 use super::tile_menu::menu_of;
 use super::watching::ended_cover;
 use crate::share::waits_for;
+
+/// A tile lower than this is a low one.
+const LOW: f32 = 112.;
+/// One narrower than this, in the row, is a narrow one.
+const NARROW: f32 = 160.;
+
+/// How far over the foot of the stage its volume and badge are: above the bar
+/// with the name.
+const FOOT_ON_STAGE: f32 = STAGE_PLATE + 8.;
+
+/// A button in the middle of a tile without a picture.
+fn wide(id: impl Into<gpui::ElementId>, label: Key, cx: &App) -> Button {
+    let ground = Theme::of(cx).colors.bg_active;
+    Button::new(id, ButtonKind::Secondary, Text::new(label)).boxed(32., ground, cx)
+}
+
+/// The line around somebody who speaks.
+pub(super) fn ring(color: gpui::Hsla) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color,
+        offset: gpui::point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: false,
+    }]
+}
 
 /// A tile's id for elements and tests: "camera-3", "screen-3", "person-3".
 pub(crate) fn tile_id(key: TileKey) -> SharedString {
@@ -31,132 +59,92 @@ pub(crate) fn tile_id(key: TileKey) -> SharedString {
     format!("{what}-{}", user.get()).into()
 }
 
-/// The person's name as a tile shows it.
-pub(crate) fn shown_name(person: Option<&CallPerson>) -> SharedString {
-    match person {
-        Some(p) if p.me => Text::new(Key::CallYou).resolve(),
-        Some(p) if !p.name.is_empty() => UserText::new(p.name.to_string()).0,
-        _ => Text::new(Key::VoiceUnknownMember).resolve(),
+/// What a camera's tile says without words: that its person is not heard, and
+/// that it is a camera, until the size buttons take that place.
+fn camera_marks(
+    person: Option<&CallPerson>,
+    seat: Seat,
+    pointed: bool,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let foot = if seat == Seat::Stage {
+        FOOT_ON_STAGE
+    } else {
+        8.
+    };
+    let badge = sound_badge(person, foot, cx).map(IntoElement::into_any_element);
+    let mark = !(pointed || seat == Seat::Full);
+    let mark = mark.then(|| cam_mark(cx).into_any_element());
+    badge.into_iter().chain(mark).collect()
+}
+
+/// Where a tile stands in the view. It decides what the tile says over its
+/// picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Seat {
+    /// One of the grid.
+    Grid,
+    /// In the row below the stage.
+    Row,
+    /// On the stage, over the others.
+    Stage,
+    /// Over the whole screen.
+    Full,
+}
+
+/// The room a tile has.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Room {
+    pub(crate) seat: Seat,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+impl Room {
+    /// It has room for one button and no words.
+    fn low(self) -> bool {
+        self.height < LOW
+    }
+
+    /// Its buttons are no more than "...".
+    pub(super) fn narrow(self) -> bool {
+        self.seat == Seat::Row && self.width < NARROW
     }
 }
 
-/// The name in a tile's corner, with LIVE on a shared screen and the
-/// crossed-out microphone on a person.
-pub(super) fn name_plate(
-    person: Option<&CallPerson>,
-    (screen, live): (bool, bool),
-    cx: &App,
-) -> gpui::Div {
-    let (muted, deafened) = person.map_or((false, false), |p| (p.muted, p.deafened));
-    let glyph = match (screen, deafened, muted) {
-        (true, ..) | (_, false, false) => None,
-        (_, true, _) => Some(IconName::HeadphoneOff),
-        (_, _, true) => Some(IconName::MicOff),
-    };
-    plate(shown_name(person), cx)
-        .left(px(6.))
-        .bottom(px(6.))
-        .when(live, |d| d.child(live_badge(cx)))
-        .when_some(glyph, |d, glyph| {
-            d.child(div().flex_none().child(icon(glyph).size(px(13.))))
-        })
-}
-
-/// A name on a dark square over a picture.
-fn plate(name: SharedString, cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    div()
-        .absolute()
-        .max_w(gpui::relative(0.9))
-        .h(px(22.))
-        .px(px(7.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .rounded(t.radius.sm)
-        .bg(black().opacity(0.72))
-        .text_size(t.text.sm)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(gpui::white())
-        .child(div().min_w_0().truncate().child(name))
-}
-
-/// The same for who shares a screen, while it is `live`.
-pub(crate) fn screen_plate(name: SharedString, live: bool, cx: &App) -> gpui::Div {
-    plate(name, cx).when(live, |d| d.child(live_badge(cx)))
-}
-
-/// The words over a tile without a picture.
-pub(crate) fn tile_line(text: SharedString, cx: &App) -> gpui::Div {
-    let t = Theme::of(cx);
-    div()
-        .absolute()
-        .inset_0()
-        .p(t.space.s4)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_center()
-        .text_size(t.text.sm)
-        .text_color(t.colors.text_muted)
-        .child(text)
-}
-
 impl CallView {
-    /// The tile `key`, filling its parent; a `low` one has little room, and
-    /// `bar` is over the picture.
+    /// The tile `key`, filling its parent, which gives it `room`; `bar` is
+    /// over the picture.
     pub(crate) fn tile(
         &self,
         key: TileKey,
-        low: bool,
+        room: Room,
         bar: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
+        let low = room.low();
         let source = match key {
             TileKey::Video(source) => source,
             TileKey::Music(user) => return self.music_tile(user, low, cx),
             TileKey::Person(user) => {
-                return self.person_card(user, 36., None, &self.tiles, cx);
+                return self.person_card(user, PersonPlace::Tile(room.width), &self.tiles, cx);
             }
         };
+        let c = Theme::of(cx).colors;
         let grid = self.grid(cx);
-        let ended = grid.ended(source);
-        let person = grid.person(source.user).or(ended).cloned();
-        let screen = source.kind == VideoKind::Screen;
-        let ended = ended.is_some();
-        let live = screen && !ended;
-        let speaking = !screen && person.as_ref().is_some_and(|p| p.speaking);
-        let full = self.full_screen() == Some(source);
+        let person = (grid.person(source.user).or(grid.ended(source))).cloned();
+        let camera = source.kind == VideoKind::Camera;
+        let speaking = camera && person.as_ref().is_some_and(|p| p.speaking);
+        let shows = grid.plays(source) && !grid.popped(source);
+        let full = room.seat == Seat::Full;
         let id = tile_id(key);
         let selector = id.clone();
         let content: AnyElement = match self.surface(source) {
-            Some(surface) => self.picture(surface, source, person.as_ref(), cx),
+            Some(surface) => self.picture(surface, source, person.as_ref(), !low, cx),
             None if grid.popped(source) => self.popped(source, low, cx),
-            None => self.poster(source, person.as_ref(), low, cx),
+            None => self.poster(source, cx),
         };
-        let info = (self.surface(source)).is_some_and(|s| s.read(cx).info_open(cx));
-        let shown = (info || self.controls_shown(key)) && !ended;
-        let controls = shown.then(|| {
-            div()
-                .absolute()
-                .top(px(6.))
-                .left(px(6.))
-                .right(px(6.))
-                .flex()
-                .items_start()
-                // In a narrow tile the first ones are cut off.
-                .justify_end()
-                .gap(px(4.))
-                .child(if low {
-                    div().flex_1()
-                } else {
-                    self.chips(source, cx)
-                })
-                .child(self.tile_buttons(source, cx))
-        });
-        let volume = (shown && !low).then(|| self.stream_volume(source, cx));
+        let over = self.over_picture(source, person.as_ref(), room, cx);
         let me = cx.entity().downgrade();
         let focus = self.tiles.row(id.clone(), cx);
         // Tab stays on what is over the whole screen.
@@ -165,17 +153,12 @@ impl CallView {
             .framed(div().id(id))
             .debug_selector(move || format!("tile-{selector}"))
             .size_full()
-            .rounded(if full { px(0.) } else { t.radius.md })
+            .rounded(self.corners(source, cx))
             .overflow_hidden()
-            .bg(if full { black() } else { c.bg_tertiary })
+            .bg(if shows { black() } else { c.bg_secondary })
+            .when(speaking && !full, |d| d.shadow(ring(c.text_positive)))
             .when(!full, |d| {
-                d.border_2()
-                    .border_color(if speaking {
-                        c.green
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .focus_visible(move |s| s.border_color(c.focus_ring))
+                d.focus_visible(move |s| s.border(px(3.)).border_color(c.focus_ring))
             })
             .on_mouse_move(cx.listener(move |this, _, _, cx| this.pointer_moved(key, cx)))
             .on_hover(cx.listener(move |this, on: &bool, window, cx| {
@@ -185,6 +168,12 @@ impl CallView {
                     this.pointer_left(key, cx);
                 }
             }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, ev: &gpui::MouseDownEvent, _, _| {
+                    this.twice = ev.click_count == 2
+                }),
+            )
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 if this.surface(source).is_some_and(|s| s.read(cx).dragged()) {
                     return;
@@ -192,16 +181,141 @@ impl CallView {
                 this.click_tile(source, ev.click_count(), window, cx);
             }))
             .child(content)
-            // Over the whole screen the name goes with the buttons, and
-            // leaves the middle to those of the call.
-            .when(!full || self.controls_shown(key), |d| {
-                let name = name_plate(person.as_ref(), (screen, live), cx);
-                d.child(name.when(full, |n| n.max_w(gpui::relative(0.25))))
-            })
-            .children(controls)
-            .children(volume.flatten())
+            .children(over)
             .children(bar);
         context_menu(tile, move |cx| menu_of(&me, source, cx)).into_any_element()
+    }
+
+    /// How round the corners of the tile of `source` are: a shared screen
+    /// that is large keeps its own.
+    pub(super) fn corners(&self, source: VideoSource, cx: &App) -> Pixels {
+        let large = self.full_screen() == Some(source)
+            || (source.kind == VideoKind::Screen && self.grid(cx).stage() == Some(source));
+        if large {
+            px(0.)
+        } else {
+            Theme::of(cx).radius.sm
+        }
+    }
+
+    /// What lies over the picture of `source`: whose it is, who watches, how
+    /// loud it is and the buttons. A screen somebody else shares is free of
+    /// it until the pointer moves on it.
+    fn over_picture(
+        &self,
+        source: VideoSource,
+        person: Option<&CallPerson>,
+        room: Room,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (seat, low) = (room.seat, room.low());
+        let grid = self.grid(cx);
+        let (ended, popped) = (grid.ended(source).is_some(), grid.popped(source));
+        let (own, staged) = (grid.own(source), seat == Seat::Stage);
+        let screen = source.kind == VideoKind::Screen;
+        let info = (self.surface(source)).is_some_and(|s| s.read(cx).info_open(cx));
+        let pointed = (info || self.controls_shown(TileKey::Video(source))) && !ended;
+        let clears = screen && !own && grid.plays(source) && !popped;
+        let says = pointed || ended || !(clears || seat == Seat::Full);
+        let tools = pointed || (staged && says && !ended);
+        let mut over = if says {
+            self.words_over(source, person, seat, cx)
+        } else {
+            Vec::new()
+        };
+        if !screen && !ended {
+            over.extend(camera_marks(person, seat, pointed, cx));
+        }
+        if pointed {
+            over.extend(self.arrange_over(source, room, cx));
+        }
+        if tools {
+            over.push(self.tools_over(source, room, cx));
+        }
+        if pointed && !low {
+            let foot = if staged { FOOT_ON_STAGE } else { 6. };
+            over.extend(self.stream_volume(source, foot, cx));
+        }
+        over
+    }
+
+    /// The buttons that give the tile another place, where it can have one.
+    fn arrange_over(
+        &self,
+        source: VideoSource,
+        room: Room,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if room.seat == Seat::Full || room.low() || self.grid(cx).popped(source) {
+            return None;
+        }
+        let at = div().absolute().top(px(6.)).left(px(6.));
+        let buttons = self.arrange_buttons(source, cx);
+        Some(at.child(buttons).into_any_element())
+    }
+
+    /// The buttons in the corner, below the badge that says who watches.
+    fn tools_over(&self, source: VideoSource, room: Room, cx: &mut Context<Self>) -> AnyElement {
+        let staged = room.seat == Seat::Stage;
+        let beside = self.viewers(source, cx).is_some() && !staged;
+        let (top, right) = match (staged, beside) {
+            (true, _) => (8., 8.),
+            (_, true) => (40., 6.),
+            _ => (6., 6.),
+        };
+        div()
+            .absolute()
+            .top(px(top))
+            .right(px(right))
+            .child(self.tile_buttons(source, room, cx))
+            .into_any_element()
+    }
+
+    /// Whose video it is with what they play and how well it comes in, and who
+    /// watches.
+    fn words_over(
+        &self,
+        source: VideoSource,
+        person: Option<&CallPerson>,
+        seat: Seat,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let ended = self.grid(cx).ended(source).is_some();
+        let (staged, screen) = (seat == Seat::Stage, source.kind == VideoKind::Screen);
+        let game = person.and_then(|p| p.game.clone()).filter(|_| staged);
+        let viewers = self.viewers(source, cx).filter(|_| !ended);
+        let quality = matches!(seat, Seat::Stage | Seat::Full)
+            .then(|| self.quality(source, cx))
+            .flatten();
+        let plate = name_plate(person, (screen, screen && !ended), seat, cx)
+            // The badge has a place of its own at the end of the stage's bar.
+            .when(staged && viewers.is_some(), |d| d.pr(px(72.)))
+            .children(game.map(|game| {
+                div()
+                    .debug_selector(|| "tile-game".into())
+                    .min_w_0()
+                    .truncate()
+                    .text_size(Theme::of(cx).text.xs)
+                    .font_weight(gpui::FontWeight::NORMAL)
+                    .child(UserText::new(game.to_string()).0)
+            }))
+            .children(quality.map(|q| {
+                div()
+                    .flex_none()
+                    .when(staged, gpui::Styled::ml_auto)
+                    .child(q)
+            }));
+        let viewers = viewers.map(|v| {
+            let (right, v) = if staged {
+                (10., v.absolute().bottom(px(5.)))
+            } else {
+                (6., v.absolute().top(px(6.)))
+            };
+            v.right(px(right)).into_any_element()
+        });
+        std::iter::once(plate.into_any_element())
+            .chain(viewers)
+            .collect()
     }
 
     /// The video that plays, or why there is no picture.
@@ -210,13 +324,15 @@ impl CallView {
         surface: &Entity<Surface>,
         source: VideoSource,
         person: Option<&CallPerson>,
-        cx: &App,
+        roomy: bool,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let grid = self.grid(cx);
         let s = surface.read(cx);
+        let own_screen = source.kind == VideoKind::Screen && grid.own(source);
         let line = match s.state() {
             VideoState::Refused => Some(Text::new(Key::CallRefused).resolve()),
-            _ if source.kind == VideoKind::Screen && grid.own(source) => {
+            _ if own_screen => {
                 let state = self.models.read(cx).voice.read(cx).screen();
                 let waits = waits_for(state, s.has_picture());
                 waits.map(|key| Text::new(key).resolve())
@@ -225,9 +341,14 @@ impl CallView {
             _ if grid.own(source) => Some(Text::new(Key::CallCameraStarting).resolve()),
             _ => Some(SharedString::default()),
         };
+        let keyed = self.keyed(TileKey::Video(source));
+        let own = (own_screen && roomy && line.is_none())
+            .then(|| self.own_share(source, keyed, cx))
+            .flatten();
         div()
             .size_full()
             .child(surface.clone())
+            .children(own)
             .children(line.map(|l| {
                 if l.is_empty() {
                     self.face(person, 48., cx).into_any_element()
@@ -239,7 +360,7 @@ impl CallView {
             .into_any_element()
     }
 
-    fn avatar(&self, person: Option<&CallPerson>, size: f32, cx: &App) -> Avatar {
+    pub(super) fn avatar(&self, person: Option<&CallPerson>, size: f32, cx: &App) -> Avatar {
         let picture = person.and_then(|p| {
             let (session, _) = self.grid(cx).place()?;
             avatar_picture(session, p.avatar.as_ref()?, Spot("tile", p.user.get()))
@@ -249,12 +370,7 @@ impl CallView {
     }
 
     /// The person in the middle of a tile without video.
-    pub(super) fn face(
-        &self,
-        person: Option<&CallPerson>,
-        size: f32,
-        cx: &App,
-    ) -> impl IntoElement + use<> {
+    fn face(&self, person: Option<&CallPerson>, size: f32, cx: &App) -> impl IntoElement + use<> {
         div()
             .absolute()
             .inset_0()
@@ -265,18 +381,12 @@ impl CallView {
     }
 
     /// A video that waits for a click.
-    fn poster(
-        &self,
-        source: VideoSource,
-        person: Option<&CallPerson>,
-        low: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let avatar = (!low).then(|| self.avatar(person, 40., cx));
-        let (label, glyph) = match source.kind {
-            VideoKind::Screen => (Key::CallWatch, IconName::Monitor),
-            _ => (Key::CallShowCamera, IconName::Video),
+    fn poster(&self, source: VideoSource, cx: &mut Context<Self>) -> AnyElement {
+        let own_screen = source.kind == VideoKind::Screen && self.grid(cx).own(source);
+        let label = if own_screen {
+            Key::ShareShowPreview
+        } else {
+            Key::CallWatch
         };
         let me = cx.entity().downgrade();
         let id = format!("play-{}", tile_id(TileKey::Video(source)));
@@ -284,29 +394,23 @@ impl CallView {
         div()
             .size_full()
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
-            .gap(t.space.s2)
-            .children(avatar)
             .child(
                 div().debug_selector(move || selector.clone()).child(
-                    Button::new(
-                        SharedString::from(id),
-                        owncord_ui::ButtonKind::Primary,
-                        Text::new(label),
-                    )
-                    .leading_icon(glyph)
-                    .small()
-                    .tab_stop(self.keyed(TileKey::Video(source)))
-                    .on_click(move |window, cx| {
-                        cx.stop_propagation();
-                        me.update(cx, |v, cx| {
-                            v.keys_to_tile(source, window, cx);
-                            v.play(source, true, cx);
-                        })
-                        .ok();
-                    }),
+                    wide(SharedString::from(id), label, cx)
+                        .tab_stop(self.keyed(TileKey::Video(source)))
+                        .on_click(move |window, cx| {
+                            cx.stop_propagation();
+                            me.update(cx, |v, cx| {
+                                v.keys_to_tile(source, window, cx);
+                                // Also the second click of a double one
+                                // that began on another tile.
+                                let clicks = if std::mem::take(&mut v.twice) { 2 } else { 1 };
+                                v.click_tile(source, clicks, window, cx);
+                            })
+                            .ok();
+                        }),
                 ),
             )
             .into_any_element()
@@ -330,152 +434,18 @@ impl CallView {
             .when(!low, |d| d.child(Text::new(Key::CallPoppedOut).resolve()))
             .child(
                 div().debug_selector(|| "tile-bring-back".into()).child(
-                    Button::new(
-                        "tile-bring-back",
-                        owncord_ui::ButtonKind::Secondary,
-                        Text::new(Key::CallBringBack),
-                    )
-                    .small()
-                    .tab_stop(self.keyed(TileKey::Video(source)))
-                    .on_click(move |window, cx| {
-                        cx.stop_propagation();
-                        me.update(cx, |v, cx| {
-                            v.keys_to_tile(source, window, cx);
-                            v.pop_out(source, false, cx);
-                        })
-                        .ok();
-                    }),
+                    wide("tile-bring-back", Key::CallBringBack, cx)
+                        .tab_stop(self.keyed(TileKey::Video(source)))
+                        .on_click(move |window, cx| {
+                            cx.stop_propagation();
+                            me.update(cx, |v, cx| {
+                                v.keys_to_tile(source, window, cx);
+                                v.pop_out(source, false, cx);
+                            })
+                            .ok();
+                        }),
                 ),
             )
             .into_any_element()
     }
-
-    /// The buttons at the top right: stop, pin, full screen and more; over
-    /// the whole screen the way back.
-    fn tile_buttons(&self, source: VideoSource, cx: &mut Context<Self>) -> AnyElement {
-        let grid = self.grid(cx);
-        let (own, plays, pinned) = (grid.own(source), grid.plays(source), grid.pinned(source));
-        let popped = grid.popped(source);
-        let key = TileKey::Video(source);
-        let mut buttons: Vec<AnyElement> = Vec::new();
-        if self.full_screen().is_some() {
-            buttons.push(self.exit_full_screen(source, cx));
-            return self.button_row(key, buttons, cx);
-        }
-        if plays && !own {
-            let label = match source.kind {
-                VideoKind::Screen => Key::CallStopWatching,
-                _ => Key::CallStopCamera,
-            };
-            buttons.push(self.tile_button(
-                "stop",
-                IconName::EyeOff,
-                label,
-                cx,
-                move |v, window, cx| {
-                    v.keys_to_tile(source, window, cx);
-                    v.play(source, false, cx);
-                },
-            ));
-        }
-        let (glyph, label) = if pinned {
-            (IconName::PinOff, Key::CallUnpin)
-        } else {
-            (IconName::Pin, Key::CallPin)
-        };
-        buttons.push(self.tile_button("pin", glyph, label, cx, move |v, _, cx| {
-            v.with_grid(cx, |g| g.toggle_pin(source));
-        }));
-        if !popped {
-            buttons.push(self.tile_button(
-                "pop-out",
-                IconName::PictureInPicture2,
-                Key::CallPopOut,
-                cx,
-                move |v, window, cx| {
-                    v.keys_to_tile(source, window, cx);
-                    v.pop_out(source, true, cx);
-                },
-            ));
-        }
-        if plays && !popped {
-            let (glyph, label) = (IconName::Maximize, Key::CallFullScreen);
-            buttons.push(
-                self.tile_button("full", glyph, label, cx, move |v, window, cx| {
-                    v.toggle_full_screen(source, window, cx);
-                }),
-            );
-        }
-        let (items, opened) = (cx.entity().downgrade(), cx.entity().downgrade());
-        buttons.push(
-            dark(cx)
-                .debug_selector(|| "tile-more".into())
-                .child(
-                    Button::icon("tile-more", IconName::Ellipsis, Text::new(Key::ActionMore))
-                        .small()
-                        .on_dark(cx)
-                        .with_menu_at(
-                            MenuSide::BelowEnd,
-                            move |cx| menu_of(&items, source, cx),
-                            move |open, _, cx| {
-                                opened.update(cx, |v, cx| v.menu_open(key, open, cx)).ok();
-                            },
-                        ),
-                )
-                .into_any_element(),
-        );
-        self.button_row(key, buttons, cx)
-    }
-
-    /// The row the buttons of the tile `key` are in.
-    fn button_row(
-        &self,
-        key: TileKey,
-        buttons: Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .debug_selector(|| "tile-buttons".into())
-            // A press on a button is not one on the tile.
-            .id("tile-buttons")
-            .on_mouse_move(cx.listener(move |this, _, _, cx| this.pointer_moved(key, cx)))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .flex_none()
-            .flex()
-            .gap(px(4.))
-            .children(buttons)
-            .into_any_element()
-    }
-
-    fn tile_button(
-        &self,
-        id: &'static str,
-        glyph: IconName,
-        label: Key,
-        cx: &mut Context<Self>,
-        f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        let me = cx.entity().downgrade();
-        dark(cx)
-            .debug_selector(move || format!("tile-{id}"))
-            .child(
-                Button::icon(id, glyph, Text::new(label))
-                    .small()
-                    .on_dark(cx)
-                    .on_click(move |window, cx| {
-                        me.update(cx, |v, cx| f(v, window, cx)).ok();
-                    }),
-            )
-            .into_any_element()
-    }
-}
-
-/// The dark square under a tile's button: it reads on any picture.
-pub(crate) fn dark(cx: &App) -> gpui::Div {
-    div()
-        .flex_none()
-        .rounded(Theme::of(cx).radius.sm)
-        .bg(black().opacity(0.72))
-        .text_color(gpui::white())
 }

@@ -1,10 +1,13 @@
-//! The call view's buttons below the tiles (UI-68).
+//! The call view's buttons below the tiles (UI-221).
+//!
+//! The look follows J3vb/OwnCord `Client/src/styles/app/deck-stage.css` and
+//! `Client/src/features/voice/videoGrid/deckDock.ts` (AGPL-3.0).
 
 use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -12,17 +15,55 @@ use owncord_client::settings::registry;
 use owncord_client::types::{ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::voice::{
-    call_name, extra_text, phase_line, secured_text, tone_color, voice_buttons,
+    call_name, extra_text, joined, phase_line, room_security, room_users, secured_text,
+    voice_buttons,
 };
 use owncord_ui::{Key, Text, Theme, pressable};
-use owncord_viewmodel::{CallExtra, PanelPhase, WhyOff};
+use owncord_viewmodel::{CallExtra, PanelPhase};
 
 use super::call_view::CallView;
+use super::top_bar::in_use;
 use crate::follow::{camera_on, set_choice};
 use crate::preview::camera_arrow;
 
 /// The height of the call's buttons with the space around them.
-pub(crate) const DOCK: f32 = 72.;
+pub(crate) const DOCK: f32 = 68.;
+/// The bar itself and the space under it.
+const BAR: (f32, f32) = (60., 8.);
+/// A button.
+const BUTTON: (f32, f32) = (62., 46.);
+/// The width of the button that ends the call, and of the camera's arrow.
+const LEAVE_W: f32 = 74.;
+const ARROW_W: f32 = 24.;
+
+/// How much room the bar has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Room {
+    Names,
+    /// The buttons have only their icon.
+    Icons,
+    /// Those are smaller and closer together.
+    Little,
+}
+
+impl Room {
+    fn of(width: f32) -> Self {
+        match width {
+            w if w <= 0. || w >= 640. => Self::Names,
+            w if w >= 480. => Self::Icons,
+            _ => Self::Little,
+        }
+    }
+
+    /// The side of a button without its name.
+    fn side(self) -> Option<f32> {
+        match self {
+            Self::Names => None,
+            Self::Icons => Some(40.),
+            Self::Little => Some(34.),
+        }
+    }
+}
 
 /// How a button of the call bar looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,37 +71,48 @@ pub(crate) enum Look {
     Plain,
     /// The microphone or the sound is off.
     Off,
-    /// The camera is on.
+    /// The camera, a screen or music is on.
     On,
     /// The people are shown.
     Shown,
     Leave,
 }
 
-/// One button of the call bar: its icon and, with room, its name below.
-fn dock_button(
+/// What a button of the call bar shows: its icon, its name and what a press
+/// does, or why nothing.
+struct Face {
     id: &'static str,
     glyph: IconName,
     label: Key,
     hint: Key,
     look: Look,
-    compact: bool,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
+    /// It takes no press now.
+    off: bool,
+}
+
+/// One button of the call bar: its icon and, with room, its name below.
+fn dock_button(face: Face, room: Room, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let Face { id, label, .. } = face;
     let t = Theme::of(cx);
     let c = t.colors;
-    let (bg, over, fg, edge): (Hsla, Hsla, Hsla, Hsla) = match look {
-        Look::Plain => (c.bg_input, c.bg_active, c.text_normal, c.border),
-        Look::Off => (c.bg_input, c.bg_active, c.text_danger, c.border),
-        Look::Shown => (c.bg_active, c.bg_active, c.header_primary, c.border_strong),
-        Look::On => (c.accent, c.accent_hover, c.on_accent, c.accent),
-        Look::Leave => (c.danger_fill, c.danger_fill_hover, c.on_fill, c.danger_fill),
+    let pressed = !matches!(face.look, Look::Plain | Look::Leave);
+    let (bg, fg, edge) = match face.look {
+        Look::Plain => (c.bg_input, c.text_normal, c.border_control),
+        Look::Leave => (c.danger_fill, c.on_fill, c.danger_fill),
+        _ => (c.bg_active, c.header_primary, c.border_control),
+    };
+    let (width, height) = match (room.side(), face.look) {
+        (Some(side), _) => (side, side),
+        (None, Look::Leave) => (LEAVE_W, BUTTON.1),
+        (None, _) => BUTTON,
     };
     pressable(div().id(id), cx)
         .debug_selector(move || id.into())
+        .relative()
+        .overflow_hidden()
         .flex_none()
-        .w(px(if compact { 42. } else { 64. }))
-        .h(px(46.))
+        .w(px(width))
+        .h(px(height))
         .rounded(t.radius.sm)
         .bg(bg)
         .border_1()
@@ -70,249 +122,241 @@ fn dock_button(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(3.))
-        .cursor_pointer()
-        .hover(move |s| s.bg(over))
-        .tooltip(tooltip(Text::new(hint).resolve()))
-        .child(icon(glyph).size(px(18.)))
-        .when(!compact, |d| {
+        .gap(px(2.))
+        .tooltip(tooltip(Text::new(face.hint).resolve()))
+        .map(|d| match face.off {
+            true => d.opacity(0.5).cursor_default(),
+            false => d.cursor_pointer(),
+        })
+        .when(face.look == Look::Leave, |d| {
+            d.hover(move |s| s.bg(c.danger_fill_hover))
+        })
+        .child(icon(face.glyph).size(px(18.)))
+        .when(room == Room::Names, |d| {
             d.child(
                 div()
-                    // The button has a fixed size.
-                    .text_size(px(11.))
+                    .text_size(t.text.xxs)
+                    .line_height(px(14.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(Text::new(label).resolve()),
             )
         })
+        .when(pressed, |d| d.child(in_use(cx)))
 }
 
 impl CallView {
+    /// The room on one line, as "Lounge · 4/8 · Secured"; a call of a server
+    /// that is not on the screen has no more than its name and people.
+    fn room_line(&self, cx: &App) -> SharedString {
+        let m = self.models.read(cx);
+        if let Some(info) = m.room_info(cx) {
+            let name = SharedString::from(info.name.to_string());
+            return joined(&[name, room_users(&info), room_security(&info).0.resolve()]);
+        }
+        let voice = m.voice.read(cx);
+        let people = self.grid(cx).people().len().to_string().into();
+        let state = voice.panel(Instant::now()).map(|p| match p.phase {
+            PanelPhase::Connected if p.secured => secured_text(p.not_decrypted).0.resolve(),
+            phase => phase_line(phase, p.session, m, cx).0,
+        });
+        let mut parts = vec![call_name(voice), people];
+        parts.extend(state);
+        joined(&parts)
+    }
+
     /// The call's buttons.
     pub(crate) fn dock(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let voice = self.models.read(cx).voice.read(cx);
-        let (controls, moderation) = (voice.controls(), voice.moderation());
-        let panel = voice.panel(Instant::now());
-        let secured = panel.is_some_and(|p| p.secured);
-        // Anything but connected is said, as the voice panel does.
-        let trouble = panel
-            .filter(|p| p.phase != PanelPhase::Connected)
-            .map(|p| phase_line(p.phase, p.session, self.models.read(cx), cx));
-        let name = call_name(voice);
-        let people = self.grid(cx).people().len();
-        let strip = self.grid(cx).choices().strip;
-        let strip_works = self.strip_works(cx);
-        let camera = camera_on(&self.models, cx);
-        let sharing = voice.screen() != ScreenShareState::Off;
-        let playing = voice.music() != SoundShareState::Off;
-        let [no_camera, no_screen, no_music] = CallExtra::ALL.map(|what| voice.why_off(what));
-        let compact = self.compact(cx);
-
-        let buttons = voice_buttons(voice);
-        let mic_look = if buttons.mic.icon == IconName::MicOff {
-            Look::Off
-        } else {
-            Look::Plain
+        let room = Room::of(self.width());
+        // The gap between the buttons, and the space beside the bar.
+        let (gap, beside) = match room {
+            Room::Little => (px(4.), px(4.)),
+            _ => (t.space.s2, px(12.)),
         };
-        let mic_word = if moderation.muted || controls.muted() {
-            Key::Unmute
-        } else {
-            Key::Mute
+        let waits = self.models.read(cx).voice.read(cx).panel(Instant::now());
+        let waits = waits.is_some_and(|p| p.phase != PanelPhase::Connected || !p.secured);
+        let [mute, deafen] = self.sound_buttons(room, cx);
+        let leave = Face {
+            id: "call-leave",
+            glyph: IconName::PhoneOff,
+            label: Key::CallLeaveShort,
+            hint: Key::CallLeave,
+            look: Look::Leave,
+            off: false,
         };
-        let ears_look = if buttons.deafen.icon == IconName::HeadphoneOff {
-            Look::Off
-        } else {
-            Look::Plain
-        };
-        let ears_word = if moderation.deafened || controls.deafened() {
-            Key::Undeafen
-        } else {
-            Key::Deafen
-        };
-        let line = {
-            let text = Text::new(Key::CallLine)
-                .arg("channel", name)
-                .arg("count", people.to_string())
-                .resolve();
-            if secured {
-                SharedString::from(format!(
-                    "{text} \u{00b7} {}",
-                    secured_text(panel.map_or(0, |p| p.not_decrypted))
-                        .0
-                        .resolve()
-                ))
-            } else {
-                text
-            }
-        };
-        let gap = if compact { t.space.s1 } else { t.space.s2 };
-        div()
+        let bar = div()
             .debug_selector(|| "call-dock".into())
             .flex_none()
-            .h(px(62.))
-            .mx(px(10.))
-            .mt(t.space.s2)
-            .mb(px(10.))
+            .h(px(BAR.0))
+            .mx(beside)
+            .mb(px(BAR.1))
             .px(gap)
             .flex()
             .items_center()
             .gap(gap)
             .rounded(t.radius.sm)
-            .bg(c.bg_tertiary)
+            .bg(c.bg_secondary)
             .border_1()
             .border_color(c.border)
-            .child(
-                dock_button(
-                    "call-mute",
-                    buttons.mic.icon,
-                    mic_word,
-                    buttons.mic.label,
-                    mic_look,
-                    compact,
-                    cx,
-                )
-                .when(buttons.mic.disabled, |d| d.opacity(0.5).cursor_default())
-                .on_click(cx.listener(|this, _, _, cx| this.press_mute(cx))),
-            )
-            .child(
-                dock_button(
-                    "call-deafen",
-                    buttons.deafen.icon,
-                    ears_word,
-                    buttons.deafen.label,
-                    ears_look,
-                    compact,
-                    cx,
-                )
-                .when(buttons.deafen.disabled, |d| d.opacity(0.5).cursor_default())
-                .on_click(cx.listener(|this, _, _, cx| this.press_deafen(cx))),
-            )
-            .child(div().w(px(1.)).h(px(30.)).bg(c.border))
-            .child(self.camera_button(camera, no_camera, cx))
-            .children(
-                (self.actions.can_share_screens())
-                    .then(|| self.share_button(sharing, no_screen, cx)),
-            )
-            .child(self.music_button(playing, no_music, cx))
-            .when(strip_works, |d| {
-                let actions = Rc::clone(&self.actions);
-                d.child(
-                    dock_button(
-                        "call-people",
-                        IconName::Users,
-                        Key::CallPeople,
-                        Key::CallViewStrip,
-                        if strip { Look::Shown } else { Look::Plain },
-                        compact,
-                        cx,
-                    )
-                    .on_click(move |_, _, _| {
-                        set_choice(&actions, registry::CALL_STRIP, !strip);
-                    }),
-                )
-            })
+            .child(mute)
+            .child(deafen)
+            .child(div().flex_none().w(px(1.)).h(px(30.)).bg(c.border))
+            .children(self.extra_buttons(room, cx))
+            .children(self.people_button(room, cx))
             .child(
                 div()
                     .debug_selector(|| "call-line".into())
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .justify_center()
-                    .gap(t.space.s2)
+                    .truncate()
+                    .text_center()
                     .text_size(t.text.sm)
                     .text_color(c.text_muted)
-                    // The state of the call keeps its room for longer.
-                    .child(div().flex_shrink(20.).min_w_0().truncate().child(line))
-                    .children(trouble.map(|(text, tone)| {
-                        div()
-                            .debug_selector(|| "call-phase".into())
-                            .min_w_0()
-                            .truncate()
-                            .text_color(tone_color(tone, cx))
-                            .child(text)
-                    })),
+                    // In little room only what the call waits for.
+                    .when(room == Room::Names || waits, |d| {
+                        d.child(
+                            div()
+                                .when(waits, |d| d.debug_selector(|| "call-phase".into()))
+                                .truncate()
+                                .child(self.room_line(cx)),
+                        )
+                    }),
             )
             .child(
-                dock_button(
-                    "call-leave",
-                    IconName::PhoneOff,
-                    Key::CallLeaveShort,
-                    Key::VoiceLeave,
-                    Look::Leave,
-                    compact,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.press_leave(cx))),
-            )
-            .into_any_element()
+                dock_button(leave, room, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.press_leave(cx))),
+            );
+        bar.into_any_element()
     }
 
-    /// The camera button; its arrow lists the cameras.
-    fn camera_button(&self, on: bool, off: Option<WhyOff>, cx: &mut Context<Self>) -> AnyElement {
-        let hint = extra_text(CallExtra::Camera, on, off);
-        let look = if on { Look::On } else { Look::Plain };
-        div()
-            .flex_none()
-            .relative()
-            .when(off.is_some(), |d| d.opacity(0.5))
-            .child(
-                dock_button(
-                    "call-camera",
-                    IconName::Video,
-                    Key::CallCamera,
-                    hint,
-                    look,
-                    self.compact(cx),
-                    cx,
-                )
-                .when(off.is_some(), |d| d.cursor_default())
-                .on_click(cx.listener(|this, _, _, cx| this.press_camera(cx))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(1.))
-                    .right(px(1.))
-                    .child(camera_arrow(&self.preview)),
-            )
-            .into_any_element()
+    /// The microphone and the sound.
+    fn sound_buttons(&self, room: Room, cx: &mut Context<Self>) -> [gpui::Stateful<gpui::Div>; 2] {
+        let buttons = voice_buttons(self.models.read(cx).voice.read(cx));
+        let look = |off| if off { Look::Off } else { Look::Plain };
+        let mute = Face {
+            id: "call-mute",
+            glyph: buttons.mic.icon,
+            label: Key::Mute,
+            hint: buttons.mic.label,
+            look: look(buttons.mic.icon == IconName::MicOff),
+            off: buttons.mic.disabled,
+        };
+        let deafen = Face {
+            id: "call-deafen",
+            glyph: buttons.deafen.icon,
+            label: Key::Deafen,
+            hint: buttons.deafen.label,
+            look: look(buttons.deafen.icon == IconName::HeadphoneOff),
+            off: buttons.deafen.disabled,
+        };
+        [
+            dock_button(mute, room, cx).on_click(cx.listener(|this, _, _, cx| this.press_mute(cx))),
+            dock_button(deafen, room, cx)
+                .on_click(cx.listener(|this, _, _, cx| this.press_deafen(cx))),
+        ]
     }
 
-    /// The share button: the picker, or the card of what is shared.
-    fn share_button(&self, on: bool, off: Option<WhyOff>, cx: &mut Context<Self>) -> AnyElement {
-        let hint = extra_text(CallExtra::Screen, on, off);
-        let look = if on { Look::On } else { Look::Plain };
-        dock_button(
-            "call-screen",
-            IconName::Monitor,
-            Key::CallScreen,
-            hint,
-            look,
-            self.compact(cx),
-            cx,
-        )
-        .when(off.is_some(), |d| d.opacity(0.5).cursor_default())
-        .on_click(cx.listener(|this, _, window, cx| this.press_share(window, cx)))
-        .into_any_element()
-    }
-
-    /// The music button: the picker, or the end of what is shared.
-    fn music_button(&self, on: bool, off: Option<WhyOff>, cx: &mut Context<Self>) -> AnyElement {
-        let hint = extra_text(CallExtra::Music, on, off);
-        let look = if on { Look::On } else { Look::Plain };
-        dock_button(
+    /// What the user sends besides their voice: the camera with its arrow, a
+    /// screen and music.
+    fn extra_buttons(&self, room: Room, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let voice = self.models.read(cx).voice.read(cx);
+        let camera = camera_on(&self.models, cx);
+        let sharing = voice.screen() != ScreenShareState::Off;
+        let playing = voice.music() != SoundShareState::Off;
+        let face = |id, what, on, glyph, label| {
+            let why = voice.why_off(what);
+            Face {
+                id,
+                glyph,
+                label,
+                hint: extra_text(what, on, why),
+                look: if on { Look::On } else { Look::Plain },
+                off: why.is_some(),
+            }
+        };
+        let camera = face(
+            "call-camera",
+            CallExtra::Camera,
+            camera,
+            if camera {
+                IconName::CameraOff
+            } else {
+                IconName::Camera
+            },
+            Key::CallCamera,
+        );
+        let (glyph, label) = if sharing {
+            (IconName::MonitorOff, Key::CallScreenStop)
+        } else {
+            (IconName::Monitor, Key::CallScreen)
+        };
+        let screen = face("call-screen", CallExtra::Screen, sharing, glyph, label);
+        let music = face(
             "call-music",
+            CallExtra::Music,
+            playing,
             IconName::Music,
             Key::CallMusic,
+        );
+        let arrow = (ARROW_W, room.side().unwrap_or(BUTTON.1));
+        let mut buttons = vec![
+            div()
+                .flex_none()
+                .flex()
+                .gap(px(2.))
+                .child(
+                    dock_button(camera, room, cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.press_camera(cx))),
+                )
+                .child(camera_arrow(&self.preview, arrow, cx))
+                .into_any_element(),
+        ];
+        if self.actions.can_share_screens() {
+            buttons.push(
+                dock_button(screen, room, cx)
+                    .child(self.shares.read(cx).button(self.at).read(cx).mark(cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.press_share(window, cx)))
+                    .into_any_element(),
+            );
+        }
+        buttons.push(
+            dock_button(music, room, cx)
+                .on_click(cx.listener(|this, _, window, cx| this.press_music(window, cx)))
+                .into_any_element(),
+        );
+        buttons
+    }
+
+    /// Hides or shows the people without video in one click, while a strip
+    /// for them has room.
+    fn people_button(
+        &self,
+        room: Room,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        if !self.strip_works(cx) {
+            return None;
+        }
+        let shown = self.grid(cx).choices().strip;
+        let (hint, look) = if shown {
+            (Key::CallPeopleHide, Look::Shown)
+        } else {
+            (Key::CallPeopleShow, Look::Plain)
+        };
+        let face = Face {
+            id: "call-people",
+            glyph: IconName::Users,
+            label: Key::CallPeople,
             hint,
             look,
-            self.compact(cx),
-            cx,
-        )
-        .when(off.is_some(), |d| d.opacity(0.5).cursor_default())
-        .on_click(cx.listener(|this, _, window, cx| this.press_music(window, cx)))
-        .into_any_element()
+            off: false,
+        };
+        let actions = Rc::clone(&self.actions);
+        let button = dock_button(face, room, cx);
+        Some(button.on_click(move |_, _, _| {
+            set_choice(&actions, registry::CALL_STRIP, !shown);
+        }))
     }
 
     pub(crate) fn press_mute(&self, cx: &mut App) {

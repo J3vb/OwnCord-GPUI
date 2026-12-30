@@ -1,7 +1,7 @@
 //! Takes over what the user chose in the current client: to them all of it
 //! is settings.
 
-use owncord_persist::{GamesFile, PeerVolumeFile};
+use owncord_persist::{GamesFile, PeerVolumeFile, PlayersFile};
 
 use super::{Found, ImportTarget, import_settings};
 use crate::settings::registry;
@@ -61,6 +61,11 @@ impl ImportTarget {
             found.games != GamesFile::default(),
             self.games_blocked,
             || self.games.import(&found.games),
+        );
+        out.part(
+            found.players != PlayersFile::default(),
+            self.players_blocked,
+            || self.players.import(&found.players),
         );
         out
     }

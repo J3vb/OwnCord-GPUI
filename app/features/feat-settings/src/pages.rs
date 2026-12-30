@@ -4,21 +4,19 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::{AnyElement, App, FocusHandle, IntoElement, Window};
 use owncord_client::settings::registry;
-use owncord_ui::theme::Colors;
-use owncord_ui::{Key, Text, Theme, focus_ring_in};
+use owncord_ui::components::{Segments, section_card};
+use owncord_ui::kit::IconName;
+use owncord_ui::{Key, Text};
 use owncord_viewmodel::SettingsTab;
 
 use crate::narrow::narrow;
 use crate::search::{found_in, marked, normalized};
 
 mod setting_row;
-pub use setting_row::{RowLabel, row};
+pub use owncord_ui::components::key_chip;
+pub use setting_row::{RowLabel, field, row};
 
 /// A tab's label.
 pub fn tab_label(tab: SettingsTab) -> Key {
@@ -36,6 +34,25 @@ pub fn tab_label(tab: SettingsTab) -> Key {
         SettingsTab::Advanced => Key::TabAdvanced,
         SettingsTab::Logs => Key::TabLogs,
         SettingsTab::About => Key::TabAbout,
+    }
+}
+
+/// A tab's icon in the menu (`TAB_ICONS` in the current client's
+/// `features/settings/settingsTabs.ts`).
+pub fn tab_icon(tab: SettingsTab) -> IconName {
+    match tab {
+        SettingsTab::Account => IconName::User,
+        SettingsTab::PrivacySafety => IconName::Shield,
+        SettingsTab::MyUploads | SettingsTab::TextImages => IconName::Image,
+        SettingsTab::Appearance => IconName::Palette,
+        SettingsTab::Accessibility => IconName::Eye,
+        SettingsTab::VoiceVideo => IconName::Mic,
+        SettingsTab::Notifications => IconName::Bell,
+        SettingsTab::Keybinds => IconName::Keyboard,
+        SettingsTab::StreamerMode => IconName::EyeOff,
+        SettingsTab::Advanced => IconName::Settings,
+        SettingsTab::Logs => IconName::ScrollText,
+        SettingsTab::About => IconName::FileText,
     }
 }
 
@@ -126,6 +143,8 @@ const VOICE_VIDEO: &[Setting] = {
         mic::SENSITIVITY,
         mic::NOISE,
         Setting::new(registry::ENHANCED_SUPPRESSION, Key::MicNoise),
+        crate::mic_test::TEST,
+        crate::voice_buffer::BUFFER,
         mic::ECHO,
         mic::GAIN,
         camera::DEVICE,
@@ -140,6 +159,7 @@ const VOICE_VIDEO: &[Setting] = {
         share::CURSOR,
         share::COPY,
         share::REMEMBER,
+        share::WINDOWS_PICKER,
     ]
 };
 
@@ -191,6 +211,8 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
     let texts: &[Key] = match tab {
         SettingsTab::Account => &[
             Key::AccountSecurityHeading,
+            Key::AccountTwoFactorAbout,
+            Key::AccountKitAbout,
             Key::StatusHeading,
             Key::StatusShowMeAsNote,
             Key::RetentionHeading,
@@ -199,6 +221,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         ],
         SettingsTab::Notifications => crate::notifications::SEARCH_NOTES,
         SettingsTab::PrivacySafety => &[
+            Key::PrivacyDmDesc,
             Key::PrivacyAllowDmsDesc,
             Key::PrivacyRequestsDesc,
             Key::PrivacyBlockedDesc,
@@ -218,7 +241,8 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::AccessChat,
         ],
         SettingsTab::VoiceVideo => &[
-            Key::SettingsDevices,
+            Key::VoiceMicrophone,
+            Key::VoiceSpeakers,
             Key::MicSensitivityHeading,
             Key::MicProcessingHeading,
             Key::CameraHeading,
@@ -237,10 +261,10 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         }
         SettingsTab::StreamerMode => &[Key::StreamerAuto],
         SettingsTab::Advanced => {
-            let games = crate::your_games::TEXTS.iter().copied();
+            let activity = crate::activity::TEXTS.iter().copied();
             let notes = page_settings(tab).iter().filter_map(|s| s.note);
             return std::iter::once(Key::AdvancedGeneral)
-                .chain(games)
+                .chain(activity)
                 .chain(notes)
                 .collect();
         }
@@ -255,7 +279,11 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
         SettingsTab::About => crate::about::TEXTS,
         _ => &[],
     };
-    let notes = page_settings(tab).iter().filter_map(|s| s.note);
+    let here = |s: &&Setting| cfg!(windows) || s.key != registry::SHARE_WINDOWS_PICKER;
+    let notes = page_settings(tab)
+        .iter()
+        .filter(here)
+        .filter_map(|s| s.note);
     texts.iter().copied().chain(notes).collect()
 }
 
@@ -299,7 +327,7 @@ pub const THEME_TILES: &[(&str, Key)] = &[
     ("system", Key::ThemeSystem),
 ];
 
-/// A bordered section with a caps heading strip.
+/// A [`section_card`] under `title` in capitals.
 pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> AnyElement {
     section_with(title, None, rows, cx)
 }
@@ -311,83 +339,15 @@ pub fn section_with(
     rows: impl IntoIterator<Item = AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    let t = Theme::of(cx);
-    let c = t.colors;
-    let rows: Vec<AnyElement> = rows.into_iter().collect();
-    let count = rows.len();
-    div()
-        .mb(px(14.))
-        .border_1()
-        .border_color(c.border)
-        .rounded(t.radius.sm)
-        .bg(c.bg_secondary)
-        .child(
-            div()
-                .min_h(px(34.))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .when(narrow(cx), |d| {
-                    d.flex_wrap().gap_x(px(12.)).gap_y(px(4.)).py(px(4.))
-                })
-                .border_b_1()
-                .border_color(c.border)
-                .text_size(t.text.xxs)
-                .font_weight(FontWeight::BOLD)
-                .text_color(c.text_muted)
-                .child(marked(Text::new(title).resolve().to_uppercase().into(), cx))
-                .children(aside),
-        )
-        .child(
-            div()
-                .px(px(12.))
-                .py(px(4.))
-                .children(rows.into_iter().enumerate().map(move |(i, r)| {
-                    div()
-                        .when(i + 1 < count, |d| d.border_b_1().border_color(c.border))
-                        .child(r)
-                })),
-        )
-        .into_any_element()
+    let heading = marked(Text::new(title).resolve().to_uppercase().into(), cx);
+    section_card(heading, aside, rows, cx)
 }
-
-/// A key chip, as the title bar's Esc chip.
-pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let t = Theme::of(cx);
-    let c = t.colors;
-    div()
-        .flex_none()
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(t.radius.sm)
-        .border_1()
-        .border_color(c.border)
-        .bg(c.bg_tertiary)
-        .text_size(t.text.xxs)
-        .text_color(c.text_muted)
-        .child(text.into())
-        .into_any_element()
-}
-
-/// The options of an On | Off control, on first.
-pub const ON_OFF: &[(&str, Key)] = &[("on", Key::SettingOn), ("off", Key::SettingOff)];
 
 /// What a [`segments`] control does with the option picked.
 pub type SetSegment = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// The ring that shows the keyboard on a segment. The `chosen` one is filled
-/// with the accent, which is the ring's own colour in some themes.
-fn segment_ring(chosen: bool, c: &Colors) -> Hsla {
-    if chosen { c.on_accent } else { c.focus_ring }
-}
-
-/// A squared segmented control `settings-<name>` (UI-15): one segment per
-/// `options` (id suffix and label) with `chosen` lit. `set` runs with the
-/// one picked, by click, Enter or Space; the left and right arrows step to
-/// its neighbour and take the focus along. A disabled one shows its value
-/// and takes no input. In a narrow window it is as wide as the page, on more
-/// lines when it has to.
+/// The [`Segments`] `settings-<name>`: one block per `options` (id suffix
+/// and label). In a narrow window it is as wide as the page.
 #[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 pub fn segments(
     name: &str,
@@ -396,83 +356,30 @@ pub fn segments(
     chosen: usize,
     enabled: bool,
     set: SetSegment,
-    window: &Window,
+    _: &Window,
     cx: &App,
 ) -> AnyElement {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let count = options.len();
-    let fills = narrow(cx);
-    let focuses: Rc<[FocusHandle]> = focus.into();
-    let segments = options
-        .iter()
-        .zip(focus)
-        .enumerate()
-        .map(|(i, (&(suffix, label), focus))| {
-            let on = i == chosen;
-            let id = SharedString::from(format!("settings-{name}-{suffix}"));
-            let sel = id.to_string();
-            let (click, keys) = (Rc::clone(&set), Rc::clone(&set));
-            let stops = Rc::clone(&focuses);
-            let ring = focus_ring_in(segment_ring(on, &c));
-            div()
-                .id(id)
-                .debug_selector(move || sel.clone())
-                .h(px(28.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(t.text.sm)
-                .map(|d| {
-                    if on {
-                        d.bg(c.accent).text_color(c.on_accent)
-                    } else {
-                        // Over the lines between the segments.
-                        let d = d.when(fills, |d| d.bg(c.bg_secondary));
-                        d.text_color(c.text_muted)
-                    }
-                })
-                .map(|d| {
-                    if fills {
-                        return d.flex_1();
-                    }
-                    let d = d.min_w(px(52.));
-                    d.when(i > 0, |d| d.border_l_1().border_color(c.border))
-                })
-                .when(!enabled, |d| d.opacity(0.5))
-                .when(enabled, |d| {
-                    d.track_focus(focus)
-                        .cursor_pointer()
-                        .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
-                        .when(
-                            focus.is_focused(window) && window.last_input_was_keyboard(),
-                            |d| d.shadow(ring),
-                        )
-                        .on_click(move |_, window, cx| click(i, window, cx))
-                        .on_key_down(move |ev, window, cx| {
-                            let to = match ev.keystroke.key.as_str() {
-                                "left" => (chosen + count - 1) % count,
-                                "right" => (chosen + 1) % count,
-                                _ => return,
-                            };
-                            keys(to, window, cx);
-                            if let Some(stop) = stops.get(to) {
-                                window.focus(stop, cx);
-                            }
-                            cx.stop_propagation();
-                        })
-                })
-                .child(Text::new(label).resolve())
-        });
-    div()
-        .flex()
-        .overflow_hidden()
-        .border_1()
-        .border_color(c.border)
-        .when(fills, |d| d.w_full().flex_wrap().gap(px(1.)).bg(c.border))
-        .children(segments)
-        .into_any_element()
+    segments_control(name, options, focus, chosen, enabled, set, cx).into_any_element()
+}
+
+/// [`segments`] before it is an element, for a caller that styles it.
+pub fn segments_control(
+    name: &str,
+    options: &[(&'static str, Key)],
+    focus: &[FocusHandle],
+    chosen: usize,
+    enabled: bool,
+    set: SetSegment,
+    cx: &App,
+) -> Segments {
+    let control = Segments::new(format!("settings-{name}"), chosen)
+        .enabled(enabled)
+        .fill(narrow(cx))
+        .focus(focus)
+        .on_pick(move |i, window, cx| set(i, window, cx));
+    (options.iter()).fold(control, |control, &(suffix, label)| {
+        control.segment(suffix, Text::new(label).resolve())
+    })
 }
 
 #[cfg(test)]
@@ -500,8 +407,8 @@ mod tests {
         assert!(matches(SettingsTab::About, "licence"));
     }
 
-    /// The keyboard is seen on the chosen segment too, which is filled with
-    /// the accent: in every theme, also with an accent of the user's.
+    /// The keyboard is seen on the chosen segment and the others: in every
+    /// theme, also with an accent of the user's.
     #[test]
     fn the_ring_is_never_the_colour_under_it() {
         use owncord_ui::theme::{Adjust, ThemeTokens};
@@ -512,8 +419,8 @@ mod tests {
                     ..Adjust::default()
                 });
                 let c = look.colors;
-                assert_ne!(segment_ring(true, &c), c.accent, "{theme} {accent:?}");
-                assert_ne!(segment_ring(false, &c), c.bg_secondary, "{theme}");
+                assert_ne!(c.focus_ring, c.bg_active, "{theme} {accent:?}");
+                assert_ne!(c.focus_ring, c.bg_secondary, "{theme} {accent:?}");
             }
         }
     }

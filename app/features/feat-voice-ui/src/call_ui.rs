@@ -10,6 +10,7 @@ use gpui::{
 };
 use owncord_client::types::{SessionId, UserId};
 use owncord_client::{SettingValue, SettingsStore};
+use owncord_ui::CardButton;
 
 use crate::music::{self, Music};
 use crate::preview::{self, CameraPreview, PreviewPlace};
@@ -24,12 +25,16 @@ pub type BuildVolumes = Rc<dyn Fn(SessionId, UserId, &mut Window, &mut App) -> A
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Keeps a width in pixels.
 pub type KeepLength = Rc<dyn Fn(u32, &mut App)>;
+/// Keeps a choice.
+pub type KeepChoice = Rc<dyn Fn(bool, &mut App)>;
 
 /// The parts of the call the server shell shows.
 #[derive(Clone)]
 pub struct CallUi {
     /// The call view, for the main pane.
     pub view: Build,
+    /// Its tiles alone, for the panel of a DM's call.
+    pub tiles: Build,
     /// The camera preview and the card of the shared screen, for above the
     /// voice panel; it draws nothing while they are closed or shown in the
     /// call view.
@@ -39,6 +44,8 @@ pub struct CallUi {
     /// The voice panel's share button is pressed; `None` where no screen can
     /// be shared.
     pub screen: Option<OnPress>,
+    /// That button, for the card above it.
+    pub share_button: Entity<CardButton>,
     /// The voice panel's music button is pressed.
     pub music: OnPress,
     /// Whose music the user listens to, for in the voice panel; it draws
@@ -57,6 +64,8 @@ pub struct CallUi {
     pub volumes: BuildVolumes,
     /// Keeps the width of the chat beside the call, in pixels.
     pub keep_width: KeepLength,
+    /// The user showed or hid the chat beside the call.
+    pub keep_chat: KeepChoice,
     /// Keeps the height of the panel of a DM's call, in pixels; 0 is its own.
     pub keep_dm_height: KeepLength,
 }
@@ -67,6 +76,15 @@ pub(crate) fn keep_length(store: &Arc<SettingsStore>, key: &'static str) -> Keep
     Rc::new(move |length, _| {
         // The registry holds it to what it takes.
         store.set(key, SettingValue::Int(i64::from(length))).ok();
+    })
+}
+
+/// Keeps a choice as the setting `key`.
+pub(crate) fn keep_choice(store: &Arc<SettingsStore>, key: &'static str) -> KeepChoice {
+    let store = Arc::clone(store);
+    Rc::new(move |on, _| {
+        // The key takes a bool, so it is taken.
+        store.set(key, SettingValue::Bool(on)).ok();
     })
 }
 

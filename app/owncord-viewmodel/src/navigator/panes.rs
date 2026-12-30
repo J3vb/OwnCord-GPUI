@@ -8,19 +8,36 @@ use super::{Navigator, Popout};
 impl Navigator {
     /// Whether the member list shows.
     pub fn members_open(&self) -> bool {
+        self.members_aside.unwrap_or(self.members)
+    }
+
+    /// Whether the user wants the member list beside a chat: what is kept.
+    pub(crate) fn members_wanted(&self) -> bool {
         self.members
     }
 
-    /// Shows or hides the member list. Returns whether anything changed.
+    /// Shows or hides the member list, for the moment while it is aside.
+    /// Returns whether anything changed.
     pub fn show_members(&mut self, open: bool) -> bool {
-        let changed = self.members != open;
-        self.members = open;
-        changed
+        let shown = self.members_aside.as_mut().unwrap_or(&mut self.members);
+        std::mem::replace(shown, open) != open
     }
 
     /// Shows or hides the member list (the top bar's member toggle).
     pub fn toggle_members(&mut self) {
-        self.members = !self.members;
+        self.show_members(!self.members_open());
+    }
+
+    /// The member list steps aside for what wants its width, or comes back as
+    /// the user left it. After J3vb/OwnCord (AGPL-3.0)
+    /// `Client/src/features/members/memberColumn.ts` (`setCallView`). Returns
+    /// whether anything changed.
+    pub(crate) fn set_members_aside(&mut self, aside: bool) -> bool {
+        if self.members_aside.is_some() == aside {
+            return false;
+        }
+        self.members_aside = aside.then_some(false);
+        true
     }
 
     /// Opens `thread` beside the chat, in place of the one there; an open

@@ -24,7 +24,7 @@ fn one_click_in_the_menu_gives_the_reaction(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
     right_click(&mut vcx, "message-row-9");
     let (about, tiles) = (
-        bounds(&mut vcx, "menu-about"),
+        bounds(&mut vcx, "menu-head"),
         bounds(&mut vcx, "menu-tiles"),
     );
     assert!(about.bottom() <= tiles.top(), "{about:?} {tiles:?}");
@@ -158,6 +158,6 @@ fn no_reactions_in_the_menu_where_they_cannot_be_given(cx: &mut TestAppContext) 
     });
     vcx.run_until_parked();
     right_click(&mut vcx, "message-row-9");
-    bounds(&mut vcx, "menu-about");
+    bounds(&mut vcx, "menu-head");
     assert!(!drawn(&mut vcx, "menu-tiles"));
 }

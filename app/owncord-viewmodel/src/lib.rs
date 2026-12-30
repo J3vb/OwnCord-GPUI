@@ -40,7 +40,6 @@ pub use media::files;
 pub use media::image_view;
 pub use media::layout as media_layout;
 pub use media::pages as media_pages;
-pub use media::video_box;
 pub use owncord_text::slash;
 pub use people::groups as member_groups;
 pub use people::members as member_list;
@@ -51,7 +50,7 @@ pub use servers::invites;
 pub use call::chimes::VoiceSounds;
 pub use call::controls::{Moderation, SelfVoice, Talk, VoiceControl};
 pub use call::dm_calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
-pub use call::grid::{CallGrid, CallPerson, CallViewChoices, StreamEnded};
+pub use call::grid::{Attendance, CallGrid, CallPerson, CallViewChoices, StreamEnded};
 pub use call::held::{
     CallExtra, IdentityAsk, JoinBy, KeyReview, OwnMic, PasswordProblem, VoiceCall, WhyOff,
 };
@@ -89,7 +88,7 @@ pub use forums::pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
 pub use forums::settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forums::view::{ForumChoices, ForumLayout};
 pub use media::layout::{Mosaic, Tile, is_picture};
-pub use models::{Audience, ENDED_COVER, ViewModels, start_pump};
+pub use models::{Audience, DmPane, ENDED_COVER, ViewModels, start_pump};
 pub use navigator::{
     ComeBack, GonePlace, Navigator, OnConnect, OnScreen, Popout, Route, RouteKind,
 };

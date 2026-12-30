@@ -5,8 +5,9 @@ use gpui::App;
 use owncord_bridge::spawn_tokio;
 use owncord_client::ClientError;
 use owncord_client::types::{ChannelId, SessionId};
-use owncord_viewmodel::{JoinBy, VoiceCall};
+use owncord_viewmodel::{DmCallView, JoinBy, VoiceCall};
 
+use crate::actions::chat::ring::Place;
 use crate::actions::chat::{ClientChat, failed, join_error};
 use feat_chat::ChatActions as _;
 
@@ -29,9 +30,16 @@ impl ClientChat {
         // chosen the files on another server.
         let found = spawn_tokio(cx, self.connect.sign_ins.identity_key(session));
         let this = self.clone();
+        let asked_at = self.place(cx);
         cx.spawn(async move |cx| {
             let Ok(found) = found.await else { return };
             cx.update(|cx| match found {
+                // A keyring may ask for its password: no call out of the
+                // blue once the user is elsewhere.
+                Ok(())
+                    if !asked_at
+                        .zip(this.place(cx))
+                        .is_some_and(|(at, now)| at.holds(now)) => {}
                 Ok(()) => this.join_by((session, channel), by, cx),
                 // The session ended meanwhile.
                 Err(_) if !this.client.has_session(session) => {}
@@ -75,11 +83,25 @@ impl ClientChat {
         .detach();
     }
 
+    fn place(&self, cx: &App) -> Option<Place> {
+        let models = self.models.upgrade()?;
+        Some(Place::now(models.read(cx), cx))
+    }
+
+    /// Joins `by` what the user pressed; a call to answer that is over by now
+    /// is not joined.
     fn join_by(&self, (session, channel): (SessionId, ChannelId), by: JoinBy, cx: &mut App) {
+        let answers = matches!(by, JoinBy::Answer | JoinBy::VideoAnswer);
+        let call = (self.models.upgrade()).map(|m| m.read(cx).dm_call(session, channel, cx));
+        if answers && matches!(call, None | Some(DmCallView::None)) {
+            return;
+        }
         match by {
             JoinBy::Channel => self.join_voice(session, channel, cx),
             JoinBy::Answer => self.answer_call(session, channel, cx),
+            JoinBy::VideoAnswer => self.answer_call_with_video(session, channel, cx),
             JoinBy::Ring => self.start_call(session, channel, cx),
+            JoinBy::VideoRing => self.start_video_call(session, channel, cx),
         }
     }
 

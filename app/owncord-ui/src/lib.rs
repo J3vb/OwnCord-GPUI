@@ -12,6 +12,7 @@
 pub mod avatar;
 pub mod backdrop;
 mod capped_rows;
+mod card_arrow;
 pub mod certificate;
 mod channel_icon;
 pub mod chrome;
@@ -42,6 +43,7 @@ pub mod overlay;
 mod player_icon;
 pub mod popover;
 pub mod qr;
+pub mod rebind;
 mod reveal;
 pub mod rich_text;
 mod row_focus;
@@ -53,6 +55,7 @@ pub mod sign_in;
 mod span_tips;
 pub mod status_end;
 pub mod streamer;
+pub mod tabs;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod text;
@@ -63,10 +66,11 @@ pub mod voice;
 
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
 pub use capped_rows::CappedRows;
+pub use card_arrow::{ARROW, ArrowInk, ArrowSide, CardButton, card_arrow, card_ring};
 pub use certificate::{CertPrompt, CertificateCard};
 pub use channel_icon::ChannelIcon;
 pub use components::{OnPerson, file_icon, opens_person};
-pub use confirm::{ConfirmDialog, OnChoice, Question, ask_remove_server};
+pub use confirm::{ConfirmDialog, OnChoice, Question, Quote, ask_remove_server};
 pub use crop::{CropFrame, CropView};
 pub use cut_name::{name_tooltip, name_width};
 pub use destinations::DestinationRegistry;

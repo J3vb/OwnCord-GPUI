@@ -7,8 +7,10 @@
 //! the card of any other marked file says so (D-492). A voice message has a
 //! card of its own (`voice_message`).
 
+mod download_button;
 mod file_preview;
 
+pub(crate) use download_button::download_button;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -159,7 +161,6 @@ fn head(
         None => size_text(a.size).into(),
     };
     let failed = matches!(state, Some(Download::Failed(_)));
-    let running = matches!(state, Some(Download::Running { .. }));
     let id = |part: &str| ElementId::NamedInteger(format!("file-{part}-{ix}").into(), row as u64);
     let on_name = a.clone();
     let on_button = a.clone();
@@ -211,11 +212,12 @@ fn head(
                         .child(detail),
                 ),
         )
-        .child(
-            Button::icon(id("download"), IconName::Download, Text::new(Key::Download))
-                .loading(running)
-                .on_click(move |_, cx| Downloads::save(session, &on_button, cx)),
-        )
+        .child(download_button(
+            (id("download"), Key::Download),
+            (session, &a.id),
+            state.as_ref(),
+            move |cx| Downloads::save(session, &on_button, cx),
+        ))
 }
 
 /// The player row of an audio clip's card.

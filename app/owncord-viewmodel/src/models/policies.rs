@@ -69,10 +69,11 @@ impl ViewModels {
         let rows = chat
             || held.new_member_wait_until_ms != policies.new_member_wait_until_ms
             || held.threads != policies.threads;
-        // The composers follow the upload policy, the shared game whether the
-        // server shows one, the welcome bar its text.
+        // The composers follow the upload policy, the shared game and song
+        // whether the server shows them, the welcome bar its text.
         let followed = held.upload != policies.upload
             || held.shows_games() != policies.shows_games()
+            || held.shows_songs() != policies.shows_songs()
             || held.welcome != policies.welcome;
         let level = held.notification_default != policies.notification_default;
         self.kept.entry(session).or_default().policies = Some(Arc::clone(policies));

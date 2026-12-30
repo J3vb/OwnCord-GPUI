@@ -11,39 +11,42 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
     ChannelId, MessageId, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
 };
 use owncord_ui::forum_tag::tag_mark;
-use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon, tooltip};
+use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
 use owncord_ui::streamer;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, OverlayHost, Text,
-    Theme, pressable, relative_text,
+    Theme,
 };
-use owncord_viewmodel::{Date, ShownAgain, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, ShownAgain, ViewModels};
 
 use super::conversation::{Conversation, PaneShared};
 use super::keys::pane_has_keyboard;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{Names, RowContext};
+use super::messages::Names;
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
 use super::revealed::Opened;
-use super::rich::{SeenNames, relative_lasts};
+use super::rich::SeenNames;
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
 
+mod meta;
 mod rows;
 mod starter;
+
+pub(crate) use meta::thread_chip;
+pub(super) use meta::{ago, count_label};
 
 /// The thread shown.
 struct OpenThread {
@@ -661,16 +664,6 @@ impl ThreadPanel {
     }
 }
 
-/// The reply count: "No replies yet", "1 reply", "12 replies".
-pub(super) fn replies(n: u32) -> SharedString {
-    match n {
-        0 => Text::new(Key::ForumNoReplies),
-        1 => Text::new(Key::ThreadReplyOne),
-        n => Text::new(Key::ThreadReplies).arg("n", n.to_string()),
-    }
-    .resolve()
-}
-
 impl Render for ThreadPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
@@ -857,101 +850,4 @@ impl Render for ThreadPanel {
             .children((!reading).then(|| self.resize_handle(window, cx)))
             .into_any_element()
     }
-}
-
-/// The chip under a starter message: `<name> · N replies · last 5m ago`,
-/// which opens the thread. `None` when the row starts no known thread.
-pub(crate) fn thread_chip(
-    row: &MessageRow,
-    ix: usize,
-    ctx: &RowContext,
-    window: &Window,
-    cx: &App,
-) -> Option<AnyElement> {
-    let id = row.thread?;
-    let models = &ctx.models;
-    let thread = (models.read(cx).threads.read(cx).get(ctx.session, id))?.clone();
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let mut detail = format!(" \u{b7} {}", replies(thread.replies()));
-    if let Some(unix) = thread.last_message_at.as_deref().and_then(parse_rfc3339) {
-        let now = now_unix();
-        let when = relative_text(unix, now);
-        detail.push_str(" \u{b7} ");
-        detail.push_str(&Text::new(Key::ThreadLast).arg("when", when).resolve());
-        if let Some(wait) = relative_lasts(unix, now) {
-            ctx.clock.redraw_in(wait, window.current_view(), cx);
-        }
-    }
-    let models = models.clone();
-    Some(
-        pressable(div().id(("thread-chip", ix)), cx)
-            .debug_selector(move || format!("thread-chip-{ix}"))
-            .mt(t.space.s1)
-            .px(t.space.s2)
-            .py(t.space.s1)
-            .flex()
-            .items_center()
-            .gap(t.space.s1)
-            .max_w_full()
-            .w_auto()
-            .rounded(t.radius.md)
-            .border_1()
-            .border_color(c.border)
-            .text_size(t.text.sm)
-            .cursor_pointer()
-            .hover(move |s| s.bg(c.modifier_hover))
-            .child(
-                icon(IconName::MessageSquare)
-                    .flex_none()
-                    .size(px(14.))
-                    .text_color(c.text_link),
-            )
-            .child(
-                div()
-                    // The name keeps its room; the counts give way first.
-                    .flex_none()
-                    .max_w(gpui::relative(0.65))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c.text_link)
-                    .truncate()
-                    .child(streamer::line(&thread.name, cx).0),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(c.text_muted)
-                    .child(detail),
-            )
-            .when(thread.archived, |d| {
-                d.child(
-                    div()
-                        .id(("thread-chip-archived", ix))
-                        .debug_selector(move || format!("thread-chip-archived-{ix}"))
-                        .flex_none()
-                        .tooltip(tooltip(Text::new(Key::ThreadArchived).resolve()))
-                        .child(
-                            icon(IconName::Archive)
-                                .size(px(14.))
-                                .text_color(c.text_muted),
-                        ),
-                )
-            })
-            .child(
-                icon(IconName::ChevronRight)
-                    .flex_none()
-                    .size(px(14.))
-                    .text_color(c.text_muted),
-            )
-            .on_click(move |_, _, cx| {
-                let navigator = models.read(cx).navigator.clone();
-                navigator.update(cx, |n, cx| {
-                    if n.open_thread(id) {
-                        cx.notify();
-                    }
-                });
-            })
-            .into_any_element(),
-    )
 }

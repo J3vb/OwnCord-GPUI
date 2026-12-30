@@ -1,6 +1,6 @@
 //! `ChatActions` over `ClientHandle`.
 
-mod ring;
+pub(crate) mod ring;
 
 use std::fmt::Display;
 
@@ -607,6 +607,15 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn retry_microphone(&self, _: &mut App) {
+        self.client.retry_microphone();
+    }
+    fn answer_call_with_video(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        if let Err(e) = self.client.answer_dm_video_call(session, channel) {
+            self.join_not_sent(e, (session, channel), JoinBy::VideoAnswer, cx);
+        }
+    }
+
     fn join_voice_with_password(
         &self,
         session: SessionId,
@@ -651,7 +660,11 @@ impl ChatActions for ClientChat {
     }
 
     fn start_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
-        ring::start_call(self, session, channel, cx);
+        ring::start_call(self, (session, channel), false, cx);
+    }
+
+    fn start_video_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        ring::start_call(self, (session, channel), true, cx);
     }
 
     fn ring_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {

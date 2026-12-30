@@ -58,6 +58,11 @@ pub(super) enum Log {
         room: u64,
         wanted: WantedVideo,
     },
+    /// Whether the room was told to repair lost video packets.
+    RepairVideo {
+        room: u64,
+        on: bool,
+    },
     /// The shared sounds the room was asked for.
     Sounds {
         room: u64,
@@ -91,7 +96,7 @@ pub(super) enum Log {
     Attach,
     /// The input volume it was told, in percent.
     Processing(u16),
-    Watch(bool),
+    Preview(owncord_voice_api::MicPreview),
     Detach,
     AudioMuted(bool),
     /// The engine told the audio side what it learned about remote media.
@@ -426,6 +431,11 @@ impl MediaRoom for FakeRoom {
         self.script.refused_video.lock().unwrap().clone()
     }
 
+    fn repair_video(&self, on: bool) {
+        let room = self.room;
+        self.script.push(Log::RepairVideo { room, on });
+    }
+
     fn receive_sounds(&self, wanted: WantedSounds) {
         let room = self.room;
         self.script.push(Log::Sounds { room, wanted });
@@ -634,8 +644,8 @@ impl AudioIo for FakeAudio {
         self.script
             .push(Log::Processing(processing.input_volume.percent()));
     }
-    fn watch_microphone(&self, on: bool) {
-        self.script.push(Log::Watch(on));
+    fn preview_microphone(&self, what: owncord_voice_api::MicPreview) {
+        self.script.push(Log::Preview(what));
     }
     fn set_muted(&self, muted: bool) {
         self.script.push(Log::AudioMuted(muted));
@@ -728,6 +738,10 @@ pub(super) fn uid(id: i64) -> UserId {
 }
 
 pub(super) const ME: i64 = 2;
+
+pub(super) fn capped_at(cap: u64) -> VideoRules {
+    VideoRules { cap, repair: false }
+}
 
 pub(super) fn owner(attempt: u64) -> VoiceOwner {
     VoiceOwner {

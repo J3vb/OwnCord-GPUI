@@ -15,7 +15,7 @@ use super::Conversation;
 /// The server caps an unread count here; it shows as "99+".
 const COUNT_CAP: u32 = 100;
 
-fn count_text(count: u32) -> String {
+pub(crate) fn count_text(count: u32) -> String {
     if count >= COUNT_CAP {
         "99+".into()
     } else {
@@ -31,12 +31,7 @@ impl Conversation {
         };
         let today = self.parts.today.get();
         let times = self.parts.models.read(cx).times.read(cx);
-        // The clock alone reads best for today.
-        let time = if since.date() == today {
-            times.clock(since).into()
-        } else {
-            time_text(times.time_label(since, today))
-        };
+        let time = time_text(times.time_label(since, today));
         let key = if bar.count == 1 {
             Key::UnreadSinceOne
         } else {

@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Styled as _, Task, Window, div, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Styled as _, Task, Window, div, px,
 };
 use owncord_client::games::SEES_GAMES;
 use owncord_client::settings::registry;
@@ -54,6 +54,7 @@ const CLEARS: [(Clear, Setting); 3] = [
 
 const ALL: &[Setting] = &[
     crate::your_games::SHARE,
+    crate::your_players::SHARE,
     DEVELOPER_MODE,
     LAUNCH_AT_LOGIN,
     CLOSE_TO_TRAY,
@@ -64,9 +65,9 @@ const ALL: &[Setting] = &[
     CLEARS[2].1,
 ];
 
-/// The page's rows, for the search. Where games cannot be found there is no
-/// row to share one.
-pub const SETTINGS: &[Setting] = if SEES_GAMES { ALL } else { ALL.split_at(1).1 };
+/// The page's rows, for the search. Where games and songs cannot be found there
+/// is no row to share them.
+pub const SETTINGS: &[Setting] = if SEES_GAMES { ALL } else { ALL.split_at(2).1 };
 
 /// How long the clear button shows its result.
 pub const RESULT_SHOWN: Duration = Duration::from_secs(2);
@@ -109,7 +110,6 @@ struct LoginRow {
     refused: bool,
     /// A change is under way: the system has not answered yet.
     changing: bool,
-    focus: [FocusHandle; 2],
     /// The read or change under way. A newer one replaces it, so an answer
     /// that comes late cannot undo a click.
     work: Option<Task<()>>,
@@ -132,13 +132,12 @@ pub struct AdvancedState {
 }
 
 impl AdvancedState {
-    pub(crate) fn new(cx: &App) -> Self {
+    pub(crate) fn new(_cx: &App) -> Self {
         Self {
             login: LoginRow {
                 on: None,
                 refused: false,
                 changing: false,
-                focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
                 work: None,
             },
             offer: Vec::new(),
@@ -244,11 +243,11 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn login_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn login_row(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let login = &self.advanced.login;
         let set: SetSwitch<Self> = Rc::new(|this, on, cx| this.set_launch_at_login(on, cx));
         let name = "launch_at_login";
-        let control = on_off(name, &login.focus, login.on?, true, set, window, cx);
+        let control = on_off(name, login.on?, true, set, cx);
         let note = if login.refused {
             Key::LaunchAtLoginFailed
         } else {
@@ -354,9 +353,9 @@ impl SettingsWindow {
             .chain(self.login_row(window, cx))
             .chain([switch(CLOSE_TO_TRAY, cx), switch(START_MINIMIZED, cx)])
             .collect();
-        let games = self.games_sections(window, cx);
+        let activity = self.activity_section(window, cx);
         std::iter::once(section(Key::AdvancedGeneral, rows, cx))
-            .chain(games)
+            .chain(activity)
             .chain(self.import_section(cx))
             .chain([self.storage_section(cx)])
             .collect()

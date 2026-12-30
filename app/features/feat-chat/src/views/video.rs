@@ -6,6 +6,7 @@
 mod controls;
 mod elsewhere;
 mod keys;
+mod save_button;
 
 use std::time::Duration;
 
@@ -19,14 +20,15 @@ use gpui::{
 use owncord_client::types::{Attachment, SessionId};
 use owncord_services::clips::{ClipPlace, ClipView, Clips, PosterView, Posters, Rest};
 use owncord_services::downloads::{Download, Downloads, failure_text};
-use owncord_ui::kit::{IconName, icon, spinner_of};
-use owncord_ui::{Key, Text, Theme, over_picture, over_picture_button};
+use owncord_ui::kit::spinner_of;
+use owncord_ui::{Key, Text, Theme, over_picture};
 use owncord_viewmodel::files::clip_time;
-use owncord_viewmodel::video_box::video_box;
+use owncord_viewmodel::media_layout::video_box;
 
 use super::pictures::{Reveal, spoiler_cover};
 
 pub(super) use keys::is_at as keyboard_is_at;
+use save_button::{Shown, save_button};
 
 /// How long the controls stay after the pointer moved last.
 const STAY: Duration = Duration::from_secs(3);
@@ -44,20 +46,14 @@ pub(super) fn card(
 ) -> AnyElement {
     let plays = Posters::entity(cx).is_some();
     if let Some(reveal) = cover {
-        // Over the border of a poster too.
-        let (empty, edge) = if plays {
-            (sized(size_of(session, a, cx), cx), px(0.))
-        } else {
-            (elsewhere::poster_box(cx), px(-1.))
-        };
         let cover = div()
             .id(id("spoiler", at))
             .debug_selector(move || selector("spoiler", at))
             .absolute()
-            .inset(edge)
+            .inset_0()
             .rounded(Theme::of(cx).radius.md);
         let cover = spoiler_cover(cover, reveal, cx);
-        return empty.child(cover).into_any_element();
+        return (sized(size_of(session, a, cx), cx).child(cover)).into_any_element();
     }
     let unplayable = matches!(Posters::view(session, &a.id, cx), PosterView::Unplayable);
     if !plays || unplayable && Clips::video(session, &a.id, cx).is_none() {
@@ -87,24 +83,20 @@ fn size_of(session: SessionId, a: &Attachment, cx: &App) -> Option<(u32, u32)> {
     Posters::size(session, &a.id, cx).or(a.width.zip(a.height))
 }
 
-/// The black box of a video of `size` pixels.
+/// The black box of a video of `size` pixels, smaller in a narrow column.
+/// What is in it lies over it. A padding makes the height: an aspect ratio
+/// would measure the row for the full width (G-454).
 fn sized(size: Option<(u32, u32)>, cx: &App) -> Div {
-    let shape = video_box(size);
-    shaped(shape.width, shape.ratio)
-        .bg(black())
-        .rounded(Theme::of(cx).radius.md)
-}
-
-/// A box of `width`, narrower in a narrow column, that keeps `ratio`, its
-/// width over its height. What is in it lies over it. A padding makes the
-/// height: an aspect ratio would measure the row for the full width (G-454).
-fn shaped(width: f32, ratio: f32) -> Div {
+    let (width, height) = video_box(size);
     div()
         .relative()
         .w(px(width))
         .max_w_full()
         .overflow_hidden()
-        .child(div().w_full().pt(relative(1. / ratio)))
+        // Black in every theme, as around a playing picture.
+        .bg(black())
+        .rounded(Theme::of(cx).radius.md)
+        .child(div().w_full().pt(relative(height / width)))
 }
 
 /// What the pointer does over a player.
@@ -258,35 +250,6 @@ impl VideoPlayer {
             .children(screen.map(over))
     }
 
-    /// Saves it: shows while the pointer is over the player; over the whole
-    /// screen, where it always is, with the controls.
-    fn save(&self, group: SharedString, shows: bool, cx: &mut App) -> Div {
-        let (session, a) = (self.session, self.attachment.clone());
-        let name = self.part("save");
-        div()
-            .absolute()
-            .top(px(8.))
-            .right(px(8.))
-            .map(|d| match self.full {
-                true => d.opacity(if shows { 1. } else { 0. }),
-                false => (d.opacity(0.)).group_hover(group, |s| s.opacity(1.)),
-            })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                over_picture_button(div().id(self.key("save")), cx)
-                    .debug_selector(move || name)
-                    .size(px(32.))
-                    .rounded(Theme::of(cx).radius.sm)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .tooltip(owncord_ui::kit::tooltip(Text::new(Key::Download).resolve()))
-                    .on_click(move |_, _, cx| Downloads::save(session, &a, cx))
-                    .child(icon(IconName::Download).size(px(16.))),
-            )
-    }
-
     /// What went wrong, or how far saving it is.
     fn note(&self, now: &Now, cx: &App) -> Option<Div> {
         let text = match Downloads::state(self.session, &self.attachment.id, cx) {
@@ -343,7 +306,7 @@ impl VideoPlayer {
         let size = size_of(self.session, &self.attachment, cx);
         let view = Clips::video(self.session, &self.attachment.id, cx);
         let now = self.now(&look, view.is_some_and(|v| v.waits), cx);
-        let wide = self.full || video_box(size).width >= WIDE;
+        let wide = self.full || video_box(size).0 >= WIDE;
         let corners = if self.full {
             px(0.)
         } else {
@@ -404,6 +367,16 @@ impl VideoPlayer {
                     .when(!shows, |d| d.opacity(0.)),
             )
             .children(self.note(&now, cx))
-            .child(self.save(group, shows, cx))
+            .child(save_button(
+                self.session,
+                &self.attachment,
+                self.key("save"),
+                if full {
+                    Shown::When(shows)
+                } else {
+                    Shown::Under(group)
+                },
+                cx,
+            ))
     }
 }

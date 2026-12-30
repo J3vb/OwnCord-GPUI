@@ -10,6 +10,7 @@ fn a_name_that_does_not_change_is_not_checked(cx: &mut TestAppContext) {
     let old = "x".repeat(33);
     own_row_changes(&mut vcx, &models, owl().with_display_name(Some(&old)));
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     click(&mut vcx, "settings-profile-about");
     vcx.simulate_keystrokes("ctrl-a");
     vcx.simulate_input("hoots at noon");
@@ -26,6 +27,7 @@ fn a_bad_name_or_a_failed_save_keeps_the_edits_and_says_why(cx: &mut TestAppCont
     let (view, fake, mut vcx, models) = open(cx);
     own_row_changes(&mut vcx, &models, owl());
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
 
     type_name(&mut vcx, &"x".repeat(33));
     click(&mut vcx, "settings-profile-save");

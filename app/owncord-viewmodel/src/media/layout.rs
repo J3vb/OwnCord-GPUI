@@ -48,6 +48,23 @@ pub struct Mosaic {
     pub cover: bool,
 }
 
+/// The widest and tallest a video is drawn, as the current client.
+const VIDEO: (f32, f32) = (400., 300.);
+/// The narrowest, so the buttons on it have room.
+const VIDEO_LEAST: f32 = 120.;
+
+/// The box of a video: the clip's own shape within [`VIDEO`], and 16:9 where
+/// the server gave no size. A very tall clip has black bars at its sides.
+pub fn video_box(size: Option<(u32, u32)>) -> (f32, f32) {
+    let (w, h) = size
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .map_or((VIDEO.0, VIDEO.0 * 9. / 16.), |(w, h)| (w as f32, h as f32));
+    let (wide, tall) = VIDEO;
+    let scale = (wide / w).min(tall / h).min(1.);
+    let width = (w * scale).round().max(VIDEO_LEAST);
+    (width, (width * h / w).min(tall))
+}
+
 /// Whether the attachment is a type only the server's preview can show
 /// (HEIC, HEIF, TIFF). A file it could not convert has no dimensions and
 /// stays a plain file.
@@ -205,6 +222,16 @@ mod tests {
             }
         }
         out.into_iter().map(|(_, v)| v).collect()
+    }
+
+    #[test]
+    fn a_video_box_has_the_clips_shape_within_400_by_300() {
+        assert_eq!(video_box(None), (400., 225.));
+        assert_eq!(video_box(Some((0, 0))), (400., 225.));
+        assert_eq!(video_box(Some((1600, 900))), (400., 225.));
+        assert_eq!(video_box(Some((900, 1600))), (169., 300.));
+        assert_eq!(video_box(Some((64, 64))), (120., 120.));
+        assert_eq!(video_box(Some((100, 1000))), (120., 300.));
     }
 
     #[test]

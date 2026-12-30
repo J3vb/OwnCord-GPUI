@@ -5,11 +5,13 @@
 mod bare_field;
 mod button;
 mod button_ring;
+mod calling;
 mod menu_entries;
 mod menu_head;
 mod menu_mark;
 mod short_placeholder;
 mod slider_line;
+mod switch;
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -25,7 +27,6 @@ use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::switch::Switch as KitSwitch;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
 use crate::server_marks::AwaySign;
@@ -35,8 +36,9 @@ use crate::theme::{Theme, ThemeTokens};
 mod paste;
 mod popover;
 
-use menu_entries::{browser_entry, detailed_row, header_row, keyed_entry, red_entry, server_entry};
-pub use menu_head::MenuTile;
+pub use calling::calling;
+use menu_entries::{browser_entry, detailed_row, keyed_entry, red_entry, server_entry};
+pub use menu_head::{MenuTile, TileInk};
 pub use menu_mark::MenuMark;
 pub(crate) use popover::swatch_popover;
 
@@ -44,8 +46,9 @@ pub use gpui_kit::assets::IconName;
 pub use gpui_kit::base::input::Paste;
 pub use gpui_kit::base::{FocusTrapElement, Root};
 pub use menu_wrap::MenuWrap;
-pub use over_picture::on_dark_fill;
+pub use over_picture::{on_dark_fill, scrim, scrim_strong};
 pub use paste::Pasting;
+pub use switch::Toggle;
 
 mod menu_slider;
 mod menu_wrap;
@@ -104,6 +107,7 @@ gpui_kit::assets::icon_assets!(
         MapPin,
         Pin,
         PinOff,
+        MapPinOff,
         Trash,
         Ellipsis,
         Copy,
@@ -171,6 +175,8 @@ gpui_kit::assets::icon_assets!(
         FolderMinus,
         Palette,
         Settings2,
+        Settings,
+        User,
         SquareCheck,
         ChartBar,
         Forward,
@@ -179,7 +185,9 @@ gpui_kit::assets::icon_assets!(
         UserCheck,
         CloudOff,
         QrCode,
-        Smartphone
+        Smartphone,
+        SquareUser,
+        SquareArrowDownLeft
     ]
 );
 
@@ -297,11 +305,8 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_success_active = c.success_fill_hover();
     k.button_success_foreground = c.on_fill;
     k.link = c.text_link;
-    // The knob is the same on both: black or white, as the accent takes it.
-    k.switch = c.border_control;
-    k.switch_thumb = c.on_accent;
     k.slider_bar = c.accent;
-    k.slider_thumb = c.on_fill;
+    k.slider_thumb = c.accent;
     k.scrollbar_thumb = c.scrollbar_thumb;
     k.scrollbar_thumb_hover = c.text_muted;
     k.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
@@ -1260,8 +1265,8 @@ enum EntryKind {
     /// What the menu is about, above the entries: its kind ("CHANNEL"), with
     /// the name in the label.
     Header(SharedString),
-    /// Whose thing the menu is for: a note after the name in the label.
-    About(SharedString),
+    /// A small heading over the entries after it.
+    Heading,
     /// A row of buttons.
     Tiles(Rc<[MenuTile]>),
     Separator,
@@ -1283,16 +1288,15 @@ impl MenuItem {
         Self::labelled(label.resolve(), EntryKind::Submenu(items))
     }
 
-    /// The menu's heading: what it is about, as "CHANNEL #games".
+    /// The bar at the top of the menu: what it is about, as "CHANNEL" at the
+    /// left and "#games" at the right.
     pub fn header(kind: Text, name: UserText) -> Self {
-        let kind = kind.resolve().to_uppercase().into();
-        Self::labelled(name.0, EntryKind::Header(kind))
+        Self::labelled(name.0, EntryKind::Header(kind.resolve()))
     }
 
-    /// The line at the top that says whose thing the menu is for, with a
-    /// `note` after the `name` (when they wrote it).
-    pub fn about(name: UserText, note: SharedString) -> Self {
-        Self::labelled(name.0, EntryKind::About(note))
+    /// A small heading over the entries after it.
+    pub fn heading(label: Text) -> Self {
+        Self::labelled(label.resolve(), EntryKind::Heading)
     }
 
     /// A row of buttons, with a line under it.
@@ -1562,14 +1566,8 @@ fn fill_menu(
         menu = match &item.kind {
             EntryKind::Separator => menu.separator(),
             EntryKind::Slider(s) => menu.item(s.entry(label, item.icon, icons, window, cx)),
-            EntryKind::Header(kind) => {
-                let kind = kind.clone();
-                let row = PopupMenuItem::element(move |_, cx| {
-                    header_row(kind.clone(), label.clone(), icons, cx)
-                });
-                menu.item(row.disabled(true)).separator()
-            }
-            EntryKind::About(note) => menu.item(menu_head::about(label, note.clone(), icons)),
+            EntryKind::Header(kind) => menu.item(menu_head::head(kind.clone(), label, icons)),
+            EntryKind::Heading => menu.item(menu_head::heading(label, icons)),
             EntryKind::Tiles(tiles) => {
                 let row = menu_head::row(tiles, icons, window, cx);
                 menu.item(row).separator()
@@ -1843,36 +1841,6 @@ impl CheckBox {
 
 impl IntoElement for CheckBox {
     type Element = <KitCheckbox as IntoElement>::Element;
-
-    fn into_element(self) -> Self::Element {
-        self.inner.into_element()
-    }
-}
-
-/// An on/off switch without a label of its own (the row beside it says
-/// what it does).
-pub struct Toggle {
-    inner: KitSwitch,
-}
-
-impl Toggle {
-    /// A switch.
-    pub fn new(id: impl Into<ElementId>, on: bool) -> Self {
-        Self {
-            inner: KitSwitch::new(id).checked(on),
-        }
-    }
-
-    /// Called with the new state on a click or Space.
-    #[must_use]
-    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.inner = self.inner.on_change(move |on, w, cx| f(*on, w, cx));
-        self
-    }
-}
-
-impl IntoElement for Toggle {
-    type Element = <KitSwitch as IntoElement>::Element;
 
     fn into_element(self) -> Self::Element {
         self.inner.into_element()

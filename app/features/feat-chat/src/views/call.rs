@@ -6,11 +6,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, Context, EntityId, InteractiveElement as _, IntoElement,
+    AnyElement, AnyView, App, Context, Entity, EntityId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Size, Styled as _, Subscription, Window, canvas, div, px, relative,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId};
-use owncord_ui::{Key, Theme, ThemeTokens};
+use owncord_ui::{CardButton, Key, Theme, ThemeTokens};
 use owncord_viewmodel::{CallViewChoices, VoiceParticipant};
 
 use super::call_card::may_join;
@@ -20,11 +20,15 @@ use super::voice::CallButtons;
 use super::voice_gate::join_lock;
 
 /// The least width of the chat beside the call.
-const CHAT_MIN: f32 = 240.;
+const CHAT_MIN: f32 = 280.;
+/// The most it takes there.
+const CHAT_MAX: f32 = 640.;
+/// A pane narrower than this has the chat below the call.
+const STACK_BELOW: f32 = 720.;
 /// The least the call keeps beside it.
 const CALL_MIN: f32 = 360.;
 /// The chat's share of the height when it is below the call.
-const CHAT_BELOW: f32 = 0.42;
+const CHAT_BELOW: f32 = 0.5;
 /// The edge between the call and its chat.
 const EDGE: Side = Side {
     id: "call-chat-edge",
@@ -39,6 +43,8 @@ pub type BuildView = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 pub type BuildVolumes = Rc<dyn Fn(SessionId, UserId, &mut Window, &mut App) -> AnyView>;
 /// Keeps a length in pixels.
 pub type KeepLength = Rc<dyn Fn(u32, &mut App)>;
+/// Keeps a choice.
+pub type KeepChoice = Rc<dyn Fn(bool, &mut App)>;
 /// A button's handler.
 pub type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -47,6 +53,8 @@ pub type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct CallParts {
     /// The call view, in the main pane.
     pub view: BuildView,
+    /// Its tiles alone, in the panel of a DM's call.
+    pub tiles: BuildView,
     /// The camera preview, above the voice panel; it draws nothing while it
     /// is closed.
     pub preview: BuildView,
@@ -54,6 +62,8 @@ pub struct CallParts {
     pub camera: Press,
     /// The voice panel's share button; `None` where no screen can be shared.
     pub screen: Option<Press>,
+    /// That button, for the card above it.
+    pub share_button: Entity<CardButton>,
     /// The voice panel's music button.
     pub music: Press,
     /// Whose music the user listens to, in the voice panel; it draws nothing
@@ -72,6 +82,8 @@ pub struct CallParts {
     pub volumes: BuildVolumes,
     /// The user dragged the chat to another width.
     pub keep_width: KeepLength,
+    /// The user showed or hid the chat beside the call.
+    pub keep_chat: KeepChoice,
     /// The user dragged the panel of a DM's call to another height; 0 is its
     /// own again.
     pub keep_dm_height: KeepLength,
@@ -81,6 +93,7 @@ pub struct CallParts {
 pub(crate) struct CallSlots {
     parts: CallParts,
     view: Option<AnyView>,
+    tiles: Option<AnyView>,
     preview: AnyView,
     picker: AnyView,
     mini: AnyView,
@@ -95,7 +108,12 @@ pub(crate) struct CallSlots {
 /// The chat's width beside a call in a pane `room` wide, or `None` when it
 /// goes below.
 fn chat_width(want: f32, room: f32) -> Option<f32> {
-    (room >= CHAT_MIN + CALL_MIN).then(|| want.clamp(CHAT_MIN, room - CALL_MIN))
+    (room >= STACK_BELOW).then(|| want.clamp(CHAT_MIN, chat_most(room)))
+}
+
+/// The most the chat takes beside a call in a pane `room` wide.
+fn chat_most(room: f32) -> f32 {
+    CHAT_MAX.min(room - CALL_MIN)
 }
 
 impl ServerShell {
@@ -116,6 +134,7 @@ impl ServerShell {
         let calls = CallButtons {
             camera: Rc::clone(&parts.camera),
             screen: parts.screen.clone(),
+            share_button: parts.share_button.clone(),
             music: Rc::clone(&parts.music),
             listening: (parts.listening)(window, cx),
             noise: (parts.noise)(window, cx),
@@ -130,10 +149,11 @@ impl ServerShell {
             mini: (parts.mini)(window, cx),
             parts,
             view: None,
+            tiles: None,
             room: Rc::default(),
             edge: ColumnEdge::new(cx),
             shown: false,
-            // The first camera of a DM call opens it, the last one closes it.
+            // It opens and closes, or goes to a window of its own.
             _grid: cx.observe(&grid, |this, _, cx| {
                 let open = this.models.read(cx).call_open(cx);
                 if this.call.as_ref().is_some_and(|c| c.shown != open) {
@@ -169,11 +189,6 @@ impl ServerShell {
     /// What the share button does.
     pub(crate) fn screen_press(&self) -> Option<Press> {
         self.call.as_ref().and_then(|c| c.parts.screen.clone())
-    }
-
-    /// What the music button does.
-    pub(crate) fn music_press(&self) -> Option<Press> {
-        self.call.as_ref().map(|c| Rc::clone(&c.parts.music))
     }
 
     /// The pickers of what to share, for over the window.
@@ -214,6 +229,19 @@ impl ServerShell {
             slots.view = Some((slots.parts.view)(window, cx));
         }
         slots.view.clone()
+    }
+
+    /// The tiles for the panel of a DM's call.
+    pub(crate) fn call_tiles(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyView> {
+        let slots = self.call.as_mut()?;
+        if slots.tiles.is_none() {
+            slots.tiles = Some((slots.parts.tiles)(window, cx));
+        }
+        slots.tiles.clone()
     }
 
     /// Whether a click on `person` in `channel` shows what they share. Music
@@ -279,6 +307,20 @@ impl ServerShell {
         if let Some(slots) = &self.call {
             let keep = Rc::clone(&slots.parts.keep_dm_height);
             keep(dm_height, cx);
+        }
+    }
+
+    /// Shows or hides the chat beside the call: at once in the view, then in
+    /// the settings.
+    pub(super) fn keep_call_chat(&mut self, chat: bool, cx: &mut App) {
+        let models = self.models.clone();
+        let choices = models.read(cx).call_grid.read(cx).choices();
+        models.update(cx, |m, cx| {
+            m.set_call_choices(CallViewChoices { chat, ..choices }, cx);
+        });
+        if let Some(slots) = &self.call {
+            let keep = Rc::clone(&slots.parts.keep_chat);
+            keep(chat, cx);
         }
     }
 
@@ -354,7 +396,7 @@ pub(crate) fn call_pane(
             .into_any_element();
     };
     let edge = EDGE
-        .handle(&slots.edge, width, (CHAT_MIN, room - CALL_MIN), cx)
+        .handle(&slots.edge, width, (CHAT_MIN, chat_most(room)), cx)
         .flex_none()
         .h_full()
         .border_l_1()
@@ -376,9 +418,10 @@ mod tests {
 
     #[test]
     fn the_chat_leaves_room_for_the_call_or_goes_below() {
-        assert_eq!(chat_width(320., 1000.), Some(320.));
-        assert_eq!(chat_width(900., 1000.), Some(640.));
-        assert_eq!(chat_width(10., 1000.), Some(240.));
-        assert_eq!(chat_width(320., 599.), None);
+        assert_eq!(chat_width(360., 1100.), Some(360.));
+        assert_eq!(chat_width(900., 1100.), Some(640.));
+        assert_eq!(chat_width(640., 900.), Some(540.));
+        assert_eq!(chat_width(10., 1100.), Some(280.));
+        assert_eq!(chat_width(360., 719.), None);
     }
 }

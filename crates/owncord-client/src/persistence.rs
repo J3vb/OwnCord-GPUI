@@ -28,26 +28,28 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, GamesFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistError,
+    AppPaths, DocFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistError,
     PersistWriter, PinFile, ProfileFile, SettingsFile, ThemesFile, TrustedSitesFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::games::{GameStore, GamesSink};
+use crate::games::GameStore;
 use crate::import::{ImportState, ImportStateSink};
 use crate::layout::{LayoutFile, LayoutSink};
 use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
+use crate::players::PlayerStore;
 use crate::profiles::{ProfileSink, ProfileStore};
+use crate::saved_choices::ChoicesSink;
 use crate::settings::{SettingsSink, SettingsStore, registry};
 use crate::themes::{ThemeStore, ThemesSink};
 use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 use crate::voice_identity::PeerPinStore;
 
 use optional::{
-    load_games, load_layout, load_notify_choices, load_peer_volumes, load_themes,
+    load_games, load_layout, load_notify_choices, load_peer_volumes, load_players, load_themes,
     load_trusted_sites,
 };
 
@@ -140,8 +142,8 @@ impl ThemesSink for DocSink<ThemesFile> {
     }
 }
 
-impl GamesSink for DocSink<GamesFile> {
-    fn games_changed(&self, file: &GamesFile) {
+impl<T: owncord_persist::Document + Clone + Send + 'static> ChoicesSink<T> for DocSink<T> {
+    fn choices_changed(&self, file: &T) {
         self.changed(file.clone());
     }
 }
@@ -271,8 +273,8 @@ pub enum SavedDoc {
     /// `identity_pins.json` (voice peer pins). Unreadable: every call
     /// fails closed this run.
     IdentityPins,
-    /// `settings.json`. Unreadable: muted, no game shared and defaults for
-    /// the rest this run, nothing saved.
+    /// `settings.json`. Unreadable: muted, no game or song shared and
+    /// defaults for the rest this run, nothing saved.
     Settings,
     /// `notifications.json`. Unreadable: every server follows the global
     /// level.
@@ -287,6 +289,8 @@ pub enum SavedDoc {
     Themes,
     /// `games.json`. Unreadable: no game is shared this run.
     Games,
+    /// `players.json`. Unreadable: no song is shared this run.
+    Players,
     /// A folder the saved files live in. Unreadable: none was loaded.
     Folders,
 }
@@ -330,6 +334,8 @@ pub struct Persistence {
     pub themes: Arc<ThemeStore>,
     /// What the user decided about their games.
     pub games: Arc<GameStore>,
+    /// What the user decided about their media players.
+    pub players: Arc<PlayerStore>,
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
@@ -371,6 +377,7 @@ impl Persistence {
             layout: (LayoutFile::default(), None),
             themes: Arc::default(),
             games: Arc::default(),
+            players: Arc::default(),
             settings: Map::new(),
             settings_saver: None,
             layout_saver: None,
@@ -466,6 +473,7 @@ impl Persistence {
             load_trusted_sites(paths.trusted_sites_file(), &outbox, &mut problems);
         let themes = load_themes(&paths, &outbox, &mut problems);
         let games = load_games(&paths, &outbox, &mut problems);
+        let players = load_players(&paths, &outbox, &mut problems);
         Self {
             pins: Arc::new(pins),
             profiles: Arc::new(profiles),
@@ -475,6 +483,7 @@ impl Persistence {
             layout: (layout, layout_sink),
             themes: Arc::new(themes),
             games: Arc::new(games),
+            players: Arc::new(players),
             settings,
             settings_saver,
             layout_saver,
@@ -670,7 +679,11 @@ fn load_profiles(
 /// What holds while the user's settings are not known: nothing of theirs goes
 /// out that they may have kept in. The rest is the default.
 fn settings_unread() -> Map<String, Value> {
-    let kept_in = [(registry::SELF_MUTED, true), (registry::SHARE_GAME, false)];
+    let kept_in = [
+        (registry::SELF_MUTED, true),
+        (registry::SHARE_GAME, false),
+        (registry::SHARE_MUSIC, false),
+    ];
     (kept_in.into_iter())
         .map(|(key, on)| (key.to_owned(), Value::Bool(on)))
         .collect()
@@ -988,9 +1001,10 @@ mod tests {
         );
     }
 
-    /// Edge case: whether the user was muted or shared their game is not known.
+    /// Edge case: whether the user was muted or shared their game or song is
+    /// not known.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn unread_settings_start_muted_and_share_no_game() {
+    async fn unread_settings_start_muted_and_share_nothing() {
         let dir = Scratch::new("settings-bad");
         let paths = AppPaths::from_root(dir.path());
         paths.ensure_dirs().unwrap();
@@ -1004,36 +1018,54 @@ mod tests {
             let p = Persistence::open(&PersistRoot::At(dir.path().to_owned()));
             assert_eq!(on(&p, registry::SELF_MUTED), muted);
             assert_eq!(on(&p, registry::SHARE_GAME), !muted);
+            assert_eq!(on(&p, registry::SHARE_MUSIC), !muted);
             assert_eq!(p.problems().is_empty(), !muted);
             p.stop().await;
             assert_eq!(std::fs::read(paths.settings_file()).unwrap(), body);
         }
     }
 
-    /// Which games the user hid is not known then: none is shared.
+    /// Which games and players the user hid is not known then: nothing is
+    /// shared.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn no_game_is_shared_when_the_games_cannot_be_read() {
+    async fn nothing_is_shared_when_its_choices_cannot_be_read() {
         let dir = Scratch::new("games");
         let root = PersistRoot::At(dir.path().to_owned());
         let paths = AppPaths::from_root(dir.path());
         paths.ensure_dirs().unwrap();
-        let found = crate::games::RunningGame {
+        let game = crate::games::RunningGame {
             name: "Hades".into(),
             source: crate::games::GameSource::Manual,
             started_at_ms: 0,
+        };
+        let song = crate::players::Song {
+            player_id: String::new(),
+            player: "VLC".into(),
+            title: "Song".into(),
+            artist: String::new(),
+            position_ms: 0,
+            duration_ms: 0,
         };
         let body = br#"{"version":1,"hidden":["Doom"],"seen":[5]}"#;
         for (body, shared) in [
             (&body[..], false),
             (br#"{"version":1,"hidden":["Doom"]}"#, true),
         ] {
-            std::fs::write(paths.games_file(), body).unwrap();
+            let files = [paths.games_file(), paths.players_file()];
+            for file in &files {
+                std::fs::write(file, body).unwrap();
+            }
             let p = Persistence::open(&root);
-            assert_eq!(p.games.to_share(&found).is_some(), shared);
-            let named = p.problems().iter().any(|x| x.doc == SavedDoc::Games);
-            assert_eq!(named, !shared);
+            assert_eq!(p.games.to_share(&game).is_some(), shared);
+            assert_eq!(p.players.to_share(&song).is_some(), shared);
+            for doc in [SavedDoc::Games, SavedDoc::Players] {
+                let named = p.problems().iter().any(|x| x.doc == doc);
+                assert_eq!(named, !shared, "{doc:?}");
+            }
             p.stop().await;
-            assert_eq!(std::fs::read(paths.games_file()).unwrap(), body);
+            for file in &files {
+                assert_eq!(std::fs::read(file).unwrap(), body);
+            }
         }
     }
 
@@ -1285,6 +1317,7 @@ mod tests {
             (SavedDoc::TrustedSites, paths.trusted_sites_file()),
             (SavedDoc::Themes, paths.themes_file()),
             (SavedDoc::Games, paths.games_file()),
+            (SavedDoc::Players, paths.players_file()),
         ];
         for (body, issue) in [
             (&br#"{"version":99}"#[..], LoadIssue::Newer),
