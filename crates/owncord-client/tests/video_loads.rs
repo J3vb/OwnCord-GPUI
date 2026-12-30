@@ -376,3 +376,61 @@ async fn a_video_fails_when_the_rest_does_not_come() {
         assert!(showing.head().position() < showing.length());
     }
 }
+
+/// Edge case: the network drops while a video plays that this client plays
+/// without its sound. What is ready still shows; then it stands still, and
+/// goes on from there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_goes_on_from_the_picture_it_waited_at() {
+    let mut file = large_webm(3 * MB);
+    let sound = file.windows(6).position(|n| n == b"A_OPUS").unwrap();
+    file[sound + 2] = b'X';
+    let down = Arc::new(AtomicBool::new(true));
+    let broken = Arc::clone(&down);
+    let server = Server::new(file, move |number, _| {
+        if number > 1 && broken.load(Ordering::Acquire) {
+            Answer::Drop
+        } else {
+            Answer::Part
+        }
+    });
+    let showing = showing(server.load(Load::Play).await.unwrap())
+        .await
+        .unwrap();
+    assert!(showing.is_silent());
+    showing.head().play();
+    let _clock = SilentClock::start(showing.fill());
+    // Of the first second all pictures are there. The last one is ready when
+    // the one after it says how long it lasts.
+    let last = |at: Duration| at > Duration::from_millis(874);
+    until("the last one", || last(showing.head().position())).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let at = showing.head().position();
+    assert!(at < Duration::from_millis(934), "{at:?}");
+    let picture = showing.picture().unwrap();
+    let gray = picture.bgra[(32 * 96 + 80) * 4];
+    assert!(gray.abs_diff(20 + 13 * 7) < 5, "{gray}");
+    down.store(false, Ordering::Release);
+    until("it plays", || !showing.head().is_playing()).await;
+    assert_eq!(showing.head().position(), showing.length());
+}
+
+/// Edge case: a file whose first pictures lie behind much that says nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poster_takes_no_more_than_it_may() {
+    let mut file = include_bytes!("fixtures/videos/live.webm").to_vec();
+    let first = file.windows(4).position(|n| n == [0x1F, 0x43, 0xB6, 0x75]);
+    let nothing = 80 * MB;
+    let mut head = vec![0x1F, 0x43, 0xB6, 0x75, 1];
+    head.extend([0xFF; 7]);
+    head.extend([0xEC, 1]);
+    head.extend(&(nothing as u64).to_be_bytes()[1..]);
+    head.resize(head.len() + nothing, 0);
+    let first = first.unwrap();
+    // It had its size in two bytes.
+    file.splice(first..first + 6, head);
+    let server = Server::new(file, |_, _| Answer::Part);
+    let file = server.load(Load::Poster).await.unwrap();
+    assert_eq!(poster(file).await, Err(VideoError::Unsupported));
+    assert!(server.asked().len() < 70);
+}

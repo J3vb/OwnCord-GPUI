@@ -3,19 +3,22 @@
 //! little ahead of that and shows each when its time comes. When the pictures
 //! cannot keep up, the sound goes on and pictures are left out.
 
+mod clock;
+
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
 
+pub use self::clock::SilentClock;
 use super::decoder::Decoder;
 use super::sound::VideoSound;
 use super::{Picture, REORDER, Units, Video, VideoError, VideoFile, picture};
-use crate::clips::{AudioOut, AudioStream, Fill, OUT_RATE, Playhead, long};
+use crate::clips::{AudioOut, AudioStream, Fill, Playhead, long};
 
 /// How many pictures wait for their time.
 const AHEAD: usize = 4;
@@ -70,9 +73,18 @@ impl Held {
     }
 }
 
+/// The pictures that are ready, in the order they are shown.
+struct Reel {
+    queue: VecDeque<(i64, Picture)>,
+    /// Nothing was shown since decoding started here.
+    fresh: bool,
+    shown: Instant,
+}
+
 /// What the app and the thread share.
 struct Screen {
     head: Arc<Playhead>,
+    reel: Mutex<Reel>,
     now: Mutex<Option<Arc<Picture>>>,
     changed: Notify,
     /// The size the pictures are shown at, in pixels.
@@ -84,6 +96,45 @@ struct Screen {
 }
 
 impl Screen {
+    fn reel(&self) -> MutexGuard<'_, Reel> {
+        self.reel.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where the video is, in nanoseconds.
+    fn at(&self) -> i64 {
+        i64::try_from(self.head.position().as_nanos()).unwrap_or(i64::MAX)
+    }
+
+    /// Shows the last picture whose time has come at `at`; where there is
+    /// none yet, the first one when it `stands_in`.
+    fn turn(&self, at: i64, stands_in: impl FnOnce(&Reel) -> bool) {
+        let mut reel = self.reel();
+        let due = reel.queue.partition_point(|(time, _)| *time <= at);
+        let mut last = reel.queue.drain(..due).next_back();
+        if last.is_none() && reel.fresh && stands_in(&reel) {
+            last = reel.queue.pop_front();
+        }
+        if let Some((_, picture)) = last {
+            reel.fresh = false;
+            reel.shown = Instant::now();
+            drop(reel);
+            self.show(picture);
+        }
+    }
+
+    /// Shows what is ready while the file does not arrive; after the last
+    /// picture the sound stands still.
+    fn turn_while_waiting(&self) {
+        let at = self.at();
+        // After a jump the thread starts over.
+        let near = |(time, _): &(i64, Picture)| time.saturating_add(LOST) >= at;
+        if self.reel().queue.back().is_none_or(near) {
+            self.turn(at, |_| false);
+        }
+        let dry = self.reel().queue.is_empty();
+        self.dry.store(dry, Ordering::Release);
+    }
+
     fn show(&self, picture: Picture) {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(picture));
         self.changed.notify_one();
@@ -115,6 +166,11 @@ impl Showing {
             let head = Playhead::over(long::Source::frames(&*sound), long::Source::rate(&*sound));
             let screen = Arc::new(Screen {
                 head: Arc::new(head),
+                reel: Mutex::new(Reel {
+                    queue: VecDeque::new(),
+                    fresh: true,
+                    shown: Instant::now(),
+                }),
                 now: Mutex::new(None),
                 changed: Notify::new(),
                 fit,
@@ -123,9 +179,17 @@ impl Showing {
                 failed: AtomicBool::new(false),
             });
             let shared = Arc::clone(&screen);
+            let read = Arc::clone(&file);
             let thread = std::thread::Builder::new()
                 .name("oc-video".into())
                 .spawn(move || {
+                    let (me, shows) = (std::thread::current().id(), Arc::clone(&shared));
+                    read.while_waiting(move || {
+                        if std::thread::current().id() == me {
+                            shows.turn_while_waiting();
+                        }
+                    });
+                    drop(read);
                     let work = AssertUnwindSafe(|| Projector::new(video, &shared)?.run());
                     if !matches!(catch_unwind(work), Ok(Ok(()))) {
                         shared.fail();
@@ -241,8 +305,6 @@ struct Projector<'a> {
     units: Units,
     decoder: Decoder,
     held: Held,
-    /// Pictures in the order they are shown.
-    queue: VecDeque<(i64, Picture)>,
     /// The time of the last packet decoded, or where decoding was to start.
     /// In a file that starts it earlier, the packets up to there are on the
     /// way.
@@ -250,9 +312,6 @@ struct Projector<'a> {
     /// Where the video was when last looked at.
     at: i64,
     over: bool,
-    /// Nothing was shown since decoding started here.
-    fresh: bool,
-    shown: Instant,
     bad: usize,
 }
 
@@ -266,26 +325,23 @@ impl<'a> Projector<'a> {
             units,
             decoder,
             held: Held::default(),
-            queue: VecDeque::new(),
             decoded: i64::MIN,
             at: 0,
             over: false,
-            fresh: true,
-            shown: Instant::now(),
             bad: 0,
         })
     }
 
     fn run(mut self) -> Result<(), VideoError> {
         while !self.screen.stop.load(Ordering::Acquire) {
-            let at = self.screen.head.position().as_nanos();
-            let at = i64::try_from(at).unwrap_or(i64::MAX);
+            let at = self.screen.at();
             if self.is_elsewhere(at) {
                 self.jump(at)?;
             }
             self.at = at;
-            self.show(at);
-            if self.queue.len() < AHEAD && !self.over {
+            let over = self.over;
+            (self.screen).turn(at, |reel| reel.queue.len() >= AHEAD || over);
+            if self.screen.reel().queue.len() < AHEAD && !self.over {
                 match self.decode(at) {
                     // The app stopped it.
                     Err(VideoError::Stopped) => return Ok(()),
@@ -294,7 +350,8 @@ impl<'a> Projector<'a> {
                 continue;
             }
             let playing = self.screen.head.is_playing();
-            let left = self.queue.front().map_or(i64::MAX, |(time, _)| time - at);
+            let next = self.screen.reel().queue.front().map(|(time, _)| *time);
+            let left = next.map_or(i64::MAX, |time| time - at);
             let left = Duration::from_nanos(u64::try_from(left).unwrap_or(0));
             let most = if playing { NAP } else { REST };
             std::thread::park_timeout(if playing { left.min(most) } else { most });
@@ -312,35 +369,18 @@ impl<'a> Projector<'a> {
     }
 
     fn jump(&mut self, at: i64) -> Result<(), VideoError> {
-        self.queue.clear();
+        self.screen.reel().queue.clear();
         self.screen.dry.store(true, Ordering::Release);
         self.units = self.video.pictures(at)?;
         self.decoder = Decoder::new(&self.video.codec)?;
         self.held = Held::default();
         self.decoded = self.video.start_near(at).unwrap_or(i64::MIN);
         self.over = false;
-        self.fresh = true;
+        self.screen.reel().fresh = true;
         Ok(())
     }
 
-    /// Shows the last picture whose time has come.
-    fn show(&mut self, at: i64) {
-        let due = self.queue.partition_point(|(time, _)| *time <= at);
-        let mut last = self.queue.drain(..due).next_back();
-        // Where there is none yet, the first one stands in for it.
-        let waits = self.queue.len() >= AHEAD || self.over;
-        if last.is_none() && self.fresh && waits {
-            last = self.queue.pop_front();
-        }
-        if let Some((_, picture)) = last {
-            self.fresh = false;
-            self.shown = Instant::now();
-            self.screen.show(picture);
-        }
-    }
-
     fn decode(&mut self, at: i64) -> Result<(), VideoError> {
-        (self.screen.dry).store(self.queue.is_empty(), Ordering::Release);
         let unit = self.units.next();
         self.screen.dry.store(false, Ordering::Release);
         let unit = match unit {
@@ -348,14 +388,18 @@ impl<'a> Projector<'a> {
             // What is damaged further on ends there.
             Ok(None) | Err(VideoError::Corrupt) => {
                 self.over = true;
-                self.queue.extend(self.held.until(i64::MAX));
+                (self.screen.reel().queue).extend(self.held.until(i64::MAX));
                 return Ok(());
             }
             Err(why) => return Err(why),
         };
         let late = unit.time.saturating_add(LATE) < at;
         // The last one whose time has come is always shown: it stays.
-        let skip = late && unit.next <= at && !self.fresh && self.shown.elapsed() < SIGN_OF_LIFE;
+        let lively = {
+            let reel = self.screen.reel();
+            !reel.fresh && reel.shown.elapsed() < SIGN_OF_LIFE
+        };
+        let skip = late && unit.next <= at && lively;
         let fit = self.screen.fit;
         let mut painted = None;
         let done = self.decoder.decode(&unit.data, &mut |planes| {
@@ -372,69 +416,13 @@ impl<'a> Projector<'a> {
         if let Some(picture) = painted {
             self.held.add(unit.time, picture);
         }
-        self.queue.extend(self.held.until(unit.settled));
+        (self.screen.reel().queue).extend(self.held.until(unit.settled));
         Ok(())
-    }
-}
-
-/// Runs an output callback by the clock, without a device: for a video
-/// without sound.
-#[derive(Debug)]
-pub struct SilentClock(Arc<AtomicBool>);
-
-impl SilentClock {
-    /// Frames for each call of the callback: a hundredth of a second.
-    const FRAMES: usize = OUT_RATE as usize / 100;
-
-    /// How far behind it may be before it goes on from now: the computer
-    /// slept.
-    const BEHIND: Duration = Duration::from_secs(1);
-
-    /// Starts calling `fill`.
-    pub fn start(mut fill: Fill) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = Arc::clone(&stop);
-        let work = move || {
-            let mut out = [0.; Self::FRAMES * 2];
-            let (mut began, mut done) = (Instant::now(), 0_u32);
-            while !stopped.load(Ordering::Acquire) {
-                let due = Duration::from_millis(10) * done;
-                let ahead = due.saturating_sub(began.elapsed());
-                if ahead > Duration::ZERO {
-                    std::thread::park_timeout(ahead);
-                    continue;
-                }
-                if began.elapsed() > due + Self::BEHIND {
-                    (began, done) = (Instant::now(), 0);
-                }
-                fill(&mut out, 2);
-                done = done.saturating_add(1);
-            }
-        };
-        let thread = std::thread::Builder::new().name("oc-video-clock".into());
-        if let Err(error) = thread.spawn(work) {
-            tracing::warn!(target: "owncord_client", %error, "no clock for a video");
-        }
-        Self(stop)
-    }
-}
-
-impl Drop for SilentClock {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
-    }
-}
-
-impl AudioStream for SilentClock {
-    fn failed(&self) -> bool {
-        false
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicUsize;
-
     use super::*;
 
     /// Edge case: a file whose every picture is shown before the ones that
@@ -455,22 +443,5 @@ mod tests {
             assert!(held.0.len() <= REORDER && other.0.len() <= REORDER);
         }
         assert_eq!(held.until(i64::MAX).count(), REORDER);
-    }
-
-    /// Edge case: the computer sleeps while a video without sound plays.
-    #[test]
-    fn a_clock_that_slept_does_not_catch_up() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&calls);
-        let began = Instant::now();
-        let _clock = SilentClock::start(Box::new(move |_, _| {
-            if counted.fetch_add(1, Ordering::Relaxed) == 0 {
-                owncord_testutil::nap(Duration::from_millis(1500));
-            }
-        }));
-        owncord_testutil::nap(Duration::from_millis(1700));
-        // All of them a hundredth of a second apart, but for the sleep.
-        let most = (began.elapsed().as_millis() - 1500) / 10 + 2;
-        assert!(calls.load(Ordering::Relaxed) as u128 <= most);
     }
 }

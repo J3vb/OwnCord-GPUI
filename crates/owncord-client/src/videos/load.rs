@@ -53,6 +53,15 @@ impl Load {
         }
     }
 
+    /// The most bytes taken of a file.
+    fn most(self) -> u64 {
+        match self {
+            Self::Poster => 64 * 1024 * 1024,
+            // Watched more than once it may be fetched more than once.
+            Self::Play => u64::MAX,
+        }
+    }
+
     /// The largest file taken from a server that gives it only whole.
     fn whole(self) -> u64 {
         match self {
@@ -83,11 +92,12 @@ pub async fn start_load(
         // What nothing waits for yet did not come: it is asked for again once
         // something does.
         let mut failed = false;
+        let mut taken = 0;
         loop {
             let Some(file) = loader.0.upgrade().filter(|file| file.end().is_none()) else {
                 return;
             };
-            let rests = failed && !file.is_waiting();
+            let rests = failed && !file.needs(&(0..file.len()));
             let Some(range) = file.wanted().filter(|_| !rests) else {
                 // Looked at again now and then: it may be gone.
                 let asked = file.asked();
@@ -100,8 +110,12 @@ pub async fn start_load(
                     failed = !part.is_ok_and(|part| {
                         part.total == file.len() && file.put(part.start, &part.bytes)
                     });
-                    if failed && file.is_waiting() {
+                    if failed && file.needs(&range) {
                         file.stop(VideoError::Fetch);
+                    }
+                    taken += range.end - range.start;
+                    if taken > load.most() {
+                        file.stop(VideoError::Unsupported);
                     }
                 }
                 () = elsewhere(&file, &range) => {}

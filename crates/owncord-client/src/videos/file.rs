@@ -6,7 +6,8 @@
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use tokio::sync::Notify;
 
@@ -18,10 +19,12 @@ pub(super) const PIECE: u64 = 64 * 1024;
 /// The most bytes one fetch asks for.
 pub(super) const RUN: u64 = 1024 * 1024;
 
-/// The most bytes kept, and how much of what was read stays when there is
-/// more: another reader may be a little behind.
+/// The most bytes kept.
 const KEPT: usize = (128 * 1024 * 1024 / PIECE) as usize;
-const BEHIND: u64 = 16 * 1024 * 1024;
+
+/// How often a read that waits calls what was given to
+/// [`VideoFile::while_waiting`].
+const NAP: Duration = Duration::from_millis(10);
 
 /// A file of which some pieces are there.
 pub struct VideoFile {
@@ -33,10 +36,14 @@ pub struct VideoFile {
     waits: AtomicBool,
     arrived: Condvar,
     asked: Notify,
+    /// Called by each read that waits, now and then.
+    idle: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 struct State {
-    pieces: Vec<Option<Arc<[u8]>>>,
+    /// Each with when it was fetched or read last, in `uses`.
+    pieces: Vec<Option<(Arc<[u8]>, u64)>>,
+    uses: u64,
     /// The first missing piece of each read that waits.
     waiting: Vec<usize>,
     /// How many of them are there.
@@ -55,6 +62,7 @@ impl VideoFile {
             ahead,
             state: Mutex::new(State {
                 pieces: vec![None; pieces],
+                uses: 0,
                 waiting: Vec::new(),
                 there: 0,
                 read: 0,
@@ -63,6 +71,7 @@ impl VideoFile {
             waits: AtomicBool::new(false),
             arrived: Condvar::new(),
             asked: Notify::new(),
+            idle: OnceLock::new(),
         }
     }
 
@@ -111,6 +120,8 @@ impl VideoFile {
             .unwrap_or_default();
         let mut state = self.lock();
         let mut added = false;
+        state.uses += 1;
+        let uses = state.uses;
         for (ix, piece) in (first..).zip(bytes.chunks(PIECE as usize)) {
             let slot = usize::try_from(ix)
                 .ok()
@@ -119,7 +130,7 @@ impl VideoFile {
             if piece.len() as u64 == self.len.saturating_sub(ix * PIECE).min(PIECE)
                 && slot.is_none()
             {
-                *slot = Some(Arc::from(piece));
+                *slot = Some((Arc::from(piece), uses));
                 state.there += 1;
                 added = true;
             }
@@ -133,7 +144,7 @@ impl VideoFile {
     /// What to fetch next, in whole pieces; `None` when nothing is needed.
     pub(super) fn wanted(&self) -> Option<Range<u64>> {
         let state = self.lock();
-        let missing = |ix: usize| matches!(state.pieces.get(ix), Some(None));
+        let missing = |ix: usize| state.is_missing(ix);
         let from = usize::try_from(state.read / PIECE).ok()?;
         let until = state.read.saturating_add(self.ahead).div_ceil(PIECE);
         let until = usize::try_from(until).ok()?;
@@ -145,11 +156,21 @@ impl VideoFile {
         Some(start..(start + count as u64 * PIECE).min(self.len))
     }
 
-    /// Whether a read waits for something outside `range`, and nothing in it.
-    pub(super) fn left(&self, range: &Range<u64>) -> bool {
+    /// Whether a read waits for something in `range` that is still missing.
+    pub(super) fn needs(&self, range: &Range<u64>) -> bool {
         let state = self.lock();
-        let within = |ix: &usize| range.contains(&(*ix as u64 * PIECE));
-        !state.waiting.is_empty() && !state.waiting.iter().any(within)
+        let mut waiting = state.waiting.iter().copied();
+        waiting.any(|ix| state.is_missing(ix) && range.contains(&(ix as u64 * PIECE)))
+    }
+
+    /// Whether what a read waits for is outside `range`, and nothing in it.
+    pub(super) fn left(&self, range: &Range<u64>) -> bool {
+        self.needs(&(0..self.len)) && !self.needs(range)
+    }
+
+    /// Has a read that waits call `idle` now and then, on its own thread.
+    pub(super) fn while_waiting(&self, idle: impl Fn() + Send + Sync + 'static) {
+        drop(self.idle.set(Box::new(idle)));
     }
 
     /// Resolves when a read starts to wait or moves on, or the file is
@@ -173,7 +194,10 @@ impl VideoFile {
         while at + (out.len() as u64) < end {
             let place = at + out.len() as u64;
             let ix = (place / PIECE) as usize;
-            if let Some(Some(piece)) = state.pieces.get(ix) {
+            state.uses += 1;
+            let uses = state.uses;
+            if let Some(Some((piece, used))) = state.pieces.get_mut(ix) {
+                *used = uses;
                 let from = (place % PIECE) as usize;
                 let left = (end - place).min(PIECE) as usize;
                 let part = piece.get(from..).unwrap_or_default();
@@ -183,12 +207,19 @@ impl VideoFile {
             if let Some(why) = state.end {
                 return Err(why);
             }
-            // What was fetched for another place makes room for this one.
             state.read = place;
             state.waiting.push(ix);
             self.waits.store(true, Ordering::Release);
             self.asked.notify_one();
-            state = (self.arrived.wait(state)).unwrap_or_else(PoisonError::into_inner);
+            while state.is_missing(ix) && state.end.is_none() {
+                let woken = self.arrived.wait_timeout(state, NAP);
+                state = woken.unwrap_or_else(PoisonError::into_inner).0;
+                if let Some(idle) = self.idle.get() {
+                    drop(state);
+                    idle();
+                    state = self.lock();
+                }
+            }
             if let Some(mine) = state.waiting.iter().position(|w| *w == ix) {
                 state.waiting.swap_remove(mine);
             }
@@ -203,21 +234,23 @@ impl VideoFile {
 }
 
 impl State {
-    /// Lets go of what was read longest ago, or is furthest ahead, when more
-    /// is there than is kept. It is fetched again when it is read again. What
-    /// a read waits for stays until that read has it.
+    fn is_missing(&self, ix: usize) -> bool {
+        matches!(self.pieces.get(ix), Some(None))
+    }
+
+    /// Lets go of what was read or fetched longest ago, when more is there
+    /// than is kept. It is fetched again when it is read again. What a read
+    /// waits for stays until that read has it.
     fn trim(&mut self) {
-        let from = usize::try_from(self.read.saturating_sub(BEHIND) / PIECE).unwrap_or(0);
-        let from = from.min(self.pieces.len());
-        let ahead = from + KEPT / 2..self.pieces.len();
-        for ix in (0..from).chain(ahead.rev()) {
-            if self.there <= KEPT {
+        while self.there > KEPT {
+            let used = self.pieces.iter().enumerate().filter_map(|(ix, piece)| {
+                let (_, used) = piece.as_ref()?;
+                (!self.waiting.contains(&ix)).then_some((*used, ix))
+            });
+            let Some((_, oldest)) = used.min() else {
                 return;
-            }
-            if self.waiting.contains(&ix) {
-                continue;
-            }
-            let gone = self.pieces.get_mut(ix).and_then(Option::take);
+            };
+            let gone = self.pieces.get_mut(oldest).and_then(Option::take);
             self.there -= usize::from(gone.is_some());
         }
     }
@@ -288,7 +321,7 @@ impl symphonia::core::io::MediaSource for Joined {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use super::*;
 
@@ -328,9 +361,45 @@ mod tests {
                 }
             }
             for reader in readers {
-                assert_eq!(reader.join().unwrap(), [Ok(1000); 3], "{fetches} fetches");
+                assert_eq!(reader.join().unwrap(), [Ok(1000); 3]);
             }
+            assert!(fetches < 200, "{fetches}");
         });
         assert!(file.lock().there <= KEPT + 2);
+    }
+
+    /// Edge case: the sound of a large file lies far from its pictures. What
+    /// both need stays, and nothing is fetched twice.
+    #[test]
+    fn two_places_are_kept_side_by_side() {
+        let file = &VideoFile::new(400 * MB, 16 * MB);
+        let mut fetches = 0;
+        let mut fetch = |at: u64| {
+            let ix = (at / PIECE) as usize;
+            if file.lock().is_missing(ix) {
+                file.put(at - at % RUN, &vec![1; RUN as usize]);
+                assert!(!file.lock().is_missing(ix), "{at}");
+                fetches += 1;
+            }
+            file.read(at, PIECE).unwrap();
+        };
+        (0..200 * MB).step_by(PIECE as usize).for_each(&mut fetch);
+        for at in (0..30 * MB).step_by(PIECE as usize) {
+            fetch(10 * MB + at);
+            fetch(350 * MB + at);
+        }
+        assert_eq!(fetches, 200 + 60);
+    }
+
+    /// Edge case: a part arrived, and the read that waits for it did not wake
+    /// up yet. It holds up nothing that is fetched next.
+    #[test]
+    fn a_read_whose_part_arrived_waits_for_nothing_more() {
+        let file = VideoFile::new(10 * MB, 4 * MB);
+        file.lock().waiting.push(0);
+        assert!(file.left(&(MB..2 * MB)) && file.needs(&(0..MB)));
+        assert!(file.put(0, &vec![1; RUN as usize]));
+        assert_eq!(file.wanted(), Some(MB..2 * MB));
+        assert!(!file.left(&(MB..2 * MB)));
     }
 }
