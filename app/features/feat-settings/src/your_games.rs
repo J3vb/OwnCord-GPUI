@@ -16,7 +16,7 @@ use owncord_services::GameDesk;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, CappedRows, FieldEvent, Key, Text, TextField, Theme};
 
-use crate::activity::{ShownRow, list_head, now_note, take_up};
+use crate::activity::{ShownRow, now_note, seen_list, take_up};
 use crate::controls::SetSwitch;
 use crate::pages::Setting;
 use crate::search::marked;
@@ -203,12 +203,12 @@ impl YourGames {
         self.name_problem(Some(why), cx);
     }
 
-    /// What was found, for under the share switch, and the rows of the list.
+    /// What was found, for under the share switch, and the list.
     pub(crate) fn parts(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> (Option<AnyElement>, Vec<AnyElement>) {
+    ) -> (Option<AnyElement>, Option<AnyElement>) {
         take_up(&mut self.desk, &mut self.changes, GameDesk::get, cx);
         (self.now(cx), self.list(window, cx))
     }
@@ -219,24 +219,20 @@ impl YourGames {
         now_note("game", now, Key::GameNone, Key::GameServerOff, cx)
     }
 
-    fn list(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(desk) = &self.desk else {
-            return Vec::new();
-        };
-        let games = desk.read(cx).store().rows();
-        let empty = games.is_empty().then_some(Key::YourGamesEmpty);
-        let mut rows = vec![list_head(Key::YourGames, Key::YourGamesDesc, empty, cx)];
-        rows.extend(games.into_iter().map(|game| self.row(game, cx)));
+    fn list(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let games = self.desk.as_ref()?.read(cx).store().rows();
+        let rows = games.into_iter().map(|game| self.row(game, cx)).collect();
         let me = cx.entity().downgrade();
-        let button = Button::new("game-add", ButtonKind::Secondary, Text::new(Key::GameAdd))
-            .small()
-            .on_click(move |window, cx| {
+        let add = Button::new("game-add", ButtonKind::Secondary, Text::new(Key::GameAdd)).on_click(
+            move |window, cx| {
                 me.update(cx, |me, cx| me.pick(window, cx)).ok();
-            });
-        let add = div().py(px(8.)).flex().justify_end();
-        rows.push(add.child(named("game-add", button)).into_any_element());
-        rows.extend(self.adding(window, cx));
-        rows
+            },
+        );
+        let bar = div().py(px(8.)).flex().justify_end();
+        let bar = bar.child(named("game-add", add)).into_any_element();
+        let after = std::iter::once(bar).chain(self.adding(window, cx));
+        let says = [Key::YourGames, Key::YourGamesDesc, Key::YourGamesEmpty];
+        Some(seen_list(says, rows, after, cx))
     }
 
     /// The two steps of Add a game.

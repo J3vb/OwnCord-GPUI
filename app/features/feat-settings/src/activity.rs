@@ -12,7 +12,7 @@ use owncord_client::games::SEES_GAMES;
 use owncord_services::Now;
 use owncord_ui::components::setting_row;
 use owncord_ui::kit::tooltip;
-use owncord_ui::{Key, Text};
+use owncord_ui::{Key, Text, Theme};
 
 use crate::controls::{SetSwitch, on_off};
 use crate::narrow::narrow;
@@ -54,20 +54,31 @@ fn share_row(
     )
 }
 
-/// What stands over a list: its title, what it is and, with nothing in it,
-/// that it is `empty`.
-pub(crate) fn list_head(title: Key, about: Key, empty: Option<Key>, cx: &App) -> AnyElement {
+/// A list of what was seen: its title, what it is, then its `rows`, or the
+/// text `empty` with none, and what comes `after` them.
+pub(crate) fn seen_list(
+    [title, about, empty]: [Key; 3],
+    rows: Vec<AnyElement>,
+    after: impl IntoIterator<Item = AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let text = |key| marked(Text::new(key).resolve(), cx);
-    let about = div()
-        .child(text(about))
-        .children(empty.map(|key| div().child(text(key))));
-    setting_row(
+    let empty = rows.is_empty().then(|| div().child(text(empty)));
+    let about = div().child(text(about)).children(empty);
+    let head = setting_row(
         text(title),
         Some(about.into_any_element()),
         div(),
         false,
         cx,
-    )
+    );
+    let border = Theme::of(cx).colors.border;
+    let rows = rows.into_iter().enumerate().map(|(at, row)| {
+        let row = div().child(row);
+        row.when(at > 0, |d| d.border_t_1().border_color(border))
+    });
+    let list = div().child(head).children(rows).children(after);
+    list.into_any_element()
 }
 
 /// The line under the switch of `what`: what others see now, `none` or that

@@ -161,6 +161,9 @@ const AS_THERE: &[Key] = &[
     Key::AppearanceAccent,
     Key::AppearanceAccentDesc,
     Key::AppearanceDensityDesc,
+    Key::GameLooking,
+    Key::GameNoPrograms,
+    Key::GamePickDesc,
     Key::HeaderSearch,
     Key::MemberListToggle,
     Key::RoomAfkHint,
@@ -168,10 +171,12 @@ const AS_THERE: &[Key] = &[
     Key::RoomTempHint,
     Key::ServerModeration,
     Key::ShareCrisp,
+    Key::ShareGameDesc,
     Key::ShareMusicDesc,
     Key::ShareSmooth,
     Key::VoiceConnected,
     Key::VoicePanelNoise,
+    Key::YourGamesDesc,
     Key::YourPlayersDesc,
 ];
 
