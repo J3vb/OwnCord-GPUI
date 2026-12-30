@@ -19,6 +19,16 @@ keys! {
     MicNotAllowed = "You don't have permission to speak here.";
     /// The mic button while no microphone works.
     MicListenOnly = "Listening only: no microphone access";
+    /// In the voice panel while no microphone works: tries it once more.
+    MicGrant = "Grant Microphone";
+    /// The same button meanwhile.
+    MicRequesting = "Requesting...";
+    /// Below that button.
+    MicListenOnlyHint =
+        "You joined without a microphone. Grant microphone access, or check that a microphone is connected and not in use by another app.";
+    /// The same after a try that did not help.
+    MicStillBlocked =
+        "The microphone is still unavailable. This app cannot change it — allow microphone access for OwnCord in your system settings, and check that the device is connected and free.";
     /// The mic button while push-to-talk keeps the microphone closed.
     MicWaitsForKey = "Push to talk: hold your key to talk";
     /// The toast in a call whose push-to-talk has no key that can be seen.
@@ -26,10 +36,12 @@ keys! {
         "Push to talk is not working, so your microphone opens when you speak. Look in Settings > Keybinds.";
     /// The deafen button under a moderator's deafen.
     DeafenedByModerator = "You were deafened by a moderator";
+    /// The card of the input device.
+    VoiceMicrophone = "Microphone";
+    /// The card of the output device.
+    VoiceSpeakers = "Speakers";
     /// What opens the microphone: speaking or a key.
     MicInputMode = "Input mode";
-    /// What the two input modes do.
-    MicInputModeDesc = "Send when you speak, or only while you hold a key";
     /// The input mode that opens the microphone on speech.
     MicModeVoice = "Voice activity";
     /// Push-to-talk is on without a key.
@@ -41,13 +53,7 @@ keys! {
     /// The microphone settings' first heading (UI-60).
     MicSensitivityHeading = "Input sensitivity";
     /// When the microphone opens.
-    MicSensitivity = "Sensitivity";
-    /// Its explanation.
-    MicSensitivityDesc = "Automatic learns your room, Manual uses the handle";
-    /// The client finds the level itself.
-    MicAutomatic = "Automatic";
-    /// The user sets the level.
-    MicManual = "Manual";
+    MicAutoSensitivity = "Automatically determine input sensitivity";
     /// A refused join: the channel has no room.
     VoiceChannelFull = "That voice channel is full.";
     /// A refused join: the user may not join.
@@ -141,6 +147,26 @@ keys! {
     MicNoiseNormal = "Normal";
     /// Everything that is not speech.
     MicNoiseStrong = "Strong";
+    /// The microphone test.
+    MicTest = "Mic test";
+    /// Its explanation.
+    MicTestDesc =
+        "Hear yourself the way others will, through your output device. Use headphones to avoid echo.";
+    /// Starts it.
+    MicTestStart = "Let's check";
+    /// Ends it.
+    MicTestStop = "Stop testing";
+    /// It does not run in a call.
+    MicTestInCall = "Leave the voice channel to test your mic.";
+    /// No device for it.
+    MicTestFailed = "The mic test could not start.";
+    /// How far the sent voice runs behind the voice gate.
+    MicBuffer = "Voice buffer";
+    /// Its explanation.
+    MicBufferDesc =
+        "Used with Enhanced noise suppression in Voice activity. A longer buffer can preserve the start of short words and adds microphone delay.";
+    /// Its value: `{ms}`.
+    MicBufferValue = "{ms} ms";
     /// Echo cancellation.
     MicEcho = "Echo cancellation";
     /// Its explanation.
@@ -184,15 +210,13 @@ keys! {
     /// Call quality "Bad".
     QualityBad = "Bad";
     /// The voice panel's ping, which opens the connection card (UI-66).
-    LinkOpen = "Connection details";
+    LinkOpen = "Connection quality";
     /// The connection card's title.
     LinkTitle = "Connection";
     /// After the big ping.
     LinkPing = "ms ping";
-    /// The graph's left edge under a minute: `{count}`.
-    LinkSecondsAgo = "{count} s ago";
-    /// The graph's left edge from a minute on: `{count}`.
-    LinkMinutesAgo = "{count} min ago";
+    /// The graph's left edge.
+    LinkHistory = "Last 2 minutes";
     /// The graph's right edge.
     LinkNow = "now";
     /// What this client sends.
@@ -260,14 +284,18 @@ keys! {
     ParticipantDeafenedByModerator = "Deafened by a moderator";
     /// A voice participant who deafened themselves.
     ParticipantDeafened = "Deafened";
-    /// "Voice connected" (voice panel row 1, UI-11).
-    VoiceConnected = "Voice connected";
+    /// "Voice Connected" (voice panel row 1, UI-11).
+    VoiceConnected = "Voice Connected";
     /// "Connecting…": the join or the room is on its way.
     VoiceConnecting = "Connecting\u{2026}";
+    /// Joining, and whoever holds the call's key does not answer: `{name}`.
+    VoiceWaiting = "Waiting for {name}'s connection\u{2026}";
     /// "Securing…": in the room, the call key not in use yet.
     VoiceSecuring = "Securing\u{2026}";
     /// "Reconnecting…".
     VoiceReconnecting = "Reconnecting\u{2026}";
+    /// The same in the voice panel.
+    VoicePanelReconnecting = "Reconnecting voice\u{2026}";
     /// The room could not be joined.
     VoiceJoinFailed = "Couldn't join voice. Check your connection and try again.";
     /// The room was lost and could not be joined again.
@@ -282,22 +310,26 @@ keys! {
     VoiceSecuredTooltip = "End-to-end encrypted";
     /// "{ms} ms" (the ping).
     VoicePing = "{ms} ms";
-    /// "Camera".
-    VoiceCamera = "Camera";
-    /// "Leave call" (the panel's leave button).
+    /// The ping in the voice panel.
+    VoicePanelPing = "{ms}ms";
+    /// The switch of strong noise suppression in the voice panel.
+    VoicePanelNoise = "Enhanced Noise Suppression";
+    /// "Leave call" (the button that leaves, outside the voice panel).
     VoiceLeave = "Leave call";
+    /// The voice panel's button that leaves.
+    VoicePanelLeave = "Disconnect";
     /// "Unknown user": a voice participant the member list lacks.
     VoiceUnknownMember = "Unknown user";
     /// A voice room is close to the server's limit: `{name}`, `{users}`,
     /// `{limit}`.
     VoiceRoomNearLimit =
-        "{name} has {users} people in voice. Its limit is {limit}. You can change it in the admin panel.";
+        "{name} has {users} people in voice. Its limit is {limit}; you can change it in the admin panel.";
     /// A voice room is large and the server has no limit: `{name}`,
     /// `{users}`, `{measured}`.
     VoiceRoomNoLimit =
-        "{name} has {users} people in voice. Voice channels with more than {measured} were not tested on a small server.";
+        "{name} has {users} people in voice. Rooms above {measured} were not tested on a small server.";
     /// A voice channel whose name is unknown.
-    VoiceRoomUnnamed = "A voice channel";
+    VoiceRoomUnnamed = "A voice room";
     /// A moderator's action or a status line the server refused.
     VoiceActionForbidden = "You don't have permission to do that.";
     /// A moderator's action or a status line that did not go through.

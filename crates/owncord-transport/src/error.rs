@@ -172,6 +172,12 @@ impl From<TransportError> for SignInError {
     }
 }
 
+impl AsRef<TransportError> for SignInError {
+    fn as_ref(&self) -> &TransportError {
+        &self.error
+    }
+}
+
 impl From<DecodeError> for SignInError {
     fn from(error: DecodeError) -> Self {
         TransportError::from(error).into()

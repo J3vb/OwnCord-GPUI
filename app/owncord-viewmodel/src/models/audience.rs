@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use gpui::{App, Entity, EntityId, Subscription};
-use owncord_client::types::SessionId;
+use owncord_client::types::{ChannelId, SessionId};
 
 use super::ViewModels;
 use crate::call::grid::CallGrid;
@@ -30,7 +30,10 @@ pub enum Audience {
     Everything,
 }
 
-type Asks<T> = Box<dyn FnMut(&T, Option<SessionId>) -> bool>;
+/// The server on screen, and the channel of its main pane.
+type Place = (Option<SessionId>, Option<ChannelId>);
+
+type Asks<T> = Box<dyn FnMut(&T, Place) -> bool>;
 
 /// Which changes of an entity count for one of them.
 enum Takes<T> {
@@ -47,10 +50,10 @@ use Takes::{Every, Never};
 /// Counts a change of an entity only when `shows` answers something else than
 /// before it. `shows` must name all that is drawn of the entity: what it
 /// leaves out stays on screen as it was.
-fn moved<T: 'static, M: PartialEq + 'static>(shows: fn(&T, Option<SessionId>) -> M) -> Takes<T> {
+fn moved<T: 'static, M: PartialEq + 'static>(shows: fn(&T, Place) -> M) -> Takes<T> {
     let mut last = None;
-    Takes::Moved(Box::new(move |entity, session| {
-        let now = Some(shows(entity, session));
+    Takes::Moved(Box::new(move |entity, place| {
+        let now = Some(shows(entity, place));
         let other = now != last;
         last = now;
         other
@@ -88,9 +91,13 @@ impl Follower {
             Takes::Moved(mut moved) => {
                 let navigator = self.navigator.clone();
                 Some(Box::new(move |cx| {
-                    moved(entity.read(cx), navigator.read(cx).session());
+                    let place = move |cx: &App| {
+                        let nav = navigator.read(cx);
+                        (nav.session(), nav.main_channel())
+                    };
+                    moved(entity.read(cx), place(cx));
                     cx.observe(&entity, move |entity, cx| {
-                        if moved(entity.read(cx), navigator.read(cx).session()) {
+                        if moved(entity.read(cx), place(cx)) {
                             cx.notify(view);
                         }
                     })
@@ -165,8 +172,12 @@ impl ViewModels {
         // The unread counts are for the server tabs.
         let servers_but_counts = || moved(|s: &ServerList, _| s.without_counts());
         // Every message of a DM changes the list of them.
-        let dm_people = || moved(|d: &DirectMessages, s| s.map(|s| d.people_rev(s)));
-        let threads_here = || moved(|t: &ThreadList, s| s.map(|s| t.rev(s)));
+        let dm_people = || moved(|d: &DirectMessages, (s, _)| s.map(|s| d.people_rev(s)));
+        // A thread's replies show under the message it began with.
+        let threads_named = moved(|t: &ThreadList, (session, channel)| {
+            let chips = |s| channel.map(|c| t.chip_rev(s, c));
+            session.map(|s| (t.places_rev(s), chips(s)))
+        });
         let call_place = || moved(|v: &VoiceCall, _| v.place());
         // The bar of whose music plays is in the voice panel.
         let heard = moved(|g: &CallGrid, _| g.hears().map(|p| (p.user, Arc::clone(&p.name))));
@@ -193,7 +204,7 @@ impl ViewModels {
             // Typing, read pointers and other servers show elsewhere.
             by.on(
                 activity,
-                [moved(|a, s| s.map(|s| a.counts_rev(s))), Never, Never],
+                [moved(|a, (s, _)| s.map(|s| a.counts_rev(s))), Never, Never],
             ),
             by.on(direct, [Never, dm_people(), dm_people()]),
             by.on(requests, [Every, Every, Every]),
@@ -207,7 +218,14 @@ impl ViewModels {
             by.on(pins, [Every, Every, Every]),
             by.on(moderation_signals, [Every, Every, Every]),
             by.on(sidebar_pins, [Every, Every, Every]),
-            by.on(threads, [threads_here(), Never, threads_here()]),
+            by.on(
+                threads,
+                [
+                    moved(|t, (s, _)| s.map(|s| t.followed_rev(s))),
+                    Never,
+                    threads_named,
+                ],
+            ),
             by.on(forum_choices, [Every, Every, Every]),
             by.on(notify_levels, [Every, Every, Every]),
             by.on(layout, [Every, Every, Every]),

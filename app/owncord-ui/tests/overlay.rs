@@ -414,11 +414,7 @@ fn a_confirm_dialog_closes_only_itself(cx: &mut TestAppContext) {
         let dialog = owncord_ui::ConfirmDialog::ask(
             &host,
             "ask",
-            Question {
-                title: Text::new(Key::Close),
-                lines: Vec::new(),
-                confirm: Text::new(Key::Close),
-            },
+            Question::lines(Text::new(Key::Close), Vec::new(), Key::Close),
             owncord_ui::kit::ButtonKind::Danger,
             move |window, cx| {
                 count.set(count.get() + 1);

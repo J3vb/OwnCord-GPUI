@@ -180,6 +180,13 @@ pub enum SessionCommand {
     /// now: probe at once (section 4.5). A backoff wait ends at once; an
     /// announced restart or `SERVER_BUSY` wait does not.
     NetworkUp,
+    /// The computer slept for about `asleep` and woke up. After a long sleep
+    /// the server has closed the connection, so the session dials at once;
+    /// after a short one it probes the connection as for `NetworkUp`.
+    Woke {
+        /// How long it slept.
+        asleep: std::time::Duration,
+    },
     /// The user confirmed the pending certificate: dial again.
     ResumeAfterCert,
     /// The user no longer trusts the certificate this connection was made
@@ -439,6 +446,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Away(_) => "Away",
             Self::Playing(_) => "Playing",
             Self::NetworkUp => "NetworkUp",
+            Self::Woke { .. } => "Woke",
             Self::ResumeAfterCert => "ResumeAfterCert",
             Self::CertForgotten => "CertForgotten",
             Self::MarkServerRead => "MarkServerRead",

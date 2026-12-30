@@ -1,7 +1,7 @@
 //! The update feed (section 13): the signed manifest and the packages of a
 //! release, from GitHub.
 //!
-//! The hosts are a fixed list, checked again at every redirect, over https
+//! The hosts are GitHub's own, checked again at every redirect, over https
 //! with the web PKI roots (never a server's pin). Nothing here is trusted:
 //! `owncord-client` checks the signatures before anything is used. The
 //! request says neither the app's version nor who asks.
@@ -13,13 +13,12 @@ use url::Url;
 
 use crate::web_pki::{web_pki_config, web_pki_roots};
 
-/// Hosts an update may come from: the release page and where GitHub keeps
-/// its files.
-const HOSTS: &[&str] = &[
-    "github.com",
-    "objects.githubusercontent.com",
-    "release-assets.githubusercontent.com",
-];
+/// Whether an update may come from `host`: the release page, or wherever
+/// GitHub keeps its files. That place has moved before, and an app that knows
+/// only the old one never hears of an update again (D-595).
+fn is_github(host: &str) -> bool {
+    host == "github.com" || host.ends_with(".githubusercontent.com")
+}
 
 const USER_AGENT: &str = "OwnCord-Updater";
 const MAX_REDIRECTS: usize = 4;
@@ -65,7 +64,7 @@ impl Rules {
         allowed: |url| {
             url.scheme() == "https"
                 && url.port_or_known_default() == Some(443)
-                && url.host_str().is_some_and(|h| HOSTS.contains(&h))
+                && url.host_str().is_some_and(is_github)
         },
         stall: STALL,
         limit: LIMIT,
@@ -292,13 +291,16 @@ mod tests {
         assert!(check(
             "https://release-assets.githubusercontent.com/x?sig=1"
         ));
+        assert!(check("https://a-later-place.githubusercontent.com/x"));
         for bad in [
             "http://github.com/x",
             "https://github.com:8443/x",
             "https://user@github.com/x",
             "https://user:pw@github.com/x",
             "https://github.com.example.org/x",
-            "https://raw.githubusercontent.com/x",
+            "http://release-assets.githubusercontent.com/x",
+            "https://githubusercontent.com.example.org/x",
+            "https://notgithubusercontent.com/x",
             "https://127.0.0.1/x",
             "file:///etc/passwd",
         ] {

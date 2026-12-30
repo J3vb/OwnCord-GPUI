@@ -1,5 +1,6 @@
-// Modified for OwnCord-GPUI (see patches/README.md): links and files open
-// through Explorer, and those that do not open are not logged.
+// Modified for OwnCord-GPUI (see patches/README.md): the frame clock slows down while
+// no window is on screen, links and files open through Explorer, and those that
+// do not open are not logged.
 
 use std::{
     cell::{Cell, RefCell},
@@ -476,7 +477,12 @@ impl WindowsPlatform {
             .name("VSyncProvider".to_owned())
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
+                let mut shown_at = std::time::Instant::now();
                 loop {
+                    // Nothing is on screen: look for a window now and then.
+                    if shown_at.elapsed() > HIDDEN_AFTER {
+                        std::thread::sleep(HIDDEN_WAIT);
+                    }
                     let signal_source = vsync_provider.wait_for_vsync();
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
@@ -490,6 +496,9 @@ impl WindowsPlatform {
                     };
                     for hwnd in all_windows.read().iter() {
                         let presentable = is_window_presentable(hwnd.as_raw());
+                        if presentable {
+                            shown_at = std::time::Instant::now();
+                        }
                         if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
                             unsafe {
                                 PostMessageW(
@@ -521,6 +530,13 @@ impl WindowsPlatform {
             .unwrap();
     }
 }
+
+/// How long no window has been on screen before the frame clock slows down.
+const HIDDEN_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How long it rests at a time then: a window that comes back waits at most
+/// this long for its first frame.
+const HIDDEN_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 fn encode_restart_arguments(arguments: &[OsString]) -> OsString {
     // `Start-Process` accepts a single native command line, so quote each argument according to

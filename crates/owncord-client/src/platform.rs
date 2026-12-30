@@ -18,6 +18,7 @@ use owncord_platform::autostart::{self, LoginEntry};
 pub use owncord_platform::display_on::DisplayOn;
 pub use owncord_platform::global_keys;
 pub use owncord_platform::idle::system_idle;
+pub use owncord_platform::install::program;
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,
     Reply, ShutdownSwitch, Startup, launch_from_args, started_at_login,
@@ -27,6 +28,7 @@ pub use owncord_platform::process::{
     ErrorFile, can_open_files, give_large_blocks_back, memory_mib, show_message, start_again,
     terminate_requested,
 };
+pub use owncord_platform::programs;
 pub use owncord_platform::realtime::{drop_realtime_priority, realtime_limits};
 pub use owncord_platform::region::region;
 pub use owncord_platform::scheme::Registration;
@@ -74,7 +76,7 @@ pub fn launch_at_login() -> Option<bool> {
 /// Turns that on or off; `false` when the system refused.
 #[must_use]
 pub fn set_launch_at_login(on: bool) -> bool {
-    std::env::current_exe()
+    program()
         .and_then(|exe| autostart::set(LOGIN_ENTRY, &exe, on))
         .inspect_err(|e| tracing::warn!(error = %e, on, "launch at login was not changed"))
         .is_ok()
@@ -82,7 +84,7 @@ pub fn set_launch_at_login(on: bool) -> bool {
 
 /// Points a login entry whose program is gone at this app.
 pub fn repair_login_entry() {
-    let repaired = std::env::current_exe().and_then(|exe| autostart::repair(LOGIN_ENTRY, &exe));
+    let repaired = program().and_then(|exe| autostart::repair(LOGIN_ENTRY, &exe));
     match repaired {
         Ok(true) => tracing::info!("the login entry points at this app again"),
         Ok(false) => {}

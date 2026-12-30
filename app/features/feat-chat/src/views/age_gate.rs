@@ -335,7 +335,7 @@ pub(super) fn mark(channel: ChannelId, cx: &App) -> AnyElement {
         .child(
             icon(IconName::ShieldAlert)
                 .size(px(13.))
-                .text_color(Theme::of(cx).colors.text_muted),
+                .text_color(Theme::of(cx).colors.text_faint),
         )
         .into_any_element()
 }

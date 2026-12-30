@@ -101,18 +101,18 @@ mod tests {
     use super::*;
     use crate::images::encode_png;
 
-    /// A picture of `side` px, red on the left and see-through on the right.
-    fn png(side: u32) -> Vec<u8> {
-        let px: Vec<u8> = (0..side * side)
+    /// A picture, red on the left and see-through on the right.
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let px: Vec<u8> = (0..width * height)
             .flat_map(|i| {
-                if i % side < side / 2 {
+                if i % width < width / 2 {
                     [0, 0, 255, 255]
                 } else {
                     [255, 255, 255, 0]
                 }
             })
             .collect();
-        encode_png(side, side, &px).unwrap()
+        encode_png(width, height, &px).unwrap()
     }
 
     #[test]
@@ -120,12 +120,12 @@ mod tests {
         let root = crate::test_support::Scratch::new();
         let pictures = ThemePictures::new(ThemePictureDir::new(root.path().join("themes")));
         let source = root.path().join("wall.png");
-        std::fs::write(&source, png(3000)).unwrap();
+        std::fs::write(&source, png(3000, 300)).unwrap();
         let id = pictures.add(&source).unwrap();
         std::fs::remove_file(&source).unwrap();
 
         let sharp = pictures.load(&id, 0).unwrap();
-        assert_eq!((sharp.width(), sharp.height()), (SIDE, SIDE));
+        assert_eq!((sharp.width(), sharp.height()), (SIDE, SIDE / 10));
         assert_eq!(sharp.format, ImageFormat::Jpeg);
         let at = |image: &DecodedImage, x: usize| {
             let start = x * 4;
@@ -152,7 +152,7 @@ mod tests {
         };
         assert_eq!(add(b"GIF89a"), Err(PictureError::Kind));
         assert_eq!(add(b"hello"), Err(PictureError::Kind));
-        assert_eq!(add(&png(8)[..40]), Err(PictureError::Unreadable));
+        assert_eq!(add(&png(8, 8)[..40]), Err(PictureError::Unreadable));
         assert_eq!(
             pictures.add(&root.path().join("gone")),
             Err(PictureError::Unreadable)

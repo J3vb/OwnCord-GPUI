@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, EntityId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ObjectFit,
+    App, BoxShadow, EntityId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, Pixels, RenderImage, RenderOnce, SharedString, Size,
-    StatefulInteractiveElement, Styled as _, StyledImage as _, Window, div, px,
+    StatefulInteractiveElement, Styled as _, StyledImage as _, Window, div, point, px,
 };
 use owncord_client::types::UserStatus;
 
@@ -21,8 +21,15 @@ use crate::theme::{Theme, avatar_color, avatar_initial};
 pub trait AvatarImages {
     /// The picture for a box of `size` (width, height) physical pixels;
     /// `None` while it loads and when there is none to show. `view` draws
-    /// it, and is drawn again when that changes.
-    fn image(&self, size: (u32, u32), view: EntityId, cx: &mut App) -> Option<Arc<RenderImage>>;
+    /// it, and is drawn again when that changes. One that moves stands still
+    /// while the window is not in use (`active`).
+    fn image(
+        &self,
+        size: (u32, u32),
+        active: bool,
+        view: EntityId,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>>;
 
     /// The pointer came onto the row it is in, or left it: a picture that
     /// moves plays meanwhile.
@@ -64,6 +71,9 @@ pub fn play_on_hover<'a, E: StatefulInteractiveElement>(
         }
     })
 }
+
+/// How wide the ring of somebody who speaks is, outside their picture.
+const RING: Pixels = px(2.);
 
 /// Someone's picture in a circle, or the first letter of their name.
 #[derive(IntoElement)]
@@ -110,7 +120,10 @@ impl Avatar {
         self
     }
 
-    /// Draws a ring (speaking).
+    /// Draws a ring around it, 2 px and a glow (speaking).
+    ///
+    /// After J3vb/OwnCord (AGPL-3.0) `Client/src/styles/app/sidebar.css`
+    /// (`.voice-user-item.speaking .vu-avatar`).
     #[must_use]
     pub fn ring(mut self, color: Hsla) -> Self {
         self.ring = Some(color);
@@ -157,9 +170,9 @@ impl RenderOnce for Banner {
             physical(self.size.height, window),
         );
         let view = window.current_view();
-        let picture = self
-            .picture
-            .and_then(|AvatarPicture(p)| Some((p.image(size, view, cx)?, p)));
+        let picture = self.picture.and_then(|AvatarPicture(p)| {
+            Some((p.image(size, window.is_window_active(), view, cx)?, p))
+        });
         div()
             .flex_none()
             .w(self.size.width)
@@ -211,15 +224,28 @@ impl RenderOnce for Avatar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let side = physical(self.size, window);
         let view = window.current_view();
-        let picture = self
-            .picture
-            .and_then(|AvatarPicture(p)| Some((p.image((side, side), view, cx)?, p)));
+        let picture = self.picture.and_then(|AvatarPicture(p)| {
+            Some((
+                p.image((side, side), window.is_window_active(), view, cx)?,
+                p,
+            ))
+        });
         let t = Theme::of(cx);
         div()
             .flex_none()
             .size(self.size)
             .rounded_full()
             .relative()
+            .when_some(self.ring, |d, c| {
+                // Behind the picture.
+                d.shadow(vec![BoxShadow {
+                    color: c.opacity(0.3),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(8.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+            })
             .map(|d| match picture {
                 Some((image, from)) => d.child(
                     gpui::img(image)
@@ -242,9 +268,12 @@ impl RenderOnce for Avatar {
                 d.child(
                     div()
                         .absolute()
-                        .inset_0()
+                        .top(-RING)
+                        .left(-RING)
+                        .right(-RING)
+                        .bottom(-RING)
                         .rounded_full()
-                        .border_2()
+                        .border(RING)
                         .border_color(c),
                 )
             })

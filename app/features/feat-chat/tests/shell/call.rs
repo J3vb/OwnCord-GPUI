@@ -2,7 +2,7 @@
 //! it. The call view itself is a plain box here (`feat-voice-ui` tests it).
 
 use feat_chat::CallParts;
-use gpui::{AnyView, IntoElement as _, Render, point};
+use gpui::{AnyView, Render, point};
 use owncord_client::types::{
     CallStatus, DeltaGroup, DeltaKind, Rev, RosterCounts, ScreenShareState, ServerPolicies,
     SoundShareState, VoiceOwner,
@@ -70,23 +70,26 @@ struct Pressed {
     screen: Cell<u32>,
     music: Cell<u32>,
     width: Cell<Option<u32>>,
+    chat: Cell<Option<bool>>,
     dm_height: Cell<Option<u32>>,
 }
 
-fn parts(pressed: &Rc<Pressed>) -> CallParts {
+fn parts(pressed: &Rc<Pressed>, cx: &mut App) -> CallParts {
     let (camera, width) = (Rc::clone(pressed), Rc::clone(pressed));
     let (screen, music) = (Rc::clone(pressed), Rc::clone(pressed));
-    let height = Rc::clone(pressed);
+    let (height, chat) = (Rc::clone(pressed), Rc::clone(pressed));
     CallParts {
         view: Rc::new(|_, cx| AnyView::from(cx.new(|_| Plain("the-call")))),
+        tiles: Rc::new(|_, cx| AnyView::from(cx.new(|_| Plain("the-tiles")))),
         preview: Rc::new(|_, cx| AnyView::from(cx.new(|_| Preview))),
         camera: Rc::new(move |_, _| camera.camera.set(camera.camera.get() + 1)),
-        camera_arrow: Rc::new(|| gpui::div().into_any_element()),
         screen: Some(Rc::new(move |_, _| {
             screen.screen.set(screen.screen.get() + 1);
         })),
+        share_button: owncord_ui::CardButton::new(cx),
         music: Rc::new(move |_, _| music.music.set(music.music.get() + 1)),
         listening: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
+        noise: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
         picker: Rc::new(|_, cx| AnyView::from(cx.new(|_| Picker))),
         mini: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
         volumes: Rc::new(|_, user, _, cx| {
@@ -98,6 +101,7 @@ fn parts(pressed: &Rc<Pressed>) -> CallParts {
             AnyView::from(cx.new(|_| Plain(name)))
         }),
         keep_width: Rc::new(move |w, _| width.width.set(Some(w))),
+        keep_chat: Rc::new(move |on, _| chat.chat.set(Some(on))),
         keep_dm_height: Rc::new(move |h, _| height.dm_height.set(Some(h))),
     }
 }
@@ -115,7 +119,7 @@ fn in_call(cx: &mut TestAppContext, window: Size<Pixels>) -> Open {
     let (shell, sent, mut vcx, models) = open_with_models(cx, window);
     let pressed = Rc::<Pressed>::default();
     vcx.update(|w, cx| {
-        let parts = parts(&pressed);
+        let parts = parts(&pressed, cx);
         shell.update(cx, |s, cx| s.set_call(parts, w, cx));
         fixtures::call(&models, session(), std::time::Duration::from_secs(5), cx);
     });
@@ -232,7 +236,7 @@ fn a_click_on_the_call_s_channel_opens_it_with_its_chat(cx: &mut TestAppContext)
     let call = bounds(&mut o.vcx, "the-call");
     let chat = bounds(&mut o.vcx, "call-chat-beside");
     assert!(call.right() <= chat.left());
-    assert_eq!(chat.size.width, px(320.));
+    assert_eq!(chat.size.width, px(360.));
     assert!(o.sent.voice.borrow().is_empty(), "no other join");
 
     o.vcx.simulate_input("hi all");
@@ -281,7 +285,7 @@ fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
     let to = from - point(px(100.), px(0.));
     o.vcx.simulate_mouse_move(to, left, none);
     let chat = bounds(&mut o.vcx, "call-chat-beside");
-    assert_eq!(chat.size.width, px(420.));
+    assert_eq!(chat.size.width, px(460.));
     assert_eq!(o.pressed.width.get(), None, "kept once, at the end");
     // Past the least room for the call it stops.
     o.vcx.simulate_mouse_move(point(px(0.), from.y), left, none);
@@ -290,10 +294,10 @@ fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
     o.vcx.simulate_mouse_move(to, left, none);
     o.vcx.simulate_mouse_up(to, left, none);
     o.vcx.run_until_parked();
-    assert_eq!(o.pressed.width.get(), Some(420));
+    assert_eq!(o.pressed.width.get(), Some(460));
     o.vcx.simulate_mouse_move(from, None, none);
     let chat = bounds(&mut o.vcx, "call-chat-beside");
-    assert_eq!(chat.size.width, px(420.));
+    assert_eq!(chat.size.width, px(460.));
 }
 
 /// The edge also takes the arrow keys; Home and a double click put the
@@ -317,11 +321,11 @@ fn the_edge_takes_keys_and_a_double_click(cx: &mut TestAppContext) {
         let drawn = bounds(&mut o.vcx, "call-chat-beside").size.width;
         (drawn, o.pressed.width.get())
     };
-    assert_eq!(keys("left left"), (px(352.), Some(352)));
-    assert_eq!(keys("shift-left"), (px(416.), Some(416)));
-    assert_eq!(keys("right"), (px(400.), Some(400)));
-    assert_eq!(keys("home"), (px(320.), Some(320)));
-    assert_eq!(keys("left"), (px(336.), Some(336)));
+    assert_eq!(keys("left left"), (px(392.), Some(392)));
+    assert_eq!(keys("shift-left"), (px(456.), Some(456)));
+    assert_eq!(keys("right"), (px(440.), Some(440)));
+    assert_eq!(keys("home"), (px(360.), Some(360)));
+    assert_eq!(keys("left"), (px(376.), Some(376)));
     let at = bounds(&mut o.vcx, "call-chat-edge").center();
     for click_count in [1, 2] {
         o.vcx.simulate_event(gpui::MouseDownEvent {
@@ -333,7 +337,29 @@ fn the_edge_takes_keys_and_a_double_click(cx: &mut TestAppContext) {
         });
         o.vcx.simulate_mouse_up(at, gpui::MouseButton::Left, none);
     }
-    assert_eq!(o.pressed.width.get(), Some(320));
+    assert_eq!(o.pressed.width.get(), Some(360));
+}
+
+/// The call takes the width of the member list; its button opens the list for
+/// the moment, without the room's facts, and after the call it is back.
+#[gpui::test]
+fn the_members_make_room_for_the_call(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1400.), px(800.)));
+    assert!(o.shown("member-list") && o.shown("room-info"));
+    o.vcx.update(|_, cx| {
+        o.models.update(cx, |m, cx| {
+            m.open_call(cx);
+            // The app does it with every step of the navigator.
+            m.refresh_chat_shown(cx);
+        });
+    });
+    assert!(o.shown("the-call") && !o.shown("member-list"));
+    click(&mut o.vcx, "toggle-members");
+    assert!(o.shown("member-list") && !o.shown("room-info"));
+    click(&mut o.vcx, "toggle-members");
+    assert!(!o.shown("member-list"));
+    o.status(CallStatus::Idle);
+    assert!(o.shown("member-list"));
 }
 
 #[gpui::test]
@@ -343,12 +369,7 @@ fn a_narrow_window_has_the_chat_below(cx: &mut TestAppContext) {
         o.models.update(cx, |m, cx| m.open_call(cx));
     });
     assert!(o.shown("the-call"));
-    let room = bounds(&mut o.vcx, "call-pane").size.width;
-    if room < px(600.) {
-        assert!(!o.shown("call-chat-beside") && o.shown("call-chat-below"));
-    } else {
-        assert!(o.shown("call-chat-beside"));
-    }
+    assert!(!o.shown("call-chat-beside") && o.shown("call-chat-below"));
 }
 
 /// In a narrow window the voice panel is folded away: the camera preview
@@ -541,10 +562,10 @@ fn a_click_on_a_person_elsewhere_joins_and_shows_their_video(cx: &mut TestAppCon
     assert_eq!(join(&mut o), None);
 }
 
-/// A DM's call has the panel above its messages until somebody shows video:
-/// then the call view takes the pane, with the conversation beside it.
+/// A DM's call has its panel above the messages, and while somebody shows
+/// video the tiles are in it.
 #[gpui::test]
-fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
+fn a_dm_call_has_its_videos_in_the_panel(cx: &mut TestAppContext) {
     use owncord_client::types::{SharedSound, SoundSource, UserId, VoiceStateRow};
     const DM: i64 = 60;
     let mut o = in_call(cx, size(px(1440.), px(800.)));
@@ -589,13 +610,13 @@ fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
     // The switch for voice channels says nothing about conversations.
     o.chat_policy(false);
     people(&mut o, true);
-    assert!(o.shown("the-call") && o.shown("composer"));
-    assert!(!o.shown("call-camera"));
+    assert!(o.shown("the-tiles") && o.shown("composer"));
+    assert!(o.shown("call-camera") && !o.shown("the-call"));
     assert_eq!(o.read(), Some(ch(DM)));
 
     people(&mut o, false);
-    assert!(!o.shown("the-call") && o.shown("call-camera"));
-    // Music is listened to in the call view, so it opens that too.
+    assert!(!o.shown("the-tiles") && o.shown("call-camera"));
+    // Music has a tile too.
     for (sounds, opens) in [(vec![2], true), (vec![], false)] {
         let sounds = sounds.into_iter().map(|n| SoundSource {
             user: UserId::new(n).unwrap(),
@@ -619,13 +640,13 @@ fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
             }
         });
         o.status(status);
-        assert_eq!(o.shown("the-call"), opens);
+        assert_eq!(o.shown("the-tiles"), opens);
     }
     // The pane stays with the conversation after the call.
     people(&mut o, true);
     o.status(CallStatus::Idle);
     assert_eq!(o.main(), Some(ch(DM)));
-    assert!(!o.shown("the-call") && o.shown("composer"));
+    assert!(!o.shown("the-tiles") && o.shown("composer"));
 }
 
 /// The picker as `feat-voice-ui` draws it: in a modal of its own, with the
@@ -662,7 +683,7 @@ fn a_picker_keeps_the_keys(cx: &mut TestAppContext) {
     let escapes = Rc::new(Cell::new(0));
     let count = Rc::clone(&escapes);
     o.vcx.update(|w, cx| {
-        let mut parts = parts(&o.pressed);
+        let mut parts = parts(&o.pressed, cx);
         parts.picker = Rc::new(move |w, cx| {
             let focus = cx.focus_handle();
             w.focus(&focus, cx);

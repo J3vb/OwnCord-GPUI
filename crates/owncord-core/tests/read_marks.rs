@@ -117,6 +117,32 @@ async fn after_a_refused_mark_unread_the_channel_is_read_again() {
     device.finish().await;
 }
 
+/// The channel is read on another device while the answer to a Mark Unread
+/// here, a refusal, is still on its way.
+#[tokio::test(start_paused = true)]
+async fn read_elsewhere_while_a_refused_mark_unread_waits() {
+    let (server, mut device) = reader().await;
+    device.panes.send_modify(|p| p.window_focused = false);
+    // Not in the channel, and before what is read there.
+    let elsewhere = server.post(2, OTHER, "elsewhere");
+    let new = arrives(&server, &mut device, "new").await;
+    assert_eq!(unread(&mut device), Some(1));
+    device.conn().stall_writes(true);
+    let refused = device.act(ch(1), msg(elsewhere), MessageAction::MarkUnread);
+    sleep(Duration::from_millis(50)).await;
+    let read = json!({"channel_id": 1, "last_read_message_id": new,
+                      "unread_count": 0, "mention_count": 0});
+    server.broadcast("read_state", read);
+    sleep(Duration::from_millis(50)).await;
+    device.conn().stall_writes(false);
+    let not_found = ActionOutcome::Refused(Some(WsErrorCode::NotFound));
+    assert_eq!(refused.await.unwrap(), not_found);
+    device
+        .until("nothing unread", |d| unread(d) == Some(0))
+        .await;
+    device.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_channel_marked_unread_is_read_after_a_visit_to_another_server() {
     let (server, mut device) = reader().await;
@@ -211,5 +237,48 @@ async fn a_channel_forwarded_to_and_left_is_read() {
     server.inject_to(TOKEN, &ok.to_string());
     assert_eq!(done.await.unwrap(), ActionOutcome::Done);
     device.until("no badge", |d| unread(d) == Some(0)).await;
+    device.finish().await;
+}
+
+/// A message is written in a channel just before the reader opens it. The
+/// server tells of it neither live (too early) nor with a hint (the channel
+/// is open by then), so the read of the channel is all that says it is new.
+#[tokio::test(start_paused = true)]
+async fn a_message_just_before_its_channel_opens_in_the_background_is_unread() {
+    let server = FakeServer::new();
+    server.post(2, OTHER, "long ago");
+    let (server, mut device) = reader_on(server).await;
+    device.panes.send_modify(|p| p.window_focused = false);
+    sleep(Duration::from_secs(5)).await;
+    let count = |d: &mut Harness| {
+        d.shown()
+            .unread
+            .get(&ch(2))
+            .map(|u| (u.unread, u.last_message))
+    };
+    let before = count(&mut device).unwrap();
+    // The first of these is hinted at once, the second waits for its turn.
+    server.post(1, OTHER, "elsewhere");
+    let new = server.post(2, OTHER, "just now");
+    device.show(ch(2));
+    device
+        .until("the message", |d| {
+            d.shown().server_ids(WindowKey(ch(2))).last() == Some(&new)
+        })
+        .await;
+    sleep(Duration::from_secs(5)).await;
+    let after = Some((before.0 + 1, Some(msg(new))));
+    assert_eq!(count(&mut device), after);
+    device.show(ch(1));
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(count(&mut device), after, "also once it is left");
+    // Back and read: nothing is left.
+    device.panes.send_modify(|p| p.window_focused = true);
+    device.show(ch(2));
+    device
+        .until("the mark", |d| {
+            count(d) == Some((0, Some(msg(new)))) && marks(&server).contains(&new)
+        })
+        .await;
     device.finish().await;
 }

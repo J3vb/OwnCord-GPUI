@@ -6,7 +6,46 @@ use crate::rows::UnreadRow;
 use owncord_proto::{ChannelId, MessageId};
 use tokio::time::Instant;
 
+/// How many messages can come before an own one that was sent earlier.
+const ARRIVED_KEPT: usize = 16;
+
 impl ReadTracker {
+    /// The server said that the pointer of `channel` is at `last_read`.
+    pub(super) fn told(&mut self, channel: ChannelId, last_read: Option<MessageId>) {
+        if let Some(id) = last_read {
+            let far = self.furthest.entry(channel).or_insert(id);
+            *far = (*far).max(id);
+        }
+    }
+
+    /// `id` was counted as unread in `channel`.
+    pub(super) fn note_arrived(&mut self, channel: ChannelId, id: MessageId) {
+        let ids = self.arrived.entry(channel).or_default();
+        if ids.len() >= ARRIVED_KEPT {
+            ids.pop_front();
+        }
+        ids.push_back(id);
+    }
+
+    /// The viewer wrote `m`, and messages sent after it came first: only
+    /// those are unread. The server's total follows if one is a mention.
+    pub(super) fn wrote_before(&mut self, row: UnreadRow, m: &ChatMessage) -> Option<DeltaKind> {
+        let c = m.channel_id;
+        if row.last_read >= Some(m.id) || self.furthest.get(&c) >= Some(&m.id) {
+            return None;
+        }
+        self.held.remove(&c);
+        let ids = self.arrived.get(&c).into_iter().flatten();
+        let after = u32::try_from(ids.filter(|id| **id > m.id).count()).unwrap_or(u32::MAX);
+        let next = UnreadRow {
+            unread: row.unread.min(after.max(1)),
+            mentions: 0,
+            last_read: Some(m.id),
+            ..row
+        };
+        self.set(c, next)
+    }
+
     /// Queues a mark up to `id`, keeping the higher of two.
     pub(super) fn queue(&mut self, channel: ChannelId, id: MessageId) {
         let at = self.queued.entry(channel).or_insert(id);
@@ -46,6 +85,7 @@ impl ReadTracker {
         if !self.is_reading(channel) {
             return None;
         }
+        self.settle_found(channel, None);
         let row = self.rows.get(&channel).copied()?;
         let gone = self
             .gone
@@ -66,11 +106,9 @@ impl ReadTracker {
             last_message: newer(row.last_message, shown),
             ..row
         };
-        // Deleted: read as far as it, with no mark (it cannot be named).
-        if gone {
-            next.last_read = next.last_message;
-        }
-        if next.last_read >= next.last_message {
+        // A deleted one is read, but it cannot be named in a mark. The
+        // pointer stays, for what comes on screen in its place.
+        if gone || next.last_read >= next.last_message {
             next.unread = 0;
             next.mentions = 0;
         }
@@ -82,6 +120,7 @@ impl ReadTracker {
     /// except at the newest message, where nothing unread is left. Nothing in
     /// a held channel is.
     pub fn seen(&mut self, channel: ChannelId, id: MessageId) -> Option<DeltaKind> {
+        self.settle_found(channel, None);
         let row = self.rows.get(&channel).copied()?;
         if row.last_read >= Some(id) || self.held.contains_key(&channel) {
             return None;
@@ -102,6 +141,7 @@ impl ReadTracker {
     /// its badge, queues a mark up to its newest message and ends a hold.
     pub fn mark(&mut self, channel: ChannelId) -> Option<DeltaKind> {
         let held = self.held.remove(&channel).is_some();
+        self.settle_found(channel, None);
         let row = self.rows.get(&channel).copied()?;
         if row.unread == 0 && row.mentions == 0 && !held {
             return None;

@@ -762,7 +762,7 @@ impl Render for ThreadPanel {
             .flex_none()
             .flex()
             .flex_col()
-            .rounded(t.radius.lg)
+            .rounded(t.radius.panel)
             .bg(c.bg_primary)
             .border_1()
             .border_color(c.border)

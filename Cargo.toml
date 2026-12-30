@@ -69,9 +69,9 @@ zeroize = "1.9.2"
 # Base64 of E2EE key material (standard alphabet) and of the waveform of a
 # voice message (URL alphabet) on the wire.
 base64 = "0.22.1"
-# Signed updates (D-362), only in owncord-client. The Ed25519 line: 0.3 adds a
-# second signature scheme we have no use for.
-minisign-verify = "0.2.5"
+# Signed updates (D-362), only in owncord-client. From 0.3.1 on it knows the
+# SLH-DSA signatures of minisign 2, which our key makes (D-593).
+minisign-verify = "0.3.2"
 semver = { version = "1.0.28", features = ["serde"] }
 uuid = { version = "1.19.0", default-features = false, features = ["std"] }
 url = "2.5.7"
@@ -111,8 +111,14 @@ nnnoiseless = { version = "0.5.2", default-features = false }
 # Wait-free SPSC rings for the audio callbacks (section 3.1, D-28).
 rtrb = "0.3.6"
 # Audio clips in messages (D-156): pure Rust decoders, owncord-client only.
-symphonia = { version = "=0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis", "wav", "pcm", "mkv"] }
+symphonia = { version = "=0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis", "wav", "pcm", "mkv", "aac"] }
 opus-pure = "=0.2.6"
+# The pictures of a video in a message, one decoder per format (D-700).
+rusty_h264-decoder = "=1.0.0"
+rusty_h264-common = { version = "=1.0.0", default-features = false, features = ["std"] }
+rusty_vp9 = "=0.4.0"
+vp8-decoder = "=0.1.3"
+rav1d-safe = "=0.8.1"
 # Voice messages at 1.5x and 2x with the voice's own pitch (D-470).
 wsola = "=0.3.0"
 # Capture at the device's own rate, resampled to 48 kHz off the callback
@@ -133,6 +139,9 @@ aws-lc-rs = { version = "1.15.0", default-features = false, features = ["aws-lc-
 webpki-roots = "1.0.4"
 # `multipart` and `stream` carry file uploads (D-213).
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "multipart", "stream"] }
+# Test-only: the HTTP/2 server behind the kept-connection tests, the version
+# reqwest already brings.
+h2 = "0.4.21"
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 # Image decoding (D-18, IMG-1), only in owncord-client: the format-specific
 # decoders behind `image::codecs` (png, zune-jpeg, gif, image-webp), the
@@ -141,6 +150,8 @@ tokio-tungstenite = { version = "=0.30.0", default-features = false, features = 
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 # The sizes of a GIF's frames, read before `image` decodes them (IMG-3), only
 # in owncord-client: the version `image` decodes with.
+# The checksum of a PNG chunk; the PNG reader uses it too.
+crc32fast = "1.5.6"
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
 # Byte-weighted image caches with pinning (D-28), only in owncord-client.
 quick_cache = { version = "0.8.0", default-features = false }
@@ -176,7 +187,7 @@ tracing-appender = "0.2.6"
 log = "0.4.35"
 tracing-log = { version = "0.2.0", default-features = false, features = ["std", "log-tracer"] }
 # Test-only: signs the updates the updater tests check.
-minisign = "0.9.1"
+minisign = "0.11.0"
 proptest = { version = "1.9.0", default-features = false, features = ["std"] }
 rcgen = { version = "0.14.5", default-features = false, features = ["aws_lc_rs", "pem"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
@@ -207,6 +218,29 @@ await_holding_lock = "deny"
 overflow-checks = true
 panic = "unwind"
 
+# Tests record minutes of sound; as debug code that takes half a minute on a
+# busy machine.
+[profile.dev.package.opus-pure]
+opt-level = 3
+
+# The pictures of the video tests.
+[profile.dev.package.rusty_h264-decoder]
+opt-level = 3
+[profile.dev.package.rusty_h264-common]
+opt-level = 3
+[profile.dev.package.rusty_vp9]
+opt-level = 3
+[profile.dev.package.vp8-decoder]
+opt-level = 3
+[profile.dev.package.rav1d-safe]
+opt-level = 3
+
+# As debug code the signatures of the updater tests take a minute (D-593).
+[profile.dev.package.minisign]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
 # Patched upstream crates; see patches/README.md and decision D-70.
 [patch.crates-io]
 gpui = { path = "patches/gpui-0.3.0" }
@@ -216,6 +250,7 @@ gpui-base = { path = "patches/gpui-base-1.0.0" }
 gpui-component = { path = "patches/gpui-component-1.0.0" }
 gpui_renderer_d3d11 = { path = "patches/gpui_renderer_d3d11-0.3.0" }
 livekit = { path = "patches/livekit-0.13.0" }
+cpal = { path = "patches/cpal-0.18.2" }
 image-webp = { path = "patches/image-webp-0.2.5" }
 gpui_renderer_wgpu = { path = "patches/gpui_renderer_wgpu-0.3.0" }
 cosmic-text = { path = "patches/cosmic-text-0.19.0" }

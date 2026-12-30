@@ -57,8 +57,8 @@ impl CallActions for ClientCall {
         CAN_SHARE_SCREENS
     }
 
-    fn desktop_picks(&self) -> Option<ScreenSource> {
-        self.client.desktop_picks_screen()
+    fn desktop_picks(&self, wanted: bool) -> Option<ScreenSource> {
+        self.client.desktop_picks_screen(wanted)
     }
 
     fn shareable_screens(
@@ -245,16 +245,19 @@ pub fn parts(
     );
     CallParts {
         view: ui.view,
+        tiles: ui.tiles,
         preview: ui.preview,
         camera: ui.camera,
-        camera_arrow: ui.camera_arrow,
         screen: ui.screen,
+        share_button: ui.share_button,
         music: ui.music,
         listening: ui.listening,
+        noise: ui.noise,
         picker: ui.picker,
         mini: ui.mini,
         volumes: ui.volumes,
         keep_width: ui.keep_width,
+        keep_chat: ui.keep_chat,
         keep_dm_height: ui.keep_dm_height,
     }
 }

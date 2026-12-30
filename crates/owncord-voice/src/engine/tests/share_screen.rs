@@ -408,9 +408,9 @@ async fn another_quality_window_or_limit_goes_on_in_the_same_publication() {
 
     // Beside the camera, the server's limit is shared; alone it is not.
     let capped = |bitrate| VideoSpec { bitrate, ..small };
-    h.submit(VoiceDirective::SetVideoCap {
+    h.submit(VoiceDirective::SetVideoRules {
         owner: a,
-        bps: 4_000_000,
+        rules: capped_at(4_000_000),
     });
     h.settle().await;
     h.submit(VoiceDirective::SetCamera { owner: a, on: true });
@@ -427,7 +427,10 @@ async fn another_quality_window_or_limit_goes_on_in_the_same_publication() {
     // A copy beside it: the old track goes first, and the media server gets
     // the time to say so.
     let before = asked(&h.script).len();
-    h.submit(VoiceDirective::SetVideoCap { owner: a, bps: 0 });
+    h.submit(VoiceDirective::SetVideoRules {
+        owner: a,
+        rules: capped_at(0),
+    });
     share(
         &h,
         a,
@@ -822,7 +825,8 @@ async fn a_share_goes_on_while_the_desktop_asks_for_another() {
     assert_eq!(h.screens.captures()[0], (portal(1), running));
     h.screens.tell(Event::Ended(ScreenProblem::Failed));
     let (picked, kept) = (desktop(5).source, desktop(2).source);
-    let kept = format!("error:ScreenShareKept {{ picked: {picked:?}, kept: {kept:?} }}");
+    let kept =
+        format!("error:ScreenShareKept {{ picked: {picked:?}, kept: {kept:?}, declined: false }}");
     assert_eq!(told(&mut h, a).await, [kept]);
     assert_eq!(
         h.screens.captures()[0],

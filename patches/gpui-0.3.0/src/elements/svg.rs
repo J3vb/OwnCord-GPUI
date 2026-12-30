@@ -1,3 +1,7 @@
+// Modified for OwnCord-GPUI (see patches/README.md): a `TimedTransformation`
+// may start later than the animation clock, rest at the end of each period and
+// move by whole pixels of the screen.
+
 use std::{
     f32::consts::TAU,
     fs,
@@ -300,7 +304,8 @@ impl Transformation {
         self
     }
 
-    pub(crate) fn alpha_factor(&self) -> f32 {
+    /// The factor the SVG's alpha is multiplied by.
+    pub fn alpha_factor(&self) -> f32 {
         self.alpha
     }
 
@@ -381,6 +386,9 @@ pub struct TimedTransformation {
     rotation_easing: Easing,
     alpha_easing: Easing,
     alternate: bool,
+    delay: Duration,
+    rest: Duration,
+    whole_pixels: bool,
     min_frame_interval: Option<Duration>,
 }
 
@@ -397,6 +405,9 @@ impl TimedTransformation {
             rotation_easing: Easing::Linear,
             alpha_easing: Easing::Linear,
             alternate: false,
+            delay: Duration::ZERO,
+            rest: Duration::ZERO,
+            whole_pixels: false,
             min_frame_interval: None,
         }
     }
@@ -465,6 +476,27 @@ impl TimedTransformation {
         self
     }
 
+    /// Begin each period `delay` after the animation clock does, so that
+    /// several transformations of the same period follow one another.
+    pub fn with_delay(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self
+    }
+
+    /// Stay at the starting transformation for the last `rest` of each period
+    /// and make the whole move in the time before it.
+    pub fn with_rest(mut self, rest: Duration) -> Self {
+        self.rest = rest;
+        self
+    }
+
+    /// Move the SVG by whole pixels of the screen only, so that a small shape
+    /// keeps its edges between two of them.
+    pub fn with_whole_pixels(mut self) -> Self {
+        self.whole_pixels = true;
+        self
+    }
+
     /// Present at most `max_fps` frames per second while nothing but timed
     /// transformations needs a frame. The least restrictive limit in a window
     /// wins. Values that are not finite and positive are ignored.
@@ -479,15 +511,29 @@ impl TimedTransformation {
         self.min_frame_interval
     }
 
+    /// [`Self::at`], as it is drawn on a screen of `scale_factor`.
+    pub(crate) fn drawn_at(&self, elapsed: Duration, scale_factor: f32) -> Transformation {
+        let mut pose = self.at(elapsed);
+        if self.whole_pixels {
+            let whole = |moved: Pixels| px((moved.0 * scale_factor).round() / scale_factor);
+            pose.translate = pose.translate.map(whole);
+        }
+        pose
+    }
+
     /// The transformation `elapsed` time after the animation clock started.
-    pub(crate) fn at(&self, elapsed: Duration) -> Transformation {
+    pub fn at(&self, elapsed: Duration) -> Transformation {
         let period_nanos = self.period.as_nanos();
-        if period_nanos == 0 {
+        let moving = self.period.saturating_sub(self.rest);
+        if moving.is_zero() {
             return self.from;
         }
-        let mut delta = Duration::from_nanos((elapsed.as_nanos() % period_nanos) as u64)
-            .as_secs_f32()
-            / self.period.as_secs_f32();
+        let late = period_nanos - self.delay.as_nanos() % period_nanos;
+        let into = Duration::from_nanos(((elapsed.as_nanos() + late) % period_nanos) as u64);
+        if into >= moving {
+            return self.from;
+        }
+        let mut delta = into.as_secs_f32() / moving.as_secs_f32();
         if self.alternate {
             delta = 1.0 - (2.0 * delta - 1.0).abs();
         }
@@ -555,8 +601,8 @@ mod tests {
 
     use crate::{
         Context, Easing, IntoElement, Render, SpriteAnimationId, Styled, TestAppContext,
-        TimedTransformation, Transformation, VisualTestContext, Window, div, prelude::*, px, red,
-        size, svg,
+        TimedTransformation, Transformation, VisualTestContext, Window, div, point, prelude::*, px,
+        red, size, svg,
     };
 
     const SQUARE_SVG: &[u8] =
@@ -698,6 +744,37 @@ mod tests {
         let second_beat = pose_after(Duration::from_millis(200)).rotation_scale[0][0];
         assert!(second_beat > 1.05 && second_beat < 1.09);
         assert!((pose_after(Duration::from_millis(599)).rotation_scale[0][0] - 1.).abs() < 1e-3);
+    }
+
+    /// Three of them, each 200ms after the one before: up and down in 800ms,
+    /// then 600ms of rest.
+    #[crate::test]
+    fn test_delay_and_rest_make_a_wave(cx: &mut TestAppContext) {
+        let ms = Duration::from_millis;
+        let wave = |delay| {
+            TimedTransformation::new(ms(1400))
+                .from(Transformation::alpha(0.))
+                .to(Transformation::translate(point(px(0.), px(-3.))))
+                .alternate()
+                .with_rest(ms(600))
+                .with_delay(ms(delay))
+        };
+        const ALPHAS: [f32; 8] = [0., 0.25, 0.5, 0.75, 1., 0.75, 0.5, 0.25];
+        for (dot, delay) in [0, 200, 400].into_iter().enumerate() {
+            for step in 0..28 {
+                let alpha = wave(delay).at(ms(100 * step as u64)).alpha_factor();
+                let at = (step + 14 - 2 * dot) % 14;
+                let expected = ALPHAS.get(at).copied().unwrap_or(0.);
+                assert!((alpha - expected).abs() < 1e-5, "dot {dot} at step {step}");
+            }
+        }
+
+        // A quarter of the way up is 1.5 pixels of a screen with two per px.
+        let (mut pose_after, _) = animate(wave(0).with_whole_pixels(), cx);
+        for (by, expected) in [(0, 0.), (100, -2.), (100, -3.), (200, -6.)] {
+            let offset = pose_after(ms(by)).center_offset[1];
+            assert!((offset - expected).abs() < 1e-3, "{offset} for {expected}");
+        }
     }
 
     #[crate::test]

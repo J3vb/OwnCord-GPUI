@@ -152,14 +152,19 @@ impl DomainState {
         }
     }
 
-    /// The server took a message of the viewer since the last call: slow
-    /// mode counts from `now` where it holds the viewer back. `counted` is
-    /// false for one it had already stored.
-    pub fn accepted_send(&mut self, counted: bool, now: Instant) -> Vec<DeltaKind> {
-        match self.outbox.take_accepted() {
-            Some(channel) if counted => self.start_slow_mode(channel, now),
-            _ => Vec::new(),
-        }
+    /// The channel in which the server took a message of the viewer since the
+    /// last call: slow mode counts from `now` where it holds the viewer back.
+    /// `counted` is false for one it had already stored.
+    pub fn accepted_send(
+        &mut self,
+        counted: bool,
+        now: Instant,
+    ) -> (Option<ChannelId>, Vec<DeltaKind>) {
+        let accepted = self.outbox.take_accepted();
+        let slow = accepted
+            .filter(|_| counted)
+            .map(|c| self.start_slow_mode(c, now));
+        (accepted, slow.unwrap_or_default())
     }
 
     /// Slow mode holds the viewer back in `channel` from `now`.

@@ -46,6 +46,24 @@ pub(crate) struct Sending {
     /// How long the encoder worked on it since it started.
     pub(crate) encoding: Duration,
     pub(crate) held_back: QualityLimitationReason,
+    pub(crate) encoder: Option<Arc<str>>,
+    /// The encoder saves power: a graphics card's.
+    pub(crate) hardware: bool,
+    /// Every copy, the largest first.
+    pub(crate) copies: Vec<SentCopy>,
+}
+
+/// One size a video is sent in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SentCopy {
+    /// The SDK's name for it.
+    pub(crate) rid: String,
+    /// Somebody watches it.
+    pub(crate) wanted: bool,
+    pub(crate) size: PictureSize,
+    pub(crate) fps: u32,
+    /// The pictures since the start.
+    pub(crate) frames: u64,
 }
 
 /// One reading of a track.
@@ -59,6 +77,9 @@ pub(crate) struct StreamCounters {
     pub(crate) codec: Option<Arc<str>>,
     /// Only of this client's own.
     pub(crate) sending: Option<Sending>,
+    /// The pictures its source gave so far: only of this client's own shared
+    /// screen, which the reader of the capture knows.
+    pub(crate) captured: Option<u64>,
 }
 
 /// Reads a track's counters, in bounded time.
@@ -111,14 +132,16 @@ fn read(reports: &[RtcStats]) -> Option<StreamCounters> {
     Some(out)
 }
 
+/// Where a copy is in the order of size, by the SDK's names; a video without
+/// copies has none.
+fn rank(copy: &OutboundRtpStats) -> Option<usize> {
+    ["q", "h", "f", ""]
+        .iter()
+        .position(|rid| *rid == copy.outbound.rid)
+}
+
 /// The copy that tells how the video goes.
 fn telling<'a>(copies: &[&'a OutboundRtpStats]) -> Option<(Layer, &'a OutboundRtpStats)> {
-    // The SDK's names, smallest first; one without copies has none.
-    let rank = |c: &OutboundRtpStats| {
-        ["q", "h", "f", ""]
-            .iter()
-            .position(|r| *r == c.outbound.rid)
-    };
     let largest = |of: &mut dyn Iterator<Item = &'a OutboundRtpStats>| of.max_by_key(|c| rank(c));
     let all = || copies.iter().copied();
     let first = largest(&mut all())?;
@@ -140,19 +163,37 @@ fn telling<'a>(copies: &[&'a OutboundRtpStats]) -> Option<(Layer, &'a OutboundRt
 )]
 fn sending(layer: Layer, told: &OutboundRtpStats, copies: &[&OutboundRtpStats]) -> Sending {
     let target = |c: &OutboundRtpStats| c.outbound.target_bitrate as u64;
+    let size = |c: &OutboundRtpStats| PictureSize {
+        width: c.outbound.frame_width,
+        height: c.outbound.frame_height,
+    };
+    let fps = |c: &OutboundRtpStats| c.outbound.frames_per_second.round() as u32;
     let wanted = copies.iter().filter(|c| c.outbound.active);
-    let told = &told;
+    let encoder = Some(told.outbound.encoder_implementation.as_str());
+    let mut sorted = copies.to_vec();
+    sorted.sort_by_key(|c| std::cmp::Reverse(rank(c)));
     Sending {
         layer,
-        size: PictureSize {
-            width: told.outbound.frame_width,
-            height: told.outbound.frame_height,
-        },
-        fps: told.outbound.frames_per_second.round() as u32,
+        size: size(told),
+        fps: fps(told),
         target: target(told),
         targets: wanted.map(|c| target(c)).sum(),
         encoding: Duration::try_from_secs_f64(told.outbound.total_encode_time).unwrap_or_default(),
         held_back: told.outbound.quality_limitation_reason,
+        // Empty or "unknown" until the first picture.
+        encoder: encoder
+            .filter(|name| !["", "unknown"].contains(name))
+            .map(Arc::from),
+        hardware: told.outbound.power_efficient_encoder,
+        copies: (sorted.into_iter())
+            .map(|c| SentCopy {
+                rid: c.outbound.rid.clone(),
+                wanted: c.outbound.active,
+                size: size(c),
+                fps: fps(c),
+                frames: c.outbound.frames_sent.into(),
+            })
+            .collect(),
     }
 }
 

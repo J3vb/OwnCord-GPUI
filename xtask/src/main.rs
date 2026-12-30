@@ -15,6 +15,7 @@ mod deps;
 mod docs;
 mod limits;
 mod manifests;
+mod notices;
 mod patches;
 mod ratchet;
 mod rules;
@@ -52,7 +53,8 @@ const LOOSER: u8 = 3;
 const USAGE: &str = "\
 usage: cargo xtask [all | <check>]           run every check, or one
        cargo xtask update-lists              write the shrink-only lists again
-       cargo xtask compare-lists <revision>  end with 3 if a list got looser since";
+       cargo xtask compare-lists <revision>  end with 3 if a list got looser since
+       cargo xtask notices <file.json>       print the licences of the libraries as HTML";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -80,6 +82,16 @@ fn main() -> ExitCode {
             }
             passed
         }
+        ["notices", found] => match notices::run(&ws, found) {
+            Ok(page) => {
+                print!("{page}");
+                true
+            }
+            Err(err) => {
+                eprintln!("notices: error: {err:#}");
+                false
+            }
+        },
         ["-h" | "--help" | "help"] => {
             println!("{USAGE}");
             true

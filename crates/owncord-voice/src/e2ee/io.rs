@@ -81,6 +81,8 @@ pub enum Input {
     Offer(PeerOffer),
     /// The user changed `user`'s pins: check that peer's announce again.
     PinsChanged(UserId),
+    /// These speak, and what arrives of them does not decrypt.
+    NotDecrypted(Vec<UserId>),
     /// Timers due at the instant given with it.
     Tick,
     /// The call ended: forget every key.
@@ -126,4 +128,10 @@ pub enum Action {
     },
     /// The call cannot be secured: the engine leaves (E2E-5).
     Failed(E2eeFailure),
+    /// The call cannot be secured because the key of whoever holds the
+    /// call's is not trusted: the engine leaves.
+    HolderRefused(PeerSecurity),
+    /// The one whose key this client waits for does not answer; `None` when
+    /// it no longer waits for anybody.
+    WaitsFor(Option<UserId>),
 }

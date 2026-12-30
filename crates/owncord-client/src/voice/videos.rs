@@ -4,13 +4,14 @@
 //! Each is on in the engine first and then told to the server
 //! (`voice_camera`, `voice_screenshare`), so the server never shows one that
 //! is not sent. A refusal turns it off again. A call lost with the
-//! connection goes on with both when it is joined again; every other call
-//! starts with neither. The sound of a shared screen comes and goes with it.
+//! connection goes on with both when it is joined again; one that is joined
+//! with video starts with the camera, and every other with neither. The sound of
+//! a shared screen comes and goes with it.
 
 use owncord_core::{OwnVideo, VoiceFrame, new_request_id};
-use owncord_proto::{RequestId, WsErrorCode};
+use owncord_proto::{ChannelId, RequestId, SessionId, WsErrorCode};
 use owncord_voice_api::{
-    CameraState, ScreenShare, ScreenShareState, ScreenSource, SharedSound, SoundTarget,
+    CameraState, ScreenShare, ScreenShareState, ScreenSource, SharedSound, SoundTarget, VideoRules,
     VoiceDirective, VoiceOwner,
 };
 use tokio::time::Instant;
@@ -53,8 +54,8 @@ pub(super) struct OwnVideos {
     /// What was shared before it without a break, by source: the engine goes
     /// back to one of them when the next does not work.
     earlier: Vec<Shared>,
-    /// The camera was on in the call being joined again after it was lost
-    /// with the connection.
+    /// The camera goes on with the call being joined: it was on in it before
+    /// the connection was lost, or the user joins with video.
     pub(super) camera_back: bool,
     /// A lost call is joined again.
     pub(super) back: bool,
@@ -123,15 +124,33 @@ impl OwnVideos {
 
 impl VoiceOrchestrator {
     /// Turns the camera on or off in the held call; without one it does
-    /// nothing. While a lost call is joined again it counts for when that is
-    /// back. How it goes is in [`super::CallMedia::camera`], and a problem
-    /// comes as a [`VoiceNotice`].
+    /// nothing. While a lost call is joined again, or one with video, it
+    /// counts for then. How it goes is in [`super::CallMedia::camera`], and a
+    /// problem comes as a [`VoiceNotice`].
     pub fn set_camera(&self, on: bool) {
         let mut st = self.lock();
         if let Some(owner) = st.held {
             self.submit(&mut st, VoiceDirective::SetCamera { owner, on });
-        } else if st.videos.back {
+        } else if st.videos.back || st.videos.camera_back {
             st.videos.camera_back = on;
+        }
+        self.release(st);
+    }
+
+    /// Whether the user joined the call of `channel` with the camera `on`. It
+    /// goes on once a call that is being joined is there, or at once in the
+    /// one that is held; that one keeps a camera that is on. For another call
+    /// it does nothing, and another join takes it back.
+    pub fn camera_in(&self, session: SessionId, channel: ChannelId, on: bool) {
+        let mut st = self.lock();
+        let joining = (st.sessions.get(&session))
+            .and_then(|s| s.outstanding)
+            .is_some_and(|o| o.channel == channel);
+        let held = (st.held).filter(|o| o.session_id == session && o.channel == channel);
+        if joining {
+            st.videos.camera_back = on;
+        } else if let Some(owner) = held.filter(|_| on) {
+            self.submit(&mut st, VoiceDirective::SetCamera { owner, on: true });
         }
         self.release(st);
     }
@@ -173,29 +192,46 @@ impl VoiceOrchestrator {
         self.set_shared(st, SharedSound::Stream, sound);
     }
 
-    /// The engine goes on with the source `kept`, as the one `picked` in its
-    /// place does not work. Its sound follows.
+    /// What the server of `session` says of the video in its calls, for the
+    /// call that is held there and the next ones.
+    pub(super) fn set_video_rules(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        held_here: Option<VoiceOwner>,
+        rules: VideoRules,
+    ) {
+        if let Some(s) = st.sessions.get_mut(&session) {
+            s.video_rules = rules;
+        }
+        if let Some(owner) = held_here {
+            self.submit(st, VoiceDirective::SetVideoRules { owner, rules });
+        }
+    }
+
+    /// The engine goes on with the source `kept`, as nothing came of the one
+    /// `picked` in its place. Its sound follows. False when the user picked
+    /// something else meanwhile.
     pub(super) fn share_kept(
         &self,
         st: &mut State,
         owner: VoiceOwner,
         picked: ScreenSource,
         kept: ScreenSource,
-    ) {
+    ) -> bool {
         let videos = &mut st.videos;
         if videos.share.as_ref().map(|s| s.screen.source) != Some(picked) {
-            // The user picked something else meanwhile.
-            return;
+            return false;
         }
         let Some(at) = videos.earlier.iter().position(|s| s.screen.source == kept) else {
-            return;
+            return false;
         };
         let share = videos.earlier.remove(at);
         let sound = share.sound.clone();
         videos.share = Some(share);
         self.set_shared(st, SharedSound::Stream, sound);
         Self::media_of(st, owner).share_kept = Some((picked, kept));
-        self.notify_user(VoiceNotice::ScreenShareKept);
+        true
     }
 
     /// A new call starts: with the videos of the one before when that was

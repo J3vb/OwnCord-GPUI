@@ -26,7 +26,8 @@ use owncord_viewmodel::{CallExtra, TileKey, ViewModels};
 
 use crate::actions::CallActions;
 use crate::view::call_view::CallView;
-use crate::view::tile::{shown_name, tile_id};
+use crate::view::plate::shown_name;
+use crate::view::tile::tile_id;
 use crate::view::watching::names;
 use picker::MusicPicker;
 
@@ -346,7 +347,9 @@ impl Render for ListeningBar {
         };
         let t = *Theme::of(cx);
         let c = t.colors;
-        let title = Text::new(Key::MusicListening).arg("name", shown_name(Some(person)));
+        let name = shown_name(Some(person));
+        let stop = Text::new(Key::MusicStopListeningTo).arg("name", name.clone());
+        let title = Text::new(Key::MusicListening).arg("name", name);
         let percent = m.volume(music_of(person.user), cx);
         let level = Text::new(Key::MusicLevel).arg("percent", percent.to_string());
         let music = self.music.clone();
@@ -357,15 +360,16 @@ impl Render for ListeningBar {
             .flex()
             .items_center()
             .gap(t.space.s2)
-            .rounded(t.radius.sm)
-            .bg(c.bg_primary)
+            .mb(px(8.))
+            .rounded(t.radius.md)
+            .bg(c.success_fill.opacity(0.22))
             .border_1()
-            .border_color(c.border)
+            .border_color(c.success_fill)
             .child(
                 div()
                     .flex_none()
-                    .text_color(c.accent_text)
-                    .child(icon(IconName::AudioLines).size(px(18.))),
+                    .text_color(c.text_positive)
+                    .child(icon(IconName::AudioLines).size(px(20.))),
             )
             .child(
                 div()
@@ -376,7 +380,7 @@ impl Render for ListeningBar {
                             .truncate()
                             .text_size(t.text.sm)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
+                            .text_color(c.text_normal)
                             .child(title.resolve()),
                     )
                     .child(
@@ -390,16 +394,21 @@ impl Render for ListeningBar {
                 owncord_ui::pressable(div().id("listening-stop"), cx)
                     .debug_selector(|| "listening-stop".into())
                     .flex_none()
-                    .size(px(26.))
+                    .px(px(10.))
+                    .py(px(4.))
                     .flex()
                     .items_center()
-                    .justify_center()
+                    .gap(px(4.))
                     .rounded(t.radius.sm)
+                    .bg(c.bg_active)
+                    .text_size(t.text.xs)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(c.text_normal)
                     .cursor_pointer()
                     .hover(move |s| s.bg(c.bg_hover))
-                    .tooltip(tooltip(Text::new(Key::MusicStopListening).resolve()))
+                    .tooltip(tooltip(stop.resolve()))
                     .child(icon(IconName::X).size(px(14.)))
+                    .child(Text::new(Key::MusicBarStop).resolve())
                     .on_click(move |_, _, cx| {
                         music.update(cx, |m, cx| m.listen(None, cx));
                     }),

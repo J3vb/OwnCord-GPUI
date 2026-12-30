@@ -242,14 +242,14 @@ impl DomainState {
         self.windows.get(&w).is_some_and(Window::is_stale)
     }
 
-    /// Whether `w` shows rows that may miss messages, at the live tail, and
-    /// nothing is reading them.
+    /// Whether `w` shows rows that may miss messages or changes, at the live
+    /// tail, and nothing is reading them.
     pub fn is_behind(&self, w: WindowKey) -> bool {
         self.windows.get(&w).is_some_and(|win| {
             !win.fetching
                 && !(win.needs_fetch && win.rows.is_empty())
                 && !win.detached()
-                && win.coverage != Coverage::Whole
+                && (win.coverage != Coverage::Whole || win.unseen_changes)
         })
     }
 
@@ -267,26 +267,40 @@ impl DomainState {
         self.windows.get(&w).is_some_and(|win| win.needs_fetch)
     }
 
+    /// The oldest message `w` holds.
+    pub fn oldest_row(&self, w: WindowKey) -> Option<MessageId> {
+        let win = self.windows.get(&w)?;
+        win.rows.first_key_value().map(|(id, _)| *id)
+    }
+
     /// The newest known id of `w`.
     pub fn newest(&self, w: WindowKey) -> Option<MessageId> {
         self.windows.get(&w).and_then(Window::newest)
     }
 
-    /// The newest message heard of before a read that reached the end is not
-    /// in it: it was deleted.
-    pub(super) fn note_gone(
+    /// A read of `w` landed. When it reached the end, what the window shows
+    /// is what there is: the newest message heard of before it and not in it
+    /// was deleted, and one in it that nobody told of is new. In a DM every
+    /// message is told.
+    pub(super) fn end_was_read(
         read: &mut ReadTracker,
+        me: Option<&Me>,
         w: WindowKey,
         win: &Window,
         heard: Option<MessageId>,
         newest_fetched: Option<MessageId>,
-    ) {
+    ) -> Option<DeltaKind> {
+        if win.newer != HistoryEdge::End {
+            return None;
+        }
         if let Some(heard) = heard
-            && win.newer == HistoryEdge::End
             && newest_fetched.is_none_or(|n| heard > n)
         {
             read.gone(w.0, heard);
         }
+        let me = me.filter(|_| !win.dm)?.id;
+        let rows = win.rows.iter().map(|(id, row)| (*id, row.author == me));
+        read.found(w.0, rows)
     }
 
     /// The window as a snapshot followed by its history edges: what a view

@@ -25,6 +25,10 @@ fn the_screen_share_choices_are_saved(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-share_copy-on");
     assert_eq!(on(registry::SHARE_CURSOR), Some(false));
     assert_eq!(on(registry::SHARE_COPY), Some(true));
+
+    // Only Windows has a picker of its own that the user can want.
+    let row = "settings-share_windows_picker-on";
+    assert_eq!(vcx.debug_bounds(row).is_some(), cfg!(windows));
 }
 
 /// Another mode brings the rate that goes with it; the same one pressed

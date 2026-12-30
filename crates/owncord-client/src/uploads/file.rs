@@ -6,8 +6,8 @@ use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use super::UploadFailure;
-use crate::images::{DecodedImage, Fit, bmp_to_png, decode, is_bmp};
+use super::{Coming, UploadFailure};
+use crate::images::{DecodedImage, Fit, bmp_to_png, decode, is_bmp, photo};
 use owncord_proto::payloads::UploadPolicy;
 use owncord_transport::{UploadBody, UploadError, VoiceNote, upload_name};
 
@@ -26,7 +26,8 @@ const MAX_PREVIEW_BYTES: u64 = 15 * 1024 * 1024;
 /// The bytes of a file: on disk, or in memory (a pasted picture).
 #[derive(Clone, PartialEq, Eq)]
 pub enum UploadData {
-    /// Read in pieces while it uploads, never whole.
+    /// Read in pieces while it uploads; only a photo is read whole, to take
+    /// its place and camera data out.
     Path(PathBuf),
     /// Held until the file is sent or removed.
     Bytes(Arc<[u8]>),
@@ -34,6 +35,8 @@ pub enum UploadData {
     Bitmap(Bitmap),
     /// A recorded voice message.
     Voice(Arc<[u8]>, VoiceNote),
+    /// Not here yet: the file keeps its place, and its upload waits.
+    Coming(Coming),
 }
 
 /// A bitmap from the clipboard (a Windows screen capture). Its PNG is made
@@ -103,6 +106,7 @@ impl std::fmt::Debug for UploadData {
             Self::Bytes(b) => write!(f, "Bytes({})", b.len()),
             Self::Bitmap(b) => b.fmt(f),
             Self::Voice(b, _) => write!(f, "Voice({})", b.len()),
+            Self::Coming(_) => f.write_str("Coming"),
         }
     }
 }
@@ -114,6 +118,15 @@ impl UploadData {
             Self::Path(_) => None,
             Self::Bitmap(b) => b.size(),
             Self::Bytes(b) | Self::Voice(b, _) => u64::try_from(b.len()).ok(),
+            Self::Coming(c) => c.here()?.known_size(),
+        }
+    }
+
+    /// Whether its bytes are there to be read.
+    pub fn is_here(&self) -> bool {
+        match self {
+            Self::Coming(c) => c.here().is_some(),
+            _ => true,
         }
     }
 
@@ -128,6 +141,7 @@ impl UploadData {
                 &png
             }
             Self::Bytes(b) | Self::Voice(b, _) => b,
+            Self::Coming(c) => return c.here()?.preview(fit),
             Self::Path(path) => {
                 // Asked before opening: opening a pipe waits for its writer.
                 let meta = std::fs::metadata(path).ok()?;
@@ -150,9 +164,24 @@ impl UploadData {
         decode(bytes, Some(fit)).ok()
     }
 
-    pub(super) async fn open(&self) -> Result<UploadBody, UploadError> {
+    pub(super) async fn open(&self) -> Result<UploadBody, UploadFailure> {
         match self {
-            Self::Path(p) => UploadBody::open(p).await,
+            Self::Path(p) => {
+                let as_it_is = UploadBody::open(p).await?;
+                let p = p.clone();
+                let photo = tokio::task::spawn_blocking(move || photo::cleaned_file(&p)).await;
+                let photo = photo.map_err(|_| UploadError::File)?;
+                Ok(match photo.map_err(|_| UploadError::File)? {
+                    Some(photo) => UploadBody::bytes(photo.into()),
+                    None => as_it_is,
+                })
+            }
+            Self::Bytes(b) if photo::is_photo(b) => {
+                let b = Arc::clone(b);
+                let photo = tokio::task::spawn_blocking(move || photo::cleaned(&b)).await;
+                let photo = photo.ok().flatten().ok_or(UploadError::File)?;
+                Ok(UploadBody::bytes(photo.into()))
+            }
             Self::Bytes(b) => Ok(UploadBody::bytes(Arc::clone(b))),
             Self::Bitmap(b) => {
                 let b = b.clone();
@@ -161,6 +190,10 @@ impl UploadData {
                 Ok(UploadBody::bytes(png))
             }
             Self::Voice(b, note) => Ok(UploadBody::bytes(Arc::clone(b)).with_voice(note.clone())),
+            Self::Coming(c) => {
+                let data = c.arrived().await.ok_or(UploadFailure::NeverCame)?;
+                Box::pin(data.open()).await
+            }
         }
     }
 }
@@ -348,7 +381,37 @@ mod tests {
 
         assert_eq!(Bitmap::new(vec![1, 2, 3]).unwrap_err(), [1, 2, 3]);
         let cut = UploadData::Bitmap(Bitmap::new(bmp[..bmp.len() / 2].to_vec()).unwrap());
-        assert!(matches!(cut.open().await, Err(UploadError::File)));
+        assert!(matches!(
+            cut.open().await,
+            Err(UploadFailure::Upload(UploadError::File))
+        ));
+    }
+
+    /// A photo leaves its comment behind, from the disk and from memory;
+    /// another file goes up as it is.
+    #[tokio::test]
+    async fn a_photo_goes_up_without_its_data() {
+        let photo = b"\xFF\xD8\xFF\xFE\0\x07PLACE\xFF\xD9".to_vec();
+        let other = b"PLACE".to_vec();
+        for (n, (file, sent)) in [
+            (photo, vec![0xFF, 0xD8, 0xFF, 0xD9]),
+            (other.clone(), other),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = std::env::temp_dir().join(format!("oc-photo-{}-{n}", std::process::id()));
+            std::fs::write(&path, &file).unwrap();
+            for data in [
+                UploadData::Path(path.clone()),
+                UploadData::Bytes(file.into()),
+            ] {
+                let mut body = data.open().await.unwrap();
+                assert_eq!(body.size(), sent.len() as u64);
+                assert_eq!(body.piece().await.unwrap(), Some(sent.clone()));
+            }
+            std::fs::remove_file(&path).unwrap();
+        }
     }
 
     #[test]

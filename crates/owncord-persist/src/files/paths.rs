@@ -267,10 +267,11 @@ impl AppPaths {
     }
 }
 
-/// Makes `dir`, owner-only.
+/// Makes `dir`, owner-only. One that is already so is left alone: this runs
+/// at each start, before the window.
 pub(crate) fn ensure_dir(dir: &Path) -> Result<(), PersistError> {
     std::fs::create_dir_all(dir).map_err(io_err(dir))?;
-    owncord_platform::restrict_to_owner(dir).map_err(|source| PersistError::Permissions {
+    owncord_platform::keep_to_owner(dir).map_err(|source| PersistError::Permissions {
         file: file_name(dir),
         source,
     })

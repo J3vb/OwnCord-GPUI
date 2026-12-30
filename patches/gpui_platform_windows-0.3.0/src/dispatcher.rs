@@ -1,3 +1,6 @@
+// Modified for OwnCord-GPUI (see patches/README.md): a timer shorter than the
+// clock's own step is not late by a whole step.
+
 use std::{
     ffi::c_void,
     ptr::NonNull,
@@ -24,6 +27,9 @@ use crate::{HWND, SafeHwnd, WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD};
 use gpui::{
     PlatformDispatcher, Priority, PriorityQueueSender, RunnableVariant, TimerResolutionGuard,
 };
+
+/// How far apart the ticks of the Windows clock are, on which a timer ends.
+const CLOCK_TICK: Duration = Duration::from_micros(15_625);
 
 pub(crate) struct WindowsDispatcher {
     pub(crate) wake_posted: AtomicBool,
@@ -72,10 +78,20 @@ impl WindowsDispatcher {
 
     fn dispatch_on_threadpool_after(&self, runnable: RunnableVariant, duration: Duration) {
         let context = runnable.into_raw().as_ptr() as *mut c_void;
+        // A tick more is much for a wait shorter than one: the clock ticks
+        // every millisecond until such a timer has run.
+        let short = duration < CLOCK_TICK;
+        let callback = if short {
+            run_short_timer_callback
+        } else {
+            run_timer_callback
+        };
 
         unsafe {
-            if let Ok(timer) = CreateThreadpoolTimer(Some(run_timer_callback), Some(context), None)
-            {
+            if let Ok(timer) = CreateThreadpoolTimer(Some(callback), Some(context), None) {
+                if short {
+                    timeBeginPeriod(1);
+                }
                 // Negative FILETIME expresses a relative delay in 100ns ticks
                 let ticks = (duration.as_nanos() / 100).min(i64::MAX as u128) as i64;
                 let due = (-ticks) as u64;
@@ -188,4 +204,15 @@ unsafe extern "system" fn run_timer_callback(
     let runnable = unsafe { RunnableVariant::from_raw(NonNull::new_unchecked(context as *mut ())) };
     WindowsDispatcher::execute_runnable(runnable);
     unsafe { CloseThreadpoolTimer(timer) };
+}
+
+unsafe extern "system" fn run_short_timer_callback(
+    instance: PTP_CALLBACK_INSTANCE,
+    context: *mut c_void,
+    timer: PTP_TIMER,
+) {
+    unsafe {
+        timeEndPeriod(1);
+        run_timer_callback(instance, context, timer);
+    }
 }

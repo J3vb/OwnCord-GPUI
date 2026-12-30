@@ -9,6 +9,8 @@
 )]
 
 mod common;
+#[path = "window/log_out.rs"]
+mod log_out;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -44,10 +46,10 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     open_tab(&mut vcx, &models, SettingsTab::ALL[0]);
     let w = bounds(&mut vcx, "settings-window");
     assert!((f32::from(w.size.width) - (1280. - 2. * 115.2)).abs() < 1.);
-    bounds(&mut vcx, "settings-profile-name");
+    bounds(&mut vcx, "profile-edit-toggle");
     assert_eq!(feat_settings::pages::BUILT, SettingsTab::ALL);
     open_tab(&mut vcx, &models, SettingsTab::StreamerMode);
-    assert!(vcx.debug_bounds("settings-profile-name").is_none());
+    assert!(vcx.debug_bounds("profile-edit-toggle").is_none());
     bounds(&mut vcx, "settings-tab-streamer-mode");
 
     click(&mut vcx, "settings-tab-about");
@@ -128,55 +130,6 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
         view.update(cx, |v, cx| v.pick_device(DeviceKind::AudioInput, "", cx));
     });
     assert_eq!(label(&mut vcx), "System default");
-}
-
-#[gpui::test]
-fn log_out_asks_first_and_cancel_keeps_the_session(cx: &mut TestAppContext) {
-    let (_, fake, mut vcx, models) = open(cx);
-    open_tab(&mut vcx, &models, SettingsTab::About);
-
-    click(&mut vcx, "settings-log-out");
-    bounds(&mut vcx, "settings-log-out-confirm");
-    click(&mut vcx, "settings-log-out-cancel");
-    assert!(vcx.debug_bounds("settings-log-out-confirm").is_none());
-    assert!(fake.log_outs.borrow().is_empty());
-    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
-
-    click(&mut vcx, "settings-log-out");
-    click(&mut vcx, "settings-log-out-confirm");
-    assert_eq!(fake.log_outs.borrow().as_slice(), &[session()]);
-}
-
-/// Leaving for the sign-in screen closes the window and its open dialog;
-/// the focus goes back to what had it before the window opened.
-#[gpui::test]
-fn closing_drops_the_dialog_and_gives_the_focus_back(cx: &mut TestAppContext) {
-    let (_, _, mut vcx, models) = open(cx);
-    let before = vcx.update(|w, cx| {
-        let h = cx.focus_handle();
-        w.focus(&h, cx);
-        h
-    });
-    open_tab(&mut vcx, &models, SettingsTab::About);
-    click(&mut vcx, "settings-log-out");
-    bounds(&mut vcx, "settings-log-out-confirm");
-
-    vcx.update(|_, cx| {
-        let navigator = models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            n.show_connect();
-            cx.notify();
-        });
-    });
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("settings-window").is_none());
-    assert!(vcx.update(|w, _| before.is_focused(w)), "focus came back");
-
-    open_tab(&mut vcx, &models, SettingsTab::About);
-    assert!(
-        vcx.debug_bounds("settings-log-out-confirm").is_none(),
-        "the old dialog is gone"
-    );
 }
 
 #[gpui::test]
@@ -388,6 +341,7 @@ fn the_profile_starts_from_the_own_row_and_saves_only_what_changed(cx: &mut Test
     let (view, fake, mut vcx, models) = open(cx);
     own_row_changes(&mut vcx, &models, owl());
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     assert_eq!(name_value(&mut vcx, &view), "Owl");
     let banner = vcx.update(|_, cx| view.read(cx).profile(cx).current(cx).banner_color);
     assert_eq!(
@@ -430,6 +384,7 @@ fn leaving_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
     own_row_changes(&mut vcx, &models, owl());
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     type_name(&mut vcx, "Owlet");
 
     click(&mut vcx, "settings-tab-about");
@@ -446,6 +401,7 @@ fn leaving_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
 
     // Nothing changed: no question.
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     click(&mut vcx, "settings-tab-about");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
     click(&mut vcx, "settings-edit-profile");
@@ -459,6 +415,7 @@ fn the_server_colour_stays_on_offer_and_spaces_alone_change_nothing(cx: &mut Tes
     custom.banner_color = Some(Arc::from("#123456"));
     own_row_changes(&mut vcx, &models, custom);
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     click(&mut vcx, "settings-banner-none");
     bounds(&mut vcx, "settings-banner-123456");
     click(&mut vcx, "settings-banner-123456");
@@ -486,6 +443,7 @@ fn a_change_elsewhere_fills_untouched_fields_and_one_save_runs_at_a_time(cx: &mu
     let (view, fake, mut vcx, models) = open(cx);
     own_row_changes(&mut vcx, &models, owl());
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     type_name(&mut vcx, "Owlet");
 
     let mut elsewhere = owl();
@@ -866,6 +824,7 @@ fn show_me_as_picks_a_status_and_follows_the_member_list(cx: &mut TestAppContext
     let (view, fake, mut vcx, models) = open(cx);
     vcx.simulate_resize(size(px(1280.), px(1600.)));
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     let shown = |vcx: &mut VisualTestContext| {
         vcx.run_until_parked();
         vcx.update(|_, cx| view.read(cx).status_shown(cx))
@@ -894,6 +853,7 @@ fn message_retention_shows_once_the_server_said_it(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open(cx);
     vcx.simulate_resize(size(px(1280.), px(1600.)));
     open_tab(&mut vcx, &models, SettingsTab::Account);
+    common::open_editor(&mut vcx);
     bounds(&mut vcx, "settings-retention");
     vcx.update(|_, cx| {
         let servers = models.read(cx).servers.clone();
@@ -911,6 +871,8 @@ fn message_retention_shows_once_the_server_said_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_call_volumes_save_at_once(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
+    // Both sliders in view.
+    vcx.simulate_resize(size(px(1280.), px(1600.)));
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     for (name, key) in [
         ("settings-input_volume-slider", registry::INPUT_VOLUME),
@@ -1049,9 +1011,15 @@ fn advanced_offers_the_import_only_when_there_is_one(cx: &mut TestAppContext) {
     assert_eq!(card(&mut vcx), ImportCard::Offer);
     bounds(&mut vcx, "import-card");
     assert_eq!(fake.imports.get(), 0, "opening the card imports nothing");
-    vcx.update(|window, cx| view.update(cx, |v, cx| v.import_now(window, cx)));
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.import_now(window, cx);
+            v.import_now(window, cx);
+        });
+    });
+    assert_eq!(card(&mut vcx), ImportCard::Offer, "the import still runs");
     vcx.run_until_parked();
-    assert_eq!(fake.imports.get(), 1);
+    assert_eq!(fake.imports.get(), 1, "one at a time");
     bounds(&mut vcx, "import-done");
     bounds(&mut vcx, "import-row-home.example");
 
@@ -1060,6 +1028,15 @@ fn advanced_offers_the_import_only_when_there_is_one(cx: &mut TestAppContext) {
     open_tab(&mut vcx, &models, SettingsTab::Advanced);
     assert_eq!(card(&mut vcx), ImportCard::Hidden);
     bounds(&mut vcx, "settings-import");
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.import_now(window, cx);
+            v.close_import(cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(fake.imports.get(), 2, "closing does not stop it");
+    assert_eq!(card(&mut vcx), ImportCard::Hidden);
 }
 
 #[gpui::test]
@@ -1198,7 +1175,7 @@ fn the_input_mode_shows_what_opens_the_microphone(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     let mode = || fake.store.get(registry::INPUT_MODE);
-    let manual = "settings-sensitivity-manual";
+    let manual = "settings-sensitivity-off";
     assert!(vcx.debug_bounds(manual).is_some());
     click(&mut vcx, "settings-input_mode-key");
     assert_eq!(
@@ -1254,7 +1231,7 @@ fn the_microphone_choices_are_saved(cx: &mut TestAppContext) {
     };
     press(&mut vcx, 0.2);
     assert_eq!(int(registry::SENSITIVITY), Some(50), "automatic");
-    click(&mut vcx, "settings-sensitivity-manual");
+    click(&mut vcx, "settings-sensitivity-off");
     assert_eq!(on(registry::AUTO_SENSITIVITY), Some(false));
     press(&mut vcx, 0.2);
     assert_eq!(int(registry::SENSITIVITY), Some(80));
@@ -1341,6 +1318,7 @@ fn an_import_from_the_open_window_moves_the_sliders(cx: &mut TestAppContext) {
         .set(registry::SOUND_VOLUME, SettingValue::Int(40))
         .unwrap();
     vcx.update(|window, cx| view.update(cx, |v, cx| v.import_now(window, cx)));
+    vcx.run_until_parked();
     let shown = vcx.update(|_, cx| view.read(cx).slider_value(registry::FONT_SIZE, cx));
     assert_eq!(shown, Some(18));
     let volume = vcx.update(|_, cx| view.read(cx).notifications().read(cx).volume_shown(cx));

@@ -8,22 +8,23 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, SharedString, Styled as _, WeakEntity, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, SharedString, Styled as _, WeakEntity, div, px,
 };
 use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, SessionId, UserId};
 use owncord_services::{Person, Spot, member_picture, opens_profile};
-use owncord_ui::components::{ChannelRowView, ParticipantMark, VoiceParticipantRow};
+use owncord_ui::components::{ChannelRowView, ParticipantMark, VoiceParticipantRow, in_group};
 use owncord_ui::kit::IconName;
 use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Key, RowFocus, Text, Theme, UserText, VirtualRows};
 use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, Right, VoiceParticipant};
 
-use super::panels::{category_key, category_row, empty_category, glyph, silence_mark};
+use super::identity::{not_decrypted_mark, shield_mark};
+use super::panels::{category_key, category_row, glyph, silence_mark};
 use super::shell::ServerShell;
-use super::{channel_moves, followed_threads, voice_person, voice_rooms};
+use super::{channel_moves, followed_threads, voice_gate, voice_person, voice_rooms};
 use row_menu::with_menu;
 
+mod bar_room;
 mod places;
 mod row_menu;
 
@@ -191,17 +192,19 @@ impl ChannelList {
         let (me, plan) = (cx.weak_entity(), Rc::new(plan));
         let list = self.rows.element(move |ix, _, cx| {
             let row = me.update(cx, |shell, cx| row(shell, &plan, ix, cx));
-            let (row, bare) = row.ok().flatten().unzip();
-            let channel =
-                |ix| (plan.rows.get(ix)).is_some_and(|r: &PlannedRow| r.channel.is_some());
-            let after = channel(ix) && ix.checked_sub(1).is_some_and(channel);
-            let bare = bare == Some(true) && channel(ix + 1);
-            spaced(row, after, bare)
+            div()
+                .w_full()
+                .children(row.ok().flatten())
+                .into_any_element()
         });
-        // Beside the bar.
-        let list = list.pb(Theme::of(cx).space.s2).pr(px(3.));
+        // No space above: a list leaves that out of where it says a row is
+        // (G-941).
+        let (room, look) = bar_room::beside(self.rows.list(), cx);
+        let list = list.pb(px(2.)).pr(room);
         vec![
             barred_list(list, &self.rows.list(), Bar::List).into_any_element(),
+            // After the list, which has its height by then.
+            look,
             self.keys.entry().into_any_element(),
         ]
     }
@@ -210,7 +213,8 @@ impl ChannelList {
     fn name_rows(&self, shell: &ServerShell, plan: &Plan, cx: &App) {
         self.keys.begin_in(self.rows.list());
         let mut lines = Vec::with_capacity(plan.rows.len());
-        let tree = shell.models.read(cx).shown_tree().read(cx);
+        let m = shell.models.read(cx);
+        let tree = m.shown_tree().read(cx);
         for (ix, row) in plan.rows.iter().enumerate() {
             let names = match (&row.channel, plan.groups.get(row.group)) {
                 (Some(channel), _) => channel_keys(shell, plan, channel, row.folded, cx),
@@ -222,7 +226,8 @@ impl ChannelList {
             };
             let room = (row.channel.as_ref()).filter(|c| !c.is_text());
             let status = plan.session.zip(room).map_or(0, |(session, c)| {
-                voice_rooms::status_key::lines(shell, session, &c.row, cx)
+                let restricted = voice_gate::restriction(m, session, c.row.id, cx).is_some();
+                voice_rooms::status_key::lines(shell, session, &c.row, cx) + usize::from(restricted)
             });
             let people = (row.channel.iter()).flat_map(|c| tree.voice_participants(c.row.id));
             let doing = people.filter(|p| p.doing.is_some()).count();
@@ -243,21 +248,6 @@ impl ChannelList {
             }
         }
     }
-}
-
-/// The space above and below a channel's row.
-const ROW_SPACE: Pixels = px(1.);
-
-/// A row of a virtual list with the space it has below another channel. The
-/// space of one overlaps that of the next, which rows of such a list do not
-/// do: `after` another one it has none above, and one with a `bare` end has
-/// some below.
-pub(super) fn spaced(row: Option<AnyElement>, after: bool, bare: bool) -> AnyElement {
-    div()
-        .w_full()
-        .when(bare, |d| d.pb(ROW_SPACE))
-        .child(div().when(after, |d| d.mt(-ROW_SPACE)).children(row))
-        .into_any_element()
 }
 
 /// Names a channel's row among the rows the keyboard goes through.
@@ -285,7 +275,7 @@ fn channel_keys(
     };
     if channel.is_text() {
         if !folded {
-            keys.extend(followed_threads::keys(shell, session, id, cx));
+            keys.extend(followed_threads::keys(shell, session, &channel.row, cx));
         }
         return keys;
     }
@@ -307,54 +297,63 @@ fn channel_keys(
     keys
 }
 
-/// Row `ix` of `plan`, and whether it ends without space of its own.
+/// Row `ix` of `plan`.
 fn row(
     shell: &ServerShell,
     plan: &Plan,
     ix: usize,
     cx: &mut Context<ServerShell>,
-) -> Option<(AnyElement, bool)> {
+) -> Option<AnyElement> {
     let planned = plan.rows.get(ix)?;
     let group = plan.groups.get(planned.group)?;
     let me = cx.weak_entity();
     let Some(channel) = &planned.channel else {
-        let tree = shell.models.read(cx).shown_tree().read(cx);
-        // Its channels may all be pinned: then it is not empty.
-        let empty = !planned.folded
-            && tree.groups().iter().all(|g| g.key != group.key)
-            && group.key != GroupKey::Pinned;
-        let below = empty.then(|| empty_category(group, cx));
-        let header = category_row(shell, plan, ix, group, planned.folded, below, &me, cx);
-        return Some((header, false));
+        return Some(category_row(
+            shell,
+            plan,
+            ix,
+            group,
+            planned.folded,
+            &me,
+            cx,
+        ));
     };
+    let grouped = category_key(group).is_some();
     let id = channel.row.id;
-    let own = channel_row(shell, plan, ix, channel, &me, cx);
+    let own = channel_row(shell, plan, (ix, grouped), channel, &me, cx);
     let own =
         channel_moves::drag_channel(shell, plan.dragging(), &group.key, &channel.row, own, &me);
-    let (all, bare) = if channel.is_text() {
+    let all = if channel.is_text() {
         let threads = (plan.session.filter(|_| !planned.folded))
-            .map(|s| followed_threads::rows(shell, ix, s, id, channel.muted, cx));
+            .map(|s| followed_threads::rows(shell, ix, s, &channel.row, channel.muted, cx));
         match threads {
             Some(threads) if !threads.is_empty() => {
-                // "N more" is their last line then.
-                let bare = threads.len() > followed_threads::MAX_ROWS;
-                (div().child(own).children(threads).into_any_element(), bare)
+                div().child(own).children(threads).into_any_element()
             }
-            _ => (own, false),
+            _ => own,
         }
     } else {
         let mut parts = vec![own];
+        parts.extend(voice_rooms::restriction(
+            shell,
+            plan.session,
+            &channel.row,
+            cx,
+        ));
         let status = voice_rooms::status_line(shell, ix, plan.session, &channel.row, &me, cx);
         parts.extend(status);
         let tree = shell.models.read(cx).shown_tree().read(cx);
         let people = tree.voice_participants(id);
-        let bare = !people.is_empty() || shell.rooms.writes(id);
         parts.extend((people.iter()).map(|p| person_row(shell, plan, ix, id, p, &me, cx)));
-        (voice_rooms::room(id, parts, me.clone(), cx), bare)
+        voice_rooms::room(id, parts, me.clone(), cx)
     };
     let dragging = plan.dragging().is_some();
     let all = channel_moves::drop_on_channel(shell, dragging, &group.key, id, all, &me, cx);
-    Some((all, bare))
+    Some(if grouped {
+        in_group(all, Theme::of(cx).colors.border_strong).into_any_element()
+    } else {
+        all
+    })
 }
 
 impl Plan {
@@ -368,11 +367,12 @@ impl Plan {
     }
 }
 
-/// The channel's own row, with its menu.
+/// The channel's own row in row `ix`, with its menu; `grouped` in a group
+/// with a name.
 fn channel_row(
     shell: &ServerShell,
     plan: &Plan,
-    ix: usize,
+    (ix, grouped): (usize, bool),
     channel: &PlannedChannel,
     me: &WeakEntity<ServerShell>,
     cx: &App,
@@ -384,6 +384,7 @@ fn channel_row(
         UserText::new(ch.name.to_string()),
         glyph(ch),
     )
+    .grouped(grouped)
     .active(plan.open == Some(id))
     .unread(channel.unread, channel.mentions)
     .muted(channel.muted)
@@ -428,6 +429,7 @@ fn person_row(
     let mut row =
         VoiceParticipantRow::new(person_key(p.user), UserText::new(name.clone()), p.speaking)
             .video(p.camera, p.live)
+            .own(plan.viewer == Some(p.user))
             .picture(session.and_then(|s| {
                 let spot = Spot("participant", p.user.get());
                 member_picture(shell.models.read(cx), s, p.user, spot, cx)
@@ -469,10 +471,19 @@ fn person_row(
         });
     }
     if let (Some(session), Some(shield)) = (session, &p.shield) {
-        let (size, shell) = (16., me);
-        row = row.end(super::identity::shield_mark(
-            shell, session, p.user, shield, size, cx,
-        ));
+        let (size, shell) = (14., me);
+        let key = shield
+            .not_decrypted
+            .then(|| not_decrypted_mark(p.user, size, cx));
+        row = row.end(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .children(key)
+                .child(shield_mark(shell, session, p.user, shield, size, cx))
+                .into_any_element(),
+        );
     }
     let row = row.into_any_element();
     voice_rooms::draggable(shell, session, id, p.user, name, row, cx)

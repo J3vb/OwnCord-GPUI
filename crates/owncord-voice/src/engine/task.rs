@@ -17,6 +17,7 @@ mod speaking;
 mod stats;
 mod stream_info;
 mod timers;
+mod unheard;
 
 pub(super) use call::LiveRoom;
 #[cfg(test)]
@@ -38,9 +39,9 @@ use std::time::Duration;
 use futures_util::FutureExt as _;
 use owncord_crypto::KeySlot;
 use owncord_voice_api::{
-    CallSecurity, DeviceSelection, DisconnectReason, EngineState, KeyRole, ShareRights, VideoStage,
-    VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOutputSender, VoiceOwner,
-    VoiceToken,
+    CallSecurity, DeviceSelection, DisconnectReason, EngineState, KeyRole, MicPreview, ShareRights,
+    VideoStage, VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOutputSender,
+    VoiceOwner, VoiceToken,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
@@ -338,15 +339,16 @@ impl EngineTask {
                     self.set_camera(on);
                 }
             }
-            VoiceDirective::SetVideoCap { owner, bps } => {
+            VoiceDirective::SetVideoRules { owner, rules } => {
                 if let Some(call) = self.call.as_mut().filter(|c| c.owner == owner) {
-                    call.video.cap = bps;
+                    call.set_video_rules(rules);
                 }
             }
             VoiceDirective::SetVideo(settings) => self.camera.settings = settings,
             VoiceDirective::SetDevices(devices) => self.select(&devices),
             VoiceDirective::SetProcessing(p) => self.audio.set_processing(&p),
-            VoiceDirective::WatchMicrophone(on) => self.audio.watch_microphone(on),
+            VoiceDirective::PreviewMicrophone(what) => self.audio.preview_microphone(what),
+            VoiceDirective::RetryMicrophone => self.audio.retry_microphone(),
             _ => {}
         }
     }
@@ -452,7 +454,7 @@ impl EngineTask {
     /// them any more.
     async fn shutdown(&mut self) {
         self.end();
-        self.audio.watch_microphone(false);
+        self.audio.preview_microphone(MicPreview::Off);
         self.camera.close().await;
         while let Some(done) = self.work.join_next().await {
             if let Ok(Done::Joined {

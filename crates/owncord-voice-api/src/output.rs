@@ -5,7 +5,7 @@ use owncord_proto::UserId;
 use std::sync::Arc;
 
 use crate::call::{EngineState, VoiceOwner, VoiceStats};
-use crate::camera::{CameraProblem, CameraState};
+use crate::camera::{CameraFlow, CameraProblem, CameraState};
 use crate::devices::{DeviceId, DeviceReport};
 use crate::rights::ShareRights;
 use crate::screen::{ScreenShareProblem, ScreenShareState, ScreenSource};
@@ -63,6 +63,10 @@ pub enum VoiceError {
     /// End-to-end encryption failed.
     #[error("voice encryption failed: {0:?}")]
     E2ee(E2eeFailure),
+    /// The call could not be joined: the key of whoever holds the call's is
+    /// not trusted, so theirs was not taken.
+    #[error("whoever holds the call's key is not trusted: {:?}", .0.trust)]
+    HolderRefused(PeerSecurity),
     /// The microphone could not be sent to the call. The engine tries again;
     /// said once per run of failures.
     #[error("the microphone could not be sent to the call")]
@@ -88,12 +92,14 @@ pub enum VoiceError {
     ScreenShare(ScreenShareProblem),
     /// The screen or window the user picked in place of another does not
     /// work, and the one before it is still shared.
-    #[error("the chosen screen cannot be shared, the one before it still is")]
+    #[error("the chosen screen is not shared, the one before it still is")]
     ScreenShareKept {
         /// The one picked.
         picked: ScreenSource,
         /// The one that is shared.
         kept: ScreenSource,
+        /// The user closed the system's dialog: nothing went wrong.
+        declined: bool,
     },
     /// A newer join replaced this one.
     #[error("superseded by a newer join")]
@@ -120,6 +126,14 @@ pub enum VoiceOutputKind {
     /// A peer that had a standing left the call. It has none until the next
     /// [`Self::Peer`], also when it is back at once.
     PeerGone(UserId),
+    /// Everyone who speaks and whose sound arrives but does not decrypt, by
+    /// user id; sent when it changes. The engine goes on asking for the key.
+    /// Empty when the call leaves [`EngineState::Connected`].
+    NotDecrypted(Arc<[UserId]>),
+    /// Whose key the call waits for before it can start, once they do not
+    /// answer; `None` when it no longer waits for anybody. A call starts with
+    /// `None`.
+    WaitsFor(Option<UserId>),
     /// Everyone who speaks in the call now, this user included, by user id;
     /// sent when it changes. A client drops it when the call leaves
     /// [`EngineState::Connected`].
@@ -138,6 +152,8 @@ pub enum VoiceOutputKind {
     /// What this client's camera does now, sent when it changes. A call
     /// starts with [`CameraState::Off`].
     Camera(CameraState),
+    /// The camera's pictures stopped going out or go out again.
+    CameraFlow(CameraFlow),
     /// Whether the media server takes no microphone from this user now
     /// (no permission to speak, the AFK channel, a moderator's mute). A
     /// call starts with `false`; sent when it changes.

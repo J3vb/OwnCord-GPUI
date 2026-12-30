@@ -4,9 +4,9 @@
 //! `Client/src/features/settings/AppearanceTab.ts`).
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, BoxShadow, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    point, prelude::FluentBuilder as _, px,
 };
 use owncord_client::settings::registry;
 use owncord_ui::message_row::{MessageRowView, RowLook};
@@ -161,10 +161,13 @@ pub(crate) fn page(
     let date = view.choice(DATE.key, DATES, window, cx);
     let date = DATE.row(date, cx);
     let own = view.own_themes.update(cx, |own, cx| own.section(cx));
-    let mut page = vec![section(Key::SettingsTheme, [tiles, accent], cx)];
+    let mut page = vec![
+        section(Key::SettingsTheme, [tiles], cx),
+        section(Key::AppearanceAccent, [accent], cx),
+        section(Key::AppearanceTextSize, [size, zoom, density], cx),
+        section(Key::AppearanceTime, [clock, date], cx),
+    ];
     page.extend(own);
-    page.push(section(Key::AppearanceTextSize, [size, zoom, density], cx));
-    page.push(section(Key::AppearanceTime, [clock, date], cx));
     page
 }
 
@@ -228,25 +231,18 @@ fn accent_row(
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(6.))
+        .gap(px(5.))
         .children(swatches)
         .child(
             div()
-                .when(!tight(cx), |d| d.ml(px(8.)))
+                .when(!tight(cx), |d| d.ml(px(7.)))
                 .child(view.accent_field.render("settings-accent-hex", window, cx)),
         );
     div()
-        .py(px(10.))
+        .py(px(12.))
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(
-            div()
-                .text_size(t.text.sm)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(c.text_normal)
-                .child(marked(Text::new(ACCENT.label).resolve(), cx)),
-        )
         .child(control)
         .child(
             div()
@@ -268,20 +264,31 @@ fn swatch(
     let c = Theme::of(cx).colors;
     let id = SharedString::from(format!("settings-accent-{name}"));
     let sel = id.to_string();
-    let focused = focus.is_focused(window);
+    let keyboard = focus.is_focused(window) && window.last_input_was_keyboard();
+    // A gap in the card's colour, then the ring.
+    let ring = |color, spread| BoxShadow {
+        color,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(spread),
+        inset: false,
+    };
+    let around = if keyboard {
+        Some(c.focus_ring)
+    } else {
+        on.then_some(c.header_primary)
+    };
     div()
         .id(id)
         .debug_selector(move || sel.clone())
         .track_focus(focus)
-        .size(px(28.))
-        .p(px(2.))
-        .rounded(px(6.))
-        .border_2()
-        .border_color(gpui::transparent_black())
-        .when(on, |d| d.border_color(c.header_primary))
-        .when(focused, |d| d.border_color(c.focus_ring))
+        .size(px(24.))
+        .rounded(Theme::of(cx).radius.sm)
+        .bg(color)
+        .when_some(around, |d, around| {
+            d.shadow(vec![ring(around, 4.), ring(c.bg_secondary, 2.)])
+        })
         .cursor_pointer()
-        .child(div().size_full().rounded(px(3.)).bg(color))
 }
 
 impl SettingsWindow {

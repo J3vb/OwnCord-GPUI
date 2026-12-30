@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `TestAppContext::offer_image`.
 use crate::{
     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
     BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, Decorations, DisplayId,
@@ -399,6 +400,11 @@ impl TestAppContext {
     /// Simulates writing to the platform clipboard
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
         self.test_platform.write_to_clipboard(item)
+    }
+
+    /// Simulates another program offering a picture that is read later.
+    pub fn offer_image(&self, image: crate::OfferedImage) {
+        self.test_platform.offered_image.replace(Some(image));
     }
 
     /// Simulates reading from the platform clipboard.

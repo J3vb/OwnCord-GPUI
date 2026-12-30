@@ -1,6 +1,6 @@
-//! The pop-outs of the main pane's channel (UI-80): a card at the top right
-//! that floats over the chat and the member list, under the button that opens
-//! it. One is open at a time. A press beside it, Escape, its close button or
+//! The pop-outs of the main pane's channel (UI-80): a card at the right that
+//! floats over the chat and the member list, under the channel's header with
+//! the button that opens it. One is open at a time. A press beside it, Escape, its close button or
 //! leaving the channel closes it.
 //!
 //! The size and the behaviour are those of J3vb/OwnCord (AGPL-3.0):
@@ -77,9 +77,21 @@ pub(super) fn spaced(ix: usize, last: bool, edge: Pixels, row: AnyElement, cx: &
 
 /// The most a pop-out takes in `window`.
 pub(super) fn most_height(window: &Window, cx: &App) -> Pixels {
-    let (size, t) = (window.viewport_size(), Theme::of(cx));
-    let between_bars = size.height - t.layout.top_bar_height - t.layout.bottom_bar_height;
-    (size.height * SHARE).min(px(HEIGHT)).min(between_bars)
+    let (size, l) = (window.viewport_size(), Theme::of(cx).layout);
+    let between_bars = size.height - l.above_panels(size) - l.below_panels();
+    (size.height * SHARE)
+        .min(px(HEIGHT))
+        .min(between_bars - l.header_height)
+}
+
+/// Where the header of the channel ends, below the bars: lower while a line
+/// stands over it.
+fn under_header(shell: &ServerShell, window: &Window, cx: &App) -> Pixels {
+    let l = Theme::of(cx).layout;
+    let buttons = shell.popout_buttons.get();
+    let end = buttons.center().y + l.header_height / 2.;
+    let top = l.above_panels(window.viewport_size()) - l.frame_gap;
+    (end - top).max(l.frame_gap + l.header_height)
 }
 
 /// What a pop-out's frame says.
@@ -119,9 +131,9 @@ pub(super) fn popout(
         .debug_selector(move || id.into())
         .track_focus(&shell.popout_focus)
         .absolute()
-        .top_0()
-        .right(t.space.s2)
-        .w(px(WIDTH).min(size.width - t.space.s2 * 2.))
+        .top(under_header(shell, window, cx))
+        .right(t.layout.frame_gap + px(1.))
+        .w(px(WIDTH).min(size.width - t.layout.frame_gap * 2.))
         .map(|d| match body {
             Body::Whole(_) => d.max_h(height),
             Body::InView(_) => d.h(height),
@@ -130,7 +142,7 @@ pub(super) fn popout(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(t.radius.lg)
+        .rounded(t.radius.panel)
         .bg(c.bg_secondary)
         .border_1()
         .border_color(c.border_strong)
@@ -194,7 +206,7 @@ pub(super) fn popout(
 }
 
 impl ServerShell {
-    /// Opens or closes `popout` (its button in the top bar). Open, it has the
+    /// Opens or closes `popout` (its button in the header). Open, it has the
     /// focus, so Escape is for it.
     pub(crate) fn toggle_popout(
         &mut self,

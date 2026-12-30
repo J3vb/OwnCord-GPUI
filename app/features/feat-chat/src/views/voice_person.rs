@@ -8,9 +8,10 @@
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    relative,
 };
 use owncord_client::types::{ChannelId, UserId};
-use owncord_ui::components::{ParticipantMark, VoiceParticipantRow};
+use owncord_ui::components::VoiceParticipantRow;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme, streamer};
 use owncord_viewmodel::{Doing, VoiceParticipant};
@@ -26,14 +27,15 @@ pub(super) fn lock(channel: ChannelId, cx: &App) -> AnyElement {
         .tooltip(tooltip(Text::new(Key::RoomLocked).resolve()))
         .child(
             icon(IconName::Lock)
-                .size(px(13.))
-                .text_color(Theme::of(cx).colors.text_muted),
+                .size(px(12.))
+                .text_color(Theme::of(cx).colors.text_faint),
         )
         .into_any_element()
 }
 
 /// `row` with what `p` plays or listens to under their name, and with the
-/// music they share: a mark on the user's `own` row, a button on another's.
+/// music they share: a note, and on another's row than the user's `own` a
+/// button.
 /// It is in row `at.1` of the channel list.
 pub(super) fn doing_and_music(
     row: VoiceParticipantRow,
@@ -54,15 +56,30 @@ pub(super) fn doing_and_music(
         }
         None => row,
     };
-    match (p.music, own) {
-        (false, _) => row,
-        (true, true) => row.mark(ParticipantMark {
-            icon: IconName::Music,
-            danger: false,
-            tooltip: Some(Key::MusicMark),
-        }),
-        (true, false) => row.end(listen(at, p.user, name, p.heard, cx)),
+    if !p.music {
+        return row;
     }
+    let row = row.first(note(p.user, cx));
+    if own {
+        row
+    } else {
+        row.first(listen(at, p.user, name, p.heard, cx))
+    }
+}
+
+/// The note on the row of `user`, who shares music.
+fn note(user: UserId, cx: &App) -> AnyElement {
+    div()
+        .id(("voice-music", user.get().unsigned_abs()))
+        .debug_selector(move || format!("voice-music-{user}"))
+        .flex_none()
+        .tooltip(tooltip(Text::new(Key::MusicMark).resolve()))
+        .child(
+            icon(IconName::Music)
+                .size(px(14.))
+                .text_color(Theme::of(cx).colors.text_muted),
+        )
+        .into_any_element()
 }
 
 /// Whether the row of `p` has the button that listens to their music.
@@ -103,13 +120,14 @@ fn listen(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(4.))
+        .gap(px(3.))
         .px(px(7.))
         .py(px(1.))
         .rounded_full()
         .border_1()
-        .text_size(t.text.xs)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_size(t.text.xxs)
+        .line_height(relative(1.2))
+        .font_weight(gpui::FontWeight::BOLD)
         .cursor_pointer();
     let pill = if on {
         (pill

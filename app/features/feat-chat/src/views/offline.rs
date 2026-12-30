@@ -1,8 +1,8 @@
 //! The offline banner (UI-07): under the channel header's top edge while a
 //! connection that was up is being won back, with the retry countdown and
 //! Retry now, before a restart the server announced, and while a filter in
-//! front of the server blocks the app (D-487). Its own view: the once-a-second countdown leaves
-//! the cached parts alone (G-781).
+//! front of the server blocks the app (D-487). Its own view: the once-a-second
+//! countdown leaves the cached parts alone (G-781).
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};

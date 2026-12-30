@@ -15,6 +15,7 @@ mod full;
 mod keyboard;
 mod mini;
 mod music;
+mod noise;
 mod own_screen;
 mod people;
 mod popout;
@@ -90,8 +91,8 @@ impl CallActions for Fake {
     fn can_share_screens(&self) -> bool {
         true
     }
-    fn desktop_picks(&self) -> Option<ScreenSource> {
-        self.screens.asked_by_the_desktop()
+    fn desktop_picks(&self, wanted: bool) -> Option<ScreenSource> {
+        self.screens.asked_by_the_desktop(wanted)
     }
     fn shareable_screens(
         &self,
@@ -211,6 +212,7 @@ struct Host {
     view: AnyView,
     preview: AnyView,
     listening: AnyView,
+    noise: AnyView,
     picker: AnyView,
     mini: AnyView,
     /// What a person's volume menu shows of what they share.
@@ -235,7 +237,8 @@ impl Render for Host {
                     .flex_none()
                     .w(px(200.))
                     .child(self.preview.clone())
-                    .child(self.listening.clone()),
+                    .child(self.listening.clone())
+                    .child(self.noise.clone()),
             )
             .child(
                 div()
@@ -329,11 +332,13 @@ impl Call {
             let (view, preview) = ((parts.view)(w, cx), (parts.preview)(w, cx));
             let picker = (parts.picker)(w, cx);
             let listening = (parts.listening)(w, cx);
+            let noise = (parts.noise)(w, cx);
             let mini = (parts.mini)(w, cx);
             cx.new(|_| Host {
                 view,
                 preview,
                 listening,
+                noise,
                 picker,
                 mini,
                 volumes: None,

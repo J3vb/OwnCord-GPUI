@@ -18,6 +18,7 @@
 mod addr;
 mod broker;
 mod error;
+mod kept;
 mod livekit;
 mod media;
 mod pins;
@@ -40,7 +41,7 @@ pub use livekit::{
     LIVEKIT_MAX_HTTP_BODY_BYTES, LIVEKIT_MAX_WS_MESSAGE_BYTES, LiveKitClients,
     livekit_clients_ready, register_livekit_clients,
 };
-pub use media::{MediaDownload, MediaKind, MediaReply};
+pub use media::{MediaDownload, MediaKind, MediaPart, MediaReply};
 pub use pins::{
     PendingCert, PinError, PinImport, PinRejected, PinSink, PinSnapshot, PinStore, fingerprint_hex,
 };

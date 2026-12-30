@@ -5,9 +5,11 @@ keys! {
     /// The share button.
     ShareButton = "Share your screen";
     /// The share button while a screen is shared.
-    ShareButtonOn = "You share your screen";
+    ShareButtonOn = "Screen share: quality, source, stop";
     /// The share button's short name.
     CallScreen = "Share";
+    /// The same while a screen is shared.
+    CallScreenStop = "Stop";
     /// The picker's title.
     ShareTitle = "Choose what to share";
     /// Who will see it.
@@ -20,16 +22,18 @@ keys! {
     ShareScreen = "Screen {number}";
     /// Until the list is there.
     ShareLooking = "Looking for screens and windows\u{2026}";
+    /// In place of the list, when the picker of Windows comes next.
+    ShareWindowsAsks = "Windows will now ask which screen or window to share. People in the call can then watch it. OwnCord only sets the quality below.";
     /// An empty tab.
     ShareNone = "Nothing to share here";
     /// In place of the large picture.
     ShareNoPicture = "No preview";
     /// A way to share.
-    ShareCrisp = "Crisp text";
+    ShareCrisp = "Crisp Text";
     /// What it is for.
     ShareCrispFor = "for text and apps";
     /// A way to share.
-    ShareSmooth = "Smooth motion";
+    ShareSmooth = "Smooth Motion";
     /// What it is for.
     ShareSmoothFor = "for games and video";
     /// A quality.
@@ -43,7 +47,7 @@ keys! {
     /// What a quality is.
     Share720 = "720p";
     /// What a quality is.
-    Share720Slow = "720p, 5 fps";
+    Share720Slow = "720p \u{b7} 5 fps";
     /// What a quality is.
     Share1080 = "1080p";
     /// What a quality is.
@@ -61,7 +65,7 @@ keys! {
     /// The card's title.
     ShareCardWindow = "You're sharing a window";
     /// The card's title.
-    ShareCardScreen = "You're sharing a screen";
+    ShareCardScreen = "You're sharing your screen";
     /// The card's title when only the desktop knows what the user picked.
     ShareCardAny = "You're sharing";
     /// On the user's own picture.
@@ -75,11 +79,11 @@ keys! {
     /// Brings it back.
     ShareShowPreview = "Show preview";
     /// The sound goes along.
-    ShareSoundOn = "Sound on";
+    ShareSoundOn = "Audio on";
     /// It will in a moment.
-    ShareSoundStarting = "Sound starting\u{2026}";
+    ShareSoundStarting = "Audio starting\u{2026}";
     /// It does not.
-    ShareSoundOff = "Sound off";
+    ShareSoundOff = "Audio off";
     /// On the card: what goes out.
     ShareSending = "Sending {height}p, {fps} fps, {rate}";
     /// The same before why it is not more.
@@ -92,14 +96,29 @@ keys! {
     ShareLimitServer = "The server allows no more than {rate}.";
     /// In place of what goes out: it rests.
     ShareUnwatched = "Nobody is watching";
+    /// Over the user's own shared screen in the call: its last line, in parts
+    /// with a dot between them.
+    OwnShareCapture = "Capture {fps} fps";
+    /// Another part: what holds the share back.
+    OwnShareNotLimited = "Not limited";
+    /// The same.
+    OwnShareCpu = "Limited by CPU";
+    /// The same.
+    OwnShareBandwidth = "Limited by bandwidth";
+    /// The same.
+    OwnShareOther = "Limited by something else";
+    /// The same.
+    OwnShareServer = "Limited by server to {value} Mbps";
+    /// A size that goes out only when somebody watches it.
+    OwnSharePaused = "{height}p paused";
     /// Switch on the card, where only the sound of everything can go along.
     ShareAllSound = "Share this PC's sound";
     /// Above the ways to share.
-    ShareModeHeading = "Mode";
+    ShareModeHeading = "Stream mode";
     /// Above the qualities.
     ShareQualityHeading = "Quality";
     /// Picks another source.
-    ShareChange = "Change";
+    ShareChange = "Change source";
     /// Ends it.
     ShareStop = "Stop sharing";
     /// Why no screen is shared.
@@ -152,6 +171,10 @@ keys! {
     ShareSetCopy = "Also send a small copy";
     /// Its note.
     ShareSetCopyDesc = "People on a slow connection get that one. Costs your PC some extra work.";
+    /// Its row, on Windows.
+    ShareSetWindowsPicker = "Use the Windows share picker";
+    /// Its note.
+    ShareSetWindowsPickerDesc = "Let Windows ask what to share, in a second window after OwnCord's quality step, instead of picking from OwnCord's own list. Turn it on if sharing from OwnCord's list doesn't work on this computer.";
     /// Its row.
     ShareSetRemember = "Remember muted streams";
     /// Its note.

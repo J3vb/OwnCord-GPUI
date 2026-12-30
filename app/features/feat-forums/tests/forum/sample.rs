@@ -247,6 +247,22 @@ pub struct Forum {
     rev: u64,
 }
 
+fn open_window(
+    cx: &mut TestAppContext,
+    size: Size<Pixels>,
+    models: &Entity<ViewModels>,
+    actions: &Rc<dyn ForumActions>,
+) -> (Entity<Host>, Entity<ForumView>, VisualTestContext) {
+    let build = cx.update(|cx| feat_forums::init(models, Rc::clone(actions), cx));
+    let (host, _, vcx) = owncord_ui::testing::open_window(cx, size, move |w, cx| {
+        let overlay = cx.new(OverlayHost::new);
+        let view = build(&overlay, w, cx);
+        cx.new(|_| Host(view, overlay))
+    });
+    let view = vcx.read_entity(&host, |h, _| h.0.clone().downcast::<ForumView>().unwrap());
+    (host, view, vcx)
+}
+
 impl Forum {
     /// The view, with the ideas forum on screen.
     pub fn open(cx: &mut TestAppContext, window: Size<Pixels>) -> Self {
@@ -277,13 +293,7 @@ impl Forum {
             posts: Rc::clone(&did),
         };
         let fake: Rc<dyn ForumActions> = Rc::new(fake);
-        let build = cx.update(|cx| feat_forums::init(&models, Rc::clone(&fake), cx));
-        let (host, _, vcx) = owncord_ui::testing::open_window(cx, window, move |w, cx| {
-            let overlay = cx.new(OverlayHost::new);
-            let view = build(&overlay, w, cx);
-            cx.new(|_| Host(view, overlay))
-        });
-        let view = vcx.read_entity(&host, |h, _| h.0.clone().downcast::<ForumView>().unwrap());
+        let (host, view, vcx) = open_window(cx, window, &models, &fake);
         let mut f = Self {
             offline: Rc::clone(&did.offline),
             view,
@@ -305,6 +315,19 @@ impl Forum {
         f.set_forum(f.board.clone());
         f.set_posts(&posts());
         f
+    }
+
+    /// The window goes to the tray and opens again, with the same models.
+    pub fn through_the_tray(&mut self, meanwhile: impl FnOnce(&mut Self)) {
+        let size = self.vcx.update(|w, _| w.viewport_size());
+        let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
+        let (host, view, vcx) = open_window(&mut self.vcx.cx, size, &models, &actions);
+        (self.host, self.view) = (host, view);
+        let mut old = std::mem::replace(&mut self.vcx, vcx);
+        old.update(|w, _| w.remove_window());
+        self.settle();
+        meanwhile(self);
+        self.settle();
     }
 
     pub fn show(&mut self) {

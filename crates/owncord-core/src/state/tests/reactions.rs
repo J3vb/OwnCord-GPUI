@@ -119,6 +119,21 @@ fn another_users_reaction_during_a_page_is_read_again_not_double_counted() {
     assert_eq!(chips(&row(&s, 50)), vec![("👍".into(), 2, false)]);
 }
 
+/// Edge case: every read of a row fails, as while the connection is away.
+#[test]
+fn a_read_given_up_leaves_its_window_to_the_next_connection() {
+    let mut s = opened();
+    s.queue_recheck(w(), mid(150));
+    let mut next = s.take_rechecks().pop();
+    assert!(next.is_some());
+    while let Some(ticket) = next {
+        assert!(!s.is_behind(w()));
+        next = s.finish_recheck(ticket, Err(())).1;
+    }
+    assert!(s.is_behind(w()));
+    assert_eq!(s.begin_fetch(w()).unwrap().recheck_from, Some(mid(101)));
+}
+
 #[test]
 fn own_reactions_and_pins_during_a_page_are_replayed_once() {
     let mut s = opened();

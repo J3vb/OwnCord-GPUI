@@ -63,12 +63,11 @@ pub(crate) struct OpenWindow {
 /// How much of the layout a window width keeps (`docs/design/UI-10.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fold {
-    /// 1280 px and wider: every panel in the layout.
+    /// Over 1200 px: every panel in the layout.
     Wide,
-    /// Below 1280 px: the member list opens as an overlay.
+    /// Up to 1200 px: the member list opens as an overlay.
     Medium,
-    /// Below 900 px: the sidebar too, behind a menu button; search is an
-    /// icon until it has the focus.
+    /// Up to 800 px: the sidebar too, behind a menu button.
     Narrow,
 }
 
@@ -76,9 +75,9 @@ impl Fold {
     /// The fold for a window `width` px wide.
     #[must_use]
     pub fn for_width(width: f32) -> Self {
-        if width >= 1280. {
+        if width > 1200. {
             Self::Wide
-        } else if width >= 900. {
+        } else if width > 800. {
             Self::Medium
         } else {
             Self::Narrow
@@ -240,9 +239,9 @@ pub struct ServerShell {
     pub(crate) volume_menu: Option<Entity<super::volume_menu::VolumeMenu>>,
     /// The clock the press budget reads (tests move it).
     clock: Rc<dyn Fn() -> std::time::Instant>,
-    /// The unread revision drawn last: only a counter change redraws the
-    /// shell, never a typing change.
-    unread_rev: u64,
+    /// The unread revision of the server drawn last: only a counter change
+    /// redraws the shell, never a typing change.
+    unread_rev: Option<owncord_viewmodel::Revision>,
     pub(crate) focus: FocusHandle,
     /// The rows of the channel list, and the keyboard on them.
     pub(crate) channel_rows: super::channel_list::ChannelList,
@@ -261,6 +260,7 @@ pub struct ServerShell {
 
 mod jump;
 mod shown;
+mod thread_chips;
 
 impl ServerShell {
     /// The shell over `models`, sending through `chat`.
@@ -275,7 +275,7 @@ impl ServerShell {
             window,
             cx,
         );
-        let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
+        let search = TextField::new(Text::new(Key::SearchMessagesPlaceholder), false, window, cx);
         let own_status = OwnStatus::new(window, cx);
         let m = models.read(cx);
         let (servers, tree, members, navigator, activity, direct) = (
@@ -335,12 +335,7 @@ impl ServerShell {
             cx.observe(&layout, |_, _, cx| cx.notify()),
             cx.observe(&forum_choices, |_, _, cx| cx.notify()),
             cx.observe(&levels, |_, _, cx| cx.notify()),
-            cx.observe(&threads, |this, _, cx| {
-                this.remeasure_thread_starters(cx);
-                this.remeasure_on_new_names(cx);
-                this.open_pending_thread(cx);
-                this.open_pending_hit(cx);
-            }),
+            Self::follow_threads(&threads, cx),
             // What had the focus is gone (a closed dialog or panel): the
             // shell takes it, so its keys keep working (D-278).
             cx.on_focus_lost(window, |this, window, cx| {
@@ -449,7 +444,8 @@ impl ServerShell {
             this.sync_halted(window, cx);
         }));
         subs.push(cx.observe(&activity, |this, activity, cx| {
-            let rev = activity.read(cx).unread_rev();
+            let session = this.models.read(cx).navigator.read(cx).session();
+            let rev = session.map(|s| activity.read(cx).counts_rev(s));
             if rev != this.unread_rev {
                 this.unread_rev = rev;
                 cx.notify();
@@ -540,10 +536,10 @@ impl ServerShell {
         subs.push(
             cx.observe_in(&voice, window, |this: &mut Self, _, window, cx| {
                 this.ask_for_join(window, cx);
+                this.show_key_review(window, cx);
             }),
         );
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
-        let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe_in(&blocks, window, |this, _, window, cx| {
             this.follow_blocks_in_pins(cx);
             this.update_placeholder(window, cx);
@@ -589,16 +585,6 @@ impl ServerShell {
                 .search()
                 .subscribe(window, cx, |_, _, _, cx| cx.notify()),
         );
-        subs.push(
-            member_rows
-                .search()
-                .on_blur(window, cx, |shell, window, cx| {
-                    if !shell.member_rows.searching(cx) {
-                        shell.member_rows.close_search(window, cx);
-                        cx.notify();
-                    }
-                }),
-        );
         let halted = super::ended::Halted::new(&models, cx);
         let mut shell = Self {
             sidebar_pane,
@@ -641,7 +627,7 @@ impl ServerShell {
             jump_list: super::search::JumpList::default(),
             jump_scroll: gpui::UniformListScrollHandle::new(),
             names,
-            search_mode: SearchMode::Jump,
+            search_mode: SearchMode::Messages,
             search_panel: None,
             search_suggest: None,
             search_short: false,
@@ -680,7 +666,7 @@ impl ServerShell {
             identity_ask: None,
             volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
-            unread_rev,
+            unread_rev: None,
             channel_rows: super::channel_list::ChannelList::new(focus.clone()),
             picked: None,
             server_tabs: RowFocus::across(),
@@ -1367,14 +1353,15 @@ impl Render for ServerShell {
             Some(p) if fold != Fold::Narrow => (Some(p), None),
             p => (None, p),
         };
+        let gap = t.layout.frame_gap;
         let overlay = |d: gpui::Div| {
             d.absolute()
                 .occlude()
-                .top_0()
-                .bottom_0()
+                .top(gap)
+                .bottom(gap)
                 .flex()
                 .shadow_lg()
-                .rounded(t.radius.lg)
+                .rounded(t.radius.panel)
         };
         if let Some(ended) = self.ended_screen(window, cx) {
             return ended;
@@ -1399,8 +1386,8 @@ impl Render for ServerShell {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .gap(t.space.s2)
-                    .px(t.space.s2)
+                    .gap(gap)
+                    .p(gap)
                     // A press beside an open list closes it, and does what it
                     // does there too. The lists and their menus are over this.
                     .when(self.members_overlay || self.sidebar_overlay, |d| {
@@ -1436,7 +1423,7 @@ impl Render for ServerShell {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "thread-overlay".into())
-                                .right(t.space.s2)
+                                .right(gap)
                                 .child(p),
                         )
                     })
@@ -1447,7 +1434,7 @@ impl Render for ServerShell {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "search-overlay".into())
-                                .right(t.space.s2)
+                                .right(gap)
                                 .child(CachedColumn::column(&self.search_pane, search_width)),
                         )
                     })
@@ -1455,7 +1442,7 @@ impl Render for ServerShell {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "member-overlay".into())
-                                .right(t.space.s2)
+                                .right(gap)
                                 .child(self.right_column(window, cx)),
                         )
                     })
@@ -1463,7 +1450,7 @@ impl Render for ServerShell {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "sidebar-overlay".into())
-                                .left(t.space.s2)
+                                .left(gap)
                                 .child(CachedColumn::column(
                                     &self.sidebar_pane,
                                     t.layout.sidebar_width,

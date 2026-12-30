@@ -1,10 +1,12 @@
 // Modified for OwnCord-GPUI (see patches/README.md): an activation token
-// another process handed over can be offered to the windows.
+// another process handed over can be offered to the windows; a picture on the
+// clipboard is read beside the UI thread (`offered_picture`).
 
 mod dispatcher;
 mod display_connection;
 mod headless;
 mod keyboard;
+mod offered_picture;
 mod platform;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 mod power;
@@ -23,6 +25,7 @@ pub use dispatcher::*;
 pub(crate) use display_connection::{Backend, DisplayConnection, select_backend};
 pub(crate) use headless::*;
 pub(crate) use keyboard::*;
+pub(crate) use offered_picture::*;
 pub(crate) use platform::*;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) use text_system::*;

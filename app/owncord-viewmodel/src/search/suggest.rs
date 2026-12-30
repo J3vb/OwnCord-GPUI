@@ -6,10 +6,11 @@
 
 use std::sync::Arc;
 
-use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, MemberRow, UserId};
+use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, UserId};
 use owncord_text::search::{FILTER_KEYS, filter_token};
 
 use crate::conversation::autocomplete::{MentionSource, MentionSuggestion, mention_suggestions};
+use crate::people::members::Member;
 
 /// Most members or channels listed for a filter.
 pub const MAX_FILTER_VALUES: usize = 6;
@@ -166,7 +167,7 @@ fn in_open_quote(before_caret: &str) -> bool {
 /// of the value.
 pub fn filter_suggestions(
     before_caret: &str,
-    members: &[Arc<MemberRow>],
+    members: &[Member],
     channels: &[Arc<ChannelRow>],
 ) -> Vec<FilterSuggestion> {
     let token = caret_token(before_caret);
@@ -192,7 +193,7 @@ pub fn filter_suggestions(
     out
 }
 
-fn members_matching(query: &str, members: &[Arc<MemberRow>]) -> Vec<FilterSuggestion> {
+fn members_matching(query: &str, members: &[Member]) -> Vec<FilterSuggestion> {
     let src = MentionSource {
         members,
         roles: &[],
@@ -251,11 +252,15 @@ fn fixed(values: &[&'static str], query: &str) -> Vec<FilterSuggestion> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use owncord_client::types::{MemberRow, PresenceRow, UserStatus};
     use proptest::prelude::*;
 
-    fn member(id: i64, username: &str, name: &str) -> Arc<MemberRow> {
-        Arc::new(MemberRow::new(UserId::new(id).unwrap(), username).with_display_name(Some(name)))
+    use super::*;
+
+    fn member(id: i64, username: &str, name: &str) -> Member {
+        let row = MemberRow::new(UserId::new(id).unwrap(), username).with_display_name(Some(name));
+        let offline = PresenceRow::new(UserStatus::Offline);
+        Member::new(&Arc::new(row), Arc::new(offline))
     }
 
     fn rows(before: &str) -> Vec<FilterSuggestion> {

@@ -21,8 +21,10 @@ use serde::Serialize;
 use crate::connection_test::{StageDetail, StageStatus, TestStage};
 use crate::voice::CallStatus;
 
+mod camera;
 mod link;
 
+pub use camera::{CameraNow, Encoder, Limitation, Track};
 pub use link::{Link, LinkWhy};
 
 /// Events kept in memory.
@@ -103,7 +105,7 @@ impl CallTrouble {
     pub fn of(error: &VoiceError) -> Self {
         match error {
             VoiceError::Connect => Self::Connect,
-            VoiceError::E2ee(_) => Self::Encryption,
+            VoiceError::E2ee(_) | VoiceError::HolderRefused(_) => Self::Encryption,
             VoiceError::Microphone => Self::Microphone,
             VoiceError::HeldElsewhere => Self::Elsewhere,
             _ => Self::Other,
@@ -213,6 +215,26 @@ pub enum Event {
         kind: Device,
         /// How it does now.
         now: DeviceNow,
+    },
+    /// The camera is on and watched, and sends no pictures.
+    #[serde(rename = "camera.stalled")]
+    CameraStalled(CameraNow),
+    /// It sends pictures again.
+    #[serde(rename = "camera.resumed")]
+    CameraResumed {
+        /// How it is sent.
+        #[serde(flatten)]
+        now: CameraNow,
+        /// For how long it sent none.
+        gap_ms: u64,
+    },
+    /// It is sent in more or fewer sizes than before.
+    #[serde(rename = "track.layers_changed")]
+    CameraLayers {
+        /// Which track, as in the current client's log.
+        source: Track,
+        /// In how many; `0`: nobody watches.
+        active_layers: u32,
     },
     /// A step of the connection test ended.
     #[serde(rename = "test.step")]

@@ -1,0 +1,271 @@
+{
+"cases": [
+[
+"js",
+"const a = `multi\nline ${x}` + 'it\\'s'; /* open"
+],
+[
+"JavaScript",
+"async function f(){ return await import(\"x\") } // tail"
+],
+[
+"typescript",
+"interface A<T> { readonly id: number; kind: 'a' | 'b' }\nconst n = 1_000.5e-3n;"
+],
+[
+"ts",
+"0x 0xFF 0b10 0o7 1.2.3 1. .5 1e 1e+ 12px $dollar _x1"
+],
+[
+"go",
+"func main() {\n\tfmt.Println(`raw\nstring`, 'r', 42) // ok\n}"
+],
+[
+"py",
+"def f(x):\n    \"\"\"doc\n    string\"\"\"\n    return f'{x}' + rb\"b\" # c\n'''open"
+],
+[
+"rust",
+"fn main() { let c = 'a'; let l: &'static str = r#\"raw \"q\" here\"#; println!(\"{c}\\\n\"); }\n'\ud83d\ude00' '\\''"
+],
+[
+"json",
+"{\"a\": [1, -2.5e3, true, false, null], \"b\\\"\": \"\"}"
+],
+[
+"bash",
+"#!/bin/sh\nfor f in *.txt; do echo \"$f ${HOME} $1 $? ${open\"; done # end"
+],
+[
+"css",
+"@media screen { .a-b:hover { margin : -0.5em 0 !important; color: #fff; width: 100vmin; } }\n#abcd1234f #ab #abcde_"
+],
+[
+"html",
+"<!DOCTYPE html>\n<!-- note -->\n<div class=\"a\" data-x='b'></div>\n<svg:path/> < 3 <!-- open"
+],
+[
+"xml",
+"<!doctype x><a:b-c d=\"e\">text</a:b-c>"
+],
+[
+"c",
+"#include <stdio.h>\n  # define X 1\nint main(void) { return 0; /* c */ }"
+],
+[
+"cpp",
+"template <typename T> class A : public B { auto f() -> std::string; };"
+],
+[
+"java",
+"String s = \"\"\"\n  text\"\"\";\nvar x = 'c'; \"\"\"open"
+],
+[
+"c#",
+"var p = @\"C:\\a \"\"b\"\" \nc\"; // x\nasync Task F() => await G(); @\"open"
+],
+[
+"sql",
+"SELECT * FROM t WHERE a = 'it''s' AND b LIKE \"c\" -- d\n/* e */ Order By 1;"
+],
+[
+"yaml",
+"# top\nname: don't\nlist: [ 'a', 'b''c' ]\n- key.with/dots: \"v\" #c\nurl: http://x#frag\nk:v\n  'q': 1 , 'r'"
+],
+[
+"diff",
+"diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n a-b+c\n---\n+++\r\n--x"
+],
+[
+"ansi",
+"\u001b[1;4;31;44mbold\u001b[22mstill\u001b[24;39;49m plain\u001b[0m"
+],
+[
+"ansi",
+"a\u001b[38;5;196mb\u001b[48;2;1;2;3mc\u001b[38;31md\u001b[2Je\u001b[mf\u001bg\u001b[31"
+],
+[
+"ansi",
+"\u001b[31mred\u001b[31m still red\u001b\u001b[;32m;green\u001b[999999999999m\u001b[031m!"
+],
+[
+"text",
+"const x = 1 // no language"
+],
+[
+"constructor",
+"let x"
+],
+[
+"md",
+"# title"
+]
+],
+"pieces": {
+"any": [
+" ",
+" ",
+"\n",
+"\n",
+"\t",
+"a",
+"b",
+"r",
+"f",
+"u",
+"x",
+"1",
+"0",
+".",
+"_",
+"-",
+"+",
+"*",
+"/",
+"\\",
+"\"",
+"'",
+"`",
+"#",
+"$",
+"{",
+"}",
+"[",
+"]",
+"(",
+")",
+":",
+",",
+";",
+"=",
+"<",
+">",
+"!",
+"@",
+"%",
+"&",
+"|",
+"e",
+"\u00e9",
+"\ud83d\ude00",
+"\r",
+"\u2028",
+"\u00a0"
+],
+"js": [
+"//",
+"/*",
+"*/",
+"const",
+"if",
+"0x",
+"e+"
+],
+"ts": [
+"type",
+"number",
+"//",
+"/*"
+],
+"go": [
+"func",
+"//",
+"/*",
+"*/"
+],
+"py": [
+"\"\"\"",
+"'''",
+"def",
+"rb",
+"fr"
+],
+"rs": [
+"r#",
+"\"#",
+"let",
+"'a'",
+"b'"
+],
+"json": [
+"true",
+"null",
+"\":"
+],
+"sh": [
+"${",
+"done",
+"$x",
+"echo"
+],
+"css": [
+"@media",
+"!important",
+"#fff",
+"margin:",
+"px",
+"vm",
+"ms"
+],
+"html": [
+"<!--",
+"-->",
+"<!DOCTYPE",
+"</",
+"<a"
+],
+"c": [
+"#include",
+"# ",
+"int",
+"//"
+],
+"cpp": [
+"#if",
+"class",
+"/*"
+],
+"java": [
+"\"\"\"",
+"class"
+],
+"cs": [
+"@\"",
+"\"\"",
+"var"
+],
+"sql": [
+"--",
+"''",
+"SELECT",
+"Or"
+],
+"yaml": [
+"true",
+": ",
+"- ",
+"key:",
+"# "
+],
+"diff": [
+"\n+",
+"\n-",
+"\n@@",
+"+++",
+"---",
+"index ",
+"diff --git "
+],
+"ansi": [
+"\u001b",
+"\u001b[",
+"\u001b[31m",
+"\u001b[0m",
+"38;5;",
+"1;",
+"4",
+"m",
+"J"
+]
+}
+}

@@ -27,7 +27,7 @@ env:
   RUST_BACKTRACE: short
 
 jobs:
-  # The long jobs are left out for a draft (`ci-ok` stays red, so it can't
+  # The long jobs are left out for a draft (it gets no `ci-ok`, so it can't
   # merge) and for a tree this PR already passed with: after the PR below it
   # merges, a stacked PR takes main in and holds the same files as before.
   # Performance and interop also run only when their files changed (D-460).
@@ -115,11 +115,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           packages: app
-          also: xvfb pipewire pipewire-bin gstreamer1.0-pipewire
+          also: xvfb pipewire pipewire-bin gstreamer1.0-pipewire pulseaudio
           webrtc: "true"
           components: rustfmt,clippy
           cache: ${{ matrix.part != 'clippy' }}
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         if: matrix.part != 'clippy'
         with:
           tool: cargo-nextest@0.9.154
@@ -199,7 +199,7 @@ jobs:
         with:
           go-version: "1.26"
           cache: false
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-deny@0.22.3,cargo-shear@1.14.1,zizmor@1.33.1
       # `go install` verifies a module against the Go checksum database.
@@ -351,7 +351,11 @@ jobs:
     uses: ./.github/workflows/interop.yml
 
   ci-ok:
-    name: ci-ok
+    # Branch protection waits for a check named `ci-ok`. On a draft this job has
+    # another name, so a draft whose short checks pass is not red and is still
+    # held back. Skipping the job there would not do: a skipped check counts as
+    # passed.
+    name: ${{ needs.plan.outputs.mode == 'draft' && 'Draft, short checks only' || 'ci-ok' }}
     # Not for a run that a newer push replaced: it would wait for a machine, and
     # the new run for it.
     if: ${{ !cancelled() }}
@@ -369,15 +373,15 @@ jobs:
           SHORT: ${{ needs.plan.result }} ${{ needs.checks.result }}
         run: |
           echo "mode: $MODE; long jobs: $LONG; short jobs: $SHORT"
-          if [ "$MODE" = "draft" ]; then
-            echo "A draft runs the short checks only. Mark it ready to run the rest."
-            exit 1
-          fi
-          want=success
-          if [ "$MODE" = "passed" ]; then want=skipped; fi
           for r in $SHORT; do
             if [ "$r" != "success" ]; then echo "a required job did not succeed"; exit 1; fi
           done
+          if [ "$MODE" = "draft" ]; then
+            echo "::notice::A draft runs the short checks only. Mark it ready to run the rest."
+            exit 0
+          fi
+          want=success
+          if [ "$MODE" = "passed" ]; then want=skipped; fi
           for r in $LONG; do
             if [ "$r" != "$want" ]; then echo "a required job did not succeed"; exit 1; fi
           done

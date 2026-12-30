@@ -14,7 +14,7 @@ use gpui::{
 };
 use owncord_client::types::{
     ActionOutcome, Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow,
-    PostingLock, RowState, SessionId, WindowKey, WsErrorCode, affordances, message_too_long,
+    PostingLock, RowState, SessionId, WsErrorCode, affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
 use owncord_ui::errors::refusal;
@@ -704,33 +704,6 @@ impl ServerShell {
             }
             None => false,
         }
-    }
-
-    /// The starter rows of the open channel draw a thread chip (UI-31)
-    /// whose lines follow the thread set: measure them again.
-    pub(crate) fn remeasure_thread_starters(&mut self, cx: &mut Context<Self>) {
-        let Some(open) = self.open.as_ref() else {
-            return;
-        };
-        let keys: Vec<_> = self
-            .models
-            .read(cx)
-            .open_window(WindowKey(open.channel))
-            .map(|w| {
-                w.read(cx)
-                    .rows()
-                    .iter()
-                    .filter(|r| r.row.thread.is_some())
-                    .map(|r| r.row.key)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let list = open.list.clone();
-        list.update(cx, |l: &mut MessageList, cx| {
-            for key in keys {
-                l.remeasure_key(key, cx);
-            }
-        });
     }
 
     /// The right-click menu of the main pane's `row` (UI-25).

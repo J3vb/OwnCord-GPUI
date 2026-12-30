@@ -5,7 +5,8 @@
 //! caller builds from checked parts, written atomically, evicted least
 //! recently used first past the byte cap (use order within a run; write
 //! order across restarts). The directory is created by the first write, not
-//! by opening, so opening a cache never brings back a removed folder.
+//! by opening, so opening a cache never brings back a removed folder. The
+//! blobs already there are listed by [`BlobCache::list`] or the first use.
 //! Sign-out and forget remove the account's directory;
 //! [`BlobCache::close`] first, so no write that was under way can create it
 //! again.
@@ -14,9 +15,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::atomic::{read_capped, remove_dir_if_present, write_atomic};
+use crate::atomic::{read_capped, remove_dir_if_present, write_atomic_unsynced};
 use crate::error::{PersistError, io_err};
-use crate::paths::AppPaths;
+use crate::paths::{AppPaths, ensure_dir};
 
 /// The folder of the blob cache inside an account's cache folder.
 pub const BLOBS_DIR: &str = "blobs";
@@ -43,6 +44,13 @@ pub fn valid_blob_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Whether `bytes` end as a file does whose last part never reached the disk
+/// before a power cut: empty, or filled up with zeros. A few whole pictures
+/// end so too; those are fetched once more per run.
+fn torn(bytes: &[u8]) -> bool {
+    bytes.iter().rev().take(16).all(|b| *b == 0)
 }
 
 /// Deletes the blobs in `dir`; other files and links stay. A missing folder
@@ -121,11 +129,15 @@ pub(crate) fn account_folders(root: &Path) -> (Vec<PathBuf>, bool) {
 struct Meta {
     size: u64,
     tick: u64,
+    /// Written since the cache opened, so not cut off by a power cut.
+    fresh: bool,
 }
 
 #[derive(Debug, Default)]
 struct Index {
     open: bool,
+    /// The blobs of earlier runs are in it.
+    listed: bool,
     used: u64,
     tick: u64,
     entries: HashMap<String, Meta>,
@@ -145,79 +157,125 @@ pub struct BlobCache {
     dir: PathBuf,
     cap: u64,
     index: Mutex<Index>,
-    /// Held across a write, so reads never wait on a disk sync and
+    /// Held across a write, so reads never wait on the disk and
     /// [`BlobCache::close`] waits for a write under way.
     writing: Mutex<Writing>,
 }
 
+/// The blobs in `dir`, oldest first, after deleting temp files a crash left
+/// and the oldest blobs past `cap`. A missing folder is empty; it is not
+/// created here.
+fn list_blobs(dir: &Path, cap: u64) -> Result<Index, PersistError> {
+    let mut found: Vec<(String, u64, std::time::SystemTime)> = Vec::new();
+    match std::fs::read_dir(dir) {
+        Ok(list) => {
+            for entry in list.flatten() {
+                if found.len() >= MAX_INDEXED {
+                    break;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let Ok(meta) = entry.metadata() else { continue };
+                if !meta.is_file() {
+                    continue;
+                }
+                if name.starts_with('.') && name.ends_with(".tmp") {
+                    let _ = std::fs::remove_file(entry.path());
+                    continue;
+                }
+                if !valid_blob_key(&name) {
+                    continue;
+                }
+                let at = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                found.push((name, meta.len(), at));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io_err(dir)(e)),
+    }
+    // Newest first: keep what fits, delete the rest in one pass.
+    found.sort_by_key(|(_, _, at)| std::cmp::Reverse(*at));
+    let mut kept = Vec::with_capacity(found.len());
+    let mut used = 0u64;
+    for (name, size, _) in found {
+        if used.saturating_add(size) > cap {
+            let _ = std::fs::remove_file(dir.join(&name));
+        } else {
+            used = used.saturating_add(size);
+            kept.push((name, size));
+        }
+    }
+    let mut index = Index {
+        open: true,
+        listed: true,
+        used,
+        ..Index::default()
+    };
+    for (name, size) in kept.into_iter().rev() {
+        index.tick = index.tick.saturating_add(1);
+        let tick = index.tick;
+        let fresh = false;
+        index.entries.insert(name, Meta { size, tick, fresh });
+    }
+    Ok(index)
+}
+
 impl BlobCache {
-    /// Opens the cache in `dir` with a cap of `cap` bytes, indexing the
-    /// blobs already there oldest first and deleting temp files a crash
-    /// left. A missing directory is an empty cache; it is not created here.
+    /// Opens the cache in `dir` with a cap of `cap` bytes and lists the
+    /// blobs already there.
+    ///
+    /// # Errors
+    ///
+    /// As [`BlobCache::list`].
+    pub fn open(dir: PathBuf, cap: u64) -> Result<Self, PersistError> {
+        let cache = Self::unlisted(dir, cap);
+        cache.list()?;
+        Ok(cache)
+    }
+
+    /// The cache in `dir` without looking at the folder, for a caller that
+    /// must not wait: call [`BlobCache::list`] off its thread. A use before
+    /// that lists, or waits for the listing under way.
+    pub fn unlisted(dir: PathBuf, cap: u64) -> Self {
+        Self {
+            dir,
+            cap: cap.max(1),
+            index: Mutex::new(Index {
+                open: true,
+                ..Index::default()
+            }),
+            writing: Mutex::default(),
+        }
+    }
+
+    /// Lists the blobs of earlier runs unless that was done or the cache is
+    /// closed. When it fails the cache is closed.
     ///
     /// # Errors
     ///
     /// [`PersistError::Io`] when the directory exists but cannot be listed.
-    pub fn open(dir: PathBuf, cap: u64) -> Result<Self, PersistError> {
-        let cap = cap.max(1);
-        let mut found: Vec<(String, u64, std::time::SystemTime)> = Vec::new();
-        match std::fs::read_dir(&dir) {
-            Ok(list) => {
-                for entry in list.flatten() {
-                    if found.len() >= MAX_INDEXED {
-                        break;
-                    }
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    let Ok(meta) = entry.metadata() else { continue };
-                    if !meta.is_file() {
-                        continue;
-                    }
-                    if name.starts_with('.') && name.ends_with(".tmp") {
-                        let _ = std::fs::remove_file(entry.path());
-                        continue;
-                    }
-                    if !valid_blob_key(&name) {
-                        continue;
-                    }
-                    let at = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-                    found.push((name, meta.len(), at));
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(io_err(&dir)(e)),
+    pub fn list(&self) -> Result<(), PersistError> {
+        self.listed(&mut self.lock_as_is())
+    }
+
+    fn listed(&self, index: &mut Index) -> Result<(), PersistError> {
+        if index.open && !index.listed {
+            // Closed unless the listing says otherwise.
+            *index = Index::default();
+            *index = list_blobs(&self.dir, self.cap)?;
         }
-        // Newest first: keep what fits, delete the rest in one pass.
-        found.sort_by_key(|(_, _, at)| std::cmp::Reverse(*at));
-        let mut kept = Vec::with_capacity(found.len());
-        let mut used = 0u64;
-        for (name, size, _) in found {
-            if used.saturating_add(size) > cap {
-                let _ = std::fs::remove_file(dir.join(&name));
-            } else {
-                used = used.saturating_add(size);
-                kept.push((name, size));
-            }
-        }
-        let mut index = Index {
-            open: true,
-            used,
-            ..Index::default()
-        };
-        for (name, size) in kept.into_iter().rev() {
-            index.tick = index.tick.saturating_add(1);
-            let tick = index.tick;
-            index.entries.insert(name, Meta { size, tick });
-        }
-        Ok(Self {
-            dir,
-            cap,
-            index: Mutex::new(index),
-            writing: Mutex::default(),
-        })
+        Ok(())
+    }
+
+    fn lock_as_is(&self) -> MutexGuard<'_, Index> {
+        self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Index> {
-        self.index.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut index = self.lock_as_is();
+        if let Err(e) = self.listed(&mut index) {
+            tracing::warn!(error = %e, "the picture cache was not read: nothing is kept on disk");
+        }
+        index
     }
 
     fn path(&self, key: &str) -> PathBuf {
@@ -229,18 +287,19 @@ impl BlobCache {
         if !valid_blob_key(key) {
             return None;
         }
-        let seen = {
+        let (seen, fresh) = {
             let mut index = self.lock();
             if !index.open {
                 return None;
             }
             index.tick = index.tick.saturating_add(1);
             let tick = index.tick;
-            index.entries.get_mut(key)?.tick = tick;
-            tick
+            let meta = index.entries.get_mut(key)?;
+            meta.tick = tick;
+            (tick, meta.fresh)
         };
         match read_capped(&self.path(key), MAX_BLOB_BYTES) {
-            Ok(Some(bytes)) => Some(bytes),
+            Ok(Some(bytes)) if fresh || !torn(&bytes) => Some(bytes),
             _ => {
                 // Dropped only if no newer use or write replaced the entry
                 // meanwhile.
@@ -263,7 +322,7 @@ impl BlobCache {
     /// # Errors
     ///
     /// [`PersistError::Io`] or [`PersistError::Permissions`] when the
-    /// directory cannot be created, or as [`write_atomic`].
+    /// directory cannot be created, or as [`write_atomic_unsynced`].
     pub fn put(&self, key: &str, bytes: &[u8]) -> Result<(), PersistError> {
         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if !valid_blob_key(key) || size > MAX_BLOB_BYTES || size > self.cap / 8 {
@@ -275,25 +334,19 @@ impl BlobCache {
         }
         // `close` waits on `writing`, so the folder cannot be removed
         // between this check and the write.
-        // Restricting walks the whole folder on Windows: once is enough,
-        // and again when the folder had to be made anew.
-        let made = !self.dir.is_dir();
-        std::fs::create_dir_all(&self.dir).map_err(io_err(&self.dir))?;
-        writing.restricted &= !made;
+        // Once is enough, and again when the folder had to be made anew.
+        writing.restricted &= self.dir.is_dir();
         if !writing.restricted {
-            owncord_platform::restrict_to_owner(&self.dir).map_err(|source| {
-                PersistError::Permissions {
-                    file: crate::error::file_name(&self.dir),
-                    source,
-                }
-            })?;
+            ensure_dir(&self.dir)?;
             writing.restricted = true;
         }
-        write_atomic(&self.path(key), bytes)?;
+        write_atomic_unsynced(&self.path(key), bytes)?;
         let mut index = self.lock();
         index.tick = index.tick.saturating_add(1);
         let tick = index.tick;
-        if let Some(old) = index.entries.insert(key.to_owned(), Meta { size, tick }) {
+        let fresh = true;
+        let meta = Meta { size, tick, fresh };
+        if let Some(old) = index.entries.insert(key.to_owned(), meta) {
             index.used = index.used.saturating_sub(old.size);
         }
         index.used = index.used.saturating_add(size);
@@ -354,7 +407,7 @@ impl BlobCache {
     /// before removing the account's directory.
     pub fn close(&self) {
         {
-            let mut index = self.lock();
+            let mut index = self.lock_as_is();
             index.open = false;
             index.entries.clear();
             index.used = 0;
@@ -404,6 +457,39 @@ mod tests {
         let c = BlobCache::open(dir, 1024).unwrap();
         assert_eq!(c.used(), 5);
         assert_eq!(c.get("a").as_deref(), Some(&b"hello"[..]));
+    }
+
+    /// A use that comes before the listing sees the blobs of earlier runs.
+    #[test]
+    fn a_cache_not_listed_yet_answers_as_a_listed_one() {
+        let t = temp();
+        let dir = t.path().join("blobs");
+        BlobCache::open(dir.clone(), 1024)
+            .unwrap()
+            .put("a", b"hello")
+            .unwrap();
+        let c = BlobCache::unlisted(dir, 1024);
+        c.put("b", b"new").unwrap();
+        assert_eq!(c.get("a").as_deref(), Some(&b"hello"[..]));
+        c.list().unwrap();
+        assert_eq!(c.used(), 8, "both, each once");
+        assert_eq!(c.get("b").as_deref(), Some(&b"new"[..]));
+    }
+
+    /// Edge case: a sign-out closes the cache before it was listed. Its
+    /// folder may be going, so nothing in it is touched any more.
+    #[test]
+    fn a_cache_closed_before_it_was_listed_leaves_the_folder_alone() {
+        let t = temp();
+        let left = t.path().join(".cut.tmp");
+        std::fs::write(&left, b"x").unwrap();
+        let c = BlobCache::unlisted(t.path().to_path_buf(), 1024);
+        c.close();
+        c.list().unwrap();
+        assert_eq!(c.get("a"), None);
+        c.put("a", b"hello").unwrap();
+        assert!(left.exists(), "a listing deletes such a file");
+        assert!(!t.path().join("a").exists());
     }
 
     #[test]
@@ -477,6 +563,28 @@ mod tests {
         assert_eq!(c.used(), 0);
     }
 
+    /// Edge case: the power went before a picture was on the disk. It reads
+    /// as missing, so it is fetched again instead of failing to show.
+    #[test]
+    fn a_blob_a_power_cut_left_torn_is_dropped() {
+        let t = temp();
+        let dir = t.path().join("blobs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut half = b"GIF89a".to_vec();
+        half.resize(5_000, 0);
+        for (key, bytes) in [("empty", &[][..]), ("half", &half), ("zero", &[0; 9])] {
+            std::fs::write(dir.join(key), bytes).unwrap();
+        }
+        let c = BlobCache::open(dir.clone(), 1024 * 1024).unwrap();
+        for key in ["empty", "half", "zero"] {
+            assert_eq!(c.get(key), None, "{key}");
+            assert!(!dir.join(key).exists(), "{key}");
+        }
+        assert_eq!(c.used(), 0);
+        c.put("half", &half).unwrap();
+        assert_eq!(c.get("half"), Some(half), "written in this run: whole");
+    }
+
     #[test]
     fn a_clear_empties_the_folder_and_the_cache_goes_on() {
         let t = temp();
@@ -545,7 +653,7 @@ mod tests {
         std::fs::write(dir.join(".a.x1y2.tmp"), b"half").unwrap();
         for (k, at) in [("old", 1_000), ("mid", 2_000), ("new", 3_000)] {
             let f = dir.join(k);
-            std::fs::write(&f, [0u8; 100]).unwrap();
+            std::fs::write(&f, [1u8; 100]).unwrap();
             let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
             std::fs::File::options()
                 .write(true)

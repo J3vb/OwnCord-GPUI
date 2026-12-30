@@ -93,6 +93,9 @@ fn log_out_forgets_the_saved_sign_in_once(cx: &mut TestAppContext) {
     assert_eq!(saved[0].remembered, None);
     assert!(!saved[0].auto_login);
     assert!(s.backend.client.live_sign_ins() == 0);
+    // The rest of the log out runs beside the app. Until it is over it may
+    // clear a sign-in saved after it.
+    wait_for(cx, |_| s.backend.profiles.leftovers().is_empty());
     // The server stays in the list; a second press finds nothing.
     s.backend
         .profiles

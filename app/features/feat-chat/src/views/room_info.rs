@@ -3,7 +3,8 @@
 //! and the member column that holds it (G-781). A short window has room for one line of it.
 //!
 //! What it says follows J3vb/OwnCord (AGPL-3.0)
-//! `Client/src/features/deck/roomInfoPanel.ts`.
+//! `Client/src/features/deck/roomInfoPanel.ts`, its look
+//! `Client/src/styles/app/room-info.css`.
 
 use gpui::{
     App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -12,11 +13,11 @@ use gpui::{
 };
 use owncord_client::types::VoiceQuality;
 use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::voice::{joined, room_security, room_users};
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{CallFailure, PanelPhase, RoomInfo, StreamKind, ViewModels};
+use owncord_viewmodel::{CallQuality, RoomInfo, StreamKind, ViewModels};
 
 use super::ping::quality_look;
-use super::voice::{PhaseTone, phase_text, tone_color};
 
 /// A window this tall or less shows one line.
 const SHORT: Pixels = px(600.);
@@ -57,57 +58,20 @@ impl RoomInfoView {
     }
 }
 
-/// The colour of [`security`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shield {
-    /// Somebody's key is not trusted.
-    Blocked,
-    /// Somebody's new key is not confirmed.
-    NewKey,
-    /// As the call itself.
-    Call(PhaseTone),
-}
-
-impl Shield {
-    fn color(self, cx: &App) -> Hsla {
-        let c = Theme::of(cx).colors;
-        match self {
-            Self::Blocked => c.text_danger,
-            Self::NewKey => c.text_warning,
-            Self::Call(tone) => tone_color(tone, cx),
-        }
+/// The dot of the connection's quality.
+fn quality_dot(quality: CallQuality, cx: &App) -> Hsla {
+    let c = Theme::of(cx).colors;
+    match quality {
+        CallQuality::Good => c.green,
+        CallQuality::Fair => c.yellow,
+        CallQuality::Poor | CallQuality::Bad => c.red,
     }
-}
-
-/// How the call is secured, or whose key needs a look.
-fn security(info: &RoomInfo) -> (Text, Shield) {
-    let phase = info.phase;
-    let count = |key, n: usize| Text::new(key).arg("count", n.to_string());
-    if phase == PanelPhase::Connected && info.blocked > 0 {
-        return (count(Key::RoomInfoBlocked, info.blocked), Shield::Blocked);
-    }
-    if phase == PanelPhase::Connected && info.new_keys > 0 {
-        return (count(Key::RoomInfoNewKey, info.new_keys), Shield::NewKey);
-    }
-    let (key, tone) = phase_text(phase);
-    let key = match phase {
-        PanelPhase::Failed(CallFailure::NotSecured) => Key::RoomInfoUnsecured,
-        PanelPhase::Failed(_) => Key::VoiceDisconnected,
-        PanelPhase::Connected => Key::VoiceSecured,
-        _ => key,
-    };
-    (Text::new(key), Shield::Call(tone))
 }
 
 fn ping_text(ms: u32) -> SharedString {
     Text::new(Key::VoicePing)
         .arg("ms", ms.to_string())
         .resolve()
-}
-
-/// The parts of a value on one line.
-fn joined(parts: &[SharedString]) -> SharedString {
-    parts.join(" \u{b7} ").into()
 }
 
 fn sound_text(info: &RoomInfo) -> Option<SharedString> {
@@ -171,7 +135,7 @@ fn row(
         .gap(t.space.s2)
         .child(
             div()
-                .w(px(70.))
+                .w(px(66.))
                 .flex_none()
                 .font_family(MONO_FONT)
                 .text_size(t.text.xs)
@@ -185,7 +149,7 @@ fn row(
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(4.))
                 .text_size(t.text.sm)
                 .text_color(if known { c.text_normal } else { c.text_muted })
                 .when_some(color.filter(|_| known), |d, color| {
@@ -208,7 +172,7 @@ impl Render for RoomInfoView {
         let t = *Theme::of(cx);
         let c = t.colors;
         let short = window.viewport_size().height <= SHORT;
-        let (secure, shield) = security(info);
+        let (secure, shield) = room_security(info);
         let (secure, secure_color) = (secure.resolve(), shield.color(cx));
         let title = match short {
             true => info.name.clone().into(),
@@ -242,27 +206,28 @@ impl Render for RoomInfoView {
             .debug_selector(|| "room-info".into())
             .flex_none()
             .px(px(12.))
-            .pb(t.space.s2)
+            .pb(if short { t.space.s2 } else { t.space.s1 })
             .border_t_1()
             .border_color(c.border)
             .child(head);
         if short {
-            let mut line = vec![users, secure];
+            let mut line = vec![room_users(info), secure];
             line.extend(info.ping_ms.map(ping_text));
             return block
                 .child(
                     div()
                         .debug_selector(|| "room-info-line".into())
+                        .h(px(22.))
                         .truncate()
                         .text_size(t.text.sm)
+                        .line_height(px(22.))
                         .text_color(c.text_normal)
                         .child(joined(&line)),
                 )
                 .into_any_element();
         }
-        let look = info.quality.map(|q| quality_look(q, cx));
-        let quality = look.map(|(_, word)| {
-            let mut parts = vec![Text::new(word).resolve()];
+        let quality = info.quality.map(|q| {
+            let mut parts = vec![Text::new(quality_look(q, cx).1).resolve()];
             parts.extend(info.ping_ms.map(ping_text));
             if info.loss_percent > 0 {
                 let percent = info.loss_percent.to_string();
@@ -276,6 +241,7 @@ impl Render for RoomInfoView {
         });
         let none = Key::RoomInfoNotKnown;
         block
+            .child(div().h(t.space.s1))
             .child(row(
                 "room-info-users",
                 Key::RoomInfoUsers,
@@ -303,7 +269,7 @@ impl Render for RoomInfoView {
             .child(row(
                 "room-info-quality",
                 Key::RoomInfoQuality,
-                look.map(|(color, _)| color),
+                info.quality.map(|q| quality_dot(q, cx)),
                 quality,
                 Key::RoomInfoNotMeasured,
                 cx,
@@ -324,6 +290,9 @@ impl Render for RoomInfoView {
 mod tests {
     use std::sync::Arc;
 
+    use owncord_ui::voice::{PhaseTone, RoomShield as Shield, room_security as security};
+    use owncord_viewmodel::{CallFailure, PanelPhase};
+
     use super::*;
 
     fn info(
@@ -337,6 +306,7 @@ mod tests {
             sound,
             phase: PanelPhase::Connected,
             blocked: 0,
+            not_decrypted: 0,
             new_keys: 0,
             quality: None,
             ping_ms: None,
@@ -381,7 +351,7 @@ mod tests {
     #[test]
     fn each_state_of_the_encryption_has_its_words() {
         use {CallFailure as F, PanelPhase as P, PhaseTone as T};
-        let (red, amber) = (Shield::Blocked, Shield::NewKey);
+        let (red, amber) = (Shield::Blocked, Shield::Look);
         let call = Shield::Call;
         for (phase, blocked, new_keys, key, shield) in [
             (P::Connected, 0, 0, Key::VoiceSecured, call(T::Good)),
@@ -439,5 +409,14 @@ mod tests {
             };
             assert_eq!(security(&now), (text, shield), "{now:?}");
         }
+        let mut now = RoomInfo {
+            not_decrypted: 2,
+            new_keys: 1,
+            ..info(None, &[])
+        };
+        let says = |now: &RoomInfo| security(now).0.resolve().to_string();
+        assert_eq!(says(&now), "Not decrypted (2)");
+        now.blocked = 1;
+        assert_eq!(says(&now), "Blocked (1)");
     }
 }

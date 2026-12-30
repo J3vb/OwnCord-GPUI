@@ -11,13 +11,11 @@ pub enum ChannelGlyph {
     Text,
     /// A megaphone: an announcement channel.
     Announcement,
-    /// A speech bubble: a forum.
+    /// Two speech bubbles: a forum.
     Forum,
     /// A speaker.
     Voice,
-    /// A moon: the server moves idle people here.
-    Afk,
-    /// Two speech bubbles: a followed thread, drawn smaller and indented
+    /// A speech bubble: a followed thread, drawn smaller and indented
     /// under its channel.
     Thread,
 }
@@ -28,10 +26,9 @@ impl ChannelGlyph {
         let name = match self {
             Self::Text => return div().child("#").into_any_element(),
             Self::Announcement => IconName::Megaphone,
-            Self::Forum => IconName::MessageSquare,
+            Self::Forum => IconName::MessagesSquare,
             Self::Voice => IconName::Volume2,
-            Self::Afk => IconName::Moon,
-            Self::Thread => IconName::MessagesSquare,
+            Self::Thread => IconName::MessageSquare,
         };
         icon(name).size(px(size)).into_any_element()
     }

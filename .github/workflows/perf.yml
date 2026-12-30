@@ -3,9 +3,10 @@ name: Perf
 # B5 (docs/architecture/01-goals.md section 1): the scripted fling over a 10,000-message
 # channel with 2,000 members on the real app shell, under Xvfb with Mesa lavapipe. Software
 # Vulkan makes GPU time meaningless, so the gate is the CPU-side draw time
-# per frame (layout, prepaint and paint), p99, held to `scroll-p99-ms` of
-# budgets.json. Runs nightly and by hand, and from ci.yml, gating the merge,
-# on PRs that touch the app, a crate or the budget (D-460).
+# per frame (layout, prepaint and paint), p99, held to budgets.json: to
+# `scroll-p99-ratio`, so many times what a fixed scene takes on the same
+# machine, nightly and by hand (D-594), and to `scroll-p99-ms` from ci.yml,
+# gating the merge, on PRs that touch the app, a crate or the budget (D-460).
 
 on:
   schedule:
@@ -14,7 +15,7 @@ on:
   workflow_call:
     inputs:
       gate:
-        description: Which `scroll-p99-ms` of budgets.json fails the run
+        description: Which of the scroll budgets of budgets.json fails the run, pull-request or scheduled
         type: string
         required: true
       build_only:
@@ -66,17 +67,18 @@ jobs:
         # Runner noise only adds time, so the best of three runs is the
         # measure: a real regression fails all three (G-381).
         run: |
-          budget() { jq -er --arg gate "$1" '."scroll-p99-ms"[$gate]' budgets.json; }
-          SCROLL_GATE_P99_MS="$(budget "$GATE")"
-          export SCROLL_GATE_P99_MS
-          best="$(budget scheduled)"
+          SCROLL_GATE_P99_MS="$(jq -r --arg gate "$GATE" '."scroll-p99-ms"[$gate] // empty' budgets.json)"
+          SCROLL_GATE_P99_RATIO="$(jq -r --arg gate "$GATE" '."scroll-p99-ratio"[$gate] // empty' budgets.json)"
+          export SCROLL_GATE_P99_MS SCROLL_GATE_P99_RATIO
+          [ -n "$SCROLL_GATE_P99_MS$SCROLL_GATE_P99_RATIO" ] || { echo "::error::no scroll budget for $GATE"; exit 1; }
+          best="$(jq -er '."scroll-p99-ratio".scheduled' budgets.json)"
           for run in 1 2 3; do
             if xvfb-run -a -s "-screen 0 1920x1080x24" \
               target/release/examples/scroll | tee "$RUNNER_TEMP/b5-$run.txt"; then
               grep '^B5 ' "$RUNNER_TEMP/b5-$run.txt" | sed "s/^/run $run: /" >> "$GITHUB_STEP_SUMMARY"
-              p99="$(sed -n 's/^B5 .* p99=\([0-9.]*\).*/\1/p' "$RUNNER_TEMP/b5-$run.txt" | head -1)"
-              if awk -v p="$p99" -v best="$best" 'BEGIN { exit !(p > best) }'; then
-                echo "::warning::B5 draw p99 is $p99 ms, over the $best ms of the scheduled run"
+              ratio="$(sed -n 's/^B5 .* ratio=\([0-9.]*\).*/\1/p' "$RUNNER_TEMP/b5-$run.txt" | head -1)"
+              if awk -v r="$ratio" -v best="$best" 'BEGIN { exit !(r > best) }'; then
+                echo "::warning::B5 draw p99 is $ratio times the fixed scene, over the $best of the scheduled run"
               fi
               exit 0
             fi

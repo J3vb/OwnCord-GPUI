@@ -30,10 +30,44 @@ static INVITE_LINK: LazyLock<Regex> = LazyLock::new(|| {
 static ID_MENTION: LazyLock<Regex> = LazyLock::new(|| compile(r"<@([0-9]{1,15})>"));
 static ROLE_MENTION: LazyLock<Regex> = LazyLock::new(|| compile(r"<@&([0-9]{1,15})>"));
 static NAME_MENTION: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"(^|[^\p{L}\p{N}_@])@([\p{L}\p{N}_.-]{1,64})(@?)"));
+    LazyLock::new(|| compile(r"(^|[^\p{L}\p{N}_@])@([\p{L}\p{N}_.-]+)(@?)"));
 static CHANNEL_NAME: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_-]{1,64})"));
+    LazyLock::new(|| compile(r"(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_-]+)"));
 static EMOJI: LazyLock<Regex> = LazyLock::new(|| compile(r":([A-Za-z0-9_]{2,32}):"));
+
+/// The longest name after `@` or `#`, in characters. The patterns take the
+/// whole run and [`cut_name`] cuts it: counted in the pattern, the Unicode
+/// classes would be compiled once per character, megabytes of them (G-282).
+const MAX_NAME: usize = 64;
+
+/// The part of a run of name characters that is the name.
+pub(crate) fn cut_name(run: &str) -> &str {
+    let end = run.char_indices().nth(MAX_NAME).map(|(at, _)| at);
+    end.and_then(|end| run.get(..end)).unwrap_or(run)
+}
+
+/// Calls `found(start, end, name, address)` for each match of `pattern`,
+/// whose second group is a run of name characters behind its sign. `address`
+/// is set when an `@` follows. The search goes on after the cut of a longer
+/// run, as it did when the pattern counted.
+fn names<'a>(pattern: &Regex, text: &'a str, mut found: impl FnMut(usize, usize, &'a str, bool)) {
+    let mut at = 0;
+    while let Some(c) = pattern.captures_at(text, at) {
+        let (Some(all), Some(run)) = (c.get(0), c.get(2)) else {
+            return;
+        };
+        let name = cut_name(run.as_str());
+        let end = run.start().saturating_add(name.len());
+        let cut = end < run.end();
+        found(
+            run.start().saturating_sub(1),
+            end,
+            name,
+            !cut && all.end() > run.end(),
+        );
+        at = if cut { end } else { all.end() };
+    }
+}
 
 /// Everything that may name a server in a link that opens an invite, in this
 /// client or the other one.
@@ -144,30 +178,18 @@ fn reference_tokens<'a>(
         whole(&ID_MENTION, &|_, g| Some(Piece::User(g)), &mut found);
         whole(&ROLE_MENTION, &|_, g| Some(Piece::Role(g)), &mut found);
     }
-    let names = if text.contains('@') {
-        NAME_MENTION.captures_iter(text).collect()
-    } else {
-        Vec::new()
-    };
-    for c in names {
-        let (Some(lead), Some(token)) = (c.get(1), c.get(2)) else {
-            continue;
-        };
-        if c.get(3).is_some_and(|g| !g.is_empty()) {
-            continue; // address-shaped, e.g. "@bob@example.com"
-        }
-        found.push((lead.end(), token.end(), Piece::Name(token.as_str())));
+    if text.contains('@') {
+        names(&NAME_MENTION, text, |start, end, name, address| {
+            // Address-shaped, e.g. "@bob@example.com", is no mention.
+            if !address {
+                found.push((start, end, Piece::Name(name)));
+            }
+        });
     }
-    let channels = if text.contains('#') {
-        CHANNEL_NAME.captures_iter(text).collect()
-    } else {
-        Vec::new()
-    };
-    for c in channels {
-        let (Some(lead), Some(name)) = (c.get(1), c.get(2)) else {
-            continue;
-        };
-        found.push((lead.end(), name.end(), Piece::Channel(name.as_str())));
+    if text.contains('#') {
+        names(&CHANNEL_NAME, text, |start, end, name, _| {
+            found.push((start, end, Piece::Channel(name)));
+        });
     }
     if text.contains(':') {
         whole(&EMOJI, &|_, g| Some(Piece::Emoji(g)), &mut found);
@@ -282,4 +304,72 @@ fn percent_decode(raw: &[u8], form: bool) -> Option<Vec<u8>> {
         i = i.saturating_add(1);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use regex::RegexBuilder;
+
+    /// The names in `text` as (start, end), read by the current client's
+    /// pattern, which counts to 64 itself.
+    fn counted(pattern: &Regex, text: &str) -> Vec<(usize, usize)> {
+        let all = pattern.captures_iter(text);
+        all.filter(|c| c.get(3).is_none_or(|g| g.is_empty()))
+            .map(|c| (c.get(1).unwrap().end(), c.get(2).unwrap().end()))
+            .collect()
+    }
+
+    fn found(pattern: &Regex, text: &str) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        names(pattern, text, |start, end, _, address| {
+            if !address {
+                out.push((start, end));
+            }
+        });
+        out
+    }
+
+    /// Edge case: a name longer than 64 characters, and what stands behind
+    /// the cut.
+    #[test]
+    fn a_long_name_is_cut_where_the_clients_pattern_stops() {
+        let at = compile(r"(^|[^\p{L}\p{N}_@])@([\p{L}\p{N}_.-]{1,64})(@?)");
+        let hash = compile(r"(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_-]{1,64})");
+        let runs = [63, 64, 65, 70, 129].map(|n| "ä".repeat(n));
+        let mut parts = vec!["@", "#", "-", ".", " ", "x", "@b", "-@b", "-#b", "\u{301}"];
+        parts.extend(runs.iter().map(String::as_str));
+        for a in ["@", "#", " @", "x@", "-#", "@@", "##"] {
+            for b in &parts {
+                for c in &parts {
+                    for d in ["", "@", "-@b", ".#b", " @b #c"] {
+                        let text = format!("{a}{b}{c}{d}");
+                        assert_eq!(found(&NAME_MENTION, &text), counted(&at, &text), "{text}");
+                        assert_eq!(found(&CHANNEL_NAME, &text), counted(&hash, &text), "{text}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Edge case: a class behind a count compiles once per repetition; the
+    /// mention patterns took megabytes that way.
+    #[test]
+    fn the_patterns_stay_small() {
+        for pattern in [
+            &URL,
+            &MESSAGE_LINK,
+            &INVITE_LINK,
+            &ID_MENTION,
+            &ROLE_MENTION,
+            &NAME_MENTION,
+            &CHANNEL_NAME,
+            &EMOJI,
+        ] {
+            let small = RegexBuilder::new(pattern.as_str())
+                .size_limit(128 * 1024)
+                .build();
+            assert!(small.is_ok(), "{}", pattern.as_str());
+        }
+    }
 }

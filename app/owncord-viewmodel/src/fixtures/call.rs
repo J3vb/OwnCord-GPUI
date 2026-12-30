@@ -157,6 +157,31 @@ pub fn identities(
     });
 }
 
+/// The sound of `people` arrives in the call and does not decrypt.
+pub fn not_decrypted(models: &Entity<ViewModels>, people: &[i64], cx: &mut App) {
+    let people = people.iter().map(|n| user(*n)).collect();
+    change_media(models, cx, |media| media.not_decrypted = people);
+}
+
+/// The call has no room yet, as `who` holds its key and does not answer.
+pub fn waits_for(models: &Entity<ViewModels>, who: i64, cx: &mut App) {
+    change_media(models, cx, |media| {
+        media.state = Some(EngineState::Connecting);
+        media.waits_for = Some(user(who));
+    });
+}
+
+fn change_media(models: &Entity<ViewModels>, cx: &mut App, change: impl FnOnce(&mut CallMedia)) {
+    let mut status = models.read(cx).voice.read(cx).status().clone();
+    let CallStatus::Held { media, .. } = &mut status else {
+        return;
+    };
+    change(media);
+    models.update(cx, |m, cx| {
+        m.set_call_status(status, std::time::Instant::now(), cx);
+    });
+}
+
 /// [`call`] in `channel`.
 pub fn call_in(
     models: &Entity<ViewModels>,

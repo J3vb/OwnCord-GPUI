@@ -1,5 +1,6 @@
 // Modified for OwnCord-GPUI (see patches/README.md): `PlatformInputHandler`
-// converts positions for `Window::set_content_zoom`.
+// converts positions for `Window::set_content_zoom`; a picture that another program
+// offers is read beside the UI thread (`Platform::read_offered_image`).
 
 mod app_menu;
 mod keyboard;
@@ -643,6 +644,14 @@ pub trait Platform: 'static {
     /// contents, so callers that can await should prefer this method.
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
         Task::ready(Ok(self.read_from_clipboard()))
+    }
+
+    /// The picture another program offers on the clipboard, on platforms where
+    /// [`Platform::read_from_clipboard`] reads text only because a picture takes
+    /// that program its time (Linux). Elsewhere `None`. Goes by what that read
+    /// found on offer, so it comes right after it.
+    fn read_offered_image(&self) -> Option<OfferedImage> {
+        None
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -3348,6 +3357,14 @@ pub enum CursorStyle {
 pub struct ClipboardItem {
     /// The entries in this clipboard item.
     pub entries: Vec<ClipboardEntry>,
+}
+
+/// A picture another program offers on the clipboard.
+pub struct OfferedImage {
+    /// Its format, which is known before the picture is here.
+    pub format: ImageFormat,
+    /// The picture; `None` when the other program did not deliver it.
+    pub image: Task<Option<Image>>,
 }
 
 /// An error produced by [`Platform::read_from_clipboard_async`].

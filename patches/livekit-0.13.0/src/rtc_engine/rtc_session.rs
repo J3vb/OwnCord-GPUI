@@ -67,6 +67,7 @@ use crate::{
     rtc_engine::dc_sender::{DataChannelSender, DataChannelSenderOptions, DataTrackSendQueue},
     utils::{
         debouncer::{self, Debouncer},
+        event_name::event_name,
         ttl_map::TtlMap,
         tx_queue::{TxQueue, TxQueueItem},
     },
@@ -1291,7 +1292,7 @@ impl SessionInner {
         loop {
             tokio::select! {
                 Some(event) = rtc_events.recv() => {
-                    let debug = format!("{:?}", event);
+                    let name = event_name(&event);
                     let inner = self.clone();
                     let (tx, rx) = oneshot::channel();
                     let task = tokio::spawn(async move {
@@ -1305,7 +1306,7 @@ impl SessionInner {
                     tokio::select! {
                         _ = rx => {},
                         _ = tokio::time::sleep(Duration::from_secs(10)) => {
-                            log::error!("rtc_event is taking too much time: {}", debug);
+                            log::error!("rtc_event is taking too much time: {}", name);
                         }
                     }
 
@@ -1330,7 +1331,7 @@ impl SessionInner {
                 Some(signal) = signal_events.recv() => {
                     match signal {
                         SignalEvent::Message(signal) => {
-                            let debug = format!("{:?}", signal);
+                            let name = event_name(&signal);
                             let inner = self.clone();
                             let (tx, rx) = oneshot::channel();
                             let task = tokio::spawn(async move {
@@ -1344,7 +1345,7 @@ impl SessionInner {
                             tokio::select! {
                                 _ = rx => {},
                                 _ = tokio::time::sleep(Duration::from_secs(10)) => {
-                                    log::error!("signal_event taking too much time: {}", debug);
+                                    log::error!("signal_event taking too much time: {}", name);
                                 }
                             }
 

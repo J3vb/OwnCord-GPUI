@@ -8,24 +8,26 @@
 
 mod escape;
 mod presses;
+mod tab_drag;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
     Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
-use owncord_ui::{FieldEvent, Key, MessageList, OverlayHost, Text, TextField, Theme};
+use owncord_ui::theme::DM_POPUP_FROM;
+use owncord_ui::{FieldEvent, Key, MessageList, OverlayHost, Text, TextField, Theme, name_width};
 use owncord_viewmodel::{Date, Navigator, OnScreen, ViewModels, now_unix};
 
 use super::call_panel::CallPanel;
 use super::conversation::PaneShared;
 use super::dm_bar::width_probe;
 use super::dm_data::{
-    ChatLine, DIRECT_W, GAP, NARROW_BELOW, PANEL_H, PANEL_W, chat_line, tab_right, tabs_fit,
+    ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, PANEL_H, chat_line, direct_width, tab_right, tabs_fit,
 };
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
@@ -99,6 +101,9 @@ pub struct DirectDock {
     pub(super) chat_rows: super::dm_rows::ChatRows,
     /// The tab the keys act on; the first one until an arrow moved.
     key_tab: Option<ChannelId>,
+    tab_drag: Option<tab_drag::TabDrag>,
+    /// Where the mouse went down on a tab.
+    tab_press: gpui::Point<Pixels>,
     /// A drag of a handle, and the size it has reached so far.
     pub(super) drag: Option<Drag>,
     pub(super) live_size: Option<PopupSize>,
@@ -236,6 +241,8 @@ impl DirectDock {
             tabs_focus: cx.focus_handle().tab_stop(true),
             chat_rows: super::dm_rows::ChatRows::default(),
             key_tab: None,
+            tab_drag: None,
+            tab_press: gpui::Point::default(),
             drag: None,
             live_size: None,
             popup_max: PopupSize {
@@ -249,9 +256,11 @@ impl DirectDock {
         dock
     }
 
-    /// Whether `window` is too narrow for tabs and the popup.
+    /// Whether `window` is too narrow for tabs and the popup: a pick in the
+    /// Direct panel then opens the conversation in the main chat (as the
+    /// current client).
     pub(crate) fn narrow(window: &Window) -> bool {
-        f32::from(window.viewport_size().width) < NARROW_BELOW
+        window.viewport_size().width < DM_POPUP_FROM
     }
 
     /// The popup's conversation (tests).
@@ -526,6 +535,31 @@ impl DirectDock {
     }
 }
 
+impl DirectDock {
+    /// The row of the drawn `tabs`, which are those of `on_row`.
+    fn tab_row(
+        &self,
+        tabs: Vec<AnyElement>,
+        on_row: Vec<ChannelId>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        Self::follows_drag(div().id("dm-tabs"), tabs.len(), cx)
+            .track_focus(&self.tabs_focus)
+            .flex_none()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                let plain = !ev.keystroke.modifiers.modified();
+                if plain && this.tabs_key(&ev.keystroke.key, &on_row, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .children(tabs)
+    }
+}
+
 impl Render for DirectDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
@@ -560,18 +594,22 @@ impl Render for DirectDock {
         self.panel_bounds.set(empty);
         self.menu_bounds.set(empty);
         let now = now_unix();
+        let waiting = self.waiting(cx);
+        // Each unread message counts, and each request that waits.
+        let number = session.map_or(0, |s| self.models.read(cx).unread_counts(s, cx).direct);
+        let number = number.saturating_add(u32::try_from(waiting).unwrap_or(u32::MAX));
+        let label = Text::new(Key::Direct).resolve();
+        let label = name_width(&label, t.text.md, FontWeight::SEMIBOLD, window);
+        let direct_w = direct_width(label.into(), number);
         let fit = if narrow {
             0
         } else {
-            tabs_fit(self.width.get(), tab_ids.len())
+            tabs_fit(self.width.get(), tab_ids.len(), direct_w)
         };
+        let tab_ids = self.arranged_tabs(session, tab_ids, fit, window, cx);
         let (shown_ids, hidden_ids) = tab_ids.split_at(fit.min(tab_ids.len()));
-        let (mut visible, mut hidden, mut unread) = (Vec::new(), Vec::new(), (false, 0));
-        let waiting = self.waiting(cx);
+        let (mut visible, mut hidden) = (Vec::new(), Vec::new());
         if let Some(session) = session {
-            let m = self.models.read(cx);
-            let counts = m.unread_counts(session, cx);
-            unread = (counts.dm_unread, counts.dm_mentions);
             visible = shown_ids
                 .iter()
                 .filter_map(|id| self.line(session, *id, now, cx))
@@ -584,13 +622,13 @@ impl Render for DirectDock {
         if self.more_open && (hidden.is_empty() || narrow) {
             self.more_open = false;
         }
-        let bottom = t.layout.bottom_bar_height - t.space.s2 + t.space.s1;
+        let bottom = t.layout.bottom_bar_height + t.space.s1;
         let more = !narrow && !hidden.is_empty();
         let popup_right = open_dm.map(|open| {
             visible
                 .iter()
                 .position(|l| l.id == open)
-                .map_or(0., |k| tab_right(visible.len(), more, k))
+                .map_or(0., |k| tab_right(direct_w, visible.len(), more, k))
         });
         let on_row: Vec<ChannelId> = visible.iter().map(|l| l.id).collect();
         let ring = (self.tabs_focus.is_focused(window) && window.last_input_was_keyboard())
@@ -599,37 +637,24 @@ impl Render for DirectDock {
             .iter()
             .enumerate()
             .map(|(i, line)| {
+                if self.holds(line) {
+                    return tab_drag::landing(Rc::clone(&self.tab_bounds), cx);
+                }
                 let shown = open_dm == Some(line.id);
                 self.tab(i, line, shown, ring == Some(i), cx)
             })
             .collect();
-        let tabs = (!tabs.is_empty()).then(|| {
-            div()
-                .id("dm-tabs")
-                .track_focus(&self.tabs_focus)
-                .flex_none()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap(px(GAP))
-                .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                    let plain = !ev.keystroke.modifiers.modified();
-                    if plain && this.tabs_key(&ev.keystroke.key, &on_row, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-                .children(tabs)
-        });
+        let tabs = (!tabs.is_empty()).then(|| self.tab_row(tabs, on_row, cx));
         let more_button = more.then(|| self.more(&hidden, cx));
-        let more_menu = (more && self.more_open).then(|| self.more_menu(&hidden, bottom, cx));
+        let place = (bottom, direct_w + DIRECT_GAP);
+        let more_menu = (more && self.more_open).then(|| self.more_menu(&hidden, place, cx));
         let ringing = session.is_some_and(|s| {
             let calls = self.models.read(cx).calls.read(cx);
             calls.of(s).is_some_and(|c| c.incoming.is_some())
         });
         // At a high zoom in a small window: else it covers the settings button.
-        let small = (1. ..DIRECT_W).contains(&self.width.get());
-        let state = (direct_open, small);
-        let button = session.map(|_| self.direct_button(state, unread, waiting, ringing, cx));
+        let small = (1. ..direct_w).contains(&self.width.get());
+        let button = session.map(|_| self.direct_button((direct_w, small), number, ringing, cx));
         let panel = session.filter(|_| direct_open).map(|session| {
             // A low or zoomed window has less room than the panel's height.
             let height = self.popup_room(0., window, cx).h.min(PANEL_H);
@@ -640,18 +665,13 @@ impl Render for DirectDock {
             self.popup_max = self.popup_room(right, window, cx);
         }
         let popup_right = popup_right.filter(|_| !narrow);
-        let taken = popup_right
-            .filter(|_| self.popup.is_some())
-            .map_or(0., |right| right + self.popup_size_now(cx).w)
-            .max(if panel.is_some() { PANEL_W } else { 0. });
-        super::call_card::corner_taken(taken, cx);
         let popup = popup_right.and_then(|right| self.popup(right, bottom, window, cx));
         div()
             .id("direct-dock")
             .debug_selector(|| "direct-dock".into())
             .relative()
             .flex_1()
-            .min_w_0()
+            .min_w(px(DIRECT_ICON_W))
             .h_full()
             .flex()
             .items_center()
@@ -659,6 +679,7 @@ impl Render for DirectDock {
             .gap(px(GAP))
             .child(width_probe(Rc::clone(&self.width)))
             .children(tabs)
+            .children(self.tab_release(cx))
             .children(more_button)
             .children(button)
             .children(more_menu)

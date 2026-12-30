@@ -44,13 +44,15 @@ removes the server.
   its own lock), the unsent messages and the warm-start snapshot
   (`owncord-client/src/unsent.rs` and `warm.rs`, their own save order) and the
   graphics card mark (`owncord-client/src/graphics.rs`, written before the
-  writer exists).
+  writer exists). Cached pictures and `run.json` are written the same way but
+  without the `fsync` steps (D-561).
 - JSON documents carry `version`; migrations are ordered pure functions with
   tests from real old files. A newer document is opened read-only and the user
   is told. Unknown keys are preserved.
 - The warm-start snapshot is disposable: newer or corrupt means move aside
   and rebuild from the server. Unreadable outbox entries are reported.
-- Debounced writes: settings 500 ms; snapshot at most every 30 s and on exit.
+- Debounced writes: settings 500 ms; snapshot at most every 30 s (every 5 min
+  when only unread counters moved) and on exit.
 
 ## 11.3 Encryption at rest
 

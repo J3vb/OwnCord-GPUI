@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Styled as _, Task, Window, div, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Styled as _, Task, Window, div, px,
 };
 use owncord_client::games::SEES_GAMES;
 use owncord_client::settings::registry;
@@ -109,7 +109,6 @@ struct LoginRow {
     refused: bool,
     /// A change is under way: the system has not answered yet.
     changing: bool,
-    focus: [FocusHandle; 2],
     /// The read or change under way. A newer one replaces it, so an answer
     /// that comes late cannot undo a click.
     work: Option<Task<()>>,
@@ -121,6 +120,8 @@ pub struct AdvancedState {
     /// The current client's servers, read each time the window opens.
     offer: Vec<ImportServer>,
     card: ImportCard,
+    /// An import runs: its card waits.
+    importing: bool,
     /// Each clear button, by [`Clear`].
     clear: [ClearState; 3],
     /// Replaced by the next read, so an older one cannot land after it.
@@ -130,17 +131,17 @@ pub struct AdvancedState {
 }
 
 impl AdvancedState {
-    pub(crate) fn new(cx: &App) -> Self {
+    pub(crate) fn new(_cx: &App) -> Self {
         Self {
             login: LoginRow {
                 on: None,
                 refused: false,
                 changing: false,
-                focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
                 work: None,
             },
             offer: Vec::new(),
             card: ImportCard::default(),
+            importing: false,
             clear: [ClearState::default(); 3],
             read: None,
             clearing: [None, None, None],
@@ -241,11 +242,11 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn login_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn login_row(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let login = &self.advanced.login;
         let set: SetSwitch<Self> = Rc::new(|this, on, cx| this.set_launch_at_login(on, cx));
         let name = "launch_at_login";
-        let control = on_off(name, &login.focus, login.on?, true, set, window, cx);
+        let control = on_off(name, login.on?, true, set, cx);
         let note = if login.refused {
             Key::LaunchAtLoginFailed
         } else {
@@ -263,19 +264,33 @@ impl SettingsWindow {
         }
     }
 
-    /// Imports; the card shows the result.
+    /// Imports; the card's buttons wait, then it shows the result. The import
+    /// goes on when the window closes.
     pub fn import_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.advanced.card = self
-            .actions
-            .import_now(cx)
-            .map_or(ImportCard::Hidden, ImportCard::Done);
-        self.show_saved_values(window, cx);
+        if std::mem::replace(&mut self.advanced.importing, true) {
+            return;
+        }
+        let import = self.actions.import_now(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let done = import.await;
+            this.update_in(cx, |this, window, cx| {
+                // Closed meanwhile: the row is back and stays.
+                if std::mem::take(&mut this.advanced.importing) {
+                    this.advanced.card = done.map_or(ImportCard::Hidden, ImportCard::Done);
+                }
+                this.show_saved_values(window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
     /// Not now, Done, or the window closed: the row is back.
     pub fn close_import(&mut self, cx: &mut Context<Self>) {
         self.advanced.card = ImportCard::Hidden;
+        self.advanced.importing = false;
         cx.notify();
     }
 
@@ -377,7 +392,13 @@ impl SettingsWindow {
                 let import = move |window: &mut Window, cx: &mut App| {
                     me.update(cx, |v, cx| v.import_now(window, cx)).ok();
                 };
-                import_card::offer(&self.advanced.offer, false, close, import, cx)
+                import_card::offer(
+                    &self.advanced.offer,
+                    self.advanced.importing,
+                    close,
+                    import,
+                    cx,
+                )
             }
             ImportCard::Done(done) => import_card::done(done, close, cx),
         };

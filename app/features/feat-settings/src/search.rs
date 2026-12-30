@@ -12,7 +12,7 @@ use gpui::{
     ParentElement as _, Pixels, ScrollHandle, SharedString, Styled as _, StyledText, Window,
     canvas, div, px,
 };
-use owncord_ui::{Key, Theme};
+use owncord_ui::{Key, Text, Theme};
 
 use crate::SettingsWindow;
 
@@ -39,6 +39,14 @@ fn hits(text: &str, query: &str) -> Vec<Range<usize>> {
 #[must_use]
 pub fn found_in(text: &str, query: &str) -> bool {
     text.to_ascii_lowercase().contains(query)
+}
+
+/// Whether the words looked for stand in one of `labels`.
+pub(crate) fn sought(labels: &[Key], cx: &App) -> bool {
+    cx.try_global::<Search>().is_some_and(|search| {
+        !search.query.is_empty()
+            && (labels.iter()).any(|&k| found_in(&Text::new(k).resolve(), &search.query))
+    })
 }
 
 /// The search of the settings window that is open.
@@ -73,6 +81,7 @@ impl SettingsWindow {
             | Key::ShareSetCursor
             | Key::ShareSetCopy => !self.actions.can_share_screens(),
             Key::GraphicsCard => self.cards.0.is_empty(),
+            Key::ShareSetWindowsPicker => !cfg!(windows),
             Key::LaunchAtLogin => self.advanced.launch_at_login().is_none(),
             _ => false,
         }

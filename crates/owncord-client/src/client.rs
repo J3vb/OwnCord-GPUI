@@ -16,17 +16,25 @@
 
 mod channels;
 mod dms;
+mod file_saver;
 mod forums;
 mod forward;
 mod identity_key;
 mod messages;
+mod microphone;
 mod moderation;
 mod polls;
 mod profile;
 mod sign_ins;
+mod site_files;
 mod status;
+mod text;
 mod unsent;
 mod voice;
+mod woke;
+
+use microphone::MicPreviews;
+pub use microphone::{MicTest, MicWatch};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -59,10 +67,10 @@ use owncord_transport::{
     Broker, Failure, ImageRef, MediaKind, MediaReply, ServerAddr, Transport, TransportError,
 };
 use owncord_voice_api::{
-    AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
-    PictureSize, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenSource, ShareableScreen,
-    SharedSound, SoundApp, SoundShareProblem, SoundSource, SoundTarget, VideoSettings,
-    VoiceDirective, VoiceEngine, VoiceError, VoiceOutputKind, VoiceOutputReceiver,
+    AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, MicPreview,
+    PeerVolume, PictureSize, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenSource,
+    ShareableScreen, SharedSound, SoundApp, SoundShareProblem, SoundSource, SoundTarget,
+    VideoSettings, VoiceDirective, VoiceEngine, VoiceError, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -76,8 +84,7 @@ use crate::consent::Consent;
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
 use crate::event_log::{CallTrouble, Event, EventLog};
 use crate::filter_watch;
-use crate::flow::Live;
-use crate::flow::server_of;
+use crate::flow::{Live, server_of};
 use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
@@ -361,40 +368,19 @@ struct Registry {
     /// What each live session signed in as; [`ClientHandle::teardown`]
     /// drops it.
     sign_ins: HashMap<SessionId, Live>,
+    /// Sessions whose place another one took, and that one: whoever still
+    /// names the old one means it.
+    replaced: HashMap<SessionId, SessionId>,
 }
 
 impl Registry {
     fn profile_busy(&self, profile: &str) -> bool {
         self.barriers.contains_key(profile) || self.sessions.values().any(|e| e.profile == profile)
     }
-}
 
-/// Shows what the microphone hears ([`ClientHandle::watch_microphone`]);
-/// dropping the last one closes a microphone no call uses.
-#[must_use = "dropping it stops watching"]
-pub struct MicWatch {
-    inner: Arc<Inner>,
-}
-
-impl MicWatch {
-    /// The loudest level since the last reading; `None` while the
-    /// microphone is not open. Quick: made for a timer on the UI thread.
-    pub fn level(&self) -> Option<owncord_voice_api::MicLevel> {
-        self.inner.engine.mic_level()
-    }
-}
-
-impl std::fmt::Debug for MicWatch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MicWatch").finish_non_exhaustive()
-    }
-}
-
-impl Drop for MicWatch {
-    fn drop(&mut self) {
-        self.inner
-            .mic_watchers
-            .send_modify(|n| *n = n.saturating_sub(1));
+    /// The session that took the place of `session`, else `session` itself.
+    fn now(&self, session: SessionId) -> SessionId {
+        self.replaced.get(&session).copied().unwrap_or(session)
     }
 }
 
@@ -406,8 +392,7 @@ struct Inner {
     voice: Arc<VoiceOrchestrator>,
     engine: Arc<dyn VoiceEngine>,
     settings: Arc<SettingsStore>,
-    /// How many [`MicWatch`]es live.
-    mic_watchers: watch::Sender<usize>,
+    mic_previews: watch::Sender<MicPreviews>,
     panes: watch::Sender<VisiblePanes>,
     timings: ClientTimings,
     root: CancellationToken,
@@ -551,7 +536,7 @@ impl Client {
             voice: Arc::clone(&voice),
             engine,
             settings,
-            mic_watchers: watch::Sender::new(0),
+            mic_previews: watch::Sender::default(),
             panes: watch::Sender::new(VisiblePanes::default()),
             timings,
             root: root.clone(),
@@ -580,7 +565,7 @@ impl Client {
             inner.settings.subscribe_voice(),
             inner.settings.subscribe_processing(),
             inner.settings.subscribe_video(),
-            inner.mic_watchers.subscribe(),
+            inner.mic_previews.subscribe(),
             root.clone(),
         ));
         let settings = Arc::clone(&inner.settings);
@@ -667,13 +652,13 @@ async fn follow_voice_settings(
     mut devices: watch::Receiver<DeviceSelection>,
     mut processing: watch::Receiver<AudioProcessing>,
     mut video: watch::Receiver<VideoSettings>,
-    mut mic_watchers: watch::Receiver<usize>,
+    mut mic_previews: watch::Receiver<MicPreviews>,
     stop: CancellationToken,
 ) {
     let mut told_devices = DeviceSelection::default();
     let mut told_processing = AudioProcessing::default();
     let mut told_video = VideoSettings::default();
-    let mut told_watch = false;
+    let mut told_preview = MicPreview::Off;
     loop {
         let (d, p) = (
             devices.borrow_and_update().clone(),
@@ -700,10 +685,10 @@ async fn follow_voice_settings(
             }
         }
         // After the devices, so that it opens on the chosen one.
-        let watched = *mic_watchers.borrow_and_update() > 0;
-        if watched != told_watch {
-            match engine.submit(VoiceDirective::WatchMicrophone(watched)) {
-                Ok(()) => told_watch = watched,
+        let preview = mic_previews.borrow_and_update().wanted();
+        if preview != told_preview {
+            match engine.submit(VoiceDirective::PreviewMicrophone(preview)) {
+                Ok(()) => told_preview = preview,
                 Err(EngineBusy) => busy = true,
             }
         }
@@ -715,7 +700,7 @@ async fn follow_voice_settings(
             r = devices.changed() => if r.is_err() { return },
             r = processing.changed() => if r.is_err() { return },
             r = video.changed() => if r.is_err() { return },
-            r = mic_watchers.changed() => if r.is_err() { return },
+            r = mic_previews.changed() => if r.is_err() { return },
             () = tokio::time::sleep(ENGINE_RETRY_MAX), if busy => {}
         }
     }
@@ -768,6 +753,11 @@ fn note_output(events: &EventLog, kind: &VoiceOutputKind) {
         VoiceOutputKind::Error(e) => events.record(Event::Trouble {
             what: CallTrouble::of(e),
         }),
+        VoiceOutputKind::CameraFlow(flow) => {
+            if let Some(event) = Event::camera(flow) {
+                events.record(event);
+            }
+        }
         _ => {}
     }
 }
@@ -810,16 +800,6 @@ impl ClientHandle {
     /// later ones; a mute stays a mute. Takes effect at once. Any thread.
     pub fn set_talk(&self, gate: owncord_voice_api::TalkGate) {
         self.inner.engine.set_talk(gate);
-    }
-
-    /// Keeps the microphone open for its level until the result is dropped,
-    /// in a call or not. Nothing is sent, and in a muted call the
-    /// microphone stays closed.
-    pub fn watch_microphone(&self) -> MicWatch {
-        self.inner.mic_watchers.send_modify(|n| *n += 1);
-        MicWatch {
-            inner: Arc::clone(&self.inner),
-        }
     }
 
     /// Removes the pictures kept on disk: those of the live sessions, whose
@@ -918,11 +898,17 @@ impl ClientHandle {
     /// Waits (bounded) until the previous session of `profile` is over: the
     /// UI acknowledged its `SessionEnded` barrier. `false` when it is not yet.
     pub async fn previous_ended(&self, profile: &str) -> bool {
+        self.barrier_gone(|reg| !reg.barriers.contains_key(profile))
+            .await
+    }
+
+    /// Waits (bounded) until `gone` holds for the barriers.
+    async fn barrier_gone(&self, gone: impl Fn(&Registry) -> bool) -> bool {
         let inner = &self.inner;
         let wait = async {
             loop {
                 let notified = inner.barrier_acked.notified();
-                if !lock(&inner.registry).barriers.contains_key(profile) {
+                if gone(&lock(&inner.registry)) {
                     return;
                 }
                 notified.await;
@@ -1034,7 +1020,10 @@ impl ClientHandle {
                     account: params.account,
                     media: params.media,
                     search: params.search,
-                    blobs: None,
+                    // Only once the session holds its profile, so a refused
+                    // connect never touches a folder a sign-out may be
+                    // removing; a teardown closes the cache first.
+                    blobs: blob_dir.map(open_blobs),
                     unsent,
                     identity: identity.as_ref().map(|i| Arc::clone(&i.source)),
                     _filter_watch: filter_watch,
@@ -1046,16 +1035,6 @@ impl ClientHandle {
             }
             id
         };
-        // Opened only once the session holds its profile, so a refused
-        // connect never touches a folder a sign-out may be removing. A
-        // session torn down meanwhile is gone from the registry and gets
-        // no cache.
-        if let Some(blobs) = open_blobs(blob_dir).await {
-            let mut reg = lock(&inner.registry);
-            if let Some(entry) = reg.sessions.get_mut(&id) {
-                entry.blobs = Some(blobs);
-            }
-        }
         Ok(id)
     }
 
@@ -1306,12 +1285,21 @@ impl ClientHandle {
         self.inner.barrier_acked.notify_waiters();
     }
 
-    /// Ordered teardown of one session (section 3.5).
+    /// Ordered teardown of one session (section 3.5). One that another call
+    /// ends already is waited for, and nothing is reported of it.
     pub async fn teardown(&self, session: SessionId, kind: TeardownKind) -> TeardownReport {
         // Here and not in `shutdown`: a sign-out that answers while the app
         // quits must still find its sign-in.
-        lock(&self.inner.registry).sign_ins.remove(&session);
-        self.teardown_by(session, kind, None).await
+        let left = {
+            let mut reg = lock(&self.inner.registry);
+            reg.sign_ins.remove(&session);
+            self.leave_registry(&mut reg, session)
+        };
+        let Some(left) = left else {
+            self.ended(session).await;
+            return TeardownReport::default();
+        };
+        self.finish_teardown(session, kind, None, left).await
     }
 
     /// Teardown with every bounded step also cut at `deadline`. Step 1 runs
@@ -1323,23 +1311,37 @@ impl ClientHandle {
         kind: TeardownKind,
         deadline: Option<Instant>,
     ) -> TeardownReport {
+        let left = self.leave_registry(&mut lock(&self.inner.registry), session);
+        match left {
+            Some(left) => self.finish_teardown(session, kind, deadline, left).await,
+            None => TeardownReport::default(),
+        }
+    }
+
+    /// Step 1, the gate (synchronous): nothing more flows to voice or the UI,
+    /// and the profile's barrier is set before the session leaves the
+    /// registry, so no new session of the profile starts meanwhile. The
+    /// teardown is counted in the same section, so shutdown always finds
+    /// the session or its teardown.
+    fn leave_registry(&self, reg: &mut Registry, session: SessionId) -> Option<(Entry, Running)> {
         let inner = &self.inner;
-        // 1. Gate (synchronous): nothing more flows to voice or the UI, and
-        // the profile's barrier is set before the session leaves the
-        // registry, so no new session of the profile starts meanwhile. The
-        // teardown is counted in the same section, so shutdown always finds
-        // the session or its teardown.
-        let (entry, running) = {
-            let mut reg = lock(&inner.registry);
-            let Some(entry) = reg.sessions.remove(&session) else {
-                return TeardownReport::default();
-            };
-            inner.servers.remove(session);
-            inner.broker.end_partition(&partition(session));
-            inner.uploads.end_session(session);
-            reg.barriers.insert(entry.profile.clone(), session);
-            (entry, Running::new(inner))
-        };
+        let entry = reg.sessions.remove(&session)?;
+        inner.servers.remove(session);
+        inner.broker.end_partition(&partition(session));
+        inner.uploads.end_session(session);
+        reg.barriers.insert(entry.profile.clone(), session);
+        Some((entry, Running::new(inner)))
+    }
+
+    /// The rest of the teardown of a session that left the registry.
+    async fn finish_teardown(
+        &self,
+        session: SessionId,
+        kind: TeardownKind,
+        deadline: Option<Instant>,
+        (entry, running): (Entry, Running),
+    ) -> TeardownReport {
+        let inner = &self.inner;
         #[cfg(test)]
         {
             let hook = lock(&inner.after_removal).clone();
@@ -1581,22 +1583,20 @@ async fn remove_account(
     report.logout_failed = !matches!(logout, Ok(Ok(())));
 }
 
-/// Opens the account's blob cache off the async threads; a cache that does
-/// not open keeps nothing on disk.
-async fn open_blobs(dir: Option<PathBuf>) -> Option<Arc<BlobCache>> {
-    let dir = dir?;
-    let opened = tokio::task::spawn_blocking(move || {
-        BlobCache::open(dir, owncord_persist::DEFAULT_BLOB_CACHE_BYTES)
-    })
-    .await;
-    match opened {
-        Ok(Ok(cache)) => Some(Arc::new(cache)),
-        Ok(Err(e)) => {
+/// The account's blob cache, listed off the async threads: nobody waits for
+/// it but a picture asked for meanwhile. One that does not open keeps nothing
+/// on disk.
+fn open_blobs(dir: PathBuf) -> Arc<BlobCache> {
+    let cap = owncord_persist::DEFAULT_BLOB_CACHE_BYTES;
+    let cache = Arc::new(BlobCache::unlisted(dir, cap));
+    let listed = Arc::clone(&cache);
+    // detached: ends by itself; without it the first picture asked for lists it.
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = listed.list() {
             tracing::warn!(error = %e, "the picture cache did not open: pictures are not kept on disk");
-            None
         }
-        Err(_) => None,
-    }
+    });
+    cache
 }
 
 /// The broker partition of `session`: its own, so an ended session's
@@ -1705,6 +1705,12 @@ impl crate::images::MediaFetch for SessionMedia {
         })
     }
 
+    fn trim_site_files(&self, max_bytes: usize) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.broker.trim(max_bytes);
+        }
+    }
+
     fn forget_external(&self) {
         if let Some(inner) = self.inner.upgrade() {
             // Under the registry's lock, so a session that ends meanwhile
@@ -1735,45 +1741,6 @@ impl crate::images::MediaFetch for SessionMedia {
                 .ok_or(Failure::WrongType)?;
             broker.image(&part, ImageRef::Handle(&handle)).await
         })
-    }
-}
-
-impl crate::downloads::FileSaver for SessionMedia {
-    fn save(
-        &self,
-        session: SessionId,
-        id: String,
-        dest: PathBuf,
-        progress: Arc<std::sync::atomic::AtomicU64>,
-    ) -> crate::images::store::BoxFuture<'static, Result<u64, crate::downloads::SaveError>> {
-        use crate::downloads::{MAX_DOWNLOAD_BYTES, SaveError, file_path, write_pieces};
-        let found = self.inner.upgrade().and_then(|inner| {
-            let reg = lock(&inner.registry);
-            let entry = reg.sessions.get(&session)?;
-            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
-        });
-        Box::pin(async move {
-            let path = file_path(&id)?;
-            let (transport, token) = found.ok_or(SaveError::NoSession)?;
-            let mut body = transport
-                .download_media(&path, Some(&token), MAX_DOWNLOAD_BYTES)
-                .await?;
-            write_pieces(&mut body, &dest, &progress).await
-        })
-    }
-
-    fn open_dir(&self, session: SessionId) -> Option<PathBuf> {
-        let inner = self.inner.upgrade()?;
-        let reg = lock(&inner.registry);
-        let blobs = reg
-            .sessions
-            .get(&session)?
-            .account
-            .as_ref()?
-            .blobs
-            .clone()?;
-        // The blob cache sits in the account's cache folder (D-153).
-        Some(blobs.parent()?.join(owncord_persist::OPENED_DIR))
     }
 }
 

@@ -60,7 +60,16 @@ impl<K: KeySource> E2eeMachine<K> {
         self.recheck(now, user, out);
     }
 
+    /// Checks what `user` announced last against the pins.
     pub(super) fn recheck(&mut self, now: Instant, user: UserId, out: &mut Vec<Action>) {
+        let refused = self.refuses(user);
+        self.check(now, user, out);
+        if refused && !self.refuses(user) {
+            self.trusted_after_all(now, out);
+        }
+    }
+
+    fn check(&mut self, now: Instant, user: UserId, out: &mut Vec<Action>) {
         let me = self.me;
         let Some(j) = self.join.as_mut() else { return };
         let Some(a) = j.announces.get(&user).cloned() else {

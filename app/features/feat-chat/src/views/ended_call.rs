@@ -12,11 +12,11 @@ use gpui::{
 };
 use owncord_services::{Spot, member_picture};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::voice::{phase_text, tone_color};
-use owncord_ui::{Avatar, Key, ServerIcon, Text, Theme, ThemeTokens, name_tooltip, streamer};
+use owncord_ui::voice::{phase_line, tone_color};
+use owncord_ui::{Avatar, Key, ServerIcon, Text, Theme, name_tooltip, streamer};
 use owncord_viewmodel::{ServerEntry, ViewModels, VoicePanel, format_call_timer};
 
-use super::chrome::{own_buttons, own_lines};
+use super::chrome::{bar_row, own_buttons, own_lines, user_card};
 use super::shell::ServerShell;
 
 /// The green time of the call, its own view: it draws itself again when the
@@ -58,17 +58,6 @@ impl Render for CallTimer {
     }
 }
 
-/// One of the bar's two cards.
-fn card(d: Div, t: &ThemeTokens) -> Div {
-    d.h_full()
-        .rounded(t.radius.lg)
-        .bg(t.colors.bg_secondary)
-        .border_1()
-        .border_color(t.colors.border)
-        .flex()
-        .items_center()
-}
-
 /// Where the call is, how long it runs and Leave.
 fn call_card(shell: &ServerShell, server: &ServerEntry, call: &VoicePanel, cx: &App) -> Div {
     let m = shell.models.read(cx);
@@ -82,10 +71,17 @@ fn call_card(shell: &ServerShell, server: &ServerEntry, call: &VoicePanel, cx: &
         .arg("server", name)
         .resolve();
     let face = ServerIcon::new(server.key.to_string(), server.name.to_string(), px(26.));
-    let (phase, tone) = phase_text(call.phase);
+    let (phase, tone) = phase_line(call.phase, call.session, m, cx);
     let (chat, session) = (Rc::clone(&shell.chat), call.session);
 
-    card(div(), &t)
+    div()
+        .h(px(40.))
+        .rounded(t.radius.md)
+        .bg(c.bg_secondary)
+        .border_1()
+        .border_color(c.border)
+        .flex()
+        .items_center()
         .debug_selector(|| "ended-call".into())
         .relative()
         .flex_1()
@@ -102,7 +98,7 @@ fn call_card(shell: &ServerShell, server: &ServerEntry, call: &VoicePanel, cx: &
                 .left(px(-1.))
                 .right(px(-1.))
                 .bottom(px(-1.))
-                .rounded(t.radius.lg)
+                .rounded(t.radius.md)
                 .border_t_2()
                 .border_color(c.accent),
         )
@@ -111,7 +107,7 @@ fn call_card(shell: &ServerShell, server: &ServerEntry, call: &VoicePanel, cx: &
                 .id("ended-call-state")
                 .flex_none()
                 .text_color(tone_color(tone, cx))
-                .tooltip(tooltip(Text::new(phase).resolve()))
+                .tooltip(tooltip(phase.clone()))
                 .child(icon(IconName::Wifi).size(px(18.))),
         )
         .child(face)
@@ -166,36 +162,25 @@ pub(crate) fn bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<
     });
     let call_card = call_card(shell, server, &call, cx);
 
-    let user_card = card(div(), &t)
-        .debug_selector(|| "user-bar".into())
-        .w(t.layout.sidebar_width)
-        .flex_none()
-        .px(t.space.s2)
-        .gap(t.space.s2)
+    let user_card = user_card()
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(t.space.s2)
-                .px(t.space.s1)
+                .gap(px(8.))
+                .px(px(4.))
                 .child(
                     Avatar::new(name.clone(), px(32.))
                         .picture(picture)
-                        .status(own.status, c.bg_secondary),
+                        .status(own.status, c.bg_tertiary),
                 )
                 .child(own_lines(name, own.line(), &t)),
         )
         .children(own_buttons(shell, cx));
     Some(
-        div()
-            .h(t.layout.bottom_bar_height)
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(t.space.s2)
-            .p(t.space.s2)
+        bar_row(&t)
             .child(owncord_ui::toast::above_here())
             .child(user_card)
             .child(call_card)

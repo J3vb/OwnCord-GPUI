@@ -82,6 +82,8 @@ pub(super) struct State {
     pub(super) next_handle: u64,
     pub(super) live: HashMap<String, Live>,
     pub(super) cache: ByteCache,
+    /// The task that drops unused images runs.
+    pub(super) sweeping: bool,
 }
 
 impl State {

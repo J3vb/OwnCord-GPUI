@@ -35,6 +35,7 @@ pub(super) struct Queued {
 
 #[derive(Clone, Copy)]
 pub(super) struct Wait {
+    pub(super) since: Instant,
     pub(super) due: Instant,
     pub(super) retried: bool,
 }
@@ -81,6 +82,8 @@ pub(super) struct Join {
     /// The last rotation as this holder; a next one waits for the switch.
     pub(super) rotated_at: Option<Instant>,
     pub(super) wait: Option<Wait>,
+    /// Whose key it is said to wait for.
+    pub(super) waits_for: Option<UserId>,
     pub(super) confirm: Option<Confirm>,
     pub(super) stale_at: Option<Instant>,
     pub(super) secured: bool,

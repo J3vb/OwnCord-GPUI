@@ -1,0 +1,48 @@
+diff -ruN a/cpal-0.18.2/src/host/pulseaudio/mod.rs b/cpal-0.18.2/src/host/pulseaudio/mod.rs
+--- a/cpal-0.18.2/src/host/pulseaudio/mod.rs
++++ b/cpal-0.18.2/src/host/pulseaudio/mod.rs
+@@ -1,9 +1,14 @@
++// Modified for OwnCord-GPUI: a sync id for each playback stream, and no upper
++// limit of one fragment for a recording (patches/README.md).
+ use std::{
+     ffi::CString,
+     fmt,
+     hash::{Hash, Hasher},
+     mem::discriminant,
+-    sync::mpsc,
++    sync::{
++        atomic::{AtomicU32, Ordering},
++        mpsc,
++    },
+     time::Duration,
+ };
+ 
+@@ -25,6 +30,10 @@
+ 
+ const INIT_TIMEOUT: Duration = Duration::from_secs(2);
+ 
++/// PulseAudio plays the streams of one connection that share a sync id as one:
++/// on one sink, and none can join once they play.
++static NEXT_SYNC_ID: AtomicU32 = AtomicU32::new(1);
++
+ const MIN_SAMPLE_RATE: SampleRate = 1; // per `pa_sample_spec_valid()`
+ 
+ const PULSE_FORMATS: &[SampleFormat] = &[
+@@ -465,6 +474,7 @@
+                 adjust_latency,
+                 ..Default::default()
+             },
++            sync_id: NEXT_SYNC_ID.fetch_add(1, Ordering::Relaxed),
+             ..Default::default()
+         };
+ 
+@@ -647,7 +657,8 @@
+             protocol::stream::BufferAttr {
+                 // fragment_size controls the delivery chunk size for record
+                 // streams; target_length is playback-only and is ignored here.
+-                max_length: len,
++                // max_length is left to the server: sound that comes in larger
++                // pieces than that is dropped.
+                 fragment_size: len,
+                 ..Default::default()
+             }

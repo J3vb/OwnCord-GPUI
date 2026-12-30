@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use gpui::{App, Entity, Size, Task, px, size};
 use owncord_bridge::{RuntimeSlot, Tokio, Wake};
+use owncord_client::flow::SignInSteps;
 use owncord_client::last_run::{LeftRun, RunWatch};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::{Client, ClientHandle, PersistRoot, Persistence};
@@ -33,21 +34,20 @@ pub struct RunConfig {
     pub window_size: Size<gpui::Pixels>,
     /// Called once the window is open (measurements, screenshots).
     pub on_started: Option<OnStarted>,
-    /// The single-instance lock this process holds and its own launch
-    /// request (design note `docs/architecture/platform.md` section
-    /// 2); `None` runs without single-instance handling (tests,
-    /// measurements).
+    /// The single-instance lock this process holds and its own launch request
+    /// (`docs/architecture/platform.md` section 2); none in tests.
     pub instance: Option<(Arc<InstanceLock>, InstanceRequest)>,
     /// The system started the app at login, not the user.
     pub at_login: bool,
-    /// Where pins and saved servers are kept; `None` keeps them in memory
-    /// for this run (tests, measurements).
+    /// Where pins and saved servers are kept; `None` keeps them in memory.
     pub persist: Option<PersistRoot>,
     /// The installed log; by default none is written (tests, measurements).
     pub logs: Logs,
     /// The watch over this run, and the last run when it did not come to
-    /// its end (D-353); none in tests and measurements.
+    /// its end (D-353); none in tests.
     pub run: Option<(RunWatch, Option<LeftRun>)>,
+    /// Signs in instead of the app's own flow (measurements).
+    pub sign_in: Option<Arc<dyn SignInSteps>>,
 }
 
 impl Default for RunConfig {
@@ -60,6 +60,7 @@ impl Default for RunConfig {
             persist: None,
             logs: Logs::default(),
             run: None,
+            sign_in: None,
         }
     }
 }
@@ -116,12 +117,13 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let wake = Arc::new(Wake::new());
     let (client, persistence) = start_client(&slot, &wake, config.persist.as_ref())?;
     let (run, left) = config.run.take().unzip();
-    let base = Base::new(
+    let mut base = Base::new(
         client.handle(),
         persistence,
         std::mem::take(&mut config.logs),
         run,
     );
+    base.sign_in = config.sign_in.take();
     let (events_tx, events) = os::platform_events();
     let first_event = instance.as_ref().map(|(_, req)| os::event_for(&req.launch));
     let serving = instance.map(|(lock, _)| lock).zip(slot.handle());

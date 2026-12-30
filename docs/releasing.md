@@ -1,16 +1,17 @@
 # Releasing
 
 Decisions: D-362 (updater), D-364 (packages), D-365 (version and build), D-366
-(release workflows).
+(release workflows), D-593 (kind of key).
 
 ## Once, before the first release
 
 These need @J3vb: they make or hold a secret, or cannot be undone.
 
 1. Make the signing key on a PC that is not a build machine, with a password:
-   `minisign -G -p owncord-native.pub -s owncord-native.key`. Keep a copy of the
-   key and the password offline, in two places. When both are lost, installed
-   apps can never be updated again.
+   `minisign -G -p owncord-native.pub -s owncord-native.key`. Use minisign 2 or
+   later, in a folder outside every repository. Keep a copy of the key and the
+   password offline, in two places. When both are lost, installed apps can never
+   be updated again.
 2. In the repository settings, make an environment `release` with @J3vb as
    required reviewer, for the tags `v*` and the branch `main` only. Give it two
    secrets: `OWNCORD_SIGNING_KEY` (the whole key file) and
@@ -35,8 +36,8 @@ is started for the first time. Updates are not affected.
 
 1. A PR to `main` with the new `version` in `Cargo.toml` and a section
    `## v1.2.0` in `CHANGELOG.md`.
-2. On that commit of `main`, run the workflows Perf, Voice interop and Nightly by
-   hand, without changing their inputs, and wait until all pass. CI ran there by
+2. On that commit of `main`, run the workflows Perf, Voice interop, Nightly and
+   Fuzz by hand, without changing their inputs, and wait until all pass. CI ran there by
    itself; when a later commit cancelled that run, use "Re-run all jobs" on it.
 3. Tag the commit: `git tag -s v1.2.0 && git push origin v1.2.0`. The workflow
    Release checks the tag, builds and tries the packages, and waits for approval
@@ -57,7 +58,7 @@ is started for the first time. Updates are not affected.
   app; settings the old version does not know stay as they are.
 - **Renew:** an offer holds 180 days. Without a newer one by then the apps say
   that they could not find out what is newest. Run "Offer an update" for the
-  same version again.
+  same version again, with the percentage it had: the form starts at 10.
 - **Change the key:** a release signed with the old key carries both public keys,
   and only the release after it is signed with the new one. An app from before
   that release knows only the old key, so it takes nothing any more once offers

@@ -145,7 +145,7 @@ fn a_sign_in_says_what_the_user_should_know(cx: &mut TestAppContext) {
     *s.steps.locked.lock().unwrap() = true;
     assert_eq!(
         notes(cx, &|cx| b.sign_in(remembering(false), cx)),
-        [SignInNote::PasswordNotSaved]
+        [feat_connect::SignInNote::PasswordNotSaved]
     );
     assert_eq!(b.saved_servers()[0].remembered, None);
 
@@ -158,7 +158,7 @@ fn a_sign_in_says_what_the_user_should_know(cx: &mut TestAppContext) {
     b.sign_ins.newest_attempt().hold_signed_in(target, signed);
     assert_eq!(
         notes(cx, &|cx| b.retry_connect(cx)),
-        [SignInNote::RecoveryCodesLeft(2)]
+        [feat_connect::SignInNote::RecoveryCodesLeft(2)]
     );
 }
 

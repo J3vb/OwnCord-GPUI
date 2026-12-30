@@ -5,7 +5,7 @@ use crate::delta::{DeltaKind, WindowKey};
 use crate::rows::DmRow;
 use crate::state::{DmMarks, DomainState, unread_of};
 use owncord_proto::ChannelId;
-use owncord_proto::payloads::DmSummary;
+use owncord_proto::payloads::{ChatDeleted, DmSummary};
 use std::sync::Arc;
 
 impl DomainState {
@@ -29,6 +29,7 @@ impl DomainState {
     pub(in crate::state) fn replace_dms(&mut self, list: &[DmSummary]) -> Vec<DeltaKind> {
         let diff = self.dms.replace(list);
         self.dms_uncounted.clear();
+        self.dms_in_doubt.clear();
         let mut out = Vec::new();
         for c in diff.removed {
             out.extend(self.drop_dm(c));
@@ -46,6 +47,7 @@ impl DomainState {
         self.typing.channel_gone(c);
         self.read.channel_gone(c);
         self.dms_uncounted.remove(&c);
+        self.dms_in_doubt.remove(&c);
         vec![DeltaKind::ChannelRemoved { channel: c }]
     }
 
@@ -57,6 +59,9 @@ impl DomainState {
             for (channel, heard) in &mut self.dms_uncounted {
                 *heard = self.read.last_message(*channel);
             }
+            self.dms_in_doubt
+                .values_mut()
+                .for_each(|asked| *asked = true);
         }
         stale
     }
@@ -98,6 +103,21 @@ impl DomainState {
     /// does not have yet: then it has to be read again.
     pub fn apply_dm_list(&mut self, list: &[DmSummary], closes_before: u64) -> Vec<DeltaKind> {
         self.merge_dms(list, closes_before, true)
+    }
+
+    /// The list that [`DomainState::take_dm_list_stale`] asked for: also the
+    /// word on the DMs whose deletes left nothing unread. Another list may
+    /// have been read before those deletes.
+    pub fn apply_dm_reread(&mut self, list: &[DmSummary], closes_before: u64) -> Vec<DeltaKind> {
+        let mut out = self.merge_dms(list, closes_before, true);
+        for s in list {
+            if self.dms_in_doubt.get(&s.channel_id) == Some(&true) {
+                self.dms_in_doubt.remove(&s.channel_id);
+                out.extend(self.read.still_unread(s.channel_id, unread_of(s)));
+            }
+        }
+        out.extend(self.read_sync());
+        out
     }
 
     fn merge_dms(&mut self, list: &[DmSummary], closes_before: u64, whole: bool) -> Vec<DeltaKind> {
@@ -153,6 +173,29 @@ impl DomainState {
             });
         }
         out.extend(self.read_sync());
+        out
+    }
+
+    /// A message of a DM was deleted. The counters that came with `ready`
+    /// may have left it out already, and nothing says so: when the deletes
+    /// leave nothing unread, the list says whether that is true.
+    pub(in crate::state) fn dm_message_deleted(&mut self, d: &ChatDeleted) -> Vec<DeltaKind> {
+        let c = d.channel_id;
+        if !self.dms.contains(c) {
+            return Vec::new();
+        }
+        let mut out = Vec::from_iter(self.read.dm_message_deleted(c, d.message_id));
+        let nothing_left = !out.is_empty() && self.read.get(c).is_some_and(|r| r.unread == 0);
+        if nothing_left || self.dms_in_doubt.contains_key(&c) {
+            self.dms_in_doubt.insert(c, false);
+            self.dm_list_stale = true;
+        }
+        if self.dms.deleted(c, d.message_id) {
+            self.dm_list_stale = true;
+            out.push(DeltaKind::DmsChanged {
+                dms: self.dms.list(),
+            });
+        }
         out
     }
 

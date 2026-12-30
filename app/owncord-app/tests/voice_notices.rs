@@ -6,12 +6,15 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+use std::sync::Arc;
+
 use gpui::{Entity, TestAppContext, px};
 use owncord_app::voice::notices::show;
 use owncord_app::window::main::opened;
 use owncord_client::types::{
-    CallEnd, CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
-    SessionId, SharedSound, SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,
+    CallEnd, CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, PeerSecurity,
+    PeerTrust, ScreenShareProblem, SessionId, SharedSound, SoundShareProblem, UserId, VoiceError,
+    VoiceNotice, WsErrorCode,
 };
 use owncord_ui::ToastKind;
 use owncord_ui::toast::{Toasts, shown};
@@ -279,6 +282,54 @@ fn a_new_key_names_the_person_by_their_username(cx: &mut TestAppContext) {
     assert!(!text.contains("{name}"), "{text}");
 }
 
+/// A key that is not trusted names the person too, and what can be done.
+#[gpui::test]
+fn a_key_that_is_not_trusted_says_what_it_stops(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let username = cx.update(|cx| {
+        let user = UserId::new(2).unwrap();
+        models.read(cx).username(session(1), user, cx).unwrap()
+    });
+    let peer = |trust| PeerSecurity {
+        user: UserId::new(2).unwrap(),
+        trust,
+        safety_number: Some(Arc::from("SIX")),
+        key: Some(Arc::from("SIX")),
+    };
+    let failed = |trust| VoiceNotice::Failed {
+        session: session(1),
+        channel: channel(LOUNGE),
+        error: VoiceError::HolderRefused(peer(trust)),
+        was_connected: false,
+    };
+    let blocked = VoiceNotice::PeerBlocked {
+        session: session(1),
+        peer: peer(PeerTrust::Blocked),
+    };
+    for (notice, kind, part) in [
+        (blocked, ToastKind::Warning, "uses a new key"),
+        (
+            failed(PeerTrust::Blocked),
+            ToastKind::Error,
+            "haven't trusted",
+        ),
+        (
+            failed(PeerTrust::Unverified),
+            ToastKind::Error,
+            "missing or damaged",
+        ),
+        (
+            failed(PeerTrust::StoreFailed),
+            ToastKind::Error,
+            "saved keys can't be read",
+        ),
+    ] {
+        let (is, text) = said(&notice, &models, cx).unwrap();
+        assert_eq!(is, kind, "{text}");
+        assert!(text.contains(part) && text.contains(&*username), "{text}");
+    }
+}
+
 #[gpui::test]
 fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
     let models = open(cx);
@@ -382,6 +433,44 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     // Its window goes too, and that is said.
     let gone = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::AppGone);
     assert_eq!(said(&gone, &models, cx), None);
+}
+
+/// Trouble with a device is taken back once it works again, in both windows;
+/// what is said about the other device stays.
+#[gpui::test]
+fn what_is_said_about_a_device_goes_when_it_works_again(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let tell = |kind, status, cx: &mut TestAppContext| {
+        let notice = VoiceNotice::Device(DeviceReport { kind, status });
+        cx.update(|cx| show(&notice, &models, cx));
+    };
+    let messages = |shown: Vec<owncord_ui::toast::Shown>| -> Vec<String> {
+        shown.into_iter().map(|t| t.message).collect()
+    };
+    let speakers = "Couldn't open the speakers. Pick others in Settings > Voice & video.";
+    for trouble in [
+        DeviceStatus::Failed,
+        DeviceStatus::Missing,
+        DeviceStatus::Refused,
+    ] {
+        tell(DeviceKind::AudioOutput, DeviceStatus::Failed, cx);
+        tell(DeviceKind::AudioInput, trouble, cx);
+        assert_eq!(cx.update(|cx| shown(cx)).len(), 2);
+        tell(DeviceKind::AudioInput, DeviceStatus::Working, cx);
+        assert_eq!(messages(cx.update(|cx| shown(cx))), [speakers]);
+    }
+    tell(DeviceKind::AudioInput, DeviceStatus::Failed, cx);
+    tell(DeviceKind::AudioInput, DeviceStatus::Switched, cx);
+    let switched = "Your microphone was disconnected. The default one is used now.";
+    assert_eq!(messages(cx.update(|cx| shown(cx))), [speakers, switched]);
+
+    let call = cx.update(|cx| Toasts::of_call(px(0.), cx));
+    tell(DeviceKind::AudioInput, DeviceStatus::Failed, cx);
+    assert_eq!(call.read_with(cx, |t, _| t.shown().len()), 1);
+    tell(DeviceKind::AudioInput, DeviceStatus::Working, cx);
+    tell(DeviceKind::AudioOutput, DeviceStatus::Working, cx);
+    assert_eq!(call.read_with(cx, |t, _| t.shown().len()), 0);
+    assert_eq!(messages(cx.update(|cx| shown(cx))), [switched]);
 }
 
 /// What concerns a call that goes on is said in the call's own window; a join

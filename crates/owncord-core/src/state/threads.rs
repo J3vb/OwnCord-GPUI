@@ -33,7 +33,25 @@ impl DomainState {
         list: impl IntoIterator<Item = &'a ThreadInfo>,
         since: u64,
     ) -> Vec<DeltaKind> {
-        self.threads.learn_read(list, since)
+        let list: Vec<&ThreadInfo> = list.into_iter().collect();
+        let mut out: Vec<DeltaKind> = (list.iter().copied())
+            .flat_map(|t| self.end_replaced(t))
+            .collect();
+        out.extend(self.threads.learn_read(list, since));
+        out
+    }
+
+    /// `t` hangs on a message that had an earlier thread: that one is gone,
+    /// which nobody told while its channel was not on screen.
+    fn end_replaced(&mut self, t: &ThreadInfo) -> Vec<DeltaKind> {
+        let before = (t.starter_message_id).and_then(|m| self.threads.of_starter(m));
+        let Some(old) = before.filter(|old| old.id < t.id) else {
+            return Vec::new();
+        };
+        self.apply_thread_deleted(&ThreadDeleted {
+            thread_id: old.id,
+            channel_id: old.parent,
+        })
     }
 
     /// A page read started at `since` lists these messages. A known thread
@@ -102,22 +120,25 @@ impl DomainState {
     /// One thread read over REST (started at `since`); its starter row
     /// shows it.
     pub fn apply_thread_read(&mut self, t: &ThreadInfo, since: u64) -> Vec<DeltaKind> {
-        let mut out = self.threads.learn_read([t], since);
+        let mut out = self.end_replaced(t);
+        out.extend(self.threads.learn_read([t], since));
         out.extend(self.link_starter(t));
         out
     }
 
     /// `thread_changed`: the thread's state, and its starter row shows it.
     pub fn apply_thread_changed(&mut self, t: &ThreadInfo) -> Vec<DeltaKind> {
-        let mut out = self.threads.learn([t]);
+        let mut out = self.end_replaced(t);
+        out.extend(self.threads.learn([t]));
         out.extend(self.link_starter(t));
         out
     }
 
     /// `thread_create_ok`: the viewer's new thread.
     pub fn apply_thread_created(&mut self, t: &ThreadInfo) -> Vec<DeltaKind> {
-        let mut out = self.threads.created(t);
-        out.extend(self.follow_counts(t.id));
+        let mut out = self.end_replaced(t);
+        out.extend(self.threads.created(t));
+        out.extend(self.follow_counts(t.id, true));
         out.extend(self.link_starter(t));
         out
     }
@@ -137,25 +158,28 @@ impl DomainState {
         if !u.following {
             self.gone.unfollow(u.thread_id);
         }
-        let mut out = self.threads.apply_follow(u);
-        out.extend(self.follow_counts(u.thread_id));
+        let new = u.thread.as_ref().filter(|_| u.following);
+        let mut out = new.map_or_else(Vec::new, |t| self.end_replaced(t));
+        out.extend(self.threads.apply_follow(u));
+        out.extend(self.follow_counts(u.thread_id, false));
         out
     }
 
     /// `thread_follow_ok`.
     pub fn apply_thread_following(&mut self, id: ChannelId, following: bool) -> Vec<DeltaKind> {
         let mut out = self.threads.set_following(id, following);
-        out.extend(self.follow_counts(id));
+        out.extend(self.follow_counts(id, true));
         out
     }
 
     /// Counters exist for the threads the viewer follows, and no others.
-    fn follow_counts(&mut self, id: ChannelId) -> Vec<DeltaKind> {
+    /// `by_hand`: see [`ReadTracker::follow`](super::ReadTracker::follow).
+    fn follow_counts(&mut self, id: ChannelId, by_hand: bool) -> Vec<DeltaKind> {
         let followed = (self.threads.get(id)).is_some_and(|t| t.following == Some(true));
         if !followed {
             return self.read.unfollow(id).into_iter().collect();
         }
-        let mut out: Vec<DeltaKind> = self.read.follow(id).into_iter().collect();
+        let mut out: Vec<DeltaKind> = self.read.follow(id, by_hand).into_iter().collect();
         out.extend(self.read_sync());
         out
     }

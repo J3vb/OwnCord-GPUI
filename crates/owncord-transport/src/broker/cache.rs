@@ -105,11 +105,11 @@ impl Cached {
     }
 }
 
-type CacheKey = (String, String);
+pub(super) type CacheKey = (String, String);
 
 /// What one entry costs the budget: its value, plus its key, which is held
 /// twice (in `entries` and in `order`).
-fn entry_weight(key: &CacheKey, value: &Cached) -> usize {
+pub(super) fn entry_weight(key: &CacheKey, value: &Cached) -> usize {
     value.weight() + 2 * (key.0.len() + key.1.len())
 }
 

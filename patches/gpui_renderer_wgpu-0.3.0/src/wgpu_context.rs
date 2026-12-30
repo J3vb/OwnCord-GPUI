@@ -1,5 +1,6 @@
 // Modified for OwnCord-GPUI: the first window tries Vulkan alone before OpenGL
-// is loaded too (D-582).
+// is loaded too (D-582); it keeps the pipelines the windows share (D-589).
+use crate::wgpu_renderer::KeptPipelines;
 #[cfg(not(target_family = "wasm"))]
 use crate::{WgpuRenderer, WgpuSurfaceConfig};
 #[cfg(not(target_family = "wasm"))]
@@ -21,6 +22,7 @@ pub struct WgpuContext {
     dual_source_blending: bool,
     color_texture_format: wgpu::TextureFormat,
     errors: Arc<DeviceErrorState>,
+    kept_pipelines: Arc<KeptPipelines>,
 }
 
 /// Errors reported by wgpu's device-wide callbacks.
@@ -321,6 +323,7 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            kept_pipelines: Arc::default(),
         }
     }
 
@@ -432,6 +435,7 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            kept_pipelines: Arc::default(),
         };
         Ok(PreparedWebGraphics { context, surface })
     }
@@ -811,6 +815,10 @@ impl WgpuContext {
     /// The device-wide error state, shared with renderers on this device.
     pub fn errors(&self) -> &Arc<DeviceErrorState> {
         &self.errors
+    }
+
+    pub(crate) fn kept_pipelines(&self) -> &Arc<KeptPipelines> {
+        &self.kept_pipelines
     }
 }
 

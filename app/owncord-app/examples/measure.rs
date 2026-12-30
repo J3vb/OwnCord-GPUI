@@ -6,9 +6,9 @@
 //!
 //! Environment:
 //! - `MEASURE_SIZE=WxH`: window size (default 1280x800).
-//! - `MEASURE_MODE=fake|fixture|connect`: a fake-server session (default),
-//!   the sample session without a client session (screenshots), or the
-//!   sign-in screen.
+//! - `MEASURE_MODE=fake|fixture|connect|start`: a fake-server session
+//!   (default), the sample session without a client session (screenshots), the
+//!   sign-in screen, or a whole start (`measure/real_start.rs`).
 //! - `MEASURE_SERVERS=N`: instead of one small server, N servers of 100
 //!   channels and 500 members, all signed in, each one's `general` opened
 //!   once and the first one shown again at the end (B3; 1 to 20).
@@ -42,6 +42,9 @@
 //! Prints `B1 ms=..`, `B1c ms=..` (first frame), `B7 frames=.. secs=..` and `READY pid=..` lines.
 
 #![allow(clippy::print_stdout, reason = "a measurement tool reports on stdout")]
+
+#[path = "measure/real_start.rs"]
+mod real_start;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -507,12 +510,18 @@ fn report(cx: &mut App) {
 }
 
 fn main() {
+    let mode = std::env::var("MEASURE_MODE").unwrap_or_else(|_| "fake".to_owned());
+    if mode == "start" {
+        if let Err(e) = real_start::run() {
+            println!("ERROR {e}");
+        }
+        return;
+    }
     metrics::mark_start();
     let _log = owncord_app::process::logging::init(
         &owncord_app::process::logging::LogSettings::from_env(),
         None,
     );
-    let mode = std::env::var("MEASURE_MODE").unwrap_or_else(|_| "fake".to_owned());
     let config = RunConfig {
         window_size: window_size(),
         on_started: Some(Box::new(move |started, cx| {

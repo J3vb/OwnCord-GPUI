@@ -34,6 +34,12 @@ pub(crate) const COPY: Setting = Setting::noted(
     Key::ShareSetCopy,
     Key::ShareSetCopyDesc,
 );
+/// Only on Windows.
+pub(crate) const WINDOWS_PICKER: Setting = Setting::noted(
+    registry::SHARE_WINDOWS_PICKER,
+    Key::ShareSetWindowsPicker,
+    Key::ShareSetWindowsPickerDesc,
+);
 pub(crate) const REMEMBER: Setting = Setting::noted(
     registry::REMEMBER_MUTED_STREAMS,
     Key::ShareSetRemember,
@@ -72,6 +78,10 @@ impl SettingsWindow {
         let cursor = self.switch(registry::SHARE_CURSOR, window, cx);
         let copy = self.switch(registry::SHARE_COPY, window, cx);
         let remember = self.switch(registry::REMEMBER_MUTED_STREAMS, window, cx);
+        let picker = cfg!(windows).then(|| {
+            let picker = self.switch(registry::SHARE_WINDOWS_PICKER, window, cx);
+            WINDOWS_PICKER.row(picker, cx)
+        });
         let rows = [
             MODE.row(mode, cx),
             QUALITY.row(quality, cx),
@@ -80,7 +90,7 @@ impl SettingsWindow {
             COPY.row(copy, cx),
             REMEMBER.row(remember, cx),
         ];
-        section(Key::ShareHeading, rows, cx)
+        section(Key::ShareHeading, rows.into_iter().chain(picker), cx)
     }
 
     /// Another mode brings its size and rate along, as in the share picker.

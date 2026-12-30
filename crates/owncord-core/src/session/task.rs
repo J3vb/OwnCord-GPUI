@@ -94,9 +94,7 @@ impl Task {
             stop,
             kill,
             counters,
-            rng: p
-                .rng_seed
-                .map_or_else(fastrand::Rng::new, fastrand::Rng::with_seed),
+            rng: rng(p.rng_seed),
             domain: starting_state(p.unsent),
             subs: Subscriptions::new(),
             seq: SeqState::default(),
@@ -108,6 +106,8 @@ impl Task {
             unreadable: false,
             unreached: None,
             wake_next_dial: false,
+            woke_at: None,
+            dialled_ms: 0,
             leave_owed: p.leave_owed,
             thread_focus_sent: None,
             thread_focus_at: None,
@@ -124,7 +124,7 @@ impl Task {
             last_join: None,
             desk: calls::CallDesk::default(),
             video_frames: Vec::new(),
-            video_cap: 0,
+            video_rules: (0, false),
             watching: Arc::default(),
             watching_anew: false,
             game: crate::session::GameOut::default(),
@@ -187,4 +187,9 @@ impl Task {
     pub(super) fn set_state(&self, s: ConnectionState) {
         self.state_tx.send_replace(s);
     }
+}
+
+/// The session's random numbers, the same each time from a `seed`.
+fn rng(seed: Option<u64>) -> fastrand::Rng {
+    seed.map_or_else(fastrand::Rng::new, fastrand::Rng::with_seed)
 }

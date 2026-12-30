@@ -1,4 +1,6 @@
-//! What a dialog with a form is built from: showing it on the
+//! What a dialog with a form is built from, with the look of the current
+//! client's (J3vb/OwnCord `Client/src/styles/login.css` `.modal`): showing it
+//! on the
 //! [`OverlayHost`], closing it when its request answers, and the box, lines
 //! and buttons they share. The host traps Tab, takes Escape and a click on
 //! the scrim, and gives the focus back.
@@ -71,6 +73,13 @@ pub fn close_later(
     });
 }
 
+/// Whether `window` itself is closed, as it is in the tray, and not only a
+/// dialog in it. For a dialog that is released: what the user wrote in it is
+/// kept then (D-521).
+pub fn window_closed(window: AnyWindowHandle, cx: &App) -> bool {
+    !cx.windows().contains(&window)
+}
+
 /// Says a refusal as a toast when the dialog that asked was closed before the
 /// answer came (`told`, the update of its entity, failed): nothing else does.
 pub fn tell_if_closed<T>(told: &gpui::Result<T>, refusal: Option<Text>, cx: &mut App) {
@@ -128,17 +137,18 @@ pub fn card(t: &ThemeTokens) -> gpui::Div {
     div()
         .w(px(440.))
         .max_w_full()
-        .p(t.space.s6)
-        .rounded(t.radius.lg)
+        .pt(t.space.s5)
+        .px(t.space.s6)
+        .pb(t.space.s6)
+        .rounded(t.radius.md)
         .bg(t.colors.bg_primary)
-        .border_1()
-        .border_color(t.colors.border)
+        .shadow_lg()
 }
 
 /// The dialog's heading.
 pub fn title(t: &ThemeTokens, text: Text) -> gpui::Div {
     div()
-        .mb(t.space.s3)
+        .mb(t.space.s5)
         .text_size(t.text.xl)
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.header_primary)
@@ -318,13 +328,29 @@ pub fn named_buttons(
 
 /// What is special about a pair of buttons.
 #[derive(Default)]
-struct How<'a> {
-    cancel_focus: Option<&'a FocusHandle>,
-    confirm_focus: Option<&'a FocusHandle>,
-    cancel_off: bool,
+pub(crate) struct How<'a> {
+    pub(crate) cancel_focus: Option<&'a FocusHandle>,
+    pub(crate) confirm_focus: Option<&'a FocusHandle>,
+    pub(crate) cancel_off: bool,
 }
 
-fn row(
+/// The strip at the foot of a [`card`], out to its edges, for its buttons.
+pub fn footer(t: &ThemeTokens) -> gpui::Div {
+    div()
+        .mt(t.space.s5)
+        .mx(-t.space.s6)
+        .mb(-t.space.s6)
+        .px(t.space.s6)
+        .py(t.space.s4)
+        .flex()
+        .justify_end()
+        .items_center()
+        .gap(t.space.s2)
+        .rounded_b(t.radius.md)
+        .bg(t.colors.bg_secondary)
+}
+
+pub(crate) fn row(
     t: &ThemeTokens,
     id: &'static str,
     (cancel, kind, confirm): (Text, ButtonKind, Text),
@@ -335,14 +361,11 @@ fn row(
 ) -> gpui::Div {
     let (cancel_id, confirm_id) = (format!("{id}-cancel"), format!("{id}-confirm"));
     let (cancel_sel, confirm_sel) = (cancel_id.clone(), confirm_id.clone());
-    div()
-        .mt(t.space.s5)
-        .flex()
-        .justify_end()
-        .gap(t.space.s2)
+    footer(t)
         .child(
             div().debug_selector(move || cancel_sel.clone()).child(
-                Button::new(SharedString::from(cancel_id), ButtonKind::Secondary, cancel)
+                Button::new(SharedString::from(cancel_id), ButtonKind::Ghost, cancel)
+                    .label_color(t.colors.text_muted)
                     .when_some(how.cancel_focus, Button::track_focus)
                     .disabled(how.cancel_off)
                     .on_click(on_cancel),

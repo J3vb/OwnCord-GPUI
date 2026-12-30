@@ -97,6 +97,9 @@ pub struct Navigator {
     main: Route,
     /// The member list shows.
     members: bool,
+    /// While the call wants its width: whether the user opened it for the
+    /// moment.
+    members_aside: Option<bool>,
     /// The thread beside the chat (UI-31), one of the main pane's channel.
     thread: Option<ChannelId>,
     /// The open pop-out and the channel it was opened for.
@@ -130,6 +133,7 @@ pub struct Navigator {
     last_settings: crate::SettingsTab,
     /// The sign-in notice asked for the devices list.
     devices_requested: bool,
+    profile_editor_requested: bool,
     settings_close_requested: bool,
     /// The user fills in the sign-in screen: a sign-in of the launch does
     /// not take it away.
@@ -145,6 +149,7 @@ impl Default for Navigator {
         Self {
             main: Route::Connect,
             members: true,
+            members_aside: None,
             thread: None,
             popout: None,
             moderation: false,
@@ -166,6 +171,7 @@ impl Default for Navigator {
             before: HashMap::new(),
             last_settings: crate::SettingsTab::ALL[0],
             devices_requested: false,
+            profile_editor_requested: false,
             settings_close_requested: false,
             connect_in_use: false,
             closing: Vec::new(),

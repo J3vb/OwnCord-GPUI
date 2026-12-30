@@ -234,8 +234,8 @@ fn a_failed_full_size_decode_keeps_the_small_one_and_retries_once(cx: &mut TestA
 }
 
 /// An image link the user let load joins the message's pictures; it has
-/// Open original and Save, and on Linux, whose clipboard takes no
-/// images (G-455), its Copy copies the link while an attachment has none.
+/// Open original and Save, and it and an attachment both have Copy, which
+/// puts the picture itself on the clipboard.
 #[gpui::test]
 fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut TestAppContext) {
     let (shell, mut vcx, _, _, _) =
@@ -247,23 +247,38 @@ fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut Te
     assert_eq!(viewer(&shell, &mut vcx), Some((1, 2)));
     assert!(vcx.debug_bounds("image-viewer-open").is_some());
     assert!(vcx.debug_bounds("image-viewer-save").is_some());
-    if cfg!(target_os = "linux") {
-        click(&mut vcx, "image-viewer-copy");
-        let copied = vcx.read_from_clipboard().and_then(|c| c.text());
-        assert_eq!(copied.as_deref(), Some("https://i.example.net/cat.png"));
-    }
+    assert!(vcx.debug_bounds("image-viewer-copy").is_some());
     vcx.simulate_keystrokes("left");
     assert_eq!(viewer(&shell, &mut vcx), Some((0, 2)));
-    assert_eq!(
-        vcx.debug_bounds("image-viewer-copy").is_none(),
-        cfg!(target_os = "linux")
-    );
+    assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+    click(&mut vcx, "image-viewer-copy");
+    assert!(copied_picture_soon(&mut vcx));
     vcx.simulate_keystrokes("right");
     click(&mut vcx, "image-viewer-open");
     assert_eq!(
         cx.opened_url().as_deref(),
         Some("https://i.example.net/cat.png")
     );
+}
+
+/// Waits for the PNG of the picture on show to be on the clipboard.
+fn copied_picture_soon(vcx: &mut VisualTestContext) -> bool {
+    for _ in 0..100 {
+        let item = vcx.read_from_clipboard();
+        let png = item.is_some_and(|item| {
+            item.entries().iter().any(|e| {
+                matches!(e, gpui::ClipboardEntry::Image(i) if i.format == gpui::ImageFormat::Png)
+            })
+        });
+        if png {
+            return true;
+        }
+        // Copy waits on the app's clock, the decode on a real thread.
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        run_for(vcx, 1);
+    }
+    false
 }
 
 /// Lets the app and the picture threads run for `ticks` of 50 ms.

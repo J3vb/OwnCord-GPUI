@@ -27,8 +27,8 @@ mod search;
 use call::voice_state;
 
 pub use call::{
-    call, call_in, call_with_camera, identities, lounge, measure, music, set_calls, set_ring,
-    set_voice,
+    call, call_in, call_with_camera, identities, lounge, measure, music, not_decrypted, set_calls,
+    set_ring, set_voice, waits_for,
 };
 pub use chat::{messages, messages_with, set_typing, set_unread};
 pub use direct::{dm, group, group_row, request, set_dms, set_inbox, set_requests};

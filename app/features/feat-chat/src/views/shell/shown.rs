@@ -131,10 +131,8 @@ impl ServerShell {
         let under = s.contents.under_members();
         (
             s.open.map(|o| (o.session, o.channel)),
-            (s.member_rows.search_open()).then(|| s.member_rows.search().value(cx)),
+            s.member_rows.search().value(cx),
             under.as_ref().map(AnyView::entity_id),
-            // "Join" is off as long as it lasts.
-            self.timed_out(cx),
         )
     }
 

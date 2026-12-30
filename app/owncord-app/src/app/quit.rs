@@ -28,7 +28,7 @@ pub(super) fn serve_later_launches(
     if cfg!(debug_assertions) {
         return;
     }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = os::program() {
         // detached: ends by itself; without it the next start repairs the entry.
         tokio::task::spawn_blocking(os::repair_login_entry);
         // detached: ends by itself; without it the next start registers the handler.
@@ -53,6 +53,10 @@ pub(super) fn exit_after_hang() {
         reason = "the last thing this process does; the log has its own writer thread"
     )]
     std::thread::sleep(crate::process::logging::FLUSH);
+    // An update or a reset that asked for a restart gets it here too.
+    if let Err(e) = crate::process::restart::start_if_wanted() {
+        tracing::error!(error = %e, "the app did not start again");
+    }
     std::process::exit(1);
 }
 

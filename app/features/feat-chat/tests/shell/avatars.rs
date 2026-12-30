@@ -120,6 +120,36 @@ fn a_moving_picture_plays_while_its_row_is_hovered(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("avatar-member-2").is_some(), "the still");
 }
 
+/// A picture that plays all the time, as on a profile.
+struct Card;
+
+impl gpui::Render for Card {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use owncord_services::{Spot, moving_picture};
+        let picture = moving_picture(session(), "/api/v1/files/face2", Spot("card", 2));
+        owncord_ui::Avatar::new("fox", px(64.)).picture(picture)
+    }
+}
+
+/// It stands still in a window that is not in use, and plays in one that is.
+#[gpui::test]
+fn a_picture_on_a_profile_rests_with_the_window(cx: &mut TestAppContext) {
+    let (_, _, _, pics, _) = with_pictures(cx, "look", &["gif0"], 0);
+    let (_, vcx) = cx.add_window_view(|_, _| Card);
+    vcx.deactivate_window();
+    assert!(drawn_soon(vcx, "avatar-card-2"));
+    settle(vcx);
+    let whole = "/api/v1/files/face2".to_owned();
+    assert!(!asked(&pics).contains(&whole));
+    vcx.update(|window, _| window.activate_window());
+    settle(vcx);
+    assert!(asked(&pics).contains(&whole));
+}
+
 /// Reduced motion: hovering plays nothing.
 #[gpui::test]
 fn reduced_motion_keeps_a_moving_picture_still(cx: &mut TestAppContext) {

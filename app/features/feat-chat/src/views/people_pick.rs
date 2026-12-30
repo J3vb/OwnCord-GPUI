@@ -16,10 +16,10 @@ use gpui::{
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_services::{Spot, avatar_picture};
-use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
 use owncord_ui::scroll_bar::{Bar, barred_list};
+use owncord_ui::{Avatar, AvatarPicture};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -38,6 +38,20 @@ pub(super) struct Candidate {
     avatar: (SessionId, Option<Arc<str>>),
 }
 
+impl Candidate {
+    /// Whether a search for `query`, in lower case, finds them.
+    pub(super) fn matches(&self, query: &str) -> bool {
+        let hit = |name: &str| name.to_lowercase().contains(query);
+        hit(&self.name) || hit(&self.username)
+    }
+
+    /// Their picture as it plays at `list`.
+    pub(super) fn picture(&self, list: &'static str) -> Option<AvatarPicture> {
+        let (session, avatar) = &self.avatar;
+        avatar_picture(*session, avatar.as_deref()?, Spot(list, self.user.get()))
+    }
+}
+
 /// The members of `session` that `skip` does not name, reachable people
 /// first, then by name. Nobody while the member list belongs to another
 /// session.
@@ -47,11 +61,25 @@ pub(super) fn candidates(
     skip: impl Fn(UserId) -> bool,
     cx: &App,
 ) -> Vec<Candidate> {
+    let mut out = by_name(m, session, skip, cx);
+    let away = |c: &Candidate| matches!(c.status, UserStatus::Offline | UserStatus::Invisible);
+    // The sort is stable.
+    out.sort_by_key(away);
+    out
+}
+
+/// The same in name order, which is that of the member list.
+pub(super) fn by_name(
+    m: &ViewModels,
+    session: SessionId,
+    skip: impl Fn(UserId) -> bool,
+    cx: &App,
+) -> Vec<Candidate> {
     let members = m.shown_members().read(cx);
     if members.session() != Some(session) {
         return Vec::new();
     }
-    let mut out: Vec<Candidate> = members
+    members
         .members()
         .iter()
         .filter(|x| !skip(x.user))
@@ -62,11 +90,7 @@ pub(super) fn candidates(
             username: SharedString::from(Arc::clone(&x.row.username)),
             avatar: (session, x.row.avatar.clone()),
         })
-        .collect();
-    let away = |c: &Candidate| matches!(c.status, UserStatus::Offline | UserStatus::Invisible);
-    // The member list is in name order and the sort is stable.
-    out.sort_by_key(away);
-    out
+        .collect()
 }
 
 /// Who can be picked now and at most how many.
@@ -184,8 +208,7 @@ impl PeoplePick {
         if query.is_empty() {
             return people;
         }
-        let hit = |name: &str| name.to_lowercase().contains(&query);
-        let found = people.iter().filter(|p| hit(&p.name) || hit(&p.username));
+        let found = people.iter().filter(|p| p.matches(&query));
         Rc::new(found.cloned().collect())
     }
 
@@ -323,8 +346,7 @@ impl PeoplePick {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (id, user) = (self.id, p.user);
-        let spot = Spot(id, user.get());
-        let picture = (p.avatar.1.as_deref()).and_then(|a| avatar_picture(p.avatar.0, a, spot));
+        let picture = p.picture(id);
         play_on_hover(div().id((id, i)), &picture)
             .debug_selector(move || format!("{id}-pick-{i}"))
             .flex_none()

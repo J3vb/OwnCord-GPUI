@@ -24,16 +24,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use owncord_client::{
-    CallStatus, ClientError, ClientTimings, IdentityError, KeyChange, PeerPinStore, VoiceNotice,
-    load_identity,
+    CallStatus, ClientError, ClientHandle, ClientTimings, IdentityError, KeyChange, PeerPinStore,
+    VoiceNotice, load_identity,
 };
 use owncord_core::VoiceSignal;
 use owncord_platform::{AccountKind, Keychain, KeyringBackend, PlatformError, SecretBackend};
+use owncord_proto::SessionId;
 use owncord_proto::payloads::VoiceStateRow;
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, FakeVoiceEngine, IdentitySecret, JoinAttempt, MemoryPinBook,
-    OutboundSignal, PeerSecurity, PeerTrust, TEST_IDENTITY_PUBLIC, VoiceDirective,
-    VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner, test_security,
+    CallOwnership, CallSecurity, DisconnectReason, EngineState, FakeVoiceEngine, IdentitySecret,
+    JoinAttempt, MemoryPinBook, OutboundSignal, PeerSecurity, PeerTrust, TEST_IDENTITY_PUBLIC,
+    VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
+    test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -492,6 +494,15 @@ async fn a_join_loads_the_voice_key_again_after_a_locked_keychain() {
     h.shutdown().await;
 }
 
+/// Waits until the read of the identity key ended. It runs in real time,
+/// which the paused clock does not wait for (G-884).
+async fn key_read(h: &ClientHandle, sid: SessionId) {
+    until("the key read", || {
+        !matches!(h.join_voice(sid, ch(10)), Err(ClientError::VoiceNotReady))
+    })
+    .await;
+}
+
 /// A keychain entry that does not parse is never replaced: voice stays off
 /// (joins refused) and the entry is unchanged.
 #[tokio::test(start_paused = true)]
@@ -512,6 +523,7 @@ async fn an_unreadable_identity_key_keeps_voice_off_and_the_entry() {
     p.account = Some(account(&keychain));
     let sid = h.connect(p).await.unwrap();
     connected(&h, sid).await;
+    key_read(&h, sid).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     for _ in 0..2 {
         assert!(matches!(
@@ -642,6 +654,80 @@ async fn a_changed_key_is_told_once_and_confirmed_for_the_call() {
         user: uid(8),
     };
     assert_eq!(notices(&h), [changed]);
+    h.shutdown().await;
+}
+
+/// A key that is not trusted is told once the call is there, and once per key;
+/// who does not decrypt is forgotten when the connection goes.
+#[tokio::test(start_paused = true)]
+async fn a_blocked_key_is_told_once_the_call_is_there() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let peer = PeerSecurity {
+        user: uid(8),
+        trust: PeerTrust::Blocked,
+        safety_number: Some(Arc::from("0000")),
+        key: Some(Arc::from("SIX")),
+    };
+    let media = || match &*h.call_status().borrow() {
+        CallStatus::Held { media, .. } => media.clone(),
+        _ => panic!("held"),
+    };
+    let emit = |kind| engine.emit(VoiceOutput { owner, kind });
+    let connected = || VoiceOutputKind::State(EngineState::Connected { secured: true });
+    let mut told = h.take_voice_notices().expect("taken once");
+
+    let connecting = VoiceOutputKind::State(EngineState::Connecting);
+    emit(connecting).await.unwrap();
+    emit(VoiceOutputKind::WaitsFor(Some(uid(8)))).await.unwrap();
+    emit(VoiceOutputKind::Peer(peer.clone())).await.unwrap();
+    until("known", || media().peers.contains_key(&uid(8))).await;
+    assert_eq!(media().waits_for, Some(uid(8)));
+    assert!(told.try_recv().is_err(), "the join may end by it");
+
+    emit(connected()).await.unwrap();
+    let here = [uid(8)];
+    let silent = VoiceOutputKind::NotDecrypted(Arc::from(here));
+    emit(silent.clone()).await.unwrap();
+    until("silent", || *media().not_decrypted == here).await;
+    let blocked = VoiceNotice::PeerBlocked {
+        session: sid,
+        peer: peer.clone(),
+    };
+    assert_eq!(told.try_recv().unwrap(), blocked);
+
+    let lost = VoiceOutputKind::State(EngineState::Reconnecting);
+    emit(lost).await.unwrap();
+    until("cleared", || media().not_decrypted.is_empty()).await;
+    // Edge case: one that was on its way when the connection went.
+    emit(silent).await.unwrap();
+    emit(VoiceOutputKind::Peer(peer.clone())).await.unwrap();
+    emit(connected()).await.unwrap();
+    until("back", || {
+        matches!(media().state, Some(EngineState::Connected { .. }))
+    })
+    .await;
+    assert!(media().not_decrypted.is_empty());
+    assert!(told.try_recv().is_err(), "told once");
+
+    // A call that ends by such a key says so.
+    let error = VoiceError::HolderRefused(peer);
+    emit(VoiceOutputKind::Error(error.clone())).await.unwrap();
+    let ended = EngineState::Disconnected(DisconnectReason::ConnectionLost);
+    emit(VoiceOutputKind::State(ended)).await.unwrap();
+    until("ended", || h.ownership(sid) == CallOwnership::None).await;
+    let failed = VoiceNotice::Failed {
+        session: sid,
+        channel: ch(10),
+        error,
+        was_connected: true,
+    };
+    assert_eq!(told.try_recv().unwrap(), failed);
     h.shutdown().await;
 }
 

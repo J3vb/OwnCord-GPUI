@@ -1,5 +1,5 @@
 // Modified for OwnCord-GPUI: the first window tries Vulkan alone before OpenGL
-// is loaded too (D-582).
+// is loaded too (D-582); the windows on one device share their pipelines (D-589).
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
@@ -9,6 +9,7 @@ use gpui::{
 };
 use gpui_util::collections::FxHashMap;
 use log::warn;
+use parking_lot::Mutex;
 #[cfg(not(target_family = "wasm"))]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use smallvec::SmallVec;
@@ -16,7 +17,7 @@ use std::cell::RefCell;
 use std::num::NonZeroU64;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const MAX_INSTANCE_BUFFER_SIZE: u64 = 256 * 1024 * 1024;
 
@@ -124,6 +125,7 @@ pub struct WgpuSurfaceConfig {
     pub preferred_present_mode: Option<wgpu::PresentMode>,
 }
 
+#[derive(Clone)]
 struct WgpuPipelines {
     quads: wgpu::RenderPipeline,
     opaque_quads: wgpu::RenderPipeline,
@@ -172,12 +174,57 @@ struct InstanceBindings {
     polychrome_sprites: InstanceBinding,
 }
 
+#[derive(Clone)]
 struct WgpuBindGroupLayouts {
     globals: wgpu::BindGroupLayout,
     instances: wgpu::BindGroupLayout,
     path_tiles: wgpu::BindGroupLayout,
     texture: wgpu::BindGroupLayout,
     surfaces: wgpu::BindGroupLayout,
+}
+
+/// What pipelines were made for. The rest they depend on is the same for
+/// every window on a device.
+type PipelineTarget = (wgpu::TextureFormat, wgpu::CompositeAlphaMode);
+
+/// The pipelines of one device, so that a window after the first does not
+/// compile the shaders again.
+#[derive(Default)]
+pub(crate) struct KeptPipelines {
+    layouts: OnceLock<WgpuBindGroupLayouts>,
+    /// The last ones used, the latest at the end.
+    made: Mutex<Vec<(PipelineTarget, WgpuPipelines)>>,
+}
+
+impl KeptPipelines {
+    /// A transparent and an opaque window.
+    const MOST: usize = 2;
+
+    /// The pipelines for `target`, from `make` when there are none yet. Ones
+    /// that raised an error are not kept.
+    fn get(
+        &self,
+        target: PipelineTarget,
+        errors: &DeviceErrorState,
+        make: impl FnOnce() -> WgpuPipelines,
+    ) -> WgpuPipelines {
+        let mut made = self.made.lock();
+        if let Some(at) = made.iter().position(|(t, _)| *t == target) {
+            let found = made.remove(at);
+            let pipelines = found.1.clone();
+            made.push(found);
+            return pipelines;
+        }
+        let before = errors.current_generation();
+        let pipelines = make();
+        if errors.current_generation() == before {
+            if made.len() == Self::MOST {
+                made.remove(0);
+            }
+            made.push((target, pipelines.clone()));
+        }
+        pipelines
+    }
 }
 
 /// Shared GPU context reference, used to coordinate device recovery across multiple windows.
@@ -200,6 +247,8 @@ struct WgpuResources {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     pipelines: WgpuPipelines,
+    kept_pipelines: Arc<KeptPipelines>,
+    errors: Arc<DeviceErrorState>,
     bind_group_layouts: WgpuBindGroupLayouts,
     atlas_sampler: wgpu::Sampler,
     atlas_texture_bind_groups: FxHashMap<AtlasTextureId, CachedTextureBindGroup>,
@@ -1169,16 +1218,21 @@ impl WgpuRendererCore {
         let rendering_params = RenderingParameters::new();
         let uses_texture_instance_data = context.uses_texture_instance_data();
         let dual_source_blending = context.supports_dual_source_blending();
-        let bind_group_layouts =
-            Self::create_bind_group_layouts(&device, uses_texture_instance_data);
-        let pipelines = Self::create_pipelines(
-            &device,
-            &bind_group_layouts,
-            target_format,
-            alpha_mode,
-            dual_source_blending,
-            uses_texture_instance_data,
-        );
+        let kept_pipelines = Arc::clone(context.kept_pipelines());
+        let errors = Arc::clone(context.errors());
+        let bind_group_layouts = (kept_pipelines.layouts)
+            .get_or_init(|| Self::create_bind_group_layouts(&device, uses_texture_instance_data))
+            .clone();
+        let pipelines = kept_pipelines.get((target_format, alpha_mode), &errors, || {
+            Self::create_pipelines(
+                &device,
+                &bind_group_layouts,
+                target_format,
+                alpha_mode,
+                dual_source_blending,
+                uses_texture_instance_data,
+            )
+        });
         let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atlas_sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1263,6 +1317,8 @@ impl WgpuRendererCore {
                 device,
                 queue,
                 pipelines,
+                kept_pipelines,
+                errors,
                 bind_group_layouts,
                 atlas_sampler,
                 atlas_texture_bind_groups: FxHashMap::default(),
@@ -1300,14 +1356,19 @@ impl WgpuRendererCore {
         surface_format: wgpu::TextureFormat,
         alpha_mode: wgpu::CompositeAlphaMode,
     ) {
-        self.resources.pipelines = Self::create_pipelines(
-            &self.resources.device,
-            &self.resources.bind_group_layouts,
-            surface_format,
-            alpha_mode,
-            self.dual_source_blending,
-            self.uses_texture_instance_data,
-        );
+        let resources = &self.resources;
+        let target = (surface_format, alpha_mode);
+        let pipelines = (resources.kept_pipelines).get(target, &resources.errors, || {
+            Self::create_pipelines(
+                &resources.device,
+                &resources.bind_group_layouts,
+                surface_format,
+                alpha_mode,
+                self.dual_source_blending,
+                self.uses_texture_instance_data,
+            )
+        });
+        self.resources.pipelines = pipelines;
     }
 
     fn resources_mut(&mut self) -> &mut WgpuResources {
@@ -2951,6 +3012,34 @@ mod tests {
         assert_pixel(&image, 24, 16, RED);
         assert_pixel(&image, 40, 16, BLUE);
         assert_pixel(&image, 56, 16, BLUE);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_second_window_takes_the_pipelines_of_the_first() -> anyhow::Result<()> {
+        let first = WgpuHeadlessRenderer::new()?;
+        let mut second = WgpuHeadlessRenderer::new()?;
+        let quads = |r: &WgpuHeadlessRenderer| r.core.resources.pipelines.quads.clone();
+        assert_eq!(quads(&first), quads(&second));
+
+        // Other tests draw on the same device.
+        second.core.resources.kept_pipelines = Arc::default();
+        let format = second.core.target_format;
+        let mut switch = |alpha_mode| {
+            second.core.rebuild_pipelines(format, alpha_mode);
+            quads(&second)
+        };
+        let opaque = switch(wgpu::CompositeAlphaMode::Opaque);
+        let clear = switch(wgpu::CompositeAlphaMode::PreMultiplied);
+        assert_ne!(clear, opaque);
+        assert_eq!(switch(wgpu::CompositeAlphaMode::Opaque), opaque);
+        assert_eq!(switch(wgpu::CompositeAlphaMode::PreMultiplied), clear);
+
+        // A third kind takes the place of the one that was used least lately.
+        switch(wgpu::CompositeAlphaMode::PostMultiplied);
+        assert_eq!(switch(wgpu::CompositeAlphaMode::PreMultiplied), clear);
+        assert_ne!(switch(wgpu::CompositeAlphaMode::Opaque), opaque);
         Ok(())
     }
 

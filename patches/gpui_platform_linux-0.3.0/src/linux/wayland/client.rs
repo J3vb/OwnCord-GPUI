@@ -1,7 +1,8 @@
 // Modified for OwnCord-GPUI (see patches/README.md): the text-input-v3
 // preedit caret is placed at cursor_end; a new window uses an activation
-// token another process handed over; a dragged link is not logged; programs
-// we start do not get the X11 start-up id either.
+// token another process handed over; a picture on the clipboard is read beside
+// the UI thread; a dragged link is not logged; programs we start do not get the
+// X11 start-up id either.
 
 use std::{
     cell::{RefCell, RefMut},
@@ -97,7 +98,7 @@ use crate::linux::{
     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
     open_uri_internal, paths_in_uri_list, read_fd_with_timeout, reveal_path_internal,
     wayland::{
-        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
+        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES, offered_types},
         cursor::Cursor,
         serial::{ActivationContext, Serial, SerialKind, SerialTracker},
         to_shape,
@@ -1498,6 +1499,7 @@ impl WaylandConnection {
             return;
         };
         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
+            let types = offered_types(&item);
             state.clipboard.set(item);
             let Some(serial) = state.serial_tracker.selection_serial() else {
                 log::warn!(
@@ -1507,7 +1509,7 @@ impl WaylandConnection {
             };
             let data_source = data_device_manager
                 .create_data_source(&state.globals.qh, DataSourceKind::Clipboard);
-            for mime_type in TEXT_MIME_TYPES {
+            for mime_type in types {
                 data_source.offer(mime_type.to_string());
             }
             data_source.offer(state.clipboard.self_mime());
@@ -1521,6 +1523,10 @@ impl WaylandConnection {
 
     pub(crate) fn read_from_clipboard(&self) -> Option<gpui::ClipboardItem> {
         self.0.borrow_mut().clipboard.read()
+    }
+
+    pub(crate) fn offered_picture(&self) -> Option<crate::linux::OfferedPicture> {
+        self.0.borrow().clipboard.offered_picture()
     }
 
     pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {

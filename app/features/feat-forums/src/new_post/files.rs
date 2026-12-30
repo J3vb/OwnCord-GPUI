@@ -2,12 +2,14 @@
 //! of each.
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClipboardItem, Context, InteractiveElement as _, IntoElement, OfferedImage,
     ParentElement as _, PathPromptOptions, SharedString, Styled as _, div, px,
 };
 use owncord_client::types::UploadPolicy;
 use owncord_client::uploads::{UploadFile, UploadItem, UploadState, plain_name};
-use owncord_services::attach::{Pasted, add_files, failure_text, pasted, picture_file};
+use owncord_services::attach::{
+    Pasted, add_files, coming_file, failure_text, pasted, picture_file,
+};
 use owncord_services::uploads::{UploadDesk, files_at};
 use owncord_ui::dialog::error_line;
 use owncord_ui::kit::{IconName, icon};
@@ -81,6 +83,15 @@ impl NewPostDialog {
             Some(Pasted::Files(paths)) => self.take(files_at(paths), cx),
             Some(Pasted::Picture(image)) => self.take(vec![picture_file(image)], cx),
         }
+        true
+    }
+
+    /// Takes a picture another program is still handing over.
+    pub(super) fn paste_coming(&self, picture: OfferedImage, cx: &mut Context<Self>) -> bool {
+        if self.sending || !self.can_attach(cx) {
+            return false;
+        }
+        self.take(vec![coming_file(picture, cx)], cx);
         true
     }
 

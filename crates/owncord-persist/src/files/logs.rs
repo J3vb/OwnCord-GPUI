@@ -135,8 +135,7 @@ impl Write for RollingLog {
 ///
 /// [`PersistError::Io`] or [`PersistError::Permissions`].
 pub fn ensure_log_dir(dir: &Path) -> Result<(), PersistError> {
-    std::fs::create_dir_all(dir).map_err(io_err(dir))?;
-    restrict(dir)
+    crate::paths::ensure_dir(dir)
 }
 
 fn path_of(dir: &Path, name: &str, n: usize) -> PathBuf {

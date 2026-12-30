@@ -15,9 +15,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use feat_connect::{
-    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportServer, LaunchTask, NoteToast,
-    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest,
-    StepFailure, StepTask,
+    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportServer, LaunchTask, RecoverForm,
+    RegisterForm, Registrations, SavedFileNotice, SignInRequest, StepFailure, StepTask,
 };
 use gpui::{App, Entity, SharedString, WeakEntity};
 use owncord_bridge::{ask, spawn_tokio};
@@ -37,29 +36,7 @@ use owncord_viewmodel::ServerList;
 use crate::actions::connect::import::Import;
 use crate::actions::connect::steps::{backend_step, cert_prompt};
 
-use notice::notice;
-
-/// Runs `step` on the runtime and tells the user what it found about the
-/// server `key`, shown as `name`.
-fn show_notes(
-    (key, name): (String, String),
-    step: impl Future<Output = Vec<SignInNote>> + Send + 'static,
-    cx: &mut App,
-) {
-    let task = spawn_tokio(cx, step);
-    cx.spawn(async move |cx| {
-        let Ok(notes) = task.await else {
-            return;
-        };
-        cx.update(|cx| {
-            let name = owncord_ui::streamer::server_text(&key, &name, cx);
-            for note in notes {
-                note.toast(&name).show(cx);
-            }
-        });
-    })
-    .detach();
-}
+use notice::{notice, show_notes};
 
 /// The production backend.
 #[derive(Clone)]
@@ -83,17 +60,20 @@ pub struct ClientConnect {
 
 impl ClientConnect {
     /// A backend over `client` and the saved stores of `persistence`; the
-    /// keychain opens on first use.
-    pub fn new(client: ClientHandle, persistence: &Persistence) -> Self {
+    /// keychain opens on first use. `steps` sign in instead (measurements).
+    pub fn new(
+        client: ClientHandle,
+        persistence: &Persistence,
+        steps: Option<Arc<dyn SignInSteps>>,
+    ) -> Self {
         let notices = persistence.problems().iter().filter_map(notice).collect();
         let import = ImportTarget::new(persistence).with_settings(client.settings());
         let paths = persistence.disk().map(|(p, _)| p.clone());
-        let sign_ins = SignIns::new(
-            client.clone(),
-            Arc::clone(&persistence.pins),
-            Arc::clone(&persistence.profiles),
-            paths.clone(),
-        );
+        let (pins, profiles) = (&persistence.pins, Arc::clone(&persistence.profiles));
+        let sign_ins = match steps {
+            Some(steps) => SignIns::with_steps(client.clone(), steps, profiles),
+            None => SignIns::new(client.clone(), Arc::clone(pins), profiles, paths.clone()),
+        };
         Self {
             sign_ins,
             profiles: Arc::clone(&persistence.profiles),
@@ -223,6 +203,24 @@ impl ClientConnect {
         ask(cx, FailureKind::Session.into(), async move {
             let step = step.await?;
             Ok(backend_step(import.join_drafts(&client, step)))
+        })
+    }
+
+    /// [`Self::spawn`] for a step of the launch.
+    fn spawn_launch(
+        &self,
+        cx: &App,
+        step: impl Future<Output = Option<StepResult>> + Send + 'static,
+    ) -> LaunchTask {
+        let task = spawn_tokio(cx, step);
+        let (import, client) = (self.import.clone(), self.client.clone());
+        cx.background_executor().spawn(async move {
+            match task.await {
+                Ok(answer) => {
+                    answer.map(|a| a.map(|step| backend_step(import.join_drafts(&client, step))))
+                }
+                Err(_) => Some(Err(FailureKind::Session.into())),
+            }
         })
     }
 }
@@ -444,16 +442,11 @@ impl ConnectBackend for ClientConnect {
     }
 
     fn launch(&self, key: &str, cx: &mut App) -> LaunchTask {
-        let task = spawn_tokio(cx, self.sign_ins.launch(key));
-        let (import, client) = (self.import.clone(), self.client.clone());
-        cx.background_executor().spawn(async move {
-            match task.await {
-                Ok(answer) => {
-                    answer.map(|a| a.map(|step| backend_step(import.join_drafts(&client, step))))
-                }
-                Err(_) => Some(Err(FailureKind::Session.into())),
-            }
-        })
+        self.spawn_launch(cx, self.sign_ins.launch(key))
+    }
+
+    fn renew(&self, session: SessionId, cx: &mut App) -> LaunchTask {
+        self.spawn_launch(cx, self.sign_ins.renew(session))
     }
 
     fn import_offer(&self, cx: &mut App) -> gpui::Task<Vec<ImportServer>> {
@@ -464,8 +457,8 @@ impl ConnectBackend for ClientConnect {
         self.import.answered()
     }
 
-    fn import_now(&self, cx: &mut App) -> Option<ImportDone> {
-        self.import.run(&self.profiles, &self.client, cx)
+    fn import_now(&self, cx: &mut App) -> gpui::Task<Option<ImportDone>> {
+        (self.import).run(Arc::clone(&self.profiles), self.client.clone(), cx)
     }
 
     fn decline_import(&self) {

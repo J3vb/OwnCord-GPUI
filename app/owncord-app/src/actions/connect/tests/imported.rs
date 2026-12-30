@@ -78,7 +78,8 @@ fn the_first_sign_in_brings_the_unsent_text(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_import_arranges_the_tabs(cx: &mut TestAppContext) {
     let mut s = setup(cx, FakeSteps::new(vec![], vec![]));
-    s.backend.import = Import::to(ImportTarget::new(&Persistence::in_memory()));
+    let target = ImportTarget::new(&Persistence::in_memory());
+    s.backend.import = Import::to(target.clone());
     let layout = cx.update(|cx| cx.new(|_| Layout::default()));
     let b = s.backend.clone().arranging(&layout);
     let there = ProfileStore::new(None);
@@ -91,8 +92,7 @@ fn an_import_arranges_the_tabs(cx: &mut TestAppContext) {
         ..Found::default()
     };
     found.layout.tabs = vec![server("b.example"), server("a.example")];
-    *b.import.found.lock().unwrap() = Some(found);
-    let done = cx.update(|cx| b.import_now(cx)).unwrap();
+    let done = cx.update(|cx| (b.import).take_over(&target, found, &b.profiles, &b.client, cx));
     assert_eq!(done.count(ImportRowState::Imported), 2);
     assert_eq!(done.settings, 1, "the card says that something came along");
     let tabs = cx.update(|cx| layout.read(cx).tabs().to_vec());

@@ -25,6 +25,16 @@ const MAY: &[(&str, &str)] = &[
     ("sticker.rs", "text_micro"),
     ("pictures.rs", "text_micro"),
     ("gif_thumb.rs", "text_micro"),
+    // The sign before a channel's name in its header, as the current client
+    // (`.ch-hash`).
+    ("channel_heading.rs", "text_micro"),
+    // "AFK", "Temp" and "2/5" on a voice channel, as there (`.ch-afk`).
+    ("marks.rs", "text_micro"),
+    // The language's name on a code block, as there (`.msg-codeblock-lang`).
+    ("code_block.rs", "text_micro"),
+    // The line numbers of a file's preview, as there
+    // (`.msg-textpreview-gutter`).
+    ("file_preview.rs", "text_micro"),
 ];
 
 #[expect(

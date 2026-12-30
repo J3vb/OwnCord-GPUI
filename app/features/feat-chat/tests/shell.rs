@@ -138,6 +138,7 @@ enum VoiceAsk {
     CancelJoin(SessionId, ChannelId),
     Leave(SessionId),
     Control(VoiceControl),
+    Microphone,
 }
 
 struct Chat(Rc<Sent>);
@@ -566,6 +567,9 @@ impl ChatActions for Chat {
     fn leave_voice(&self, session: SessionId, _: &mut App) {
         self.voice(VoiceAsk::Leave(session));
     }
+    fn retry_microphone(&self, _: &mut App) {
+        self.voice(VoiceAsk::Microphone);
+    }
     fn set_voice_control(&self, control: VoiceControl, _: &mut App) {
         self.voice(VoiceAsk::Control(control));
     }
@@ -701,13 +705,36 @@ fn open_with_models(
         m
     });
     let sent = Rc::new(Sent::default());
-    let chat = Chat(Rc::clone(&sent));
-    let m = models.clone();
+    let (shell, vcx) = shell_window(cx, window, &models, &sent);
+    (shell, sent, vcx, models)
+}
+
+fn shell_window(
+    cx: &mut TestAppContext,
+    window: Size<Pixels>,
+    models: &Entity<ViewModels>,
+    sent: &Rc<Sent>,
+) -> (Entity<ServerShell>, VisualTestContext) {
+    let (m, chat) = (models.clone(), Chat(Rc::clone(sent)));
     let (shell, _, vcx) = owncord_ui::testing::open_window(cx, window, move |w, cx| {
         cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx))
     });
     vcx.run_until_parked();
-    (shell, sent, vcx, models)
+    (shell, vcx)
+}
+
+/// The window goes to the tray and opens again, with the same models.
+fn to_the_tray_and_back(
+    shell: Entity<ServerShell>,
+    mut vcx: VisualTestContext,
+    models: &Entity<ViewModels>,
+    sent: &Rc<Sent>,
+) -> (Entity<ServerShell>, VisualTestContext) {
+    let size = vcx.update(|w, _| w.viewport_size());
+    drop(shell);
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    shell_window(&mut vcx.cx, size, models, sent)
 }
 
 fn open_channel(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<ChannelId> {
@@ -1229,6 +1256,8 @@ mod editing;
 mod emoji;
 #[path = "shell/external.rs"]
 mod external;
+#[path = "shell/file_preview.rs"]
+mod file_preview;
 #[path = "shell/files.rs"]
 mod files;
 #[path = "shell/floating.rs"]
@@ -1332,6 +1361,9 @@ mod viewer;
 mod voice;
 #[path = "shell/voice_gate.rs"]
 mod voice_gate;
+
+#[path = "shell/voice_grant_mic.rs"]
+mod voice_grant_mic;
 #[path = "shell/voice_messages.rs"]
 mod voice_messages;
 #[path = "shell/voice_people.rs"]

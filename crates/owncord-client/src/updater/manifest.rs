@@ -18,8 +18,8 @@ use super::UpdateError;
 
 /// The largest manifest read.
 pub(super) const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
-/// The largest signature file read.
-pub(super) const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
+/// The largest signature file read. One by our key is about 11 KB (D-593).
+pub(super) const MAX_SIGNATURE_BYTES: u64 = 16 * 1024;
 /// The largest package a manifest may name.
 const MAX_PACKAGE_BYTES: u64 = 1024 * 1024 * 1024;
 /// The manifest format this app reads.

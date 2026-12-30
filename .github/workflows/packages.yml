@@ -15,6 +15,7 @@ on:
     paths:
       - ".github/workflows/packages.yml"
       - "packaging/**"
+      - "xtask/src/notices.rs"
       - "app/owncord-app/build.rs"
       - "scripts/webrtc-toolchain.sh"
       - "scripts/check-budgets.sh"
@@ -64,7 +65,7 @@ jobs:
       - name: libwebrtc
         run: bash scripts/webrtc-toolchain.sh
       # No cache: a package holds only what this run compiled.
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-auditable@0.7.8
       - name: Release build
@@ -138,7 +139,7 @@ jobs:
           /tmp/rustup-init -y --profile minimal --no-modify-path \
             --default-toolchain "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-auditable@0.7.8,cargo-about@0.9.3
       - name: Release build
@@ -222,24 +223,47 @@ jobs:
           path: out
           if-no-files-found: error
           retention-days: 7
+
+  # Its own job: a package that grew too much is still tried.
+  sizes:
+    name: Size budgets
+    needs: [linux, installer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: package-linux
-          path: linux
-      # 3 % over what they were on 2026-12-24 (D-552).
+          pattern: package-*
+          path: out
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-windows-*
+          path: program
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notices
+          path: notices
+      # 3 % over what they were on 2026-12-28 (D-552).
       - name: Size budgets
         shell: bash
         run: |
           file() { stat -c %s -- "$@"; }
           folder() { du -sb -- "$1" | cut -f1; }
+          for program in program/*/; do cp notices/third-party-notices.html "$program"; done
           failed=0
           jq -n --argjson x64 "$(file out/*-x64-setup.exe)" --argjson arm64 "$(file out/*-arm64-setup.exe)" \
-            --argjson deb "$(file linux/*.deb)" --argjson image "$(file linux/*.AppImage)" \
+            --argjson deb "$(file out/*.deb)" --argjson image "$(file out/*.AppImage)" \
             '{"x64-setup.exe": $x64, "arm64-setup.exe": $arm64, ".deb": $deb, ".AppImage": $image}' |
             scripts/check-budgets.sh installers || failed=1
           jq -n --argjson x64 "$(folder program/program-windows-x64)" \
             --argjson arm64 "$(folder program/program-windows-arm64)" \
-            --argjson linux "$(dpkg-deb -f linux/*.deb Installed-Size)" \
+            --argjson linux "$(dpkg-deb -f out/*.deb Installed-Size)" \
             '{"windows-x64": $x64, "windows-arm64": $arm64, "linux-x64": ($linux * 1024)}' |
             scripts/check-budgets.sh installed || failed=1
           exit "$failed"
@@ -276,7 +300,8 @@ jobs:
       - name: NSIS and minisign
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends nsis minisign
+          sudo apt-get install -y -qq --no-install-recommends nsis
+          packaging/release/get-minisign.sh
       - name: Sign and offer it
         run: |
           chmod +x tool/release

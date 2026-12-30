@@ -40,6 +40,8 @@ pub struct RoomInfo {
     pub phase: PanelPhase,
     /// How many people have no sound because their key is not trusted.
     pub blocked: usize,
+    /// How many people's sound arrives and does not decrypt.
+    pub not_decrypted: usize,
     /// How many use a new key the user has not confirmed.
     pub new_keys: usize,
     /// The connection, once measured.
@@ -90,6 +92,7 @@ pub(crate) fn room_info(
         .flatten()
         .filter(|c| c.kind == ChannelKind::Voice)?;
     let link = voice.link();
+    let panel = voice.panel(std::time::Instant::now())?;
     let mut streams: Vec<(StreamKind, Option<Arc<str>>)> = Vec::new();
     let identity = voice.identity(session);
     let (mut people, mut blocked, mut new_keys) = (0, 0, 0);
@@ -128,8 +131,9 @@ pub(crate) fn room_info(
             .sound()
             .filter(|(bits, _)| *bits > 0)
             .map(|(bits, name)| (kbit(bits), name)),
-        phase: voice.panel(std::time::Instant::now())?.phase,
+        phase: panel.phase,
         blocked,
+        not_decrypted: panel.not_decrypted,
         new_keys,
         quality: link.as_ref().and_then(|l| l.quality),
         ping_ms: link.as_ref().and_then(|l| l.ping_ms),

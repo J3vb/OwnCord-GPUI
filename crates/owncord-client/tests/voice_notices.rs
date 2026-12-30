@@ -92,7 +92,7 @@ async fn a_kick_is_told_once_and_a_late_one_keeps_the_new_call() {
 }
 
 /// What the engine says about devices reaches the user, for the held call
-/// only; a device that works again is not worth a notice.
+/// only, and that it works again.
 #[tokio::test(start_paused = true)]
 async fn device_trouble_of_the_held_call_is_told() {
     let server = server();
@@ -127,6 +127,10 @@ async fn device_trouble_of_the_held_call_is_told() {
             VoiceNotice::Device(DeviceReport {
                 kind: DeviceKind::AudioInput,
                 status: DeviceStatus::Missing,
+            }),
+            VoiceNotice::Device(DeviceReport {
+                kind: DeviceKind::AudioInput,
+                status: DeviceStatus::Working,
             }),
             VoiceNotice::MicrophoneNotSent,
         ]

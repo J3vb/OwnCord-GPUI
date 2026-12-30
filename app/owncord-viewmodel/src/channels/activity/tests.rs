@@ -81,7 +81,9 @@ fn a_read_pointer_counts_nothing() {
     };
     assert!(unread(&mut a, 1, 5));
     let (all, one, other) = (a.unread_rev(), a.counts_rev(s1), a.counts_rev(s2));
-    assert!(unread(&mut a, 1, 6), "the pointer is kept");
+    assert!(!unread(&mut a, 1, 6), "nothing that shows");
+    let kept = a.unread_row(s1, ChannelId::new(1).unwrap()).unwrap();
+    assert_eq!(kept.last_read, owncord_client::types::MessageId::new(6));
     assert_eq!((a.unread_rev(), a.counts_rev(s1)), (all, one));
     assert!(unread(&mut a, 0, 7));
     assert_ne!(a.unread_rev(), all);

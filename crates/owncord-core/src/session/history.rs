@@ -37,6 +37,7 @@ pub(in crate::session) async fn fetch_window(
     channel: ChannelId,
     newest: Option<owncord_proto::MessageId>,
     recheck: Option<(owncord_proto::MessageId, usize)>,
+    repeat: bool,
 ) -> Result<Fetched, crate::error::ApiError> {
     let latest = history.fetch(channel, HistoryQuery::Latest).await?;
     let oldest_in_page = latest.ids().min();
@@ -51,8 +52,10 @@ pub(in crate::session) async fn fetch_window(
     if let Some((floor, held_pages)) = recheck {
         // Read down through the held rows, so that edits and deletes reach
         // them. Rows the read does not get to are dropped, so it never
-        // leaves a hole, and a failed older page keeps what was read. Rows
-        // further down than the limit are given up: the newest page alone.
+        // leaves a hole, and a failed older page keeps what was read. A
+        // repeated read fails with it: the rows held are current but for
+        // their reactions. Rows further down than the limit are given up:
+        // the newest page alone.
         let (mut before, mut more) = (oldest, has_more);
         let mut left = held_pages + MAX_GAP_PAGES;
         while before > floor && more {
@@ -61,8 +64,10 @@ pub(in crate::session) async fn fetch_window(
                 break;
             }
             left -= 1;
-            let Ok(page) = history.fetch(channel, HistoryQuery::Before(before)).await else {
-                break;
+            let page = match history.fetch(channel, HistoryQuery::Before(before)).await {
+                Ok(page) => page,
+                Err(e) if repeat => return Err(e),
+                Err(_) => break,
             };
             let Some(min) = page.ids().min() else {
                 break;
@@ -119,6 +124,11 @@ impl Task {
             return;
         };
         ticket.repeat = repeat;
+        // New messages can push rows of the first page out of the second
+        // one, which is there to bring what changed in them.
+        if repeat && ticket.recheck_from.is_none() && ticket.held <= PAGE_LIMIT as usize {
+            ticket.recheck_from = self.domain.oldest_row(w);
+        }
         // A page in flight is dropped: its `Loading` edge went back.
         if self.domain.history_edges(w) != edges
             && let Some(d) = self.domain.edges_delta(w)
@@ -136,7 +146,7 @@ impl Task {
             let read = || async {
                 match anchor {
                     Some(m) => history.around(w.0, m).await.map(FetchReply::Around),
-                    None => fetch_window(history.as_ref(), w.0, gap_from, recheck)
+                    None => fetch_window(history.as_ref(), w.0, gap_from, recheck, repeat)
                         .await
                         .map(FetchReply::Tail),
                 }
@@ -164,6 +174,11 @@ impl Task {
 
     pub(in crate::session) fn read_again_later(&mut self, w: WindowKey) {
         self.read_again_after(w, LATE_READ_AFTER);
+    }
+
+    /// Reads `w` again as soon as nothing else is reading or sending there.
+    pub(in crate::session) fn read_again_soon(&mut self, w: WindowKey) {
+        self.read_again_after(w, Duration::ZERO);
     }
 
     fn read_again_after(&mut self, w: WindowKey, wait: Duration) {
@@ -274,13 +289,16 @@ impl Task {
         if current {
             self.fetches.remove(&ticket.window);
         }
-        let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
+        // Offline, a page from before the subscription may lack a change that
+        // no resume replays; a DM's changes all are.
+        let live = online && self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
         // An older read may have been refused before the viewer agreed.
         if let Err(e) = result.as_ref()
             && current
         {
             self.note_consent_refusal(ticket.window.0, e);
         }
+        let landed = result.is_ok();
         let retry = (result.as_ref().err()).is_none_or(crate::error::ApiError::is_retryable);
         if result.is_ok() {
             self.note_landed(ticket.window, None);
@@ -299,12 +317,6 @@ impl Task {
                     next,
                 );
                 self.emit(d);
-                self.start_rechecks();
-                if online {
-                    self.read_if_behind(ticket.window);
-                } else {
-                    self.domain.connection_lost();
-                }
             }
             Ok(FetchReply::Around(page)) => {
                 self.learn_page_threads(&page.messages, ticket.threads_from);
@@ -313,12 +325,6 @@ impl Task {
                 self.emit(out.deltas);
                 if out.revalidate {
                     self.start_fetch(ticket.window);
-                }
-                self.start_rechecks();
-                if online {
-                    self.read_if_behind(ticket.window);
-                } else {
-                    self.domain.connection_lost();
                 }
             }
             Err(_) if ticket.anchor.is_some() && !online => {
@@ -341,17 +347,38 @@ impl Task {
                 self.emit(d.into_iter().collect());
             }
         }
-        // Nothing else reads a window on screen again: without this it goes
-        // on below a gap until the next visit or connection.
-        if online
-            && retry
-            && self.subs.is_live(ticket.window)
-            && self.domain.is_behind(ticket.window)
-            && !self.late_reads.iter().any(|(w, _)| *w == ticket.window)
-        {
-            self.read_again_after(ticket.window, BEHIND_READ_AFTER);
+        if landed {
+            self.read_landed(ticket.window, online);
+        }
+        // After a read that failed offline they wait for the connection.
+        if landed || online {
+            self.recheck_rows(!ticket.repeat);
+        }
+        if online && retry {
+            self.read_behind_later(ticket.window);
         }
         // Reap finished and aborted fetch tasks so the set stays small.
         while self.aux.try_join_next().is_some() {}
+    }
+
+    /// A read of `window` brought its messages: what it still misses is read
+    /// now, or after the reconnect.
+    fn read_landed(&mut self, window: WindowKey, online: bool) {
+        if !online {
+            self.domain.connection_lost();
+        } else if self.domain.take_behind(window) {
+            self.start_fetch(window);
+        }
+    }
+
+    /// Nothing else reads a window on screen again: without this it goes on
+    /// below a gap until the next visit or connection.
+    fn read_behind_later(&mut self, window: WindowKey) {
+        if self.subs.is_live(window)
+            && self.domain.is_behind(window)
+            && !self.late_reads.iter().any(|(w, _)| *w == window)
+        {
+            self.read_again_after(window, BEHIND_READ_AFTER);
+        }
     }
 }

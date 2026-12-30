@@ -173,7 +173,11 @@ impl EngineTask {
             Done::VideoWithdrawn { id, which } => self.video_withdrawn(id, which),
             Done::SharePublished { id, sound, result } => self.share_published(id, sound, result),
             Done::ShareWithdrawn { id, sound } => self.share_withdrawn(id, sound),
-            Done::Counted { id, counters } => self.counted(id, counters).await,
+            Done::Counted {
+                id,
+                counters,
+                camera,
+            } => self.counted(id, counters, camera).await,
             Done::StreamRead {
                 id,
                 source,
@@ -236,7 +240,10 @@ impl EngineTask {
             stats: Box::new(LiveStats::new(&self.stop)),
             restoring: None,
         };
-        // A new room receives none by itself.
+        // A new room repairs no video and receives no sounds by itself.
+        if call.video.rules.repair {
+            call.repair_video();
+        }
         if call.sounds.any() {
             call.want_sounds();
         }
@@ -337,6 +344,7 @@ impl EngineTask {
                 {
                     call.speakers.detected(&users, Instant::now());
                     self.speaking().await;
+                    self.look_for_unheard().await;
                 }
                 return;
             }
@@ -351,6 +359,7 @@ impl EngineTask {
         let Media::Live {
             id: live,
             restoring,
+            audio,
             ..
         } = &mut call.media
         else {
@@ -362,6 +371,7 @@ impl EngineTask {
         match signal {
             Some(RoomSignal::Reconnecting) => {
                 restoring.get_or_insert(Instant::now() + RESTORE_WAIT);
+                audio.unheard.reset();
                 call.speakers.reset();
                 self.state(owner, EngineState::Reconnecting).await;
             }

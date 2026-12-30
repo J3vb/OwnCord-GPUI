@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `offered_picture`.
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
@@ -9,7 +10,7 @@ use gpui::{
 use super::WaylandConnection;
 #[cfg(feature = "x11")]
 use super::X11Connection;
-use super::{HeadlessConnection, LinuxKeyboardLayout};
+use super::{HeadlessConnection, LinuxKeyboardLayout, OfferedPicture};
 
 /// Returns the display server `environment` selects among the windowed modes in `modes`:
 /// Wayland, then X11.
@@ -188,6 +189,10 @@ impl DisplayConnection {
 
     pub(crate) fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         dispatch!(self, connection => connection.read_from_clipboard(), headless => None)
+    }
+
+    pub(crate) fn offered_picture(&self) -> Option<OfferedPicture> {
+        dispatch!(self, connection => connection.offered_picture(), headless => None)
     }
 
     #[cfg(any(feature = "wayland", feature = "x11"))]

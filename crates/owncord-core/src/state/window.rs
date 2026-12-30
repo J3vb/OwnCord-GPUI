@@ -83,14 +83,30 @@ impl Window {
                 row.refresh_reply(e.message_id, &e.content);
             }
         }
-        // A parent deleted while the page was read: its snippet is gone.
+        self.redact_deleted_parent(&mut row);
+        self.keep_newer_poll(id, &mut row);
+        self.with_marks_since(from, row)
+    }
+
+    /// Puts a row of a REST page in. Such rows carry no `client_message_id`: a
+    /// row the live path already reconciled keeps its own.
+    pub(super) fn put_read(&mut self, id: MessageId, mut row: MessageRow) {
+        let old = self.rows.get(&id);
+        if let Some(old) = old.filter(|_| row.client_message_id.is_none()) {
+            row.client_message_id = old.client_message_id;
+        }
+        if old.is_none_or(|old| **old != row) {
+            self.rows.insert(id, Arc::new(row));
+        }
+    }
+
+    /// Takes the snippet out of a row whose parent is known to be deleted.
+    pub(super) fn redact_deleted_parent(&self, row: &mut MessageRow) {
         if let Some(parent) = row.reply.as_ref().map(|r| r.id)
             && self.recent_deletes.contains(&parent)
         {
             row.redact_reply(parent);
         }
-        self.keep_newer_poll(id, &mut row);
-        self.with_marks_since(from, row)
     }
 }
 

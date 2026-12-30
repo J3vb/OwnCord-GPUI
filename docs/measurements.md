@@ -2,6 +2,22 @@
 
 Each block names the machine, OS and build it was measured with. Newest first.
 
+## B5: the same build on 14 runners (2026-12-29)
+
+**Environment.** 14 jobs at the same time on GitHub's `ubuntu-24.04`, 4 vCPU,
+Mesa lavapipe under Xvfb, 10,000 messages and 2,000 members.
+
+**Build.** One release build of `app/owncord-app/examples/scroll.rs` on
+`f999d72`, run twice by each job. The fixed scene of D-594 was drawn before and
+after the flings; the ratio is the p99 of the flings over its median draw.
+
+| | Lowest | Middle | Highest |
+| --- | ---: | ---: | ---: |
+| Draw p99, better of the two runs | 4.0 ms | 5.3 ms | 7.0 ms |
+| Fixed scene, median draw | 3.0 ms | 3.7 ms | 5.2 ms |
+| Ratio, better of the two runs | 1.25 | 1.34 | 1.72 |
+| Ratio, every run | 1.25 | 1.37 | 1.84 |
+
 ## All budgets, before the first release (2026-12-23)
 
 The table of `docs/architecture/01-goals.md` section 1, measured one by one. No
@@ -132,6 +148,24 @@ core that the UI thread used meanwhile.
 
 A new message is handled in 0.2 ms before it is drawn; that was 5.9 ms.
 
+The same steps before and after D-585 and D-586, and some that change nothing on
+screen. 60 changes each, one in 50 ms, but the first row: that is 3 s of
+somebody who types.
+
+| One step of | Frames before | after | Core before | after |
+| --- | ---: | ---: | ---: | ---: |
+| the typing dots, for as long as they move | 38 | 8 | 6.4% | 2.4% |
+| somebody types in another channel | 66 | 6 | 10.7% | 1.6% |
+| an unread message elsewhere, at the most that is counted | 60 | 1 | 9.8% | 0.8% |
+| somebody types on another server | 60 | 0 | 9.8% | 0.7% |
+| an unread message on another server | 60 | 1 | 9.6% | 0.8% |
+| a reply in a thread of another server | 60 | 0 | 9.8% | 0.5% |
+| a reply in a thread of another channel | 60 | 60 | 14.6% | 9.4% |
+| the pointer while it selects text | 60 | 60 | 18.4% | 13.3% |
+
+A reply in a thread of another channel draws in 3.5 ms instead of 6.1, and the
+pointer that selects text in 5.2 ms instead of 8.0 (p50).
+
 ## Memory over a long session (2026-12-24)
 
 The same container, `app/owncord-app/examples/soak.rs`: the same round of
@@ -175,6 +209,24 @@ The text system alone, 1,957 faces, `cosmic-text` in a program of its own:
 
 The fonts picked are the same in 673,000 texts (every script, with marks, two
 weights) with five sets of installed fonts.
+
+**Later that day**, the same start before and after D-563, D-581 (the window
+does not wait for the fonts) and D-589, four starts of each in turns, median:
+
+| | Before | After |
+| --- | --- | --- |
+| B1 Start to channel list | 303 ms | 257 ms |
+| B1c First frame | 233 ms | 179 ms |
+| Memory, all and own | 253 MB, 73 MB | 232 MB, 66 MB |
+
+`MEASURE_MODE=start`, a start with saved lists and one server that signs in by
+itself. The lists showed only when the server was connected; now they do not
+wait for it. Three starts each:
+
+| The server's first byte takes | Channel list | Connected |
+| --- | --- | --- |
+| 100 ms | 180 to 238 ms | 174 to 230 ms |
+| 1 s | 276 to 293 ms | 1,057 to 1,075 ms |
 
 **OpenGL beside Vulkan**, in a program that only lists the graphics cards: 12
 MB own and 13 MB mapped memory, 12 to 17 ms. The container has no graphics card,

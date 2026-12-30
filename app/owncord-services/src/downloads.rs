@@ -1,24 +1,24 @@
 //! Downloads the user asked for (UI-19): the save dialog, then the file
 //! streams to the chosen path on the tokio runtime while its card shows the
 //! progress. One download per file at a time: a second click while one runs
-//! does nothing. A video opens in the system's player (O-05, D-157): it
+//! does nothing. A running one can be stopped, which leaves no file. A video opens in the system's player (O-05, D-157): it
 //! downloads into the account's cache first, or opens at once when it is
 //! already there.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Task};
 use owncord_bridge::{Tokio, spawn_tokio};
 use owncord_client::downloads::{
-    FileSaver, SaveError, downloads_dir, fetch_for_opening, image_file_name, offered_to_open,
-    open_path, save_bytes, shown_file_name, with_offered_ending,
+    FileSaver, Progress, SaveError, downloads_dir, fetch_for_opening, image_file_name,
+    offered_to_open, open_path, save_bytes, shown_file_name, with_offered_ending,
 };
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
+use tokio::task::AbortHandle;
 
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::media_layout::is_picture;
@@ -34,7 +34,8 @@ pub fn failure_text(why: SaveError) -> Text {
         SaveError::Network(None) | SaveError::NoSession => Text::new(Key::DownloadNoConnection),
         SaveError::TooLarge => Text::new(Key::DownloadTooLarge),
         SaveError::Disk => Text::new(Key::DownloadNotWritten),
-        SaveError::NotAFile => Text::new(Key::DownloadFailed),
+        // A stopped download shows nothing; no card asks for its words.
+        SaveError::NotAFile | SaveError::Stopped => Text::new(Key::DownloadFailed),
     }
 }
 
@@ -49,10 +50,13 @@ const SAVED_SHOWN: Duration = Duration::from_secs(10);
 pub enum Download {
     /// Running: bytes written so far and the file's size.
     Running {
-        /// Bytes on disk so far.
-        done: Arc<AtomicU64>,
+        /// Bytes on disk so far, and the way to stop.
+        progress: Arc<Progress>,
         /// The size the server gave.
         size: u64,
+        /// Ends the task that downloads; `None` while a picture from
+        /// another site is fetched, which cannot be stopped.
+        task: Option<AbortHandle>,
     },
     /// The last try failed.
     Failed(SaveError),
@@ -62,8 +66,8 @@ impl Download {
     /// Percent done, 0 to 100, while running.
     pub fn percent(&self) -> Option<u8> {
         match self {
-            Self::Running { done, size } => {
-                let done = done.load(Ordering::Relaxed);
+            Self::Running { progress, size, .. } => {
+                let done = progress.done();
                 let pct = done.saturating_mul(100).checked_div(*size).unwrap_or(0);
                 Some(u8::try_from(pct.min(100)).unwrap_or(100))
             }
@@ -218,8 +222,11 @@ impl Downloads {
         let (url, name) = (Arc::clone(url), name.to_owned());
         // A second click during the fetch does nothing.
         d.jobs.update(cx, |j, cx| {
-            let (done, size) = (Arc::new(AtomicU64::new(0)), 0);
-            let fetching = Download::Running { done, size };
+            let fetching = Download::Running {
+                progress: Arc::default(),
+                size: 0,
+                task: None,
+            };
             j.jobs.insert((session, Arc::clone(&url)), fetching);
             cx.notify();
         });
@@ -248,10 +255,10 @@ impl Downloads {
                     let dest = named(dest, name, cx).await;
                     cx.update(|cx| {
                         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-                        let done = Arc::new(AtomicU64::new(0));
+                        let progress = Arc::<Progress>::default();
                         let after = After::Tell(dest.clone());
-                        let job = save_bytes(bytes, dest, Arc::clone(&done));
-                        Self::run(&d, session, &url, size, done, job, after, cx);
+                        let job = save_bytes(bytes, dest, Arc::clone(&progress));
+                        Self::run(&d, session, &url, size, progress, job, after, cx);
                     });
                 }
                 Ok(Err(_)) => cx.update(no_dialog),
@@ -259,6 +266,31 @@ impl Downloads {
             }
         })
         .detach();
+    }
+
+    /// Stops the running download of attachment `id` of `session`: its card
+    /// goes back to its size and no file is left. Nothing happens once the
+    /// file is being put in its place.
+    pub fn cancel(session: SessionId, id: &str, cx: &mut App) {
+        let Some(d) = cx.try_global::<Self>().cloned() else {
+            return;
+        };
+        let key: JobKey = (session, Arc::from(id));
+        d.jobs.update(cx, |j, cx| {
+            let Some(Download::Running {
+                progress,
+                task: Some(task),
+                ..
+            }) = j.jobs.get(&key)
+            else {
+                return;
+            };
+            if progress.stop() {
+                task.abort();
+                j.jobs.remove(&key);
+                cx.notify();
+            }
+        });
     }
 
     fn running(session: SessionId, id: &str, cx: &App) -> bool {
@@ -287,11 +319,11 @@ impl Downloads {
         if Self::running(session, id, cx) {
             return false;
         }
-        let done = Arc::new(AtomicU64::new(0));
+        let progress = Arc::<Progress>::default();
         let job = d
             .saver
-            .save(session, id.to_owned(), dest, Arc::clone(&done));
-        Self::run(&d, session, id, size, done, job, after, cx)
+            .save(session, id.to_owned(), dest, Arc::clone(&progress));
+        Self::run(&d, session, id, size, progress, job, after, cx)
     }
 
     /// Opens video `attachment` in the system's player: from the account's
@@ -318,7 +350,7 @@ impl Downloads {
             .map_or(attachment.filename.as_str(), |(stem, _)| stem);
         let dest = open_path(&dir, &attachment.id, &format!("{stem}.{ext}"));
         let size = attachment.size;
-        let done = Arc::new(AtomicU64::new(0));
+        let progress = Arc::<Progress>::default();
         let job = fetch_for_opening(
             Arc::clone(&d.saver),
             session,
@@ -326,14 +358,14 @@ impl Downloads {
             dir,
             dest.clone(),
             size,
-            Arc::clone(&done),
+            Arc::clone(&progress),
         );
         Self::run(
             &d,
             session,
             &attachment.id,
             size,
-            done,
+            progress,
             job,
             After::Open(dest),
             cx,
@@ -346,7 +378,7 @@ impl Downloads {
         session: SessionId,
         id: &str,
         size: u64,
-        done: Arc<AtomicU64>,
+        progress: Arc<Progress>,
         job: BoxFuture<'static, Result<u64, SaveError>>,
         after: After,
         cx: &mut App,
@@ -358,6 +390,7 @@ impl Downloads {
             return false;
         }
         let key: JobKey = (session, Arc::from(id));
+        let job = handle.spawn(job);
         d.jobs.update(cx, |j, cx| {
             if matches!(after, After::Open(_)) {
                 j.saves.remove(&key);
@@ -367,18 +400,18 @@ impl Downloads {
             j.jobs.insert(
                 key.clone(),
                 Download::Running {
-                    done: Arc::clone(&done),
+                    progress: Arc::clone(&progress),
                     size,
+                    task: Some(job.abort_handle()),
                 },
             );
             cx.notify();
         });
-        let job = handle.spawn(job);
         let jobs = d.jobs.downgrade();
         let ticks = d.jobs.downgrade();
         let timer = cx.background_executor().clone();
         // The card's progress, redrawn while the download runs.
-        let progress = cx.spawn(async move |cx| {
+        let redraw = cx.spawn(async move |cx| {
             loop {
                 timer.timer(PROGRESS_EVERY).await;
                 if ticks.update(cx, |_, cx| cx.notify()).is_err() {
@@ -389,7 +422,11 @@ impl Downloads {
         cx.spawn(async move |cx| {
             // The job's own end is not waited for without its runtime.
             let done = job.await.unwrap_or(Err(SaveError::NoSession));
-            drop(progress);
+            drop(redraw);
+            // The key may already belong to a newer try of the same file.
+            if progress.stopped() {
+                return;
+            }
             drop(jobs.update(cx, |j, cx| {
                 match done {
                     Ok(_) => {
@@ -430,7 +467,7 @@ pub(crate) fn write(bytes: Arc<Vec<u8>>, dest: PathBuf, cx: &mut App) -> Task<bo
     if !cx.has_global::<Tokio>() {
         return Task::ready(false);
     }
-    let job = save_bytes(bytes, dest, Arc::new(AtomicU64::new(0)));
+    let job = save_bytes(bytes, dest, Arc::default());
     let task = spawn_tokio(cx, job);
     cx.spawn(async move |_| matches!(task.await, Ok(Ok(_))))
 }

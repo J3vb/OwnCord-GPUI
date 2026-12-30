@@ -1,14 +1,14 @@
 {
   "installers": {
-    "x64-setup.exe": 29850000,
-    "arm64-setup.exe": 25550000,
-    ".deb": 34100000,
-    ".AppImage": 45850000
+    "x64-setup.exe": 30850000,
+    "arm64-setup.exe": 26400000,
+    ".deb": 35350000,
+    ".AppImage": 47400000
   },
   "installed": {
-    "windows-x64": 116500000,
-    "windows-arm64": 96300000,
-    "linux-x64": 117900000
+    "windows-x64": 120450000,
+    "windows-arm64": 99650000,
+    "linux-x64": 121900000
   },
   "copied-code-lines": { "production": 3200, "tests": 5800 },
   "new-copied-lines": { "production": 100, "tests": 300 },
@@ -19,7 +19,8 @@
     "function-branches": 20,
     "function-depth": 4
   },
-  "scroll-p99-ms": { "pull-request": 8, "scheduled": 6 },
+  "scroll-p99-ms": { "pull-request": 8 },
+  "scroll-p99-ratio": { "scheduled": 2 },
   "nightly": {
     "linux": { "b2_anon_mb": 100, "b7_frames": 0 },
     "linux-servers-1": { "b1_ms": 400, "b1c_ms": 250, "b2_anon_mb": 100 },

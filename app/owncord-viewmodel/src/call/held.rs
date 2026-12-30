@@ -5,6 +5,7 @@
 //! (AGPL-3.0) `Client/src/features/channels/voiceChannelClick.ts`.
 
 mod identity_ask;
+mod key_review;
 mod last_place;
 mod own_mic;
 mod sharing;
@@ -12,6 +13,7 @@ mod watch_next;
 mod why_off;
 
 pub use identity_ask::{IdentityAsk, JoinBy};
+pub use key_review::KeyReview;
 pub use own_mic::OwnMic;
 pub use why_off::{CallExtra, WhyOff};
 
@@ -89,6 +91,8 @@ pub struct VoiceCall {
     password: Option<PasswordAsk>,
     /// The question where the user's key is kept, while it is up.
     identity_ask: Option<IdentityAsk>,
+    /// A key the user wants to look at, until its dialog is up.
+    key_review: Option<KeyReview>,
     /// Whose video goes on the stage once the call of their channel is held.
     watch_next: Option<(SessionId, ChannelId, UserId)>,
     /// The held call's pings.
@@ -270,6 +274,7 @@ impl VoiceCall {
         self.video_limits.remove(&session);
         self.password.take_if(|p| p.session == session);
         self.identity_ask.take_if(|a| a.session == session);
+        self.key_review.take_if(|r| r.session == session);
     }
 
     /// The name of `channel` in `session`, when that showed it.
@@ -396,12 +401,14 @@ impl VoiceCall {
         let elapsed = self.since.map_or(Duration::ZERO, |(_, _, at)| {
             now.saturating_duration_since(at)
         });
-        let (phase, secured, ping_ms) = match &self.status {
+        let (phase, secured, ping_ms, not_decrypted) = match &self.status {
             CallStatus::Held { media, .. } => {
                 let phase = match &media.state {
                     None | Some(EngineState::Connecting) => match &media.error {
                         Some(e) => PanelPhase::Failed(failure(Some(e), media.was_connected)),
-                        None => PanelPhase::Connecting,
+                        None => media
+                            .waits_for
+                            .map_or(PanelPhase::Connecting, PanelPhase::Waiting),
                     },
                     Some(EngineState::Connected { secured: true }) => PanelPhase::Connected,
                     Some(EngineState::Connected { secured: false }) => PanelPhase::Securing,
@@ -411,15 +418,17 @@ impl VoiceCall {
                     }
                 };
                 let secured = phase == PanelPhase::Connected;
-                (phase, secured, media.rtt_ms.filter(|_| secured))
+                let ping_ms = media.rtt_ms.filter(|_| secured);
+                (phase, secured, ping_ms, media.not_decrypted.len())
             }
-            _ => (PanelPhase::Connecting, false, None),
+            _ => (PanelPhase::Connecting, false, None, 0),
         };
         Some(VoicePanel {
             session,
             channel,
             phase,
             secured,
+            not_decrypted,
             elapsed,
             ping_ms,
         })

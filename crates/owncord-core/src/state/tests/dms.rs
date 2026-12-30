@@ -247,6 +247,14 @@ fn a_newest_message_deleted_unread_leaves_no_badge() {
     assert_eq!(unread(&s, 40), Some(0));
 }
 
+fn replayed(s: &mut DomainState, m: &ChatMessage) {
+    let arrival = Arrival {
+        replayed: true,
+        hidden: false,
+    };
+    s.apply_message(m, arrival, Rev::default());
+}
+
 #[test]
 fn a_replayed_mention_counts_but_not_a_replayed_here() {
     let mut s = DomainState::new();
@@ -260,14 +268,14 @@ fn a_replayed_mention_counts_but_not_a_replayed_here() {
     let mut here = message(40, 10);
     here.mentions_everyone = true;
     here.mentions_here = true;
-    s.apply_replayed_message(&here, Rev::default());
+    replayed(&mut s, &here);
     assert_eq!(mentions(&s), 0);
 
     let mut named = message(40, 11);
     named.mentions = vec![UserId::new(1).unwrap()];
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     // The same frame again, and a live one: the server's total counts those.
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     let mut live = message(40, 12);
     live.mentions = vec![UserId::new(1).unwrap()];
     s.apply_chat_message(&live, Rev::default());
@@ -285,7 +293,7 @@ fn a_replayed_mention_that_was_deleted_is_taken_back() {
     ready(&mut s, Some(&[summary(40, 0, 9)]));
     let mut named = message(40, 10);
     named.mentions = vec![UserId::new(1).unwrap()];
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     let deleted = ChatDeleted {
         message_id: MessageId::new(10).unwrap(),
         channel_id: c(40),
@@ -306,10 +314,10 @@ fn a_replayed_mention_the_server_already_counted_is_not_counted_twice() {
     s.apply_mention_count(c(40), 1);
     let mut named = message(40, 10);
     named.mentions = vec![UserId::new(1).unwrap()];
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     assert_eq!(s.unread(c(40)).unwrap().mentions, 1);
     named.id = MessageId::new(11).unwrap();
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     assert_eq!(s.unread(c(40)).unwrap().mentions, 2);
 }
 
@@ -420,6 +428,23 @@ fn a_list_without_a_message_that_is_gone_is_not_read_again() {
     assert!(s.take_dm_list_stale());
     s.apply_dm_list(&[summary(40, 1, 7)], s.dm_closes());
     assert!(!s.take_dm_list_stale());
+    assert_eq!(unread(&s, 40), Some(1));
+}
+
+/// Opening a DM reads the list too. That list may be older than a delete
+/// that left nothing unread, so only the one asked for after it is believed.
+#[test]
+fn a_list_read_before_a_delete_does_not_bring_the_unread_mark_back() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(40, 1, 9)]));
+    s.apply_chat_deleted(&ChatDeleted {
+        message_id: MessageId::new(9).unwrap(),
+        channel_id: c(40),
+    });
+    assert!(s.take_dm_list_stale());
+    s.apply_dm_list(&[summary(40, 1, 9)], s.dm_closes());
+    assert_eq!(unread(&s, 40), Some(0));
+    s.apply_dm_reread(&[summary(40, 1, 7)], s.dm_closes());
     assert_eq!(unread(&s, 40), Some(1));
 }
 

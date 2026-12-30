@@ -514,7 +514,7 @@ fn followed_threads_keep_counters_of_their_own() {
     assert!(t.get(c(60)).is_none(), "a thread nobody follows");
 
     // Followed again: what was counted stays.
-    assert!(t.follow(c(50)).is_none());
+    assert!(t.follow(c(50), false).is_none());
     assert_eq!(row(&t, 50).unread, 3);
     let gone = t.unfollow(c(50));
     assert!(matches!(gone, Some(DeltaKind::UnreadChanged { unread, .. })
@@ -544,7 +544,7 @@ fn a_mention_told_before_the_follow_counts() {
     .unwrap();
     assert!(t.activity(&[hint]).is_empty() && t.mention_count(c(50), 1).is_empty());
     assert!(t.get(c(50)).is_none(), "nothing before the follow");
-    assert!(t.follow(c(50)).is_some());
+    assert!(t.follow(c(50), false).is_some());
     assert_eq!((row(&t, 50).unread, row(&t, 50).mentions), (1, 1));
     assert!(t.mark(c(50)).is_some());
     assert_eq!(row(&t, 50).mentions, 0);
@@ -558,8 +558,13 @@ fn a_mention_told_before_the_follow_counts() {
         }))
         .unwrap(),
     );
-    t.follow(c(51));
-    assert_eq!(row(&t, 51), UnreadRow::default());
+    t.follow(c(51), false);
+    let read = UnreadRow {
+        last_read: mid(21),
+        last_message: mid(21),
+        ..UnreadRow::default()
+    };
+    assert_eq!(row(&t, 51), read);
 }
 
 /// The open thread is read beside the main pane.
@@ -628,13 +633,153 @@ fn an_own_reply_before_the_follow_reads_the_thread() {
     t.message(&message(22, 62, 9, json!({})), Some(me()), true);
     t.mention_count(c(62), 1);
     t.message(&message(23, 62, 1, json!({})), Some(me()), false);
-    t.follow(c(62));
+    t.follow(c(62), false);
     let r = row(&t, 62);
     assert_eq!((r.unread, r.mentions, r.last_message), (0, 0, mid(23)));
 
     // What comes after the reply counts.
     t.message(&message(24, 63, 1, json!({})), Some(me()), false);
     t.mention_count(c(63), 1);
-    t.follow(c(63));
+    t.follow(c(63), false);
     assert_eq!(row(&t, 63).mentions, 1);
+}
+
+/// Edge case: messages that others sent after the viewer's own come before
+/// it. They stay unread, and what was before it is read.
+#[test]
+fn an_own_message_that_comes_late_leaves_the_later_ones_unread() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 3, 0, 7, 10)]);
+    for id in [12, 13] {
+        t.message(&message(id, 1, 2, json!({})), Some(me()), false);
+    }
+    assert_eq!(row(&t, 1).unread, 5);
+    t.message(&message(11, 1, 1, json!({})), Some(me()), false);
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (2, mid(11)));
+}
+
+/// Edge case: the pointer that a `ready` or a DM list told covers a message
+/// that comes only after Mark Unread moved it back.
+#[test]
+fn an_own_message_known_as_read_does_not_undo_mark_unread() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 1, 0, 12, 13)]);
+    let dm = UnreadRow {
+        unread: 1,
+        last_read: mid(12),
+        last_message: mid(13),
+        ..UnreadRow::default()
+    };
+    t.seed(c(2), dm);
+    for ch in [1, 2] {
+        t.hold(c(ch));
+        t.read_state(&ReadState {
+            channel_id: c(ch),
+            last_read_message_id: 11,
+            unread_count: 2,
+            mention_count: 0,
+        });
+        t.message(&message(12, ch, 1, json!({})), Some(me()), false);
+        assert_eq!((row(&t, ch).unread, row(&t, ch).last_read), (2, mid(11)));
+        t.message(&message(14, ch, 1, json!({})), Some(me()), false);
+        assert_eq!(row(&t, ch).unread, 0, "a later one was written since");
+    }
+}
+
+/// What a read of the end of a channel shows: ids, and which are the viewer's.
+fn found(t: &mut ReadTracker, ch: i64, ids: &[i64], mine: &[i64]) -> Option<DeltaKind> {
+    let rows = ids.iter().map(|id| (mid(*id).unwrap(), mine.contains(id)));
+    t.found(c(ch), rows)
+}
+
+#[test]
+fn a_message_only_a_read_shows_counts_once() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 1, 0, 9, 10), channel(2, 0, 0, 0, 0)]);
+    t.set_panes(panes(Some(1), false));
+    assert!(found(&mut t, 1, &[8, 9, 10], &[]).is_none(), "all heard of");
+    assert!(found(&mut t, 1, &[9, 10, 12, 13], &[]).is_some());
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (3, mid(13)));
+    // Read again, and told live after all.
+    assert!(found(&mut t, 1, &[12, 13], &[]).is_none());
+    assert!((t.message(&message(13, 1, 2, json!({})), Some(me()), false)).is_none());
+    // A channel that was empty.
+    assert!(found(&mut t, 2, &[14], &[]).is_some());
+    assert_eq!(row(&t, 2).unread, 1);
+    // The channel being read counts nothing; its rows are read instead.
+    t.set_panes(panes(Some(1), true));
+    assert!(found(&mut t, 1, &[13, 15], &[]).is_none());
+    // Marking it as read covers what was found.
+    t.set_panes(panes(Some(2), false));
+    t.mark(c(1));
+    assert_eq!(t.take_marks(Instant::now()), [(c(1), mid(13).unwrap())]);
+}
+
+/// The server reads a channel for who writes in it, so only what comes after
+/// an own message of another device is new.
+#[test]
+fn what_comes_before_an_own_message_is_not_new() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    assert!(found(&mut t, 1, &[10, 11, 12], &[12]).is_none());
+    assert!(found(&mut t, 1, &[10, 11, 12, 13], &[12]).is_some());
+    assert_eq!(row(&t, 1).unread, 1);
+}
+
+#[test]
+fn the_history_of_a_thread_followed_just_now_is_not_new() {
+    let mut t = ReadTracker::new();
+    t.follow(c(7), true);
+    assert!(found(&mut t, 7, &[10, 11], &[]).is_none());
+    assert_eq!(row(&t, 7).unread, 0);
+}
+
+/// Edge case: after a resume the read of the channel lands before the replayed
+/// messages, and only those say whom they mention.
+#[test]
+fn a_mention_replayed_after_the_read_that_showed_it_counts_once() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    t.set_panes(panes(Some(1), false));
+    // Two reads found something.
+    found(&mut t, 1, &[10, 11], &[]);
+    found(&mut t, 1, &[10, 11, 12], &[]);
+    let replayed = message(11, 1, 2, json!({"mentions": [1]}));
+    assert!(t.message(&replayed, Some(me()), true).is_some());
+    assert!(t.message(&replayed, Some(me()), true).is_none());
+    assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (2, 1));
+    // The server's total says it all, also about what was found.
+    t.mention_count(c(1), 2);
+    let other = message(12, 1, 2, json!({"mentions": [1]}));
+    assert!(t.message(&other, Some(me()), true).is_none());
+    assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (2, 2));
+}
+
+/// Edge case: the read of the channel overtakes the socket, whose counters
+/// and messages are from before it.
+#[test]
+fn what_the_socket_says_late_does_not_undo_what_a_read_found() {
+    let told = |last_read, unread_count| ReadState {
+        channel_id: c(1),
+        last_read_message_id: last_read,
+        unread_count,
+        mention_count: 0,
+    };
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    t.set_panes(panes(Some(1), false));
+    found(&mut t, 1, &[10, 11, 12], &[11]);
+    assert_eq!(row(&t, 1).unread, 1);
+    // The viewer wrote 11 on another device, before 12 came.
+    t.read_state(&told(11, 0));
+    assert_eq!(row(&t, 1).unread, 1);
+    for (id, user) in [(11, 1), (12, 2)] {
+        assert!((t.message(&message(id, 1, user, json!({})), Some(me()), false)).is_none());
+    }
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(12)));
+    // Counters that say something is unread are the server's word.
+    found(&mut t, 1, &[12, 13], &[]);
+    assert_eq!(row(&t, 1).unread, 2);
+    t.read_state(&told(12, 1));
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(13)));
 }

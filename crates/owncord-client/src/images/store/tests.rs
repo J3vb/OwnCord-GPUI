@@ -733,6 +733,28 @@ async fn fetched_bodies_waiting_for_a_decoder_stay_within_the_global_limit() {
     assert_eq!(fake.fetches.load(Ordering::SeqCst), 5);
 }
 
+/// A large photo waits while another fills the memory for decodes, and one
+/// that needs more than there is still runs, alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_large_picture_waits_for_the_memory_its_decode_takes() {
+    let fake = Fake::new(png(2000, 1500));
+    let config = ImageStoreConfig {
+        decode_bytes: 8 * share::UNIT,
+        ..ImageStoreConfig::default()
+    };
+    let s = store(&fake, config);
+    let memory = Arc::clone(&s.inner.decode_memory);
+    let other = memory.acquire_owned().await.unwrap();
+    let k = key(1, "large");
+    s.get(&k);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.get(&k), ImageState::Loading);
+    assert_eq!(s.inner.decoders.available_permits(), config.decoders);
+    drop(other);
+    assert!(matches!(settled(&s, &k).await, ImageState::Ready(_)));
+    assert_eq!(s.inner.decode_memory.available_permits(), 8);
+}
+
 /// The disk write runs after the picture is shown: waits for it.
 async fn on_disk(disk: &Disk, k: &ImageKey) {
     let key = k.source.blob_key().unwrap();

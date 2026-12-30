@@ -38,14 +38,16 @@ impl EngineTask {
                 stats,
                 restoring,
                 video,
+                audio,
                 ..
             } => [
                 stats.due,
+                audio.unheard.deadline(),
                 call.speakers.deadline(),
                 *restoring,
                 video.deadline(),
             ],
-            _ => [None; 4],
+            _ => [None; 5],
         };
         machine
             .into_iter()
@@ -98,6 +100,7 @@ impl EngineTask {
             self.ring(true).await;
         }
         self.speaking().await;
+        self.look_for_unheard().await;
         self.count_if_due();
         self.publish_if_due(false);
         self.want_video();

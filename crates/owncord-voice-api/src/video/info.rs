@@ -17,14 +17,30 @@ pub struct StreamInfo {
     pub size: Option<PictureSize>,
     /// The pictures a second of this user's own.
     pub fps: Option<u32>,
+    /// Pictures a second that this user's own shared screen gives, before the
+    /// encoder.
+    pub captured: Option<u32>,
     /// Bits a second.
     pub bps: Option<u64>,
     /// The video format's name, "H.264".
     pub codec: Option<Arc<str>>,
+    /// What encodes this user's own, by its own name: "libvpx".
+    pub encoder: Option<Arc<str>>,
+    /// The sizes this user's own goes out in, the largest first.
+    pub copies: Vec<StreamCopy>,
     /// Lost packets of a thousand, lately.
     pub loss_permille: Option<u16>,
     /// What holds this user's own back.
     pub limit: Option<StreamLimit>,
+}
+
+/// One of the sizes a stream goes out in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamCopy {
+    /// The size.
+    pub size: PictureSize,
+    /// Its pictures a second; `None` while nobody watches this one.
+    pub fps: Option<u32>,
 }
 
 /// Why a stream goes out smaller, slower or worse than what was chosen.

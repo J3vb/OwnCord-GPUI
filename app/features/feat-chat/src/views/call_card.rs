@@ -1,79 +1,93 @@
-//! The card of a DM call that rings (UI-62): who calls, how long it still
-//! rings, Accept and Decline, in the corner above the Direct button. It is
-//! drawn over every screen, also for a server that is not on screen, and
-//! while the ringing DM shows its own call panel it stays away.
+//! The card of a DM call that rings (UI-223): who calls, their status, the
+//! last message, how long it still rings, and Accept, Join with video and
+//! Decline, at the top right. It is drawn over every screen, also for a
+//! server that is not on screen, and while the ringing DM shows its own call
+//! panel it stays away.
 //!
-//! What it says and when it answers follow J3vb/OwnCord (AGPL-3.0)
-//! `Client/src/features/direct-messages/IncomingCallBanner.ts` and
-//! `acceptRing` in `Client/src/features/direct-messages/dmCalls.ts`.
+//! How it looks, what it says and when it answers follow J3vb/OwnCord
+//! (AGPL-3.0) `Client/src/features/direct-messages/incomingCallDeck.ts`,
+//! `IncomingCallBanner.ts` and `dmCalls.ts` (`acceptRing`) beside it, and
+//! `Client/src/styles/app/deck-call.css`.
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Bounds, Context, Entity, FontWeight, Global, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Subscription, Task,
-    Window, deferred, div, px,
+    App, Bounds, Context, Entity, Global, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Point, Render, SharedString, Styled as _, Subscription, Task, Window, deferred, div,
+    px,
 };
-use owncord_client::types::{ChannelId, IncomingCall, SessionId, UserStatus};
-use owncord_services::{Spot, avatar_picture};
-use owncord_ui::Avatar;
-use owncord_ui::AvatarPicture;
-use owncord_ui::kit::IconName;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, RouteKind, ViewModels};
+use owncord_client::types::{ChannelId, IncomingCall, SessionId};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toast, ToastKind};
+use owncord_viewmodel::{ConnectionBadge, ViewModels, now_unix};
 
 use super::call_panel::panel_shows;
 use super::call_server::CallServer;
 use super::dm_bar::probe;
-use super::dm_data::peer_status;
+use super::dm_data::last_message;
+use super::messages::Names;
+use super::rich::NameIndex;
 use crate::ChatActions;
 
+mod parts;
+
+use parts::{caller, head, keys, meta, who};
+
 /// The card's width.
-const CARD_W: f32 = 320.;
+const CARD_W: f32 = 314.;
+/// The height of its buttons.
+const BUTTON_H: f32 = 34.;
 /// How long a call rings (`RING_TIMEOUT_MS` of `lib/voice/callRing.ts`).
 const RING: Duration = Duration::from_secs(30);
 /// How often the time left is drawn again.
 const TICK: Duration = Duration::from_millis(500);
 
-/// The corner the card shares with the dock's popup and panel.
+/// One ring: its call, and when it stops.
+type Rung = (SessionId, ChannelId, Instant);
+
+/// Where the card was drawn.
 #[derive(Default)]
-struct Corner {
-    /// How far from the dock's right edge the DM popup or the Direct panel
-    /// reaches: the card stands left of it.
-    taken: f32,
-    /// Where the card was drawn.
-    card: Rc<Cell<Bounds<Pixels>>>,
-}
+struct Drawn(Rc<Cell<Bounds<Pixels>>>);
 
-impl Global for Corner {}
+impl Global for Drawn {}
 
-/// The dock tells how much of its corner is in use, on every draw.
-pub(super) fn corner_taken(width: f32, cx: &mut App) {
-    cx.default_global::<Corner>().taken = width;
+/// How a call is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Accept,
+    WithVideo,
+    Decline,
 }
 
 /// Whether a press at `at` is on the card: it is not a click away from what
 /// is open beside it.
 pub(super) fn on_card(at: Point<Pixels>, cx: &App) -> bool {
-    cx.try_global::<Corner>()
-        .is_some_and(|c| c.card.get().contains(&at))
+    cx.try_global::<Drawn>()
+        .is_some_and(|card| card.0.get().contains(&at))
 }
 
 /// Whether a join of `channel` in `session` may go out now: its socket is
 /// up, and the user is not in that call yet.
 pub(super) fn may_join(m: &ViewModels, session: SessionId, channel: ChannelId, cx: &App) -> bool {
-    let connected =
-        (m.servers.read(cx).entry(session)).is_some_and(|e| e.badge == ConnectionBadge::Connected);
+    let connected = connected(m, session, cx);
     m.voice.read(cx).joins_on_click(session, channel, connected)
+}
+
+fn connected(m: &ViewModels, session: SessionId, cx: &App) -> bool {
+    let entry = m.servers.read(cx).entry(session);
+    entry.is_some_and(|e| e.badge == ConnectionBadge::Connected)
 }
 
 /// The card; draws nothing while no call rings.
 pub struct CallCard {
     models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
+    /// The names in the last message.
+    names: Names,
+    /// The line of the last message, as it was when the call came: the
+    /// message that the call itself writes says nothing new.
+    last: Option<(Rung, Option<SharedString>)>,
     /// Draws the time left again, while a call rings.
     tick: Option<Task<()>>,
     _subscriptions: [Subscription; 6],
@@ -96,6 +110,8 @@ impl CallCard {
         let mut this = Self {
             models,
             chat,
+            names: Names::default(),
+            last: None,
             tick: None,
             _subscriptions: [
                 cx.observe(&calls, |this, _, cx| this.follow(cx)),
@@ -142,28 +158,35 @@ impl CallCard {
     /// ringing, for a next try.
     pub fn accept(&self, cx: &mut App) {
         if let Some((session, ring)) = self.ringing(cx) {
-            self.answer((session, ring.channel), true, cx);
+            self.answer((session, ring.channel), Answer::Accept, cx);
         }
     }
 
     /// Does not pick up the newest call, and says so.
     pub fn decline(&self, cx: &mut App) {
         if let Some((session, ring)) = self.ringing(cx) {
-            self.answer((session, ring.channel), false, cx);
+            self.answer((session, ring.channel), Answer::Decline, cx);
         }
     }
 
-    /// Picks up `call` or declines it, if it still rings.
-    fn answer(&self, call: (SessionId, ChannelId), pick_up: bool, cx: &mut App) {
+    /// Picks up `call` or declines it, if it still rings. While the server is
+    /// away it goes on ringing, for the next try.
+    fn answer(&self, call: (SessionId, ChannelId), answer: Answer, cx: &mut App) {
         let (session, channel) = call;
         let m = self.models.read(cx);
         let rings = (m.calls.read(cx).rings().iter()).any(|(s, r)| (*s, r.channel) == call);
         if !rings {
             return;
         }
-        if !pick_up {
+        if answer == Answer::Decline {
             self.chat.decline_call(session, channel, cx);
-        } else if may_join(m, session, channel, cx) {
+        } else if !connected(m, session, cx) {
+            Toast::new(ToastKind::Error, Text::new(Key::CallNoAnswerNow)).show(cx);
+        } else if !may_join(m, session, channel, cx) {
+            // The user is on their way into it.
+        } else if answer == Answer::WithVideo {
+            self.chat.answer_call_with_video(session, channel, cx);
+        } else {
             self.chat.answer_call(session, channel, cx);
         }
     }
@@ -178,94 +201,65 @@ impl CallCard {
             .map(|(s, r)| (s, r.clone()))
     }
 
-    /// Answers `call`, whatever rings by the time of the click.
-    fn on_answer(
+    /// A button that answers `call`, whatever rings by the time of the click.
+    fn button(
         call: (SessionId, ChannelId),
-        pick_up: bool,
+        (id, answer, kind, label): (&'static str, Answer, ButtonKind, Key),
         cx: &Context<Self>,
-    ) -> impl Fn(&mut Window, &mut App) + 'static {
-        let card = cx.entity().downgrade();
-        move |_, cx| {
-            if let Some(card) = card.upgrade() {
-                card.update(cx, |card, cx| card.answer(call, pick_up, cx));
-            }
+    ) -> gpui::Div {
+        let (t, card) = (Theme::of(cx), cx.entity().downgrade());
+        let mut button = Button::new(id, kind, Text::new(label)).full_width();
+        if answer == Answer::WithVideo {
+            button = button.boxed(BUTTON_H, t.colors.bg_active, cx);
+        } else {
+            button = button.high(BUTTON_H, cx);
         }
+        div()
+            .flex_auto()
+            .debug_selector(move || id.into())
+            .child(button.on_click(move |_, cx| {
+                if let Some(card) = card.upgrade() {
+                    card.update(cx, |card, cx| card.answer(call, answer, cx));
+                }
+            }))
     }
 
-    /// Where the card's right edge is, from the window's.
-    fn right(&self, window: &Window, cx: &App) -> f32 {
-        let edge = f32::from(Theme::of(cx).space.s2);
-        let nav = self.models.read(cx).navigator.read(cx);
-        let taken = (cx.try_global::<Corner>())
-            .filter(|c| c.taken > 0. && nav.main().kind() == RouteKind::Server)
-            .filter(|_| nav.settings().is_none())
-            .map_or(0., |c| c.taken + edge);
-        let room = f32::from(window.viewport_size().width) - CARD_W - edge;
-        // No room beside it: over it, a call does not wait.
-        if edge + taken <= room {
-            edge + taken
-        } else {
-            edge
+    /// The last message from before `ring`.
+    fn kept_line(
+        &mut self,
+        session: SessionId,
+        ring: &IncomingCall,
+        cx: &App,
+    ) -> Option<SharedString> {
+        let rung = (session, ring.channel, ring.until);
+        if self.last.as_ref().is_none_or(|(of, _)| *of != rung) {
+            self.last = Some((rung, self.last_line(session, ring, cx)));
         }
+        self.last.as_ref().and_then(|(_, line)| line.clone())
     }
-}
 
-/// Who calls, as the card says it.
-struct Caller {
-    title: SharedString,
-    avatar: SharedString,
-    picture: Option<AvatarPicture>,
-    status: Option<UserStatus>,
-    line: SharedString,
-}
-
-fn caller(m: &ViewModels, session: SessionId, ring: &IncomingCall, left: u64, cx: &App) -> Caller {
-    let direct = m.direct.read(cx);
-    let entry = direct.entry(session, ring.channel);
-    let peer = entry.and_then(|e| e.row.peers.iter().find(|p| p.id == ring.from));
-    let name = peer.map_or(&ring.username, |p| {
-        if p.display_name.is_empty() {
-            &p.username
+    /// The last message of the ringing conversation as one line.
+    fn last_line(&self, session: SessionId, ring: &IncomingCall, cx: &App) -> Option<SharedString> {
+        let m = self.models.read(cx);
+        let entry = m.direct.read(cx).entry(session, ring.channel)?;
+        // Only the server on screen has its names at hand.
+        let names = if m.shown_members().read(cx).session() == Some(session) {
+            NameIndex::renew(&self.names, m, cx);
+            Rc::clone(&self.names.borrow())
         } else {
-            &p.display_name
-        }
-    });
-    let name = UserText::new(name.to_string()).0;
-    let picture = m
-        .avatar_of(session, ring.from, cx)
-        .and_then(|a| avatar_picture(session, &a, Spot("caller", ring.from.get())));
-    let seconds = left.to_string();
-    if let Some(group) = entry.filter(|e| e.row.is_group) {
-        let title = SharedString::from(group.title.to_string());
-        return Caller {
-            avatar: name.clone(),
-            picture,
-            title,
-            status: None,
-            line: Text::new(Key::CallGroupIsCalling)
-                .arg("name", name)
-                .arg("seconds", seconds)
-                .resolve(),
+            Rc::default()
         };
-    }
-    let status = entry.map(|e| peer_status(m, session, e, cx));
-    Caller {
-        title: entry.map_or_else(|| name.clone(), |e| SharedString::from(e.title.to_string())),
-        avatar: name,
-        picture,
-        status,
-        line: Text::new(Key::CallIsCallingYou)
-            .arg("seconds", seconds)
-            .resolve(),
+        let line = last_message(m, session, entry, &names, now_unix(), cx);
+        Some(Text::new(Key::CallCardLast).arg("text", line).resolve())
     }
 }
 
 impl Render for CallCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bounds = Rc::clone(&cx.default_global::<Corner>().card);
+        let drawn = Rc::clone(&cx.default_global::<Drawn>().0);
         // One place to answer: the DM's own panel, where it is on screen.
         let Some((session, ring)) = self.unseen(window, cx) else {
-            bounds.set(Bounds::default());
+            drawn.set(Bounds::default());
             return div().into_any_element();
         };
         let t = *Theme::of(cx);
@@ -273,16 +267,30 @@ impl Render for CallCard {
         let m = self.models.read(cx);
         let left = (ring.until).saturating_duration_since(cx.background_executor().now());
         let part = (left.as_secs_f32() / RING.as_secs_f32()).min(1.);
-        let who = caller(m, session, &ring, left.as_secs_f32().ceil() as u64, cx);
-        let ready = may_join(m, session, ring.channel, cx);
+        let caller = caller(m, session, &ring, cx);
         let server = CallServer::of(m, session, cx).map(CallServer::strong);
-        let mut avatar = Avatar::new(who.avatar, px(40.))
-            .picture(who.picture)
-            .ring(c.green);
-        if let Some(status) = who.status {
-            avatar = avatar.status(status, c.bg_secondary);
-        }
         let call = (session, ring.channel);
+        let last = self.kept_line(session, &ring, cx);
+        let answers = [
+            (
+                "call-card-accept",
+                Answer::Accept,
+                ButtonKind::Success,
+                Key::CallAccept,
+            ),
+            (
+                "call-card-video",
+                Answer::WithVideo,
+                ButtonKind::Secondary,
+                Key::CallJoinWithVideo,
+            ),
+            (
+                "call-card-decline",
+                Answer::Decline,
+                ButtonKind::Danger,
+                Key::CallDecline,
+            ),
+        ];
         let card = div()
             // Another call's card is another element: a press that began on
             // this one is no click there.
@@ -293,95 +301,39 @@ impl Render for CallCard {
             .debug_selector(|| "call-card".into())
             .occlude()
             .absolute()
-            .right(px(self.right(window, cx)))
-            .bottom(t.layout.bottom_bar_height + t.space.s2)
+            .top(t.layout.above_panels(window.viewport_size()))
+            .right(t.layout.frame_gap)
             .w(px(CARD_W))
             .flex()
             .flex_col()
-            .rounded(t.radius.lg)
+            .rounded(t.radius.sm)
             .border_1()
             .border_color(c.border_strong)
             .bg(c.bg_secondary)
-            .shadow_lg()
+            .shadow_md()
             .overflow_hidden()
-            .child(probe(bounds))
+            .text_size(t.text.md)
+            .child(probe(drawn))
+            .child(head(caller.group, &t))
+            .child(who(&caller, server, &t))
+            .child(meta(caller.status, last, &t))
             .child(
                 div()
-                    .p(px(14.))
-                    .pb(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s3)
-                    .child(avatar)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(t.text.md)
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(c.header_primary)
-                                    .child(who.title),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(t.text.xs)
-                                    .text_color(c.text_muted)
-                                    .child(who.line),
-                            )
-                            .children(server),
-                    ),
+                    .mx(px(12.))
+                    .h(px(3.))
+                    .bg(c.bg_active)
+                    .child(div().h_full().w(gpui::relative(part)).bg(c.green)),
             )
             .child(
                 div()
-                    .px(px(14.))
-                    .pb(px(14.))
+                    .px(px(12.))
+                    .pt(px(10.))
+                    .pb(px(6.))
                     .flex()
-                    .gap(t.space.s2)
-                    .child(
-                        div()
-                            .flex_1()
-                            .debug_selector(|| "call-card-accept".into())
-                            .child(
-                                Button::new(
-                                    "call-card-accept",
-                                    ButtonKind::Success,
-                                    Text::new(Key::CallAccept),
-                                )
-                                .leading_icon(IconName::Phone)
-                                .full_width()
-                                .disabled(!ready)
-                                .on_click(Self::on_answer(call, true, cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .debug_selector(|| "call-card-decline".into())
-                            .child(
-                                Button::new(
-                                    "call-card-decline",
-                                    ButtonKind::Danger,
-                                    Text::new(Key::CallDecline),
-                                )
-                                .leading_icon(IconName::PhoneOff)
-                                .full_width()
-                                .on_click(Self::on_answer(call, false, cx)),
-                            ),
-                    ),
+                    .gap(px(6.))
+                    .children(answers.map(|answer| Self::button(call, answer, cx))),
             )
-            .child(
-                // Inside the round corners, which GPUI does not clip to.
-                div().mx(t.radius.lg).h(px(3.)).bg(c.bg_input).child(
-                    div()
-                        .h_full()
-                        .w(gpui::relative(part))
-                        .when(part > 0., |d| d.bg(c.green)),
-                ),
-            );
+            .child(keys(cx));
         // Deferred: a video over the whole screen is too, and this comes
         // after it.
         deferred(card).into_any_element()

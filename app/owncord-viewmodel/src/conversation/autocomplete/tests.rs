@@ -1,5 +1,6 @@
 use super::*;
-use owncord_client::types::{ChannelKind, NotificationLevel};
+use crate::people::members::Member;
+use owncord_client::types::{ChannelKind, NotificationLevel, PresenceRow, UserStatus};
 
 fn uid(n: i64) -> UserId {
     UserId::new(n).unwrap()
@@ -9,8 +10,9 @@ fn rid(n: i64) -> RoleId {
     RoleId::new(n).unwrap()
 }
 
-fn member(id: i64, username: &str, display: Option<&str>) -> Arc<MemberRow> {
-    Arc::new(MemberRow::new(uid(id), username).with_display_name(display))
+fn member(id: i64, username: &str, display: Option<&str>) -> Member {
+    let row = Arc::new(MemberRow::new(uid(id), username).with_display_name(display));
+    Member::new(&row, Arc::new(PresenceRow::new(UserStatus::Offline)))
 }
 
 fn role(id: i64, name: &str, permissions: u64, mentionable: bool) -> Arc<RoleRow> {

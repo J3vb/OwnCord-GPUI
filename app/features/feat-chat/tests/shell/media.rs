@@ -5,7 +5,9 @@ use owncord_client::channel_media::{
     MediaKind, MediaOrder, MediaQuery,
 };
 use owncord_client::my_uploads::StorageUsage;
-use owncord_client::types::{Attachment, DeltaKind, MessageId, MessageKey, UserId};
+use owncord_client::types::{
+    Attachment, DeltaGroup, DeltaKind, MemberRow, MessageId, MessageKey, Rev, UserId,
+};
 use owncord_viewmodel::SettingsTab;
 
 use super::*;
@@ -243,6 +245,91 @@ fn another_channel_closes_the_window(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
     assert!(!drawn(&mut vcx, "media-panel"));
+}
+
+/// Adds the members `numbers`, "person-000" on.
+fn join(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    numbers: std::ops::Range<i64>,
+) {
+    let members = numbers.map(|n| {
+        let user = UserId::new(1000 + n).unwrap();
+        let row = MemberRow::new(user, &format!("person-{n:03}"));
+        DeltaKind::MemberChanged { row: Arc::new(row) }
+    });
+    let group = DeltaGroup::new(session(), Rev(rev), members.collect());
+    vcx.update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+    vcx.run_until_parked();
+}
+
+/// "Posted by" opens the members with the keyboard in their search, builds
+/// the rows in view only, and takes the one under the keyboard or a press.
+#[gpui::test]
+fn posted_by_finds_a_person(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(800.)));
+    join(&models, &mut vcx, 50, 0..400);
+    click(&mut vcx, "toggle-media");
+    click(&mut vcx, "media-from");
+    let rows = (0..420).filter(|n| drawn(&mut vcx, format!("media-from-{n}").leak()));
+    let rows = rows.count();
+    assert!((5..20).contains(&rows), "{rows}");
+    let (button, list) = (
+        bounds(&mut vcx, "media-from"),
+        bounds(&mut vcx, "media-from-list"),
+    );
+    assert!(list.top() > button.bottom() && list.size.width > button.size.width);
+
+    vcx.simulate_input("person-30");
+    vcx.simulate_keystrokes("down down up enter");
+    vcx.run_until_parked();
+    let person = |n: i64| UserId::new(1000 + n);
+    assert_eq!(sent.media.last().from, person(301));
+    assert!(!drawn(&mut vcx, "media-from-list"));
+
+    // It opens where the picked one stands, and "Anyone" is the first row.
+    click(&mut vcx, "media-from");
+    assert!(!drawn(&mut vcx, "media-from-0"));
+    vcx.simulate_input("nobody-like-this");
+    assert!(drawn(&mut vcx, "media-from-none"));
+    let asked = sent.media.pages.borrow().len();
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.media.pages.borrow().len(), asked, "nobody to take");
+    // Escape closes the list, not the window; the next one closes that.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!drawn(&mut vcx, "media-from-list"));
+    assert!(drawn(&mut vcx, "media-panel"));
+    click(&mut vcx, "media-from");
+    vcx.simulate_input("person");
+    vcx.simulate_keystrokes("ctrl-a backspace");
+    vcx.run_until_parked();
+    click(&mut vcx, "media-from-0");
+    assert_eq!(sent.media.last().from, None);
+    // A press on the button closes the list too.
+    click(&mut vcx, "media-from");
+    click(&mut vcx, "media-from");
+    assert!(!drawn(&mut vcx, "media-from-list"));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!drawn(&mut vcx, "media-panel"));
+}
+
+/// Somebody who joins while the list is open does not move the keyboard to
+/// another person.
+#[gpui::test]
+fn posted_by_keeps_its_person_when_others_join(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(800.)));
+    join(&models, &mut vcx, 50, 5..8);
+    click(&mut vcx, "toggle-media");
+    click(&mut vcx, "media-from");
+    vcx.simulate_input("person");
+    vcx.simulate_keystrokes("down down");
+    join(&models, &mut vcx, 51, 0..5);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(sent.media.last().from, UserId::new(1007));
 }
 
 /// The files are one stop for Tab, the arrows go to another one and Enter

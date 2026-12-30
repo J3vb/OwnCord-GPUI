@@ -11,8 +11,12 @@ use owncord_client::types::{
 
 use crate::revision::Revision;
 
+mod launched;
 mod lost;
 mod shown;
+
+use launched::Wait;
+pub use launched::{KeptSignIn, Refusal};
 
 /// The connection state as the top bar shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -167,8 +171,7 @@ pub struct ServerEntry {
     /// How many days it keeps messages (`0`: until they are deleted), once
     /// it said so.
     pub retention_days: Option<u32>,
-    /// Losing the connection is news: it was up, or is waited for.
-    counts: bool,
+    wait: Wait,
 }
 
 impl ServerEntry {
@@ -190,7 +193,7 @@ impl ServerEntry {
             certificate: None,
             retention_days: None,
             reached: false,
-            counts: false,
+            wait: Wait::default(),
         }
     }
 }
@@ -271,18 +274,6 @@ impl ServerList {
         self.active.get_or_insert(to.unwrap_or(at));
     }
 
-    /// `session` started without an answer of its server: it is waited for.
-    pub fn wait_for(&mut self, session: SessionId) {
-        if let Some(e) = self.entries.iter_mut().find(|e| e.session == Some(session))
-            && !e.reached
-        {
-            e.counts = true;
-            if e.badge == ConnectionBadge::Connecting {
-                e.lost = Some(Lost::Dialling);
-            }
-        }
-    }
-
     fn enter(&mut self, key: &str, name: &str, session: SessionId) -> (usize, bool) {
         let at = match self.entries.iter().position(|e| &*e.key == key) {
             Some(i) => i,
@@ -303,7 +294,7 @@ impl ServerList {
             e.ended = None;
             e.certificate = None;
             e.reached = false;
-            e.counts = false;
+            e.wait = Wait::default();
             changed = true;
         }
         (at, changed)
@@ -418,10 +409,12 @@ impl ServerList {
         let Some(e) = self.entries.iter_mut().find(|e| e.session == Some(session)) else {
             return false;
         };
+        if let Some(changed) = e.held(state) {
+            return changed;
+        }
         e.reached |= badge == ConnectionBadge::Connected
             || matches!(state, ConnectionState::Unreadable { .. });
-        e.counts |= e.reached;
-        let lost = if e.counts { Lost::of(state) } else { None };
+        let lost = e.wait.news(e.reached, Lost::of(state));
         let ended = match state {
             ConnectionState::Terminal(r) => Some(SessionEnd::from(*r)),
             _ => None,

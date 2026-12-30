@@ -124,6 +124,10 @@ impl MediaRoom for LiveKitRoom {
         self.receivers.video.want(wanted)
     }
 
+    fn repair_video(&self, on: bool) {
+        self.receivers.video.repair(on);
+    }
+
     fn receive_sounds(&self, wanted: WantedSounds) {
         self.receivers.sounds.want(wanted);
     }

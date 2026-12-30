@@ -138,6 +138,9 @@ after three in a minute no new one is started (section 6).
 - Everything runs on the graphics card the screen hangs on, on most laptops the
   integrated one. When that card has
   no encoder the general lane is used; copying to a second card is left out.
+- The picker of Windows (D-681, `windows/picker.rs`), when the user wants that
+  one: the share's own thread asks and waits for the answer, and stops waiting
+  when the share ends.
 - Never: hooks, code in another process, reading its memory, elevation.
 
 **Linux**
@@ -209,6 +212,7 @@ at about 4096 pixels wide, so at full size that ultrawide goes out as 3840x1080.
 | No sign from the share thread for 2 s | A new thread, counted as a failure of the driver above |
 | Someone joins who cannot show H.264 | General lane in a format everybody shows. The old track goes first, then the new one comes, as with the camera: the web client keeps one screen per person, so two at once would end in an empty tile. Viewers see a short stop |
 | The backup copy is switched on | General lane, because it needs two layers |
+| The user picks the source in the picker of Windows | General lane: going from video to pictures takes another capture, which would ask again |
 | The window closes, the screen is unplugged | The share ends, with a message |
 | The window is minimised | The last picture stays |
 | The window is minimised when it is picked | There is no picture to send. After 3 s the user's own tile says so; picture and sound begin when the window is opened |

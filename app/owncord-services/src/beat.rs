@@ -1,6 +1,7 @@
-//! The clock that moving emoji and profile pictures share. Their frames
-//! change on common beats, so the views that show them draw once a beat,
-//! however many of them are on screen and whatever their own times are.
+//! The clock that moving emoji, profile pictures and the GIFs and stickers of
+//! a picker share. Their frames change on common beats, so the views that show
+//! them draw once a beat, however many of them are on screen and whatever
+//! their own times are.
 
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ struct First(Option<Instant>);
 impl Global for First {}
 
 /// Where one picture is in its animation.
-pub(crate) struct Pace {
+pub struct Pace {
     first: Instant,
     /// When the frame taken last is over.
     over: Instant,
@@ -26,7 +27,7 @@ pub(crate) struct Pace {
 
 impl Pace {
     /// A picture that starts to play now.
-    pub(crate) fn start(cx: &mut App) -> Self {
+    pub fn start(cx: &mut App) -> Self {
         let now = cx.background_executor().now();
         let first = *cx.default_global::<First>().0.get_or_insert(now);
         Self {
@@ -38,7 +39,7 @@ impl Pace {
 
     /// Takes the next frame, which lasts `shown`: how long it stays from
     /// `now` on, until a beat. `None` for one that is over before it is due.
-    pub(crate) fn next(&mut self, shown: Duration, now: Instant) -> Option<Duration> {
+    pub fn next(&mut self, shown: Duration, now: Instant) -> Option<Duration> {
         // Late by more than a beat (slow to decode, or not drawn for a
         // while): it goes on from here and skips nothing to catch up.
         if now > self.due + BEAT {

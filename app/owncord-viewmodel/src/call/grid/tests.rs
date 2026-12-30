@@ -16,9 +16,11 @@ fn place(channel: i64) -> Option<(SessionId, ChannelId)> {
 
 fn person(n: i64, camera: bool, live: bool) -> CallPerson {
     CallPerson {
+        there: Attendance::Here,
         user: uid(n),
         name: format!("p{n}").into(),
         avatar: None,
+        game: None,
         me: n == ME,
         speaking: false,
         muted: false,
@@ -87,6 +89,31 @@ fn a_screen_waits_for_the_user_and_a_camera_plays() {
     g.set_people(place(10), people()[..2].to_vec());
     g.set_people(place(10), people());
     assert!(g.plays(camera(3)));
+}
+
+#[test]
+fn the_users_own_screen_hides_until_the_next_one() {
+    let mut g = grid();
+    let shares = |live| {
+        let mut all = people();
+        let me = all.iter_mut().find(|p| p.me).unwrap();
+        me.live = live;
+        all
+    };
+    let own = screen(ME);
+    g.set_people(place(10), shares(true));
+    assert!(g.plays(own) && !g.play(own, true));
+    g.set_stage(Some(own));
+    assert!(g.play(own, false) && !g.plays(own));
+    assert_eq!(g.stage(), None);
+    assert!(g.videos().any(|v| v == own), "its tile stays");
+    assert!(g.watched().is_empty(), "nobody is told");
+    assert!(g.play(own, true) && g.plays(own));
+    g.play(own, false);
+    g.set_people(place(10), shares(false));
+    g.set_people(place(10), shares(true));
+    assert!(g.plays(own));
+    assert!(!g.play(camera(ME), false), "a camera is turned off instead");
 }
 
 fn watching(user: i64, screens: &[i64], music: Option<i64>) -> VoiceWatching {

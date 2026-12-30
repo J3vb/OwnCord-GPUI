@@ -209,6 +209,7 @@ impl Transport {
     /// [`TransportError`].
     pub async fn connect_ws(&self) -> Result<(WsReader, WsWriter), TransportError> {
         let url = self.addr().ws_url()?;
+        self.kept.on_dial();
         let options = self.options();
         let tcp = tokio::time::timeout(options.connect_timeout, self.dial())
             .await

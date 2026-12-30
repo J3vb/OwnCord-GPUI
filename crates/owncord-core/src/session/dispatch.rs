@@ -10,7 +10,7 @@ use crate::error::TerminalReason;
 use crate::outbox::Delivery;
 use crate::rows::clean_name;
 use crate::session::{LiveAlert, SeqVerdict, gap_delay, jitter};
-use crate::state::{Me, ReadyMembers};
+use crate::state::{Arrival, Me, ReadyMembers};
 use owncord_proto::payloads::{
     ActivityEntry, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDeleted, ChatEdited, ChatForwardOk, ChatMessage, ChatPinned, ChatSendOk,
@@ -208,7 +208,7 @@ impl Task {
         });
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);
-        self.signal_video_cap();
+        self.signal_video_rules();
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
         self.marks_held = ctx.expect_ready;
         ctx.source_unknown = ok.replay_source == ReplaySource::Unknown;
@@ -302,10 +302,9 @@ impl Task {
         }
     }
 
-    /// Step 8: revalidate stale windows. DMs always arrive, so after a
-    /// buffer replay a DM window is fetched only when it has never been;
-    /// after a full resync (`full`) every window is, DMs included, because
-    /// nothing was replayed.
+    /// Step 8: revalidate the windows on screen; a hidden channel is read when
+    /// it is opened. DMs always arrive, so after a replay a DM window is only
+    /// fetched if it never was; after a full resync (`full`) every one is.
     pub(super) fn revalidate_all(&mut self, full: bool) {
         if full {
             self.domain.frames_lost();
@@ -313,18 +312,19 @@ impl Task {
             self.domain.dms_replayed();
         }
         for w in self.domain.window_keys() {
-            if full
-                || !self.domain.is_dm(w)
-                || self.domain.needs_fetch(w)
+            let (live, dm) = (self.subs.is_live(w), self.domain.is_dm(w));
+            if self.domain.needs_fetch(w)
                 || self.domain.has_anchor(w)
-                // Opened or read while the connection was away, or its last
-                // read failed: nothing else would bring it up to date.
-                || (self.subs.is_live(w)
-                    && (self.domain.is_stale(w) || self.domain.is_behind(w)))
+                || (dm && full)
+                // A DM opened or read while the connection was away, or its
+                // last read failed: nothing else would bring it up to date.
+                || (live && (!dm || self.domain.is_stale(w) || self.domain.is_behind(w)))
             {
                 self.start_fetch(w);
             }
         }
+        // Rows queued while offline whose window is not read above.
+        self.start_rechecks();
     }
 
     /// The server sends a `ready` once, right after an `auth_ok` without a
@@ -459,12 +459,13 @@ impl Task {
                     _ => Vec::new(),
                 };
                 skipped.retain(|id| m.attachments.iter().all(|a| a.id != *id));
-                let mut d = if replay {
-                    self.domain.apply_replayed_message(&m, next)
-                } else {
-                    self.domain.apply_chat_message(&m, next)
+                let w = WindowKey(m.channel_id);
+                let arrival = Arrival {
+                    replayed: replay,
+                    hidden: !self.subs.is_live(w) && !self.domain.is_dm(w),
                 };
-                d.extend(self.domain.accepted_send(!replay, Instant::now()));
+                let mut d = self.domain.apply_message(&m, arrival, next);
+                d.extend(self.domain.accepted_send(!replay, Instant::now()).1);
                 self.emit(d);
                 self.settle_file_sends(&skipped);
                 self.send_marks(live);
@@ -474,10 +475,9 @@ impl Task {
                 }
             }),
             ServerMsgType::ReadState => decode(env).map(|r: ReadState| {
-                if self.actions.read_moved(r.channel_id, r.last_read()) {
-                    let d = self.domain.apply_read_state(&r);
-                    self.emit(d);
-                }
+                self.actions.read_moved(r.channel_id, r.last_read());
+                let d = self.domain.apply_read_state(&r);
+                self.emit(d);
             }),
             ServerMsgType::MentionCount => decode(env).map(|m: MentionCount| {
                 let c = m.channel_id;
@@ -524,13 +524,9 @@ impl Task {
                     self.alert(LiveAlert::Activity(fresh));
                 }
             }),
-            ServerMsgType::ChatSendOk => decode(env).map(|ok: ChatSendOk| {
-                let mut d = self.domain.apply_chat_send_ok(&ok, env.id, next);
-                d.extend(self.domain.accepted_send(!ok.deduplicated, Instant::now()));
-                self.emit(d);
-                self.settle_file_sends(&ok.skipped_attachment_ids);
-                self.reply_arrived(env.id);
-            }),
+            ServerMsgType::ChatSendOk => {
+                decode(env).map(|ok: ChatSendOk| self.on_send_ok(&ok, env.id, next))
+            }
             ServerMsgType::ChatForwardOk => {
                 decode(env).map(|ok: ChatForwardOk| self.on_forwarded(&ok, env.id))
             }

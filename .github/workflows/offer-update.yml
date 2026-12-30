@@ -94,9 +94,7 @@ jobs:
           name: channel
           path: channel
       - name: minisign
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends minisign
+        run: packaging/release/get-minisign.sh
       - name: Sign
         env:
           OWNCORD_SIGNING_KEY: ${{ secrets.OWNCORD_SIGNING_KEY }}
@@ -137,7 +135,9 @@ jobs:
           jq -r '.notes_url, .platforms[].url' out/update-manifest.json > addresses
           while read -r address; do
             echo "$address"
-            curl -sSfIL --retry 3 -o /dev/null "$address"
+            # Its first byte: where the files are kept, asking for the
+            # headers alone is refused.
+            curl -sSfL --retry 3 -r 0-0 -o /dev/null "$address"
           done < addresses
 
   # May write to the repository, so it builds nothing.

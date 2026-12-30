@@ -1,6 +1,7 @@
 // Modified for OwnCord-GPUI (see patches/README.md): the text system is made on
-// a thread of its own (D-581), the programs that open links and files get no
-// stream of ours, and a dragged link is not logged.
+// a thread of its own (D-581), a picture on the clipboard is read beside the UI
+// thread (D-588), the programs that open links and files get no stream of ours,
+// and a dragged link is not logged.
 
 use std::{
     cell::RefCell,
@@ -40,10 +41,10 @@ use crate::linux::{
 };
 use gpui::{
     Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
-    ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
-    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState, WindowAppearance,
-    WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
+    ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OfferedImage, OwnedMenu,
+    PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper,
+    PlatformTextSystem, PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState,
+    WindowAppearance, WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
 };
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use gpui::{Pixels, Point, px};
@@ -1193,6 +1194,11 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().read_from_clipboard()
     }
 
+    fn read_offered_image(&self) -> Option<OfferedImage> {
+        let picture = self.connection.borrow().offered_picture()?;
+        picture.start(&self.background_executor())
+    }
+
     fn add_recent_document(&self, _path: &Path) {}
 }
 
@@ -1401,19 +1407,37 @@ pub(super) const PIPE_READ_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[cfg(feature = "wayland")]
 pub(super) fn read_fd_with_timeout(
-    mut fd: filedescriptor::FileDescriptor,
+    fd: filedescriptor::FileDescriptor,
     timeout: Duration,
 ) -> Result<Vec<u8>> {
+    read_fd_while(fd, timeout, usize::MAX, &|| true)
+}
+
+/// Reads until the writer closes its end, as long as the contents are `wanted`.
+/// Fails when nothing comes for `timeout`, or with more than `largest` bytes.
+#[cfg(feature = "wayland")]
+pub(super) fn read_fd_while(
+    mut fd: filedescriptor::FileDescriptor,
+    timeout: Duration,
+    largest: usize,
+    wanted: &dyn Fn() -> bool,
+) -> Result<Vec<u8>> {
+    /// How often it looks whether the contents are still wanted.
+    const LOOK_AGAIN: Duration = Duration::from_millis(50);
+
     fd.set_non_blocking(true)?;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
+    let mut waiting_since = std::time::Instant::now();
     loop {
+        anyhow::ensure!(wanted(), "nobody waits for the data on the pipe any more");
+        let left = timeout.saturating_sub(waiting_since.elapsed());
         let mut poll_fds = [filedescriptor::pollfd {
             fd: fd.as_raw_fd(),
             events: filedescriptor::POLLIN,
             revents: 0,
         }];
-        let ready = match filedescriptor::poll(&mut poll_fds, Some(timeout)) {
+        let ready = match filedescriptor::poll(&mut poll_fds, Some(left.min(LOOK_AGAIN))) {
             Ok(ready) => ready,
             Err(filedescriptor::Error::Poll(err))
                 if err.kind() == std::io::ErrorKind::Interrupted =>
@@ -1423,11 +1447,21 @@ pub(super) fn read_fd_with_timeout(
             Err(err) => return Err(err.into()),
         };
         if ready == 0 {
+            if waiting_since.elapsed() < timeout {
+                continue;
+            }
             anyhow::bail!("timed out waiting for data on pipe after {timeout:?}");
         }
         match fd.read(&mut chunk) {
             Ok(0) => return Ok(buffer),
-            Ok(len) => buffer.extend_from_slice(&chunk[..len]),
+            Ok(len) => {
+                buffer.extend_from_slice(&chunk[..len]);
+                anyhow::ensure!(
+                    buffer.len() <= largest,
+                    "more than {largest} bytes on the pipe"
+                );
+                waiting_since = std::time::Instant::now();
+            }
             Err(err)
                 if err.kind() == std::io::ErrorKind::WouldBlock
                     || err.kind() == std::io::ErrorKind::Interrupted => {}
@@ -2004,7 +2038,7 @@ mod tests {
 
     #[cfg(feature = "wayland")]
     mod read_fd_with_timeout {
-        use super::super::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
+        use super::super::{PIPE_READ_TIMEOUT, read_fd_while, read_fd_with_timeout};
         use std::io::Write as _;
         use std::time::{Duration, Instant};
 
@@ -2056,6 +2090,30 @@ mod tests {
                 err.to_string().contains("timed out"),
                 "unexpected error: {err}"
             );
+        }
+
+        #[test]
+        fn stops_when_the_data_is_not_wanted_any_more() {
+            let mut pipe = filedescriptor::Pipe::new().unwrap();
+            pipe.write.write_all(b"partial").unwrap();
+            let _open_writer = pipe.write;
+
+            let started = Instant::now();
+            let wanted = || started.elapsed() < Duration::from_millis(20);
+            read_fd_while(pipe.read, PIPE_READ_TIMEOUT, 100, &wanted).unwrap_err();
+            assert!(started.elapsed() < PIPE_READ_TIMEOUT);
+        }
+
+        #[test]
+        fn stops_at_more_than_the_largest_size() {
+            for (size, fits) in [(8192 * 2, true), (8192 * 2 + 1, false)] {
+                let mut pipe = filedescriptor::Pipe::new().unwrap();
+                pipe.write.write_all(&vec![b'x'; size]).unwrap();
+                drop(pipe.write);
+
+                let read = read_fd_while(pipe.read, PIPE_READ_TIMEOUT, 8192 * 2, &|| true);
+                assert_eq!(read.is_ok(), fits, "{size} bytes");
+            }
         }
 
         #[test]

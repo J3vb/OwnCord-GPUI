@@ -19,8 +19,26 @@ keys! {
     RetryImage = "Retry image";
     /// "Download" (a file card's button and name, UI-19).
     Download = "Download";
+    /// "Stop download": a download button while its file downloads.
+    DownloadStop = "Stop download";
     /// "Downloading {percent}%".
     Downloading = "Downloading {percent}%";
+    /// "Expand": shows the rest of a text file in its card.
+    FileExpand = "Expand";
+    /// "Collapse".
+    FileCollapse = "Collapse";
+    /// "1 line" under a text file's preview.
+    FileLineOne = "{count} line";
+    /// "{count} lines".
+    FileLines = "{count} lines";
+    /// "1+ line": the file has more than the preview holds.
+    FileLineMoreOne = "{count}+ line";
+    /// "{count}+ lines".
+    FileLinesMore = "{count}+ lines";
+    /// The preview holds only the start of the file; `{size}`.
+    FileCutBytes = "Showing the first {size}. Download the file to see the rest.";
+    /// The preview holds only the first `{count}` lines.
+    FileCutLines = "Showing the first {count} lines. Download the file to see the rest.";
     /// "Couldn't download the file. Try again.".
     DownloadFailed = "Couldn't download the file. Try again.";
     /// "Couldn't download the file. The server answered {status}. Try again.".
@@ -31,14 +49,14 @@ keys! {
     DownloadTooLarge = "Couldn't download the file. It is too large.";
     /// "Couldn't save the file. Try another folder, or free up disk space.".
     DownloadNotWritten = "Couldn't save the file. Try another folder, or free up disk space.";
-    /// "Copy image" (a picture's menu).
-    PictureCopy = "Copy image";
-    /// "Copy link".
-    PictureCopyLink = "Copy link";
-    /// "Open link".
-    PictureOpenLink = "Open link";
-    /// "Save image".
-    PictureSave = "Save image";
+    /// "Copy Image" (a picture's menu).
+    PictureCopy = "Copy Image";
+    /// "Copy Link".
+    PictureCopyLink = "Copy Link";
+    /// "Open Link".
+    PictureOpenLink = "Open Link";
+    /// "Save Image".
+    PictureSave = "Save Image";
     /// Notice after Copy Image.
     PictureCopied = "Image copied";
     /// Notice when Copy Image did not work.
@@ -129,8 +147,6 @@ keys! {
     ViewerFit = "Fit to window";
     /// "Copy image".
     ViewerCopy = "Copy image";
-    /// "Copy link": the viewer's Copy where the clipboard takes no images.
-    ViewerCopyLink = "Copy link";
     /// "Save".
     ViewerSave = "Save";
     /// "Open original in browser".

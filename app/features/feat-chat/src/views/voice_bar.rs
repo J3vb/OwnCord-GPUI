@@ -32,6 +32,7 @@ use owncord_ui::{Button, ComposerEditor, Key, MessageList, Text, Theme};
 use owncord_viewmodel::files::clip_time;
 use owncord_viewmodel::{DraftKey, ViewModels};
 
+use super::chat_bar::TOOL;
 use super::composer_ring::ComposerRing;
 use super::posting::lock_reason;
 use super::shell::ServerShell;
@@ -386,8 +387,7 @@ impl VoiceBar {
         }
         let name = this.name("voice-record");
         let (id, me) = (SharedString::from(name.clone()), me.clone());
-        let button = Button::icon(id, IconName::Mic, Text::new(Key::VoiceRecord))
-            .small()
+        let button = Button::tool(id, IconName::Mic, Text::new(Key::VoiceRecord), TOOL, cx)
             .loading(matches!(this.phase, Phase::Opening(_)))
             .on_click(move |window, cx| me.update(cx, |b, cx| b.start(window, cx)));
         // A press leaves the focus in the message box.

@@ -9,6 +9,7 @@ use gpui::{
 use owncord_client::types::{ForumTag, MAX_MESSAGE_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS};
 use owncord_ui::dialog::error_line;
 use owncord_ui::forum_tag::tag_chip;
+use owncord_ui::kit::Pasting;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 use super::NewPostDialog;
@@ -198,8 +199,12 @@ impl Render for NewPostDialog {
                     ))
                     .child(self.message.render_area_with(
                         "new-post-message".into(),
-                        move |item, _, cx| {
-                            me.update(cx, |d, cx| d.paste(item, cx)).unwrap_or(false)
+                        move |pasting, _, cx| {
+                            me.update(cx, |d, cx| match pasting {
+                                Pasting::Here(item) => d.paste(item, cx),
+                                Pasting::Coming(picture) => d.paste_coming(picture, cx),
+                            })
+                            .unwrap_or(false)
                         },
                     )),
             )

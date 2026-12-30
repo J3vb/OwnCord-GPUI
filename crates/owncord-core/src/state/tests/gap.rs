@@ -93,6 +93,68 @@ fn send_ok(sent: ClientMessageId, message: i64) -> ChatSendOk {
     }
 }
 
+/// A channel left with 91 to 100 loaded missed 101 to 150: a later message
+/// alone does not go below them, whether replayed or live, and still counts.
+/// What it holds takes a replayed row's newer text.
+#[test]
+fn a_hidden_window_takes_no_row_past_what_it_missed() {
+    for replayed in [true, false] {
+        let mut s = reading(0, 100, 91..=100);
+        s.mark_stale(w(), &[]);
+        s.set_read_panes(ReadPanes::default());
+        let missed: Vec<ActivityEntry> = (101..=150)
+            .map(|n| ActivityEntry {
+                channel_id: c(),
+                message_id: id(n),
+                author_id: Some(UserId::new(2).unwrap()),
+                mentions_you: false,
+                mentions_everyone: false,
+            })
+            .collect();
+        s.apply_channel_activity(&missed);
+        let hidden = Arrival {
+            replayed,
+            hidden: true,
+        };
+        s.apply_message(&wire(151), hidden, Rev(2));
+        assert_eq!(ids(&s), (91..=100).collect::<Vec<_>>());
+        assert_eq!(s.unread(c()).unwrap().unread, 51);
+        let mut edited = wire(100);
+        edited.content = "again".into();
+        let d = s.apply_message(&edited, hidden, Rev(3));
+        assert!(matches!(d[..], [DeltaKind::MessageReplaced { .. }]));
+
+        // Opened: the read brings them all at once.
+        let t = s.begin_fetch(w()).unwrap();
+        s.finish_fetch(t, &[page(91..=151, true)], true, true, Rev(4));
+        assert_eq!(ids(&s), (91..=151).collect::<Vec<_>>());
+    }
+}
+
+/// Edge case: the reader sent a message and left the channel. Its live row
+/// takes the echo's place there; a replayed one only takes the echo away.
+#[test]
+fn a_message_sent_before_leaving_stays() {
+    for (replayed, held) in [(false, 101), (true, 100)] {
+        let mut s = reading(0, 100, 91..=100);
+        let sent = send(&mut s, 7);
+        s.mark_stale(w(), &[]);
+        let mut mine = wire(101);
+        mine.user.id = UserId::new(1).unwrap();
+        mine.client_message_id = Some(sent);
+        let hidden = Arrival {
+            replayed,
+            hidden: true,
+        };
+        let d = s.apply_message(&mine, hidden, Rev(2));
+        let gone = matches!(d[0], DeltaKind::MessageRemoved { .. });
+        assert_eq!(gone, replayed);
+        assert_eq!(ids(&s), (91..=held).collect::<Vec<_>>());
+        let me = UserId::new(1).unwrap();
+        assert!(s.outbox().echoes_for(c(), me, &Arc::from("me")).is_empty());
+    }
+}
+
 /// A message the server had stored long ago (its answer was lost) is
 /// confirmed on a retry: its row belongs to history that is not loaded, and
 /// the next older page starts at the rows that are.

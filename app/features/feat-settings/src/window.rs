@@ -21,18 +21,17 @@ use owncord_client::SettingValue;
 use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
-use owncord_client::types::{DeviceKind, SessionId, UserStatus};
+use owncord_client::types::{SessionId, UserStatus};
 use owncord_services::ThemeDesk;
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::status_label;
 use owncord_ui::kit::{FocusTrapElement as _, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Question, RowFocus,
-    SliderField, Text, TextField, Theme, ThemeTokens, Toast, ToastKind, retention_text,
+    SliderField, Text, TextField, Theme, Toast, ToastKind, retention_text,
 };
-use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
+use owncord_viewmodel::{ServerEntry, SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
 use crate::about::AboutPage;
@@ -43,7 +42,6 @@ use crate::controls::slider_place;
 use crate::devices::Devices;
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keep_focus::Lost;
-use crate::keybinds;
 use crate::microphone::MicrophoneSettings;
 use crate::my_uploads::UploadsPage;
 use crate::narrow::{narrow, tight};
@@ -63,11 +61,25 @@ use crate::voice_keys::VoiceKeys;
 use crate::your_games::YourGames;
 use crate::{accessibility, appearance, text_images};
 use sliders::page_sliders;
-use theme_swatch::theme_swatch;
 
 mod nav;
 mod sliders;
-mod theme_swatch;
+mod theme_tiles;
+mod voice_page;
+
+/// A focus stop for each option of every choice setting.
+fn choice_focus(cx: &mut App) -> HashMap<&'static str, Vec<FocusHandle>> {
+    registry::all()
+        .iter()
+        .filter_map(|d| match d.kind {
+            SettingKind::Choice(ids) => {
+                let stop = |_| cx.focus_handle().tab_stop(true);
+                Some((d.key, ids.iter().map(stop).collect()))
+            }
+            _ => None,
+        })
+        .collect()
+}
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -123,8 +135,6 @@ pub struct SettingsWindow {
     pub(crate) list_focus: FocusHandle,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
-    /// The On and Off segments of each on/off setting.
-    pub(crate) switch_focus: HashMap<&'static str, [FocusHandle; 2]>,
     /// The segments of each setting with a list of choices.
     pub(crate) choice_focus: HashMap<&'static str, Vec<FocusHandle>>,
     /// The accent swatches, in the page's order.
@@ -159,7 +169,7 @@ pub struct SettingsWindow {
     account: Entity<AccountPage>,
     uploads: Entity<UploadsPage>,
     diagnostics: Entity<DiagnosticsPage>,
-    voice_keys: Option<Entity<VoiceKeys>>,
+    voice_keys: Entity<VoiceKeys>,
     /// Newest and Largest.
     uploads_sort_focus: [FocusHandle; 2],
     /// Account > Profile.
@@ -217,9 +227,10 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             DiagnosticsPage::new(models, actions, cx)
         });
-        let voice_keys = actions
-            .voice_keys(cx)
-            .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
+        let voice_keys = {
+            let (actions, keys) = (Rc::clone(&actions), actions.voice_keys(cx));
+            cx.new(|cx| VoiceKeys::new(actions, keys, window, cx))
+        };
         let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), cx));
         let trusted_servers = cx.new(|cx| TrustedServersList::new(overlay.clone(), cx));
         let your_games = cx.new(|_| YourGames::new());
@@ -269,7 +280,7 @@ impl SettingsWindow {
                 if open && navigator.update(cx, |n, _| n.take_close_request()) {
                     this.close(window, cx);
                 }
-                this.follow_microphone(cx);
+                this.follow_microphone(window, cx);
                 this.follow_devices(cx);
                 this.follow_camera(cx);
                 let shown = this.shown_tab(cx);
@@ -311,7 +322,7 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             cx.new(|cx| NotificationsPage::new(models, actions, window, cx))
         };
-        subs.extend((voice_keys.iter()).map(|k| cx.observe(k, |_, _, cx| cx.notify())));
+        subs.push(cx.observe(&voice_keys, |_, _, cx| cx.notify()));
         let mut this = Self {
             models,
             actions,
@@ -329,24 +340,7 @@ impl SettingsWindow {
             overlay,
             devices: Devices::default(),
             privacy,
-            switch_focus: registry::all()
-                .iter()
-                .filter(|d| d.kind == SettingKind::Bool)
-                .map(|d| {
-                    let focus = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
-                    (d.key, focus)
-                })
-                .collect(),
-            choice_focus: registry::all()
-                .iter()
-                .filter_map(|d| match d.kind {
-                    SettingKind::Choice(ids) => {
-                        let stop = |_| cx.focus_handle().tab_stop(true);
-                        Some((d.key, ids.iter().map(stop).collect()))
-                    }
-                    _ => None,
-                })
-                .collect(),
+            choice_focus: choice_focus(cx),
             accent_focus: (0..appearance::ACCENT_CHOICES)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
@@ -386,7 +380,7 @@ impl SettingsWindow {
             this.opened(window, cx);
             this.sync_pages(window, cx);
             this.load_privacy_if_shown(cx);
-            this.follow_microphone(cx);
+            this.follow_microphone(window, cx);
             this.follow_devices(cx);
         }
         this
@@ -446,12 +440,15 @@ impl SettingsWindow {
     }
 
     /// Starts and stops the microphone part with its page.
-    fn follow_microphone(&mut self, cx: &mut Context<Self>) {
+    fn follow_microphone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shown_tab(cx) != Some(SettingsTab::VoiceVideo) {
             self.microphone = None;
         } else if self.microphone.is_none() {
             let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-            self.microphone = Some(cx.new(|cx| MicrophoneSettings::new(models, actions, cx)));
+            let microphone = cx.new(|cx| MicrophoneSettings::new(models, actions, window, cx));
+            // The window draws its parts, so it draws again when they change.
+            cx.observe(&microphone, |_, _, cx| cx.notify()).detach();
+            self.microphone = Some(microphone);
         }
     }
 
@@ -517,6 +514,7 @@ impl SettingsWindow {
                 return;
             }
             Hold::Free => {
+                self.profile.update(cx, |p, cx| p.unfold(cx));
                 self.ask_unsaved(Key::UnsavedBody, to, window, cx);
                 return;
             }
@@ -689,11 +687,16 @@ impl SettingsWindow {
         let logs =
             (self.shown_tab(cx) == Some(SettingsTab::Logs)).then(|| self.active_session_id(cx));
         self.diagnostics.update(cx, |d, cx| d.show(logs, cx));
-        if let Some(keys) = &self.voice_keys {
-            let shown = self.shown_tab(cx) == Some(SettingsTab::Keybinds);
-            keys.update(cx, |k, cx| k.show(shown, window, cx));
-        }
+        let shown = self.shown_tab(cx) == Some(SettingsTab::Keybinds);
+        self.voice_keys
+            .update(cx, |k, cx| k.show(shown, window, cx));
         let navigator = self.models.read(cx).navigator.clone();
+        if self.shown_tab(cx) != Some(SettingsTab::Account) {
+            self.profile.update(cx, |p, _| p.close_editor());
+        } else if navigator.update(cx, |n, _| n.take_profile_editor_request()) {
+            self.uncover(window, cx);
+            self.profile.update(cx, |p, cx| p.open_editor(window, cx));
+        }
         // A request the page cannot take now waits until it can.
         if session.is_some()
             && self.account.read(cx).may_review_devices()
@@ -798,19 +801,20 @@ impl SettingsWindow {
         &self.notifications
     }
 
-    /// The active server's live session and its name, for a text.
-    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, SharedString)> {
-        let m = self.models.read(cx);
-        let servers = m.servers.read(cx);
-        let e = servers.active()?;
-        let name = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
-        Some((e.session?, name))
+    /// The active server, when it has a session.
+    fn active_server<'a>(&self, cx: &'a App) -> Option<(SessionId, &'a ServerEntry)> {
+        let e = self.models.read(cx).servers.read(cx).active()?;
+        Some((e.session?, e))
     }
 
     fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((session, server)) = self.active_session(cx) else {
+        let Some((_, entry)) = self.active_server(cx) else {
             return;
         };
+        let (key, server) = (
+            Arc::clone(&entry.key),
+            owncord_ui::streamer::server_text(&entry.key, &entry.name, cx),
+        );
         let me = cx.entity().downgrade();
         ConfirmDialog::ask(
             &self.overlay,
@@ -819,8 +823,10 @@ impl SettingsWindow {
             ButtonKind::Danger,
             move |_, cx| {
                 me.update(cx, |s, cx| {
-                    // The session may have ended while the dialog was open.
-                    if s.active_session(cx).map(|(id, _)| id) == Some(session) {
+                    // The question names the server: its session may have
+                    // ended meanwhile, or another one took its place (D-563).
+                    let now = s.active_server(cx).filter(|(_, e)| e.key == key);
+                    if let Some((session, _)) = now {
                         s.actions.log_out(session, cx);
                     }
                 })
@@ -1066,95 +1072,6 @@ impl SettingsWindow {
             .unwrap_or_default()
     }
 
-    /// One tile per theme: a small picture of its surfaces and accent over
-    /// its name; the chosen one has an accent ring (the current client's
-    /// radio cards).
-    pub(crate) fn theme_tiles(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let own = t.name == OWN_THEME;
-        let chosen = self.theme_choice();
-        let tiles = pages::THEME_TILES
-            .iter()
-            .enumerate()
-            .map(|(i, &(value, label))| {
-                let on = !own && chosen == value;
-                let focus = self.theme_focus[i].clone();
-                let id = SharedString::from(format!("settings-theme-{value}"));
-                let sel = id.to_string();
-                let art = if value == "system" {
-                    div()
-                        .size_full()
-                        .flex()
-                        .child(theme_swatch(ThemeTokens::for_setting("dark", true)))
-                        .child(theme_swatch(ThemeTokens::for_setting("light", false)))
-                } else {
-                    div()
-                        .size_full()
-                        .flex()
-                        .child(theme_swatch(ThemeTokens::for_setting(value, true)))
-                };
-                div()
-                    .id(id)
-                    .debug_selector(move || sel.clone())
-                    .map(|d| {
-                        if narrow(cx) {
-                            // As many as fit, all of the same width.
-                            d.flex_1().min_w(px(76.)).max_w(px(112.))
-                        } else {
-                            d.w(px(112.))
-                        }
-                    })
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .track_focus(&focus)
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_theme(value, cx)))
-                    .on_key_down(
-                        cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                            match ev.keystroke.key.as_str() {
-                                "left" | "up" => this.step_theme(-1, window, cx),
-                                "right" | "down" => this.step_theme(1, window, cx),
-                                _ => return,
-                            }
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .h(px(64.))
-                            .overflow_hidden()
-                            .rounded(t.radius.sm)
-                            .border_2()
-                            .border_color(if on { c.accent } else { c.border })
-                            .when(focus.is_focused(window), |d| {
-                                // Its edge is the accent, which can be the
-                                // colour of the ring.
-                                d.border_color(if on { c.header_primary } else { c.focus_ring })
-                            })
-                            .child(art),
-                    )
-                    .child(
-                        div()
-                            .text_size(t.text.sm)
-                            .text_color(if on { c.header_primary } else { c.text_normal })
-                            .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(Text::new(label).resolve()),
-                    )
-            });
-        div()
-            .py(px(10.))
-            .flex()
-            .flex_wrap()
-            .gap(px(12.))
-            .children(tiles)
-    }
-
     /// The privacy page asks the server when it shows.
     fn load_privacy_if_shown(&mut self, cx: &mut Context<Self>) {
         if self.shown_tab(cx) != Some(SettingsTab::PrivacySafety) {
@@ -1209,10 +1126,11 @@ impl SettingsWindow {
     fn page(&self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
             SettingsTab::PrivacySafety => {
-                let mut page = self.standing.update(cx, |s, cx| s.sections(cx));
+                let mut page = Vec::new();
                 if self.active_session_id(cx).is_some() {
-                    page.extend(self.privacy.update(cx, |p, cx| p.sections(window, cx)));
+                    page = self.privacy.update(cx, |p, cx| p.sections(window, cx));
                 }
+                page.extend(self.standing.update(cx, |s, cx| s.sections(cx)));
                 page.push(self.trusted_servers.clone().into_any_element());
                 page
             }
@@ -1220,20 +1138,16 @@ impl SettingsWindow {
             SettingsTab::Accessibility => accessibility::page(self, window, cx),
             SettingsTab::TextImages => text_images::page(self, window, cx),
             SettingsTab::StreamerMode => crate::streamer::page(self, window, cx),
-            SettingsTab::Keybinds => {
-                let mut page = (self.voice_keys.as_ref())
-                    .map(|k| k.update(cx, |k, cx| k.sections(cx)))
-                    .unwrap_or_default();
-                page.extend(keybinds_page(self.voice_keys.is_some(), cx));
-                page
-            }
+            SettingsTab::Keybinds => self.voice_keys.update(cx, |k, cx| k.sections(cx)),
             SettingsTab::Advanced => self.advanced_page(window, cx),
             SettingsTab::MyUploads => self.uploads_page(window, cx),
             SettingsTab::Logs => self.diagnostics_page(window, cx),
             SettingsTab::Account => {
                 let username = (self.active_session_id(cx))
                     .map(|_| self.account.update(cx, |a, cx| a.username_row(cx)));
-                let profile = (self.profile).update(cx, |p, cx| p.section(username, window, cx));
+                let status = self.status_shown(cx);
+                let profile =
+                    (self.profile).update(cx, |p, cx| p.section(status, username, window, cx));
                 let mut page = vec![profile];
                 let mut account = self.account.update(cx, |a, cx| a.sections(cx));
                 // Deleting the account stays last.
@@ -1247,72 +1161,13 @@ impl SettingsWindow {
                 page
             }
             SettingsTab::Appearance => appearance::page(self, window, cx),
-            SettingsTab::VoiceVideo => {
-                let input = self.device_picker(DeviceKind::AudioInput, cx);
-                let output = self.device_picker(DeviceKind::AudioOutput, cx);
-                let volume = |key| self.slider(key, Key::SettingPercent, None, cx);
-                let input_volume = volume(registry::INPUT_VOLUME);
-                let output_volume = volume(registry::OUTPUT_VOLUME);
-                vec![
-                    section(
-                        Key::SettingsDevices,
-                        [
-                            pages::INPUT_DEVICE.row(input, cx),
-                            pages::INPUT_VOLUME.row(input_volume, cx),
-                            pages::OUTPUT_DEVICE.row(output, cx),
-                            pages::OUTPUT_VOLUME.row(output_volume, cx),
-                        ],
-                        cx,
-                    )
-                    .into_any_element(),
-                ]
-                .into_iter()
-                .chain(self.microphone.clone().map(IntoElement::into_any_element))
-                .chain(std::iter::once(self.camera_section(window, cx)))
-                .chain((self.actions.can_share_screens()).then(|| self.share_section(window, cx)))
-                .collect()
-            }
+            SettingsTab::VoiceVideo => self.voice_page(window, cx),
             SettingsTab::About => (self.about.clone())
                 .map(IntoElement::into_any_element)
                 .into_iter()
                 .collect(),
         }
     }
-}
-
-/// The Keybinds page's shortcuts: each group with a key. With the voice keys
-/// on the page, their section has the ones of a call.
-fn keybinds_page(voice_keys: bool, cx: &App) -> Vec<AnyElement> {
-    keybinds::GROUPS
-        .iter()
-        .filter(|g| !(voice_keys && g.title == Key::KeybindsCommunication))
-        .filter_map(|group| {
-            let rows = shortcut_rows(group, cx);
-            (!rows.is_empty()).then(|| section(group.title, rows, cx))
-        })
-        .collect()
-}
-
-/// The rows of `group` that have a key, each with its key chips.
-pub(crate) fn shortcut_rows(group: &keybinds::ShortcutGroup, cx: &App) -> Vec<AnyElement> {
-    group
-        .rows
-        .iter()
-        .filter_map(|r| {
-            let chips = keybinds::chips(r.keys, cx);
-            if chips.is_empty() {
-                return None;
-            }
-            let control = div()
-                .debug_selector(move || format!("keybind-{:?}", r.label))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .children(chips.into_iter().map(|k| pages::key_chip(k, cx)));
-            let note = r.note.map(|n| Text::new(n).resolve());
-            Some(row(r.label, note, control, cx))
-        })
-        .collect()
 }
 
 impl Render for SettingsWindow {

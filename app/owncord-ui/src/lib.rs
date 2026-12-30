@@ -12,10 +12,12 @@
 pub mod avatar;
 pub mod backdrop;
 mod capped_rows;
+mod card_arrow;
 pub mod certificate;
 mod channel_icon;
 pub mod chrome;
 mod clean;
+pub mod code;
 pub mod color_field;
 pub mod components;
 pub mod confirm;
@@ -40,6 +42,7 @@ pub mod moderation_words;
 pub mod overlay;
 pub mod popover;
 pub mod qr;
+pub mod rebind;
 mod reveal;
 pub mod rich_text;
 mod row_focus;
@@ -61,10 +64,11 @@ pub mod voice;
 
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
 pub use capped_rows::CappedRows;
+pub use card_arrow::{ARROW, ArrowInk, ArrowSide, CardButton, card_arrow, card_ring};
 pub use certificate::{CertPrompt, CertificateCard};
 pub use channel_icon::ChannelIcon;
 pub use components::{OnPerson, file_icon, opens_person};
-pub use confirm::{ConfirmDialog, OnChoice, Question, ask_remove_server};
+pub use confirm::{ConfirmDialog, OnChoice, Question, Quote, ask_remove_server};
 pub use crop::{CropFrame, CropView};
 pub use cut_name::{name_tooltip, name_width};
 pub use destinations::DestinationRegistry;
@@ -77,7 +81,7 @@ pub use kit::{
 pub use left_out::{LeftOut, left_out, word_button};
 pub use link_stops::{PressLink, link_stops, pressed_at};
 pub use list_focus::{ListFocus, Stops};
-pub use logo::{KlipyMark, OcLogo};
+pub use logo::{AppIcon, KlipyMark, OcLogo};
 pub use message_list::{
     EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
 };

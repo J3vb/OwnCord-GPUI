@@ -91,7 +91,7 @@ impl Device {
     }
 
     /// [`Device::connect`] in a window that may be in the background.
-    pub(super) async fn open(
+    pub async fn open(
         &mut self,
         t: Arc<Transport>,
         token: SecretString,
@@ -244,7 +244,7 @@ impl Device {
         self.stop().await;
     }
 
-    pub(super) async fn stop(self) {
+    pub async fn stop(self) {
         let report = self.h().shutdown().await;
         assert!(!report.aborted, "{}: shutdown aborted tasks", self.name);
     }

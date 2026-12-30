@@ -24,6 +24,7 @@
 //! withdrawal, all ended by the session's token. One `std::sync::Mutex`,
 //! never held across an await and never while taking another lock.
 
+mod coming;
 mod file;
 mod post;
 mod send;
@@ -41,6 +42,7 @@ use owncord_transport::{PicturePlace, UploadBody, UploadError};
 use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
+pub use coming::{Arrival, Coming};
 pub use file::{
     Bitmap, LONG_TEXT_FILE, UploadData, UploadFile, has_preview, is_spoiler_name, plain_name,
     takes_long_text,
@@ -94,6 +96,10 @@ pub enum UploadFailure {
     /// The transfer failed or the server refused it.
     #[error(transparent)]
     Upload(#[from] UploadError),
+    /// The program it was pasted from did not hand it over, and is not asked
+    /// again.
+    #[error("the file never came")]
+    NeverCame,
     /// Stopped with the rest of its message.
     #[error("the upload was cancelled")]
     Cancelled,
@@ -104,12 +110,13 @@ pub enum UploadFailure {
 
 impl UploadFailure {
     /// Whether trying again can help: not for a file this server does not
-    /// take.
+    /// take, or one that is not there.
     pub fn can_retry(&self) -> bool {
         !matches!(
             self,
             Self::TooLarge { .. }
                 | Self::BlockedType { .. }
+                | Self::NeverCame
                 | Self::Upload(UploadError::TooLarge | UploadError::BlockedType)
         )
     }

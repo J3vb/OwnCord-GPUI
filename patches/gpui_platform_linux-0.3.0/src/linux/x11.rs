@@ -1,5 +1,9 @@
+// Modified for OwnCord-GPUI (see patches/README.md): the module that hands large
+// clipboard contents over in pieces (`clipboard_pieces`).
+
 mod client;
 mod clipboard;
+mod clipboard_pieces;
 mod display;
 mod event;
 mod window;

@@ -424,6 +424,37 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
     );
 }
 
+/// The window goes to the tray while a thread is named: Create thread on the
+/// same message has the name again. Cancel drops it.
+#[gpui::test]
+fn the_tray_keeps_the_name_of_a_thread(cx: &mut TestAppContext) {
+    use owncord_client::types::{ActionOutcome, ThreadAction, WsErrorCode};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    threads_on(&models, &mut vcx, 2);
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Create thread");
+    vcx.simulate_keystrokes("ctrl-a backspace");
+    vcx.simulate_input("plans");
+    let (shell, mut vcx) = to_the_tray_and_back(shell, vcx, &models, &sent);
+    assert!(vcx.debug_bounds("create-thread").is_none());
+
+    let refused = ActionOutcome::Refused(Some(WsErrorCode::Forbidden));
+    sent.thread_outcome.set(Some(refused));
+    let mut names = Vec::new();
+    // Another message, the one it was written for, and that one after Cancel.
+    for row in [4, 3, 3] {
+        let menu = message_menu(&shell, &mut vcx, row);
+        pick(&mut vcx, &menu, "Create thread");
+        vcx.simulate_keystrokes("enter");
+        click(&mut vcx, "create-thread-cancel");
+        match sent.thread_actions.borrow().last() {
+            Some(ThreadAction::Create { name, .. }) => names.push(name == "plans"),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(names, [false, true, false]);
+}
+
 /// Developer mode adds Copy Message ID, last in the menu.
 #[gpui::test]
 fn developer_mode_offers_the_message_id(cx: &mut TestAppContext) {

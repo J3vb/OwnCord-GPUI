@@ -10,6 +10,7 @@
 
 mod first_answer;
 mod keys;
+mod leftover;
 mod manifest;
 #[cfg(feature = "release-tool")]
 pub mod release;
@@ -248,6 +249,7 @@ impl Updater {
         now: Timestamp,
     ) -> Result<Verdict, UpdateError> {
         let _one = self.checking.lock().await;
+        self.remove_leftover().await;
         let mut state = self.load_state().await?;
         let seen = state.value.channels.get(CHANNEL).copied();
         let mut manifest = self.manifest().await;

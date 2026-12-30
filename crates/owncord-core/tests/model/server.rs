@@ -104,6 +104,13 @@ pub struct Server {
     /// them on the server without a frame of its own, such as a message of
     /// the viewer from another device. They are compared after it.
     pub silent: BTreeSet<i64>,
+    /// The silent threads whose follow is what the client missed: reading
+    /// one tells its counters, and not that.
+    follows_lost: BTreeSet<i64>,
+    /// Channels opened while a hint of them waited, until that hint goes out
+    /// or a read is answered while they are open: the client was told nothing
+    /// of one that it left before.
+    pub untold: BTreeSet<i64>,
     /// Channels hinted at since they were last opened.
     hinted: BTreeSet<i64>,
     /// Messages stored by `client_message_id`.
@@ -171,10 +178,10 @@ impl Server {
                     self.silent.extend(p["channel_id"].as_i64());
                 }
                 Some("thread_follow_update") => {
-                    self.silent.extend(p["thread_id"].as_i64());
+                    self.follow_lost(p["thread_id"].as_i64());
                 }
                 Some("thread_create_ok") => {
-                    self.silent.extend(p["thread"]["id"].as_i64());
+                    self.follow_lost(p["thread"]["id"].as_i64());
                 }
                 Some("channel_activity") => {
                     let all = p["channels"].as_array().unwrap();
@@ -184,6 +191,11 @@ impl Server {
                 _ => {}
             }
         }
+    }
+
+    fn follow_lost(&mut self, thread: Option<i64>) {
+        self.silent.extend(thread);
+        self.follows_lost.extend(thread);
     }
 
     /// Whether the client signed in on the socket.
@@ -229,6 +241,8 @@ impl Server {
                 // It says all this better.
                 c.low.clear();
                 self.silent.clear();
+                self.untold.clear();
+                self.follows_lost.clear();
                 let ready = text("ready", &self.world.ready(), None, None);
                 c.wire.push_back(ready);
                 continue;
@@ -282,7 +296,9 @@ impl Server {
         }
         let (a, b) = (&self.hub[n - 2], &self.hub[n - 1]);
         let born = a.kind == "chat_message" && b.about.contains(&a.about[0]);
-        if a.by != b.by && !born && !a.about.is_empty() && !b.about.is_empty() {
+        // Of a pin and an unpin the last frame is all a client can go by.
+        let pins = a.kind == "chat_pinned" && b.kind == a.kind && a.about == b.about;
+        if a.by != b.by && !born && !pins && !a.about.is_empty() && !b.about.is_empty() {
             self.hub.swap(n - 2, n - 1);
         }
     }
@@ -332,8 +348,8 @@ impl Server {
         if let Some(c) = self.conn.as_mut().filter(|c| c.authed) {
             c.low.push_back(text(kind, payload, None, None));
         } else {
-            let id = |key: &str| payload[key].as_i64();
-            self.silent.extend(id("channel_id").or(id("thread_id")));
+            self.silent.extend(payload["channel_id"].as_i64());
+            self.follow_lost(payload["thread_id"].as_i64());
         }
     }
 
@@ -344,7 +360,7 @@ impl Server {
     pub fn timers(&mut self, now: Instant) {
         let due = |t: &Instant, ms| now.duration_since(*t) >= Duration::from_millis(ms);
         if self.mentions.iter().any(|(t, _, _)| due(t, 300)) {
-            self.count_mentions();
+            self.count_all_mentions();
         }
         if (self.hints.values()).any(|h| h.since.is_some_and(|t| due(&t, 1000))) {
             self.send_hints();
@@ -354,9 +370,17 @@ impl Server {
         }
     }
 
-    pub fn count_mentions(&mut self) {
+    pub fn count_all_mentions(&mut self) {
+        // They wait a moment: the messages themselves are on their way by
+        // then.
+        self.dispatch(usize::MAX);
+        self.count_mentions(|_| true);
+    }
+
+    /// Counts the waiting mentions of the messages `which` picks.
+    pub fn count_mentions(&mut self, which: impl Fn(i64) -> bool) {
         let mut raised = Vec::new();
-        for (_, ch, id) in std::mem::take(&mut self.mentions) {
+        for (_, ch, id) in self.mentions.extract_if(.., |m| which(m.2)) {
             if let Some(c) = self.world.channel(ch)
                 && c.msgs.contains_key(&id)
                 && c.read < id
@@ -398,6 +422,7 @@ impl Server {
             }
             let read = self.hint_read.get(&ch).copied().unwrap_or(0);
             self.hinted.insert(ch);
+            self.untold.remove(&ch);
             let entry = |(id, by): (i64, i64), you: bool| {
                 (id > read).then(|| {
                     json!({"channel_id": ch, "message_id": id, "author_id": by,
@@ -414,10 +439,11 @@ impl Server {
         }
     }
 
-    /// A channel is on screen. Its hints go out first: for what is open the
-    /// server sends none.
+    /// A channel is on screen. A hint of it that still waits is left out,
+    /// if it is open by then too (G-940).
     fn opened(&mut self, ch: Option<i64>) {
-        self.send_hints();
+        let waits = ch.filter(|ch| self.hints.contains_key(ch));
+        self.untold.extend(waits);
         if let Some(ch) = ch
             && self.hinted.remove(&ch)
         {
@@ -481,13 +507,28 @@ impl Server {
         self.calls[i].served = Some(page.ok_or(404));
     }
 
+    /// Whether `ch` is open, and the client did not say anything else yet.
+    fn stays_open(&self, ch: i64) -> bool {
+        self.conn.as_ref().is_some_and(|c| {
+            (c.focus == Some(ch) || c.thread == Some(ch))
+                && !c.uplink.iter().any(|f| f.contains("_focus"))
+        })
+    }
+
     /// Answers call `i`, with an error when `fail`.
     pub fn answer(&mut self, i: usize, fail: bool) {
         self.serve(i);
         if i < self.calls.len() {
             let call = self.calls.swap_remove(i);
             let answer = call.served.filter(|_| !fail).unwrap_or(Err(503));
-            let _ = call.tx.send(answer);
+            let read = answer.is_ok();
+            if call.tx.send(answer).is_ok()
+                && read
+                && let Ask::Latest(ch) | Ask::After(ch, _) = call.ask
+                && self.stays_open(ch)
+            {
+                self.untold.remove(&ch);
+            }
         }
     }
 

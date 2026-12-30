@@ -114,8 +114,6 @@ keys! {
     /// A removed server left something behind on this PC.
     ServerNotCleared =
         "{server} was removed, but not everything saved for it could be removed or signed out.";
-    /// A saved server's row: "{user} \u{b7} {when}".
-    ServerLastUser = "{user} \u{b7} {when}";
     /// A saved server never connected to.
     ServerNever = "Never";
     /// Server menu (UI-48): opens Settings on Notifications.
@@ -125,9 +123,13 @@ keys! {
     /// Server menu: opens the admin panel in the browser.
     ServerSettings = "Admin panel";
     /// The button under the server's name that opens the audit log (UI-150).
-    ServerAuditLog = "Audit log";
+    ServerAuditLog = "Open the audit log in the admin panel (opens in your browser)";
     /// The button under the server's name that opens the Moderation centre.
-    ServerModeration = "Moderation centre";
+    ServerModeration = "Open the Moderation Center";
+    /// The title of the channel list.
+    ServerTree = "Server tree";
+    /// The button in that title that opens the server's menu.
+    ServerMenuButton = "Server menu";
     /// The bar with a server's welcome message (D-489).
     WelcomeTo = "Welcome to {server}";
     /// Closes that bar.
@@ -242,7 +244,7 @@ keys! {
     /// The list holds the most servers it can.
     ServersAddFull = "The saved-server list is full. Remove a server first.";
     /// The tagline under the logo.
-    BrandTagline = "Self-hosted chat. Your server, your rules.";
+    BrandTagline = "Self-hosted chat \u{2014} Your server, your rules";
     /// The server-tab overflow button, "+{count}" (UI-08).
     TabsMore = "+{count}";
     /// On the tab of a server in the background without a connection.
@@ -252,4 +254,48 @@ keys! {
     /// On the tab of a server in the background that shows another
     /// certificate than before.
     TabCertificate = "Its certificate needs your answer. Click to look.";
+    /// The sign-in screen's button under the server table.
+    ServersAddRow = "+ Add Server";
+    /// The server table's columns.
+    DeckName = "Name";
+    /// The address column.
+    DeckAddress = "Address";
+    /// The column of answer times.
+    DeckPing = "Ping";
+    /// The column of the last user.
+    DeckUser = "User";
+    /// The column of the last sign-in.
+    DeckLastConnected = "Last connected";
+    /// The heading of the picked server's facts.
+    DeckInfo = "Info · {name}";
+    /// Whether the server answers.
+    DeckStatus = "Status";
+    /// How many members are connected.
+    DeckOnline = "Online";
+    /// Whether client and server fit.
+    DeckCompatibility = "Compatibility";
+    /// A setting of the server that is on.
+    DeckOn = "On";
+    /// The same, off.
+    DeckOff = "Off";
+    /// Status and answer time together.
+    DeckPingStatus = "{status} · {ms} ms";
+    /// The server answers.
+    DeckReachable = "Reachable";
+    /// It answers, after a while.
+    DeckSlow = "Reachable, slow";
+    /// Not known yet.
+    DeckChecking = "Checking...";
+    /// Client and server fit.
+    DeckCompatible = "Compatible";
+    /// The server is newer.
+    DeckNeedsAppUpdate = "Needs app update";
+    /// The server is older.
+    DeckNeedsServerUpdate = "Needs server update";
+    /// Nothing to say yet.
+    DeckUnknown = "Unknown";
+    /// The bar along the bottom of the sign-in screen.
+    DeckReachableCount = "{reachable} of {total} servers reachable";
+    /// The server signed in to last.
+    DeckLast = "Last connected: {name}, {when}";
 }

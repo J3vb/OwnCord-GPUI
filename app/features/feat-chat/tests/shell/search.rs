@@ -48,7 +48,7 @@ fn the_pins_float_over_the_results(cx: &mut TestAppContext) {
 /// a field shows that itself.
 #[gpui::test]
 fn the_folded_search_has_a_name_on_hover(cx: &mut TestAppContext) {
-    for (width, named) in [(800., true), (1280., false)] {
+    for (width, named) in [(640., true), (1280., false)] {
         let (_, _, mut vcx) = open(cx, size(px(width), px(720.)));
         let at = bounds(&mut vcx, "search").center();
         vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
@@ -609,13 +609,16 @@ fn the_panel_is_an_overlay_in_a_medium_window(cx: &mut TestAppContext) {
 
 /// Closing the results (X) leaves message-search mode: the field jumps again.
 #[gpui::test]
-fn the_field_jumps_again_after_the_panel_closes(cx: &mut TestAppContext) {
+fn a_click_searches_messages_and_ctrl_k_jumps_after_the_panel_closes(cx: &mut TestAppContext) {
     let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
     script(&sent, 0, Ok(three_hits()));
     search_for(&mut vcx, "lobby");
     click(&mut vcx, "search-close");
     click(&mut vcx, "search");
     vcx.simulate_input("m");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("jump-results").is_none());
+    vcx.simulate_keystrokes("ctrl-k");
     vcx.run_until_parked();
     bounds(&mut vcx, "jump-results");
 }

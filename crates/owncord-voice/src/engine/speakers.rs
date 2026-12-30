@@ -134,6 +134,11 @@ impl Speakers {
         }
     }
 
+    /// Whether the media server hears `user` now, if they are in the call.
+    pub(crate) fn heard(&self, user: UserId) -> Option<bool> {
+        self.peers.get(&user).map(|p| p.detected && !p.muted)
+    }
+
     /// The room is new or came back: "stopped" updates sent meanwhile never
     /// arrive, so everything heard before is dropped. The client forgot who
     /// spoke as well, so the next lit set is new to it.

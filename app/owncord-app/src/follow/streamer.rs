@@ -4,29 +4,23 @@
 //! read only while the user wants it. After J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/streamer-mode/{streamerAuto,streamerToggle}.ts`.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Entity, Global, Task};
 use owncord_client::settings::registry;
-use owncord_client::streamer::{
-    Automatic, OBS_POLL, Reasons, SEES_PROGRAMS, streaming_program_runs,
-};
+use owncord_client::streamer::{Automatic, Reasons, SEES_PROGRAMS, streaming_program_runs};
 use owncord_client::types::ScreenShareState;
 use owncord_client::{SettingGroup, SettingValue, SettingsStore};
+use owncord_services::programs::{ProgramWatch, Seen, watch_programs};
 use owncord_ui::{Key, Text, Toast, ToastKind, streamer};
 use owncord_viewmodel::ViewModels;
-
-/// Asks whether a streaming program runs.
-type Look = Rc<dyn Fn(&App) -> Task<bool>>;
 
 struct Streamer {
     settings: Arc<SettingsStore>,
     models: Entity<ViewModels>,
     automatic: Automatic,
-    look: Look,
     /// Looks now and then, while the user wants it.
-    looking: Option<Task<()>>,
+    looking: Option<ProgramWatch>,
     /// The last look found one.
     found: bool,
     /// Waits for the end of the time it holds on.
@@ -39,25 +33,12 @@ impl Global for Streamer {}
 
 /// Starts it for the app's life.
 pub fn start(settings: Arc<SettingsStore>, models: &Entity<ViewModels>, cx: &mut App) {
-    let look: Look = Rc::new(|cx| {
-        if SEES_PROGRAMS {
-            cx.background_executor()
-                .spawn(async { streaming_program_runs() })
-        } else {
-            Task::ready(false)
-        }
-    });
-    start_with(settings, models, look, cx);
-}
-
-fn start_with(settings: Arc<SettingsStore>, models: &Entity<ViewModels>, look: Look, cx: &mut App) {
     let changes = settings.subscribe(SettingGroup::App);
     let changes = owncord_bridge::follow(changes, cx, |_, cx| follow(cx));
     cx.set_global(Streamer {
         settings,
         models: models.clone(),
         automatic: Automatic::default(),
-        look,
         looking: None,
         found: false,
         holding: None,
@@ -78,8 +59,8 @@ fn follow(cx: &mut App) {
     let group = state.settings.group(SettingGroup::App);
     let on_obs = SEES_PROGRAMS && group.bool(registry::STREAMER_ON_OBS);
     if on_obs != state.looking.is_some() {
-        // Dropping the task drops an answer that is still on its way.
-        let looking = on_obs.then(|| keep_looking(Rc::clone(&state.look), cx));
+        // Dropping the watch drops an answer that is still on its way.
+        let looking = on_obs.then(|| watch_programs(look_for_streaming, cx));
         let state = cx.global_mut::<Streamer>();
         state.looking = looking;
         state.found = false;
@@ -114,16 +95,16 @@ fn follow(cx: &mut App) {
     show(automatic || group.bool(registry::STREAMER_MODE), cx);
 }
 
-fn keep_looking(look: Look, cx: &App) -> Task<()> {
+fn look_for_streaming(seen: Seen, cx: &mut App) -> Task<()> {
+    let found = cx
+        .background_executor()
+        .spawn(async move { seen.is_some_and(|all| streaming_program_runs(&all)) });
     cx.spawn(async move |cx| {
-        loop {
-            let found = cx.update(|cx| look(cx)).await;
-            cx.update(|cx| {
-                cx.global_mut::<Streamer>().found = found;
-                follow(cx);
-            });
-            cx.background_executor().timer(OBS_POLL).await;
-        }
+        let found = found.await;
+        cx.update(|cx| {
+            cx.global_mut::<Streamer>().found = found;
+            follow(cx);
+        });
     })
 }
 
@@ -157,9 +138,12 @@ pub fn toggle(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::rc::Rc;
 
     use gpui::TestAppContext;
+    use owncord_client::platform::programs::Program;
     use owncord_client::streamer::HOLD;
+    use owncord_services::programs::{LOOK_EVERY, set_program_look};
     use owncord_viewmodel::fixtures;
 
     use super::*;
@@ -175,11 +159,18 @@ mod tests {
         let (settings, seen) = (Arc::clone(&store), computer.clone());
         cx.update(|cx| {
             let models = fixtures::models(cx);
-            let look: Look = Rc::new(move |_| {
+            let obs = Program {
+                paths: vec!["/usr/bin/obs".into()],
+                command: String::new(),
+                started_at_ms: None,
+            };
+            let look = move |_: &App| {
                 seen.1.set(seen.1.get() + 1);
-                Task::ready(seen.0.get())
-            });
-            start_with(settings, &models, look, cx);
+                let running = seen.0.get().then(|| obs.clone());
+                Task::ready(Some(running.into_iter().collect()))
+            };
+            set_program_look(look, cx);
+            start(settings, &models, cx);
         });
         cx.run_until_parked();
         (store, computer)
@@ -199,10 +190,10 @@ mod tests {
         let (store, computer) = started(cx);
         assert!(!on(cx));
         computer.0.set(true);
-        cx.executor().advance_clock(OBS_POLL);
+        cx.executor().advance_clock(LOOK_EVERY);
         assert!(on(cx));
         computer.0.set(false);
-        cx.executor().advance_clock(OBS_POLL);
+        cx.executor().advance_clock(LOOK_EVERY);
         assert!(on(cx), "it holds on");
         cx.executor().advance_clock(HOLD);
         assert!(!on(cx));
@@ -210,7 +201,7 @@ mod tests {
         // What the user switched on stays when the reason goes.
         set(&store, registry::STREAMER_MODE, true);
         assert!(on(cx));
-        cx.executor().advance_clock(OBS_POLL + HOLD);
+        cx.executor().advance_clock(LOOK_EVERY + HOLD);
         assert!(on(cx));
     }
 
@@ -220,12 +211,12 @@ mod tests {
     fn the_switch_ends_it_at_once_and_stops_the_looking(cx: &mut TestAppContext) {
         let (store, computer) = started(cx);
         computer.0.set(true);
-        cx.executor().advance_clock(OBS_POLL);
+        cx.executor().advance_clock(LOOK_EVERY);
         assert!(on(cx));
         set(&store, registry::STREAMER_ON_OBS, false);
         assert!(!on(cx));
         let looked = computer.1.get();
-        cx.executor().advance_clock(OBS_POLL * 4);
+        cx.executor().advance_clock(LOOK_EVERY * 4);
         assert!(!on(cx));
         assert_eq!(computer.1.get(), looked);
         set(&store, registry::STREAMER_ON_OBS, true);
@@ -271,7 +262,7 @@ mod tests {
         cx.update(toggle);
         assert!(on(cx) && store.bool(registry::STREAMER_MODE));
         computer.0.set(true);
-        cx.executor().advance_clock(OBS_POLL);
+        cx.executor().advance_clock(LOOK_EVERY);
         cx.update(toggle);
         assert!(!store.bool(registry::STREAMER_MODE));
         assert!(on(cx), "the program still runs");

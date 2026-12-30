@@ -38,8 +38,10 @@ Requirements with stable IDs; PRs and tests cite them.
 - **TLS-10** All transports use one proxy policy: by default no proxy for the
   OwnCord server (`no_proxy()` on every reqwest builder), until a user setting
   applies one to REST, WS and LiveKit alike.
-- **TLS-11** Pinned configs must disable TLS session resumption, or clients are
-  rebuilt when that host's pin changes or is forgotten.
+- **TLS-11** Pinned configs must disable TLS session resumption, and a
+  connection is used again only while the trust it was made under still holds:
+  clients are rebuilt when that host's pin is written or removed, and when any
+  connection to it sees another certificate (D-580).
 - **TLS-12** The pin file is written atomically, owner-only, one writer per
   process; a corrupt file is an error shown to the user, never replaced by an
   empty store; it is this client's own file.
@@ -151,7 +153,9 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **IMG-4** Decode on a bounded pool with a time budget and `catch_unwind`;
   failure is a placeholder.
 - **IMG-5** A helper-process decode sandbox is required before any C decoder.
-- **IMG-6** Video frame size ceilings checked before allocating.
+- **IMG-6** Video frame size ceilings checked before allocating: at most 4096
+  by 2304 pixels. A video's own index is held against the size of its file
+  before anything is made from it (D-700, D-701).
 - **IMG-7** GPUI never fetches: `App::set_http_client` is not called, `img()`
   gets only `ImageStore` render images or bundled assets.
 
@@ -173,8 +177,9 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **FIL-1..6** Native save dialog; sanitised suggested names (reserved names,
   streams, bidi, length); `.part` then rename, no symlink following,
   Mark-of-the-Web on Windows, no exec bit on Linux; displayed type from sniffed
-  bytes; uploads send base names only and respect `upload_policy`; caches
-  owner-only, capped, per (server, account), wiped on sign-out.
+  bytes; uploads send base names only, respect `upload_policy` and leave a
+  photo's place and camera data out (D-592); caches owner-only,
+  capped, per (server, account), wiped on sign-out.
 - **DL-1** Strict deep-link grammar (`invite`, `message`, `channel` routes,
   positive `i64` ids, `host` via `ServerAddr`, <= 2 KiB).
 - **DL-2** A deep link only navigates or pre-fills; anything else asks.

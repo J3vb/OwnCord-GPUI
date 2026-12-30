@@ -6,10 +6,8 @@
 [files]
 "app/features/feat-chat/src/lib.rs" = 700
 "app/features/feat-chat/src/views/autocomplete.rs" = 600
-"app/features/feat-chat/src/views/call_panel.rs" = 1100
-"app/features/feat-chat/src/views/chrome.rs" = 700
 "app/features/feat-chat/src/views/create_channel.rs" = 650
-"app/features/feat-chat/src/views/create_poll.rs" = 600
+"app/features/feat-chat/src/views/create_poll.rs" = 550
 "app/features/feat-chat/src/views/direct.rs" = 700
 "app/features/feat-chat/src/views/dm_bar.rs" = 600
 "app/features/feat-chat/src/views/dm_requests.rs" = 700
@@ -19,8 +17,8 @@
 "app/features/feat-chat/src/views/group_dm.rs" = 850
 "app/features/feat-chat/src/views/invites.rs" = 650
 "app/features/feat-chat/src/views/links.rs" = 750
-"app/features/feat-chat/src/views/media_window.rs" = 950
-"app/features/feat-chat/src/views/message_actions.rs" = 1350
+"app/features/feat-chat/src/views/media_window.rs" = 900
+"app/features/feat-chat/src/views/message_actions.rs" = 1300
 "app/features/feat-chat/src/views/message_box.rs" = 850
 "app/features/feat-chat/src/views/messages.rs" = 1400
 "app/features/feat-chat/src/views/own_status.rs" = 700
@@ -28,38 +26,34 @@
 "app/features/feat-chat/src/views/reaction_picker.rs" = 950
 "app/features/feat-chat/src/views/search.rs" = 600
 "app/features/feat-chat/src/views/search_panel.rs" = 1250
-"app/features/feat-chat/src/views/server_folders.rs" = 650
+"app/features/feat-chat/src/views/server_folders.rs" = 550
 "app/features/feat-chat/src/views/shell.rs" = 1500
 "app/features/feat-chat/src/views/thread_panel.rs" = 1000
-"app/features/feat-chat/src/views/upload_tray.rs" = 1150
+"app/features/feat-chat/src/views/upload_tray.rs" = 1050
 "app/features/feat-chat/src/views/viewer.rs" = 1150
-"app/features/feat-chat/src/views/voice.rs" = 550
 "app/features/feat-chat/src/views/voice_bar.rs" = 550
-"app/features/feat-chat/src/views/voice_rooms.rs" = 550
 "app/features/feat-connect/src/flow.rs" = 550
 "app/features/feat-connect/src/register.rs" = 600
-"app/features/feat-connect/src/view.rs" = 2400
+"app/features/feat-connect/src/view.rs" = 2200
 "app/features/feat-settings/src/account.rs" = 1300
-"app/features/feat-settings/src/account/view.rs" = 1100
+"app/features/feat-settings/src/account/view.rs" = 1050
 "app/features/feat-settings/src/diagnostics.rs" = 1000
 "app/features/feat-settings/src/microphone.rs" = 600
 "app/features/feat-settings/src/my_uploads.rs" = 650
 "app/features/feat-settings/src/notifications.rs" = 600
-"app/features/feat-settings/src/profile_page.rs" = 600
 "app/features/feat-settings/src/standing.rs" = 750
-"app/features/feat-settings/src/voice_keys.rs" = 850
-"app/features/feat-settings/src/window.rs" = 1450
+"app/features/feat-settings/src/window.rs" = 1350
 "app/owncord-app/src/actions/chat.rs" = 900
 "app/owncord-services/src/clips.rs" = 550
-"app/owncord-ui/src/components.rs" = 1550
-"app/owncord-ui/src/kit.rs" = 1950
+"app/owncord-ui/src/components.rs" = 900
+"app/owncord-ui/src/kit.rs" = 1900
 "app/owncord-ui/src/message_list.rs" = 1000
 "app/owncord-ui/src/message_row.rs" = 800
 "app/owncord-ui/src/rich_text.rs" = 1300
 "app/owncord-ui/src/text/moderation.rs" = 550
 "app/owncord-ui/src/toast.rs" = 700
 "crates/owncord-client/src/account.rs" = 550
-"crates/owncord-client/src/client.rs" = 1850
+"crates/owncord-client/src/client.rs" = 1800
 "crates/owncord-client/src/flow.rs" = 1200
 "crates/owncord-client/src/flow/sign_ins.rs" = 1500
 "crates/owncord-client/src/images/decode.rs" = 600
@@ -71,7 +65,7 @@
 "crates/owncord-client/src/settings/registry.rs" = 1100
 "crates/owncord-client/src/uploads.rs" = 900
 "crates/owncord-client/src/uploads/send.rs" = 550
-"crates/owncord-client/src/voice.rs" = 3150
+"crates/owncord-client/src/voice.rs" = 2950
 "crates/owncord-core/src/session/dispatch.rs" = 1000
 "crates/owncord-platform/src/capture/screen.rs" = 550
 
@@ -80,27 +74,22 @@
 "crates/owncord-voice/src/audio/tests.rs" = 1550
 
 [function-lines]
-"app/features/feat-chat CallCard::render" = 120
-"app/features/feat-chat CallPanel::render" = 110
-"app/features/feat-chat ConnectionCard::render" = 150
 "app/features/feat-chat CreateChannel::render" = 150
-"app/features/feat-chat DirectDock::more_menu" = 110
 "app/features/feat-chat DirectDock::new" = 130
 "app/features/feat-chat DirectDock::person_row" = 110
 "app/features/feat-chat DirectDock::popup" = 120
-"app/features/feat-chat DirectDock::render" = 130
+"app/features/feat-chat DirectDock::render" = 120
 "app/features/feat-chat DirectDock::show_popup" = 110
 "app/features/feat-chat EditChannel::render" = 110
 "app/features/feat-chat ImageViewer::render" = 150
 "app/features/feat-chat LeavingDialog::render" = 130
 "app/features/feat-chat ReactionPicker::render" = 140
 "app/features/feat-chat RoomInfoView::render" = 120
-"app/features/feat-chat ServerShell::new" = 400
+"app/features/feat-chat ServerShell::new" = 390
 "app/features/feat-chat ServerShell::render" = 160
 "app/features/feat-chat ServerShell::show_window" = 110
 "app/features/feat-chat ThreadPanel::render" = 190
 "app/features/feat-chat UploadTray::tile" = 160
-"app/features/feat-chat VoicePanelView::render" = 160
 "app/features/feat-chat VolumeMenu::render" = 130
 "app/features/feat-chat autocomplete_list" = 210
 "app/features/feat-chat card" = 110
@@ -114,28 +103,22 @@
 "app/features/feat-chat page" = 130
 "app/features/feat-chat search_field" = 120
 "app/features/feat-chat search_panel" = 260
-"app/features/feat-chat server_tabs" = 200
-"app/features/feat-chat shown" = 120
-"app/features/feat-chat top_bar" = 110
+"app/features/feat-chat shown" = 110
 "app/features/feat-profiles items" = 110
 "app/features/feat-settings BadEnding::render" = 110
 "app/features/feat-settings MicrophoneSettings::level_bar" = 160
-"app/features/feat-settings MicrophoneSettings::render" = 120
 "app/features/feat-settings PicturePart::section" = 120
-"app/features/feat-settings ProfilePage::section" = 120
-"app/features/feat-settings SettingsWindow::new" = 200
-"app/features/feat-settings UploadsPage::file_row" = 110
+"app/features/feat-settings SettingsWindow::new" = 190
 "app/features/feat-settings sample" = 130
-"app/features/feat-voice-ui CallView::dock" = 160
 "app/features/feat-voice-ui ShareCard::render" = 140
 "app/owncord-ui MessageRowView::render" = 180
 "app/owncord-ui Toasts::card" = 120
 "app/owncord-ui code_block" = 110
 "app/owncord-ui inline" = 120
 "app/owncord-viewmodel MessageWindow::apply_kind" = 120
-"crates/owncord-client VoiceOrchestrator::apply_signal" = 220
+"crates/owncord-client VoiceOrchestrator::apply_signal" = 190
 "crates/owncord-client VoiceOrchestrator::keep" = 120
-"crates/owncord-client all" = 580
+"crates/owncord-client all" = 570
 "crates/owncord-client map_settings" = 230
 "crates/owncord-core DeltaAccumulator::add" = 130
 "crates/owncord-core DeltaView::apply" = 180
@@ -144,7 +127,7 @@
 "crates/owncord-core Task::dispatch" = 430
 "crates/owncord-core Task::handle_command" = 370
 "crates/owncord-core Task::new" = 120
-"crates/owncord-core Task::run_attempt" = 230
+"crates/owncord-core Task::run_attempt" = 220
 "crates/owncord-platform Worker::session" = 150
 "crates/owncord-testserver State::auth" = 130
 "crates/owncord-testserver State::chat_send" = 130
@@ -154,9 +137,8 @@
 
 [function-branches]
 "app/features/feat-chat ServerShell::close_overlays" = 30
-"app/owncord-ui inline" = 25
 "app/owncord-viewmodel mention_suggestions" = 25
-"crates/owncord-client VoiceOrchestrator::apply_signal" = 45
+"crates/owncord-client VoiceOrchestrator::apply_signal" = 35
 "crates/owncord-core DeltaAccumulator::add" = 35
 "crates/owncord-core DeltaView::apply" = 50
 "crates/owncord-core DomainState::finish_fetch" = 40
@@ -176,7 +158,6 @@
 "crates/owncord-voice forward" = 35
 
 [function-depth]
-"app/features/feat-chat CallPanel::resizer" = 5
 "app/features/feat-chat DirectDock::decide" = 6
 "app/features/feat-chat NewMessageDialog::create" = 5
 "app/features/feat-chat ReactionPicker::render" = 7

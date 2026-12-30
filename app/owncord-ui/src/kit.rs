@@ -5,11 +5,13 @@
 mod bare_field;
 mod button;
 mod button_ring;
+mod calling;
 mod menu_entries;
 mod menu_head;
 mod menu_mark;
 mod short_placeholder;
 mod slider_line;
+mod switch;
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -24,24 +26,29 @@ use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::switch::Switch as KitSwitch;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
 use crate::server_marks::AwaySign;
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Theme, ThemeTokens};
 
+mod paste;
+mod popover;
+
+pub use calling::calling;
 use menu_entries::{browser_entry, detailed_row, header_row, keyed_entry, red_entry, server_entry};
 pub use menu_head::MenuTile;
 pub use menu_mark::MenuMark;
+pub(crate) use popover::swatch_popover;
 
 pub use gpui_kit::assets::IconName;
 pub use gpui_kit::base::input::Paste;
 pub use gpui_kit::base::{FocusTrapElement, Root};
 pub use menu_wrap::MenuWrap;
-pub use over_picture::on_dark_fill;
+pub use over_picture::{on_dark_fill, scrim, scrim_strong};
+pub use paste::Pasting;
+pub use switch::Toggle;
 
 mod menu_slider;
 mod menu_wrap;
@@ -53,6 +60,7 @@ gpui_kit::assets::icon_assets!(
         Hash,
         ExternalLink,
         Volume2,
+        Camera,
         Headphones,
         Users,
         MessageSquare,
@@ -70,6 +78,7 @@ gpui_kit::assets::icon_assets!(
         Lock,
         Video,
         Monitor,
+        MonitorOff,
         Music,
         AudioLines,
         Activity,
@@ -95,6 +104,7 @@ gpui_kit::assets::icon_assets!(
         ScrollText,
         LogOut,
         Reply,
+        MapPin,
         Pin,
         PinOff,
         Trash,
@@ -164,6 +174,8 @@ gpui_kit::assets::icon_assets!(
         FolderMinus,
         Palette,
         Settings2,
+        Settings,
+        User,
         SquareCheck,
         ChartBar,
         Forward,
@@ -172,7 +184,9 @@ gpui_kit::assets::icon_assets!(
         UserCheck,
         CloudOff,
         QrCode,
-        Smartphone
+        Smartphone,
+        SquareUser,
+        SquareArrowDownLeft
     ]
 );
 
@@ -290,11 +304,8 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_success_active = c.success_fill_hover();
     k.button_success_foreground = c.on_fill;
     k.link = c.text_link;
-    // The knob is the same on both: black or white, as the accent takes it.
-    k.switch = c.border_control;
-    k.switch_thumb = c.on_accent;
     k.slider_bar = c.accent;
-    k.slider_thumb = c.on_fill;
+    k.slider_thumb = c.accent;
     k.scrollbar_thumb = c.scrollbar_thumb;
     k.scrollbar_thumb_hover = c.text_muted;
     k.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
@@ -860,20 +871,16 @@ impl ComposerEditor {
         self.framed(id, self.field())
     }
 
-    /// As [`Self::render`], with room kept free at the box's left and right
-    /// ends for buttons drawn over it. `on_paste` sees what is pasted first (a
+    /// As [`Self::render`] without a box of its own, for one drawn around it
+    /// with buttons beside the text. `on_paste` sees what is pasted first (a
     /// picture, copied files): `true` takes it, `false` pastes its text.
     pub fn render_with(
         &self,
         id: ElementId,
-        (start, end): (Pixels, Pixels),
-        on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+        on_paste: impl Fn(Pasting<'_>, &mut Window, &mut App) -> bool + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        let mut field = self.field().on_paste(on_paste).pr(end);
-        if start > Pixels::ZERO {
-            field = field.pl(start);
-        }
-        self.framed(id, field)
+        let field = self.field().appearance(false);
+        self.taking_pastes(self.framed(id, field), on_paste)
     }
 
     fn field(&self) -> Textarea {
@@ -931,12 +938,10 @@ impl ComposerEditor {
     pub fn render_area_with(
         &self,
         id: ElementId,
-        on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+        on_paste: impl Fn(Pasting<'_>, &mut Window, &mut App) -> bool + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        gpui::div()
-            .id(id)
-            .w_full()
-            .child(self.field().on_paste(on_paste))
+        let area = gpui::div().id(id).w_full().child(self.field());
+        self.taking_pastes(area, on_paste)
     }
 }
 
@@ -1021,26 +1026,6 @@ impl SliderField {
     pub(crate) fn render_bare(&self) -> impl IntoElement + use<> {
         Slider::new(&self.state).bg(gpui::transparent_black())
     }
-}
-
-/// A small button that shows `face` and opens `content` under it; Escape or
-/// a click outside closes it.
-pub(crate) fn swatch_popover<E: IntoElement>(
-    id: impl Into<ElementId>,
-    face: impl IntoElement,
-    label: Text,
-    content: impl Fn(&App) -> E + 'static,
-) -> impl IntoElement {
-    let id = id.into();
-    let button = KitButton::new(id.clone())
-        .tooltip(label.resolve())
-        .child(face);
-    let button = Button::styled(button, ButtonKind::Ghost).tiny();
-    button.inside(move |button| {
-        Popover::new(ElementId::Name(format!("{id}-popover").into()))
-            .trigger(button)
-            .content(move |_, _, cx| content(cx))
-    })
 }
 
 #[expect(
@@ -1862,36 +1847,6 @@ impl CheckBox {
 
 impl IntoElement for CheckBox {
     type Element = <KitCheckbox as IntoElement>::Element;
-
-    fn into_element(self) -> Self::Element {
-        self.inner.into_element()
-    }
-}
-
-/// An on/off switch without a label of its own (the row beside it says
-/// what it does).
-pub struct Toggle {
-    inner: KitSwitch,
-}
-
-impl Toggle {
-    /// A switch.
-    pub fn new(id: impl Into<ElementId>, on: bool) -> Self {
-        Self {
-            inner: KitSwitch::new(id).checked(on),
-        }
-    }
-
-    /// Called with the new state on a click or Space.
-    #[must_use]
-    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.inner = self.inner.on_change(move |on, w, cx| f(*on, w, cx));
-        self
-    }
-}
-
-impl IntoElement for Toggle {
-    type Element = <KitSwitch as IntoElement>::Element;
 
     fn into_element(self) -> Self::Element {
         self.inner.into_element()

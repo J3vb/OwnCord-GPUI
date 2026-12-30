@@ -45,6 +45,8 @@ struct Now {
     /// When the call got the last one, while it rests.
     sent: Option<Instant>,
     screen: Vec<TrackFrames>,
+    /// Counts the pictures.
+    given: u64,
 }
 
 /// The takers of one capture's pictures, held by the capture's owner and its
@@ -72,6 +74,7 @@ impl Outlets {
     pub(crate) fn give_ready(&self, picture: &Encoded) {
         // Held to the end, as in `give`.
         let mut now = self.now();
+        now.given += 1;
         now.whole |= picture.key;
         now.whole = now.whole && now.call.as_ref().is_some_and(|call| call.ready(picture));
     }
@@ -112,12 +115,18 @@ impl Outlets {
         *self.now() = Now::default();
     }
 
+    /// How many pictures there were so far.
+    pub(crate) fn given(&self) -> u64 {
+        self.now().given
+    }
+
     /// Hands a picture to everybody who takes it now.
     pub(crate) fn give(&self, picture: I420Buffer) {
         let frame = VideoFrame::new(VideoRotation::VideoRotation0, picture);
         // Held to the end: whoever changes the takers knows that the old ones
         // get nothing any more. None of them blocks.
         let mut now = self.now();
+        now.given += 1;
         let at = now.rests.then(Instant::now);
         let too_soon = |(at, sent): (Instant, Instant)| at.duration_since(sent) < REST_EVERY;
         if let Some(call) = &now.call

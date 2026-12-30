@@ -38,18 +38,20 @@ impl Task {
                 CertWait::LookAgain => {}
             }
             let connector = Arc::clone(&self.connector);
+            self.dialled_ms = self.clock.now_ms();
             let Some((dialled, redial)) = self.serve_dial(connector.connect()).await else {
                 return false;
             };
             match dialled {
-                Ok(_) => return true,
+                // It was given up after a sleep, or the certificate is back.
+                None | Some(Ok(_)) => return true,
                 // Accepted, or the network came back, while this dial ran.
-                Err(_) if redial => return true,
-                Err(TransportError::PinRejected(shown)) if shown != pending => {
+                Some(Err(_)) if redial => return true,
+                Some(Err(TransportError::PinRejected(shown))) if shown != pending => {
                     pending = shown;
                     self.set_state(ConnectionState::Paused(pending.clone()));
                 }
-                Err(_) => {}
+                Some(Err(_)) => {}
             }
         }
     }
@@ -75,6 +77,10 @@ impl Task {
                 cmd = self.commands.recv() => match cmd {
                     Some(SessionCommand::ResumeAfterCert) => return CertWait::Answered,
                     Some(SessionCommand::NetworkUp) => return CertWait::LookAgain,
+                    Some(SessionCommand::Woke { asleep }) => {
+                        self.woke(asleep);
+                        return CertWait::LookAgain;
+                    }
                     Some(SessionCommand::Away(away)) => {
                         let back = self.user_away && !away;
                         self.handle_command(SessionCommand::Away(away), None);

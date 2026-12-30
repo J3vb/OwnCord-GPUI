@@ -25,7 +25,7 @@ pub use files::{atomic, blobs, document, logs, part_file, paths, theme_pictures,
 
 pub use atomic::{
     MAX_DOCUMENT_BYTES, StagedWrite, read_capped, remove_account_dirs, remove_dir_if_present,
-    remove_stale_temps, write_atomic,
+    remove_stale_temps, write_atomic, write_atomic_unsynced,
 };
 pub use blobs::{
     BLOBS_DIR, BlobCache, DEFAULT_BLOB_CACHE_BYTES, MAX_BLOB_BYTES, OPENED_DIR, clear_blob_folders,

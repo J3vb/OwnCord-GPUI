@@ -123,7 +123,7 @@ impl ThreadPanel {
     pub(super) fn resize_handle(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::of(cx);
         // Short of the rounded corners.
-        let (accent, corner) = (t.colors.accent, t.radius.lg);
+        let (accent, corner) = (t.colors.accent, t.radius.panel);
         let handle = div()
             .id("thread-resize")
             .debug_selector(|| "thread-resize".into())

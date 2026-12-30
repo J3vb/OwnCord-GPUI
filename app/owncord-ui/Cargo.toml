@@ -68,3 +68,7 @@ required-features = ["test-support"]
 [[test]]
 name = "virtual_rows"
 required-features = ["test-support"]
+
+[[test]]
+name = "paste"
+required-features = ["test-support"]

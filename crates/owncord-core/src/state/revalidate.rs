@@ -6,7 +6,6 @@ use crate::rows::MessageRow;
 use owncord_proto::MessageId;
 use owncord_proto::payloads::{ChatMessage, MessagePage};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 /// A started revalidation: fetch this window's history for `generation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,7 +139,10 @@ impl DomainState {
             let starts = pages.first().is_some_and(|p| !p.has_more);
             let keep_below =
                 contiguous && !starts && !win.unseen_changes && win.coverage != Coverage::Never;
-            reread = contiguous && !keep_below;
+            // Such pages go down from the newest one, unlike those of a gap.
+            let down = pages.len() == 1 || ticket.recheck_from.is_some();
+            let below = win.rows.keys().next().is_some_and(|id| *id < lo);
+            reread = contiguous && (!keep_below || down && !below);
             win.rows.retain(|id, _| {
                 (keep_below && *id < lo)
                     || (*id > hi && ticket.held_to.is_none_or(|held| *id > held))
@@ -166,26 +168,14 @@ impl DomainState {
             let row = MessageRow::on_our_clock(m, clock_offset_ms);
             let mut row = win.with_edits_since(win.fetch_edits_from, row);
             row.thread = threads.starter_link(m.id, row.thread);
-            // REST rows carry no `client_message_id`: a row the live path
-            // already reconciled keeps its own.
-            if row.client_message_id.is_none()
-                && let Some(old) = win.rows.get(&m.id)
-            {
-                row.client_message_id = old.client_message_id;
-            }
-            match win.rows.get(&m.id) {
-                Some(old) if **old == row => {}
-                _ => {
-                    win.rows.insert(m.id, Arc::new(row));
-                }
-            }
+            win.put_read(m.id, row);
         }
         if !contiguous {
             // The rows are the pages now; the newest page says what is above.
             win.history = false;
             win.older = HistoryEdge::past(pages.first().is_none_or(|p| p.has_more));
         } else if reread {
-            // Nothing below the pages is kept, and such a read pages only
+            // Nothing below the pages is held, and such a read pages only
             // downwards: its last page says what is above the rows.
             win.older = HistoryEdge::past(pages.last().is_none_or(|p| p.has_more));
         } else if win.rows.len() <= pages.first().map_or(0, |p| p.messages.len())
@@ -220,11 +210,18 @@ impl DomainState {
         let unchanged = before.is_some_and(|(rows, older, newer, stale)| {
             (older, newer, stale) == (win.older, win.newer, win.stale) && rows == win.rows
         });
-        if live && !pages.is_empty() {
-            let read = &mut self.read;
-            Self::note_gone(read, ticket.window, win, ticket.heard, newest_fetched);
-        }
         let mut out = Vec::new();
+        if live && !pages.is_empty() {
+            let (read, me, w) = (&mut self.read, self.me.as_ref(), ticket.window);
+            out.extend(Self::end_was_read(
+                read,
+                me,
+                w,
+                win,
+                ticket.heard,
+                newest_fetched,
+            ));
+        }
         if !unchanged {
             out.extend([self.snapshot(ticket.window, rev), edges]);
         }

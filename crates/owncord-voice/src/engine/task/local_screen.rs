@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_voice_api::{PictureSize, ScreenShare};
+use owncord_voice_api::{PictureSize, ScreenShare, ScreenSource};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -19,6 +19,12 @@ const BLACK_EVERY: Duration = Duration::from_millis(500);
 /// Later nobody expects it on the air any more. Longer than a desktop's own
 /// capture waits for its first picture.
 const KEEP_FOR: Duration = Duration::from_secs(8);
+
+/// The user picks it in the system's own dialog. That gives pictures only: to
+/// go from video to pictures takes another capture, which would ask again.
+fn asked(share: &ScreenShare) -> bool {
+    matches!(share.source, ScreenSource::Desktop { .. })
+}
 
 /// Another source, which starts beside the one before.
 pub(super) struct Next {
@@ -36,8 +42,9 @@ pub(super) struct LocalScreen {
     /// What the capture is of, as the user asked for it.
     shares: Option<ScreenShare>,
     pub(super) next: Option<Next>,
-    /// The next one did not work, and this one goes on.
-    pub(super) kept: Option<ScreenShare>,
+    /// The next one did not work, and this one goes on; or, when it says so,
+    /// the user picked no next one.
+    pub(super) kept: Option<(ScreenShare, bool)>,
     /// The graphics card makes no video of this share after all.
     no_video: bool,
     changed: Arc<Notify>,
@@ -49,6 +56,11 @@ pub(super) struct LocalScreen {
 }
 
 impl LocalScreen {
+    /// How many pictures the capture gave so far.
+    pub(super) fn given(&self) -> Option<u64> {
+        self.capture.as_ref().map(ScreenCapture::given)
+    }
+
     pub(super) fn new(screens: Arc<dyn Screens>) -> Self {
         Self {
             screens,
@@ -68,14 +80,27 @@ impl LocalScreen {
         self.changed.notified().await;
     }
 
-    /// Whether the graphics card can be asked for video.
-    pub(super) fn makes_video(&mut self) -> bool {
+    /// Whether the graphics card can be asked for video of `share`.
+    pub(super) fn makes_video(&mut self, share: Option<&ScreenShare>) -> bool {
         let next = self.next.as_ref().map(|next| &next.capture);
         self.no_video |= next
             .into_iter()
             .chain(&self.capture)
             .any(|c| c.state() == CaptureState::Ended(ScreenProblem::NoEncoder));
-        !self.no_video && self.screens.makes_video()
+        let asked = share.is_some_and(asked);
+        !self.no_video && self.screens.makes_video() && (!asked || self.video_goes_on(share))
+    }
+
+    /// Video of the source before goes out until the user picked another one
+    /// in the system's own dialog.
+    fn video_goes_on(&self, share: Option<&ScreenShare>) -> bool {
+        let video = |c: &ScreenCapture| {
+            c.output() == Some(Output::Video) && matches!(c.state(), CaptureState::Running(_))
+        };
+        let source = |s: &ScreenShare| s.source;
+        self.capture.as_ref().is_some_and(video)
+            && self.shares.as_ref().map(source) != share.map(source)
+            && self.next.as_ref().is_none_or(|next| next.until.is_none())
     }
 
     /// Captures what `share` names, slowly when it `rests`, as pictures or
@@ -90,6 +115,11 @@ impl LocalScreen {
         let Some(share) = share else {
             self.stop();
             return None;
+        };
+        let output = if asked(share) {
+            Output::Pictures
+        } else {
+            output
         };
         let (screens, changed) = (Arc::clone(&self.screens), &self.changed);
         let start = || ScreenCapture::start(&*screens, share, output, rests, changed.clone());
@@ -140,10 +170,12 @@ impl LocalScreen {
                 Some(before) if let CaptureState::Ended(why) = next.capture.state() => {
                     tracing::info!(target: "owncord_voice", ?why, "the share before goes on");
                     self.no_video |= why == ScreenProblem::NoEncoder;
-                    match self.shares.filter(|_| why != ScreenProblem::Declined) {
+                    // One the system's dialog gave goes on under the new name.
+                    let declined = why == ScreenProblem::Declined;
+                    match self.shares.filter(|s| !(declined && asked(s))) {
                         Some(kept) => {
                             before.reshape(&kept, rests);
-                            self.kept = Some(kept);
+                            self.kept = Some((kept, declined));
                             return Some(before.state());
                         }
                         // The user wants no other one after all.

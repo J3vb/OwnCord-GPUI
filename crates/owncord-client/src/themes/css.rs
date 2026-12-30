@@ -43,16 +43,19 @@ fn color(input: &mut Parser<'_>) -> Option<String> {
     let (r, g, b, alpha) = match Color::parse(input).ok()? {
         Color::Rgba(c) => (c.red, c.green, c.blue, c.alpha),
         Color::Hsl(c) => {
-            let hue = c.hue.unwrap_or(0.) / 360.;
+            // An angle too big for its number has no place on the circle.
+            let hue = c.hue.map(|h| h / 360.).filter(|h| (0. ..=1.).contains(h));
             let part = |v: Option<f32>| v.unwrap_or(0.).clamp(0., 1.);
-            let (r, g, b) = hsl_to_rgb(hue, part(c.saturation), part(c.lightness));
+            let (r, g, b) = hsl_to_rgb(hue.unwrap_or(0.), part(c.saturation), part(c.lightness));
             (byte(r), byte(g), byte(b), c.alpha.unwrap_or(0.))
         }
         _ => return None,
     };
     let mut out = format!("#{r:02x}{g:02x}{b:02x}");
-    if alpha < 1. {
-        let _ = write!(out, "{:02x}", byte(alpha));
+    // What rounds to a full byte reads back as a colour without one.
+    let alpha = byte(alpha);
+    if alpha < u8::MAX {
+        let _ = write!(out, "{alpha:02x}");
     }
     Some(out)
 }
@@ -218,5 +221,29 @@ mod tests {
         let back = read(&css);
         let back: Vec<(&str, &str)> = back.iter().map(|(k, v)| (&**k, &**v)).collect();
         assert_eq!(back, colors);
+    }
+
+    #[test]
+    fn a_colour_that_is_almost_solid_is_kept_as_a_solid_one() {
+        let css = ":root { --accent: rgb(200 210 220 / 99.9%); --border: rgb(0 0 0 / 99%); }";
+        let got = read(css);
+        let part = |name: &str| got.get(name).map(String::as_str);
+        assert_eq!(part("accent"), Some("#c8d2dc"));
+        assert_eq!(part("border"), Some("#000000fc"));
+        let colors = got.iter().map(|(k, v)| (&**k, &**v));
+        assert_eq!(read(&write("Night", colors)), got);
+    }
+
+    #[test]
+    fn an_angle_too_big_for_its_number_counts_as_none() {
+        for digits in [20, 38, 60] {
+            let angle = "9".repeat(digits);
+            let css = format!(":root {{ --accent: hsl({angle}, 100%, 50%); }}");
+            assert_eq!(read(&css).len(), 1, "{digits}");
+        }
+        let far = "9".repeat(60);
+        let css = format!(":root {{ --accent: hsl({far}, 100%, 50%); }}");
+        let got = read(&css);
+        assert_eq!(got.get("accent").map(String::as_str), Some("#ff0000"));
     }
 }

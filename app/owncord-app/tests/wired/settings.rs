@@ -17,7 +17,7 @@ use owncord_client::my_uploads::UploadQuery;
 use owncord_client::settings::{SettingValue, registry};
 use owncord_client::sounds::{AppSound, Playback, SoundOut};
 use owncord_client::test_support::VoiceDirective;
-use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, UserStatus};
+use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, MicPreview, UserStatus};
 use owncord_client::{Consent, DmPrivacy, ExternalChoice, ProfileChanges, platform};
 use serde_json::{Value, json};
 
@@ -134,7 +134,7 @@ fn the_device_pages_reach_the_engine(cx: &mut TestAppContext) {
     rig.directs(
         "the meter",
         |_| settings.watch_microphone(),
-        |d| matches!(d, VoiceDirective::WatchMicrophone(true)),
+        |d| matches!(d, VoiceDirective::PreviewMicrophone(MicPreview::Level)),
     );
     assert_eq!(settings.can_share_screens(), rig.call.can_share_screens());
     let (cards, _) = rig.cx.update(|cx| settings.graphics_cards(cx));
@@ -217,7 +217,7 @@ fn each_reset_clears_its_own(cx: &mut TestAppContext) {
         rig.answer(|cx| settings.import_offer(cx)).is_empty(),
         "no old client"
     );
-    assert!(rig.cx.update(|cx| settings.import_now(cx)).is_none());
+    assert!(rig.answer(|cx| settings.import_now(cx)).is_none());
 }
 
 /// Clearing everything empties the log, puts the settings back and quits.
@@ -244,6 +244,20 @@ fn clearing_all_starts_the_app_again(cx: &mut TestAppContext) {
         .cx
         .update(|cx| Quit::phase(cx) != Some(QuitPhase::Running));
     assert!(quitting);
+}
+
+#[gpui::test]
+fn the_microphone_test_plays_until_it_is_dropped(cx: &mut TestAppContext) {
+    let rig = Rig::new(cx, |_| {});
+    let settings: &Rc<dyn SettingsActions> = &rig.settings;
+    let hears = |what| move |d: &VoiceDirective| matches!(d, VoiceDirective::PreviewMicrophone(p) if *p == what);
+    let mut test = None;
+    rig.directs(
+        "the test",
+        |_| test = settings.test_microphone(),
+        hears(MicPreview::Hear),
+    );
+    rig.directs("its end", |_| drop(test.take()), hears(MicPreview::Off));
 }
 
 /// What Diagnostics & logs shows and copies.

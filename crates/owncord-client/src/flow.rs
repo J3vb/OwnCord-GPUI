@@ -10,6 +10,8 @@
 //! out").
 
 mod account_hooks;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod earlier_run;
 mod health;
 mod identity_key;
 mod kept_tokens;

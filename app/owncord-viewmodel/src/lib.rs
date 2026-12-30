@@ -50,8 +50,10 @@ pub use servers::invites;
 pub use call::chimes::VoiceSounds;
 pub use call::controls::{Moderation, SelfVoice, Talk, VoiceControl};
 pub use call::dm_calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
-pub use call::grid::{CallGrid, CallPerson, CallViewChoices, StreamEnded};
-pub use call::held::{CallExtra, IdentityAsk, JoinBy, OwnMic, PasswordProblem, VoiceCall, WhyOff};
+pub use call::grid::{Attendance, CallGrid, CallPerson, CallViewChoices, StreamEnded};
+pub use call::held::{
+    CallExtra, IdentityAsk, JoinBy, KeyReview, OwnMic, PasswordProblem, VoiceCall, WhyOff,
+};
 pub use call::identity::{KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use call::link::CallLink;
 pub use call::panel::{
@@ -71,19 +73,22 @@ pub use channels::tree::{
 pub use conversation::blocked_runs::Fold;
 pub use conversation::composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use conversation::emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
+pub use conversation::forms::{PollForm, PostAnswers, PostForm};
 pub use conversation::pins::PinChanges;
 pub use conversation::places::{Anchor, Places};
+pub use conversation::threads::ThreadList;
 pub use conversation::visit::{OpenAt, UnreadBar, Visit};
 pub use conversation::window::{JumpTo, ListChange, MessageWindow, WindowRow};
 pub use device_label::{DeviceLabel, device_label};
 pub use direct::messages::{DirectMessages, DmEntry};
 pub use direct::requests::DmRequests;
+pub use direct::tabs::moved_to;
 pub use direct::view::DirectTab;
 pub use forums::pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
 pub use forums::settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forums::view::{ForumChoices, ForumLayout};
 pub use media::layout::{Mosaic, Tile, is_picture};
-pub use models::{Audience, ENDED_COVER, ViewModels, start_pump};
+pub use models::{Audience, DmPane, ENDED_COVER, ViewModels, start_pump};
 pub use navigator::{
     ComeBack, GonePlace, Navigator, OnConnect, OnScreen, Popout, Route, RouteKind,
 };
@@ -99,7 +104,9 @@ pub use search::{
     remove_filter,
 };
 pub use servers::layout::{FoldedRow, Layout};
-pub use servers::list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd};
+pub use servers::list::{
+    ConnectionBadge, KeptSignIn, Lost, Refusal, ServerEntry, ServerList, SessionEnd,
+};
 pub use servers::settings_tab::{SettingsGroup, SettingsTab};
 pub use servers::tab_order::{
     FOLDER_COLORS, FolderSlot, Side, TabEdit, TabItem, TabSlot, arranged,

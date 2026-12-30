@@ -9,12 +9,14 @@ use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, Impor
 use owncord_client::{ClientHandle, ProfileStore, SavedServer};
 use owncord_viewmodel::Layout;
 
-/// The import, and what it found so far.
+/// The import: its offer, and what it found.
 #[derive(Clone, Default)]
 pub(super) struct Import {
     /// Where an import goes; `None` turns the import off (tests).
     pub(super) target: Option<ImportTarget>,
-    /// What the last offer read from the current client.
+    /// The current client's servers, as the last offer listed them.
+    offered: Arc<Mutex<Option<Vec<SavedServer>>>>,
+    /// What the last import read, for the text that waits for a sign-in.
     pub(super) found: Arc<Mutex<Option<Found>>>,
     /// Where an import arranges its servers (none in tests).
     pub(super) layout: Option<WeakEntity<Layout>>,
@@ -29,18 +31,19 @@ impl Import {
         }
     }
 
-    /// Reads what there is to import and gives its servers.
+    /// Reads the current client's servers, one small file; the rest waits
+    /// for [`Self::run`].
     pub(super) fn offer(&self, cx: &App) -> Task<Vec<ImportServer>> {
         if self.target.is_none() {
             return Task::ready(Vec::new());
         }
-        let slot = Arc::clone(&self.found);
+        let slot = Arc::clone(&self.offered);
         cx.background_executor().spawn(async move {
-            let found = ImportSource::discover()
-                .map(|s| s.read())
+            let servers = ImportSource::discover()
+                .map(|s| s.servers())
                 .unwrap_or_default();
-            let offer = found.servers.iter().map(import_server).collect();
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
+            let offer = servers.iter().map(import_server).collect();
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(servers);
             offer
         })
     }
@@ -50,28 +53,55 @@ impl Import {
         self.target.as_ref().is_none_or(ImportTarget::answered)
     }
 
-    /// Imports what the last [`Self::offer`] read; `None` when none did.
+    /// Imports the servers of the last [`Self::offer`] with all else the
+    /// import takes, read off the UI thread; `None` when none was made. A
+    /// client that is gone since still gives the servers the user saw.
     pub(super) fn run(
         &self,
+        profiles: Arc<ProfileStore>,
+        client: ClientHandle,
+        cx: &App,
+    ) -> Task<Option<ImportDone>> {
+        let offered = self.offered.lock().unwrap_or_else(PoisonError::into_inner);
+        let (Some(target), Some(offered)) = (self.target.clone(), offered.clone()) else {
+            return Task::ready(None);
+        };
+        let read = cx.background_executor().spawn(async move {
+            match ImportSource::discover() {
+                Some(source) => source.read_offered(offered),
+                None => Found {
+                    servers: offered,
+                    ..Found::default()
+                },
+            }
+        });
+        let this = self.clone();
+        cx.spawn(async move |cx| {
+            let found = read.await;
+            Some(cx.update(|cx| this.take_over(&target, found, &profiles, &client, cx)))
+        })
+    }
+
+    /// Saves what the import `found` and says what came of it.
+    pub(super) fn take_over(
+        &self,
+        target: &ImportTarget,
+        found: Found,
         profiles: &ProfileStore,
         client: &ClientHandle,
         cx: &mut App,
-    ) -> Option<ImportDone> {
-        let target = self.target.as_ref()?;
-        let found = self
-            .found
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()?;
+    ) -> ImportDone {
         let before: Vec<String> = profiles.list().into_iter().map(|s| s.key).collect();
         let report = target.apply(&found);
         crate::follow::notifications::levels_changed(cx);
         client.peer_volumes_imported();
-        let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
+        let added = &report.servers.added_keys;
+        let mut done = import_rows(&found.servers, &before, added);
         done.pins_missed = pins_missed(&report.issues);
-        let arranged = self.arrange(&found, &before, &report.servers.added_keys, cx);
+        let arranged = self.arrange(&found, &before, added, cx);
         done.settings = report.settings + usize::from(arranged);
-        Some(done)
+        *self.found.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
+        done
     }
 
     /// The server `key` left the saved list: the text left unsent there is

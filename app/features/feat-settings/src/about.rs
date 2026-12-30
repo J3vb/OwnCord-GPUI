@@ -56,7 +56,6 @@ pub struct AboutPage {
     current: Option<Release>,
     /// Every other version, and whether its notes are unfolded.
     others: Vec<(Release, bool, FocusHandle)>,
-    checks_focus: [FocusHandle; 2],
     _changes: Vec<Subscription>,
 }
 
@@ -79,7 +78,6 @@ impl AboutPage {
             version,
             current: current.into_iter().next(),
             others: others.into_iter().map(|r| (r, false, stop(cx))).collect(),
-            checks_focus: [stop(cx), stop(cx)],
             _changes: changes,
             actions,
         }
@@ -103,7 +101,7 @@ impl AboutPage {
     }
 
     /// The offer, then asking for one.
-    fn update_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn update_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(updates) = Updates::global(cx) else {
             let none = lines().child(muted(Key::UpdatesNone, cx));
             return section(Key::UpdatesHeading, [none.into_any_element()], cx);
@@ -132,15 +130,7 @@ impl AboutPage {
                 .ok();
             cx.notify();
         });
-        let switch = on_off(
-            "update_checks",
-            &self.checks_focus,
-            on,
-            true,
-            set,
-            window,
-            cx,
-        );
+        let switch = on_off("update_checks", on, true, set, cx);
         rows.push(CHECKS.row(switch, cx));
         section(Key::UpdatesHeading, rows, cx)
     }
@@ -228,7 +218,13 @@ impl AboutPage {
     fn notes_section(&self, cx: &App) -> AnyElement {
         let releases = format!("{REPO_URL}/releases");
         let body = match &self.current {
-            Some(release) => lines().child(release_notes::view("about-notes", &release.notes)),
+            // As wide as the page, or its lines do not wrap.
+            Some(release) => lines().items_stretch().child(
+                div()
+                    .debug_selector(|| "about-notes".into())
+                    .text_size(Theme::of(cx).text.sm)
+                    .child(release_notes::view("about-notes", &release.notes)),
+            ),
             None => lines().child(link(
                 "about-notes-missing",
                 Key::AboutNotesMissing,
@@ -411,7 +407,7 @@ impl Render for AboutPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .child(self.app_section(cx))
-            .child(self.update_section(window, cx))
+            .child(self.update_section(cx))
             .child(self.notes_section(cx))
             .child(self.history_section(window, cx))
             .child(self.licence_section(cx))

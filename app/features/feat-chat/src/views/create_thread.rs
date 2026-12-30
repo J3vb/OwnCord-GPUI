@@ -21,12 +21,13 @@ use owncord_ui::{
     FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind, streamer,
 };
 use owncord_viewmodel::search::breaks_line;
+use owncord_viewmodel::{ComposerDrafts, DraftKey};
 
 use super::messages::author_names;
 use super::plain::{lines, named};
 use super::shell::ServerShell;
 use crate::ChatActions;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present, window_closed};
 
 /// The default name for a thread started on `content`: the first line of its
 /// text with words in it, cut to fit. A name is read by everyone, so it has
@@ -75,6 +76,22 @@ pub(crate) fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
     }
 }
 
+/// The answer to a dialog that was closed before it came: a refusal is told,
+/// and a name that waits for the next window is forgotten with its thread made.
+fn unseen_answer(
+    outcome: Option<ActionOutcome>,
+    drafts: &Entity<ComposerDrafts>,
+    at: DraftKey,
+    message: MessageId,
+    cx: &mut App,
+) {
+    if let Some(key) = outcome_error(outcome) {
+        Toast::new(ToastKind::Error, Text::new(key)).show(cx);
+    } else {
+        drafts.update(cx, |d, _| d.take_thread_name(at, message));
+    }
+}
+
 /// "Create thread" over the shell.
 pub(crate) struct CreateThreadDialog {
     shell: WeakEntity<ServerShell>,
@@ -86,9 +103,12 @@ pub(crate) struct CreateThreadDialog {
     message: MessageId,
     author: SharedString,
     field: TextField,
+    /// The name it came with.
+    suggested: String,
+    drafts: Entity<ComposerDrafts>,
     error: Option<Text>,
     busy: bool,
-    _field_events: gpui::Subscription,
+    _events: [gpui::Subscription; 2],
 }
 
 impl CreateThreadDialog {
@@ -108,12 +128,14 @@ impl CreateThreadDialog {
         let name = suggest_name(&row.content, streamer::on(cx), |line| {
             named(line, &names.borrow())
         });
-        field.set_value(name, window, cx);
+        let drafts = shell.models.read(cx).drafts.clone();
+        let channel = row.channel;
+        let kept = drafts.update(cx, |d, _| {
+            d.take_thread_name(DraftKey { session, channel }, message)
+        });
+        field.set_value(kept.unwrap_or_else(|| name.clone()), window, cx);
         let handle = window.window_handle();
-        let (channel, author) = (
-            row.channel,
-            SharedString::from(author_names(row, &names.borrow()).0),
-        );
+        let author = SharedString::from(author_names(row, &names.borrow()).0);
         let dialog = cx.new(|cx| {
             let sub = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
                 FieldEvent::Submit => this.submit(window, cx),
@@ -133,9 +155,11 @@ impl CreateThreadDialog {
                 message,
                 author,
                 field,
+                suggested: name,
+                drafts,
                 error: None,
                 busy: false,
-                _field_events: sub,
+                _events: [sub, cx.on_release(Self::released)],
             }
         });
         present(&host, &dialog, window, cx);
@@ -143,6 +167,24 @@ impl CreateThreadDialog {
             d.field.focus(window, cx);
         });
         Some(dialog)
+    }
+
+    fn at(&self) -> DraftKey {
+        DraftKey {
+            session: self.session,
+            channel: self.channel,
+        }
+    }
+
+    /// A name the user wrote waits while the window is in the tray.
+    fn released(&mut self, cx: &mut App) {
+        let name = self.field.value(cx).to_string();
+        let written = !name.trim().is_empty() && name != self.suggested;
+        if written && window_closed(self.window, cx) {
+            let (at, message) = (self.at(), self.message);
+            self.drafts
+                .update(cx, |d, _| d.keep_thread_name(at, message, name));
+        }
     }
 
     /// Enter or Create thread: checks the name, then asks the client.
@@ -183,14 +225,12 @@ impl CreateThreadDialog {
             },
             cx,
         );
+        let (at, drafts) = (self.at(), self.drafts.clone());
         cx.spawn(async move |me, cx| {
             let outcome = task.await;
             let told = me.update(cx, |d, cx| d.answered(outcome, cx));
-            // The dialog was closed before the answer came.
-            if told.is_err()
-                && let Some(key) = outcome_error(outcome)
-            {
-                cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
+            if told.is_err() {
+                cx.update(|cx| unseen_answer(outcome, &drafts, at, message, cx));
             }
         })
         .detach();

@@ -5,10 +5,12 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use owncord_voice_api::{ScreenShare, ScreenSource, VideoFormat, VideoSettings};
+use owncord_voice_api::{ScreenShare, ScreenSource, VideoFormat, VideoRules, VideoSettings};
 
 use super::super::video_format::DOWN_AFTER;
-use super::share_screen::{SHARE, SPEC, asked, change, publish, sent, share, told, withdraw};
+use super::share_screen::{
+    SHARE, SPEC, asked, change, desktop, publish, sent, share, told, withdraw,
+};
 use super::*;
 use crate::room::Maker;
 use crate::screen::{Event, Output, ScreenProblem, Size, SourceId};
@@ -101,9 +103,12 @@ async fn what_the_call_asks_reaches_the_encoder() {
     assert_eq!(h.screens.shape().bitrate, 1_200_000);
     assert_eq!(h.screens.video().keyframes, 1);
     // The server's limit counts too, also for what libwebrtc does not make.
-    h.submit(VoiceDirective::SetVideoCap {
+    h.submit(VoiceDirective::SetVideoRules {
         owner: a,
-        bps: 900_000,
+        rules: VideoRules {
+            cap: 900_000,
+            ..VideoRules::default()
+        },
     });
     h.settle().await;
     ticks(&h, 2).await;
@@ -421,5 +426,61 @@ async fn a_connection_made_anew_gets_time_before_the_picture_shrinks() {
     ticks(&h, 250).await;
     let shape = h.screens.shape();
     assert_eq!((shape.max, shape.fps), (before.max, before.fps));
+    h.engine.close().await;
+}
+
+/// Going from video to pictures takes another capture, which would ask the
+/// user a second time.
+#[tokio::test(start_paused = true)]
+async fn what_the_user_picks_in_the_systems_dialog_is_asked_for_once() {
+    let mut h = harness();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    share(&h, a, Some(desktop(1)));
+    h.settle().await;
+    h.screens.picture(1920, 1080);
+    let started = ["ScreenShare(Starting)", "ScreenShare(On)"];
+    assert_eq!(told(&mut h, a).await, started);
+    let copy = ScreenShare {
+        copy: true,
+        ..desktop(1)
+    };
+    share(&h, a, Some(copy));
+    h.settle().await;
+    assert_eq!(h.screens.outputs(), [(Output::Pictures, true)]);
+    h.engine.close().await;
+}
+
+/// Edge case: the card's video goes on while the dialog is open and after a
+/// no, and makes way once the user picked something.
+#[tokio::test(start_paused = true)]
+async fn the_cards_video_goes_on_while_the_system_asks_for_another_source() {
+    let (mut h, a) = on_air().await;
+    share(&h, a, Some(desktop(1)));
+    h.settle().await;
+    let both = [(Output::Video, true), (Output::Pictures, true)];
+    assert_eq!(h.screens.outputs(), both);
+    tokio::time::advance(Duration::from_secs(30)).await;
+    h.settle().await;
+    assert_eq!(asked(&h.script), [publish(1, READY)]);
+    h.screens.tell(Event::Ended(ScreenProblem::Declined));
+    h.settle().await;
+    let first = [(Output::Video, true), (Output::Pictures, false)];
+    assert_eq!(h.screens.outputs(), first);
+    assert_eq!(asked(&h.script), [publish(1, READY)]);
+    told(&mut h, a).await;
+
+    share(&h, a, Some(desktop(2)));
+    h.settle().await;
+    h.screens.tell(Event::Picked { window: false });
+    h.settle().await;
+    h.screens.picture(1920, 1080);
+    h.settle().await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    h.settle().await;
+    let want = [publish(1, READY), withdraw(1), publish(1, SPEC)];
+    assert_eq!(asked(&h.script), want);
+    assert_eq!(h.screens.outputs().last(), Some(&(Output::Pictures, true)));
+    assert_eq!(h.screens.outputs()[0], (Output::Video, false));
     h.engine.close().await;
 }

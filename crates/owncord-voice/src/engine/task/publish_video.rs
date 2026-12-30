@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use owncord_proto::UserId;
-use owncord_voice_api::VideoFormat;
+use owncord_voice_api::{VideoFormat, VideoRules};
 use tokio::time::Instant;
 use tokio_util::sync::DropGuard;
 
@@ -30,8 +30,8 @@ const REST: Duration = Duration::from_millis(500);
 /// What both videos of one call go by.
 pub(super) struct CallVideo {
     pub(super) me: UserId,
-    /// The most the server lets a person send, in bit/s; `0` is no limit.
-    pub(super) cap: u64,
+    /// What the server says of video.
+    pub(super) rules: VideoRules,
     pub(super) viewers: Viewers,
     pub(super) encoders: Encoders,
 }
@@ -40,7 +40,7 @@ impl CallVideo {
     pub(super) fn new(me: UserId, encoders: Encoders) -> Self {
         Self {
             me,
-            cap: 0,
+            rules: VideoRules::default(),
             viewers: Viewers::new(me),
             encoders,
         }

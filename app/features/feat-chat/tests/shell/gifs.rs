@@ -7,6 +7,7 @@ use owncord_client::gifs::{Gif, GifError, GifPage, GifsApi};
 use owncord_client::images::BoxFuture;
 use owncord_client::{ExternalChoice, ProfileStore};
 use owncord_services::gifs::GifSource;
+use owncord_testutil::{nap, until_blocking};
 
 use super::stickers::open_stickers;
 use super::*;
@@ -20,6 +21,8 @@ struct Provider {
     fails: std::sync::Mutex<Option<GifError>>,
     /// Refuses to save.
     full: std::sync::atomic::AtomicBool,
+    /// How often it did.
+    refused: std::sync::atomic::AtomicUsize,
     /// Knows no saved GIFs.
     old: std::sync::atomic::AtomicBool,
     /// How often the saved GIFs were read.
@@ -57,7 +60,9 @@ impl GifsApi for Provider {
     }
     fn save(&self, gif: Gif) -> BoxFuture<'_, Result<(), GifError>> {
         let full = self.full.load(std::sync::atomic::Ordering::Relaxed);
-        if !full {
+        if full {
+            (self.refused).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        } else {
             self.saved.lock().unwrap().insert(0, gif);
         }
         Box::pin(async move { if full { Err(GifError::Full) } else { Ok(()) } })
@@ -422,6 +427,19 @@ fn a_gif_picked_in_a_thread_stays_there(cx: &mut TestAppContext) {
     assert_eq!(sends[0].1, thread);
 }
 
+/// Presses `star` until `other` is there in its place: a press while the
+/// server has not answered the last one does nothing.
+fn press_star(vcx: &mut VisualTestContext, star: &'static str, other: &'static str) {
+    for _ in 0..3_000 {
+        click(vcx, star);
+        if vcx.debug_bounds(other).is_some() {
+            return;
+        }
+        nap(Duration::from_millis(10));
+    }
+    panic!("no {other}");
+}
+
 /// A message that is only a GIF shows the GIF without its address, with
 /// KLIPY's mark and the star. The star saves it, stays while it is saved,
 /// and goes back when the server refuses.
@@ -441,16 +459,25 @@ fn a_gif_in_a_message_has_a_star(cx: &mut TestAppContext) {
         "no text above it: {body} {picture}"
     );
 
-    click(&mut vcx, "message-gif-star-12-0-off");
-    assert!(vcx.debug_bounds("message-gif-star-12-0-on").is_some());
-    assert_eq!(&*provider.saved.lock().unwrap()[0].url, url);
-    click(&mut vcx, "message-gif-star-12-0-on");
-    assert!(vcx.debug_bounds("message-gif-star-12-0-off").is_some());
-    assert!(provider.saved.lock().unwrap().is_empty());
+    let (off, on) = ("message-gif-star-12-0-off", "message-gif-star-12-0-on");
+    let saved = || -> Vec<String> {
+        let gifs = provider.saved.lock().unwrap();
+        gifs.iter().map(|g| g.url.to_string()).collect()
+    };
+    press_star(&mut vcx, off, on);
+    until_blocking("the server saved it", || saved() == [url]);
+    press_star(&mut vcx, on, off);
+    until_blocking("the server took it out", || saved().is_empty());
 
     (provider.full).store(true, std::sync::atomic::Ordering::Relaxed);
-    click(&mut vcx, "message-gif-star-12-0-off");
-    assert!(vcx.debug_bounds("message-gif-star-12-0-off").is_some());
+    let refused = || provider.refused.load(std::sync::atomic::Ordering::Relaxed);
+    until_blocking("the server was asked", || {
+        if refused() == 0 && vcx.debug_bounds(off).is_some() {
+            click(&mut vcx, off);
+        }
+        refused() > 0
+    });
+    assert!(drawn_soon(&mut vcx, off));
 }
 
 /// A picture from elsewhere has neither mark nor star, and a server that

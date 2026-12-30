@@ -2,17 +2,23 @@
 
 keys! {
     /// The member list's title.
-    MembersHeading = "Members";
+    MembersHeading = "Buddies";
+    /// Beside it: how many are not offline, of how many.
+    MembersCount = "{online}/{total}";
     /// The heading over the banned members, for who may unban them.
     MembersBanned = "Banned";
     /// Lifts a ban.
     MemberUnban = "Unban";
-    /// A role group's header: "{role} — {count}" (UI-13).
-    MembersRoleGroup = "{role} \u{2014} {count}";
-    /// "Online — {count}".
-    MembersOnlineGroup = "Online \u{2014} {count}";
-    /// "Offline — {count}".
-    MembersOfflineGroup = "Offline \u{2014} {count}";
+    /// The groups' headers (UI-13): who plays a game, whatever their status.
+    MembersInGame = "In game \u{2014} {count}";
+    /// Who is online.
+    MembersOnline = "Online \u{2014} {count}";
+    /// Who is idle.
+    MembersAway = "Away \u{2014} {count}";
+    /// Who is not to be disturbed.
+    MembersDnd = "Do not disturb \u{2014} {count}";
+    /// Who is offline or invisible.
+    MembersOffline = "Offline \u{2014} {count}";
     /// The handle on the list's left edge (UI-177).
     MembersResize = "Resize member list";
     /// The member list while the server that has it cannot be reached.
@@ -21,15 +27,10 @@ keys! {
     MemberPlaying = "Playing {game}";
     /// "Listening to {song}".
     MemberListening = "Listening to {song}";
-    /// "In {room}": the voice channel a member is in, on their second line or
-    /// as the speaker icon's tooltip.
+    /// The tooltip of the speaker on the row of a member in a voice channel.
     MemberInRoom = "In {room}";
-    /// The button that joins them there.
-    MemberJoin = "Join";
-    /// The button in the list's title bar and the field it opens (UI-86).
+    /// The field above the list (UI-86).
     MembersSearch = "Search members";
-    /// The cross beside the field.
-    MembersSearchClose = "Close search";
     /// The list when the search finds nobody.
     MembersSearchEmpty = "No members match your search";
     /// "Moderation" (a person's menu in voice, UI-64).
@@ -52,8 +53,10 @@ keys! {
     ModeratorNotConnected = "Not connected. These need a connection to the server.";
     /// The lock behind the name of a voice channel with a password.
     RoomLocked = "Password protected";
-    /// The AFK channel's tooltip.
-    RoomAfkHint = "AFK channel: people who are idle are moved here and can only listen";
+    /// The mark of the AFK channel.
+    RoomAfk = "AFK";
+    /// Its tooltip.
+    RoomAfkHint = "AFK channel — idle members are moved here and can only listen";
     /// "Set a channel status" (voice channel without one, UI-65).
     RoomStatusSet = "Set a channel status";
     /// Its tooltip.

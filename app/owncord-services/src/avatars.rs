@@ -131,10 +131,17 @@ impl Face {
 }
 
 impl AvatarImages for Face {
-    fn image(&self, size: (u32, u32), view: EntityId, cx: &mut App) -> Option<Arc<RenderImage>> {
+    fn image(
+        &self,
+        size: (u32, u32),
+        active: bool,
+        view: EntityId,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
         self.size.set(size);
         let (still, moving) = self.keys(size, cx)?;
-        if !cx.reduce_motion() {
+        // One that is not drawn for a moment ends by itself.
+        if active && !cx.reduce_motion() {
             if let Some(frame) = Moving::frame(self.spot, &moving, view, cx) {
                 return Some(frame);
             }

@@ -46,6 +46,9 @@ use crate::ChatActions;
 
 mod months;
 mod opening;
+mod posted_by;
+
+use posted_by::{Picked, PostedBy};
 
 /// Quiet time after the last typed letter before the names are searched.
 pub const SEARCH_DELAY: Duration = Duration::from_millis(300);
@@ -83,6 +86,7 @@ pub(crate) struct MediaWindow {
     month_keys: RowFocus,
     /// The spoilers uncovered, by file.
     uncovered: HashSet<String>,
+    from: Entity<PostedBy>,
     search: TextField,
     typing: Option<Task<()>>,
     usage: Option<StorageUsage>,
@@ -108,8 +112,10 @@ impl MediaWindow {
     ) -> Self {
         let search = TextField::new(Text::new(Key::MediaSearch), false, window, cx);
         let messages = models.update(cx, |m, cx| m.window(WindowKey(channel), cx));
+        let from = PostedBy::new(models.clone(), session, window, cx);
         let blocks = models.read(cx).blocks.clone();
         let mut subscriptions = vec![
+            cx.subscribe(&from, |this, _, Picked(user), cx| this.set_from(*user, cx)),
             search.subscribe(window, cx, |this: &mut Self, event, _, cx| match event {
                 FieldEvent::Changed => this.search_later(cx),
                 FieldEvent::Submit => this.search_now(cx),
@@ -155,6 +161,7 @@ impl MediaWindow {
             keys: FileKeys::new(cx),
             month_keys: RowFocus::default(),
             uncovered: HashSet::new(),
+            from,
             search,
             typing: None,
             usage: None,
@@ -328,16 +335,6 @@ impl MediaWindow {
             && !self.uncovered.contains(&a.id)
     }
 
-    /// The members, by name.
-    fn people(&self, cx: &App) -> Vec<(UserId, SharedString)> {
-        let members = self.models.read(cx).shown_members().read(cx);
-        if members.session() != Some(self.session) {
-            return Vec::new();
-        }
-        let all = members.members().iter();
-        all.map(|m| (m.user, m.name.to_string().into())).collect()
-    }
-
     /// What `user` is called now; `None` for somebody who left.
     fn name_of(&self, user: UserId, cx: &App) -> Option<SharedString> {
         let members = self.models.read(cx).shown_members().read(cx);
@@ -480,30 +477,6 @@ impl MediaWindow {
         let c = t.colors;
         let query = self.pages.query();
         let me = cx.weak_entity();
-        let name = query.from.map(|from| self.name_of(from, cx));
-        let shown = match name {
-            Some(name) => UserText::new(name.unwrap_or_default()),
-            None => UserText::new(Text::new(Key::MediaAnyone).resolve()),
-        };
-        let from = Button::user("media-from", ButtonKind::Secondary, shown)
-            .full_width()
-            .caret()
-            .with_menu_from(move |cx| {
-                let pick = |from: Option<UserId>| {
-                    let me = me.clone();
-                    move |_: &mut Window, cx: &mut App| {
-                        me.update(cx, |this, cx| this.set_from(from, cx)).ok();
-                    }
-                };
-                let people = me.upgrade().map(|m| m.read(cx).people(cx));
-                let mut items = vec![MenuItem::new(Text::new(Key::MediaAnyone), pick(None))];
-                items.extend(
-                    (people.unwrap_or_default().into_iter())
-                        .map(|(id, name)| MenuItem::user(UserText::new(name), pick(Some(id)))),
-                );
-                items
-            });
-        let me = cx.weak_entity();
         let orders = [
             (MediaOrder::Newest, Key::MediaNewest),
             (MediaOrder::Oldest, Key::MediaOldest),
@@ -553,7 +526,7 @@ impl MediaWindow {
             .border_r_1()
             .border_color(c.border)
             .child(label(Key::MediaPostedBy))
-            .child(div().debug_selector(|| "media-from".into()).child(from))
+            .child(self.from.clone())
             .child(label(Key::MediaSort))
             .child(div().debug_selector(|| "media-order".into()).child(order))
             .when(!self.pages.months().is_empty(), |d| {

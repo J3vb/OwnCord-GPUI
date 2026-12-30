@@ -12,8 +12,12 @@ pub enum JoinBy {
     Channel,
     /// The call of a DM that rings, or goes on.
     Answer,
+    /// The same with the camera on.
+    VideoAnswer,
     /// A DM that is called.
     Ring,
+    /// The same with the camera on.
+    VideoRing,
 }
 
 /// A join that waits until the user says where their key is kept.

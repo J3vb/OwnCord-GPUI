@@ -20,14 +20,13 @@ use gpui::{
     App, Entity, ScrollDelta, ScrollEvent, Task, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::SettingValue;
-use owncord_client::games::{
-    GAME_POLL, GameSource, GameStore, ListedProgram, PlayedGame, RunningGame,
-};
+use owncord_client::games::{GameSource, GameStore, ListedProgram, PlayedGame, RunningGame};
 use owncord_client::settings::registry;
 use owncord_client::types::{
     AttemptId, ConnectionState, DeltaGroup, DeltaKind, Rev, ServerPolicies,
 };
 use owncord_services::games::{Playground, init_games_with};
+use owncord_services::programs::{LOOK_EVERY, Seen, set_program_look};
 use owncord_viewmodel::{SettingsTab, ViewModels};
 
 /// A computer where a test starts and ends games, and what the servers heard.
@@ -43,7 +42,7 @@ struct Computer {
 struct Fakes(Rc<Computer>);
 
 impl Playground for Fakes {
-    fn find(&self, _: &GameStore, _: &App) -> Task<Option<RunningGame>> {
+    fn find(&self, _: Seen, _: &GameStore, _: &App) -> Task<Option<RunningGame>> {
         self.0.looks.set(self.0.looks.get() + 1);
         Task::ready(self.0.runs.borrow().map(|name| RunningGame {
             name: name.into(),
@@ -95,6 +94,7 @@ impl Page {
                 };
                 s.set_state(session(), &state);
             });
+            set_program_look(|_| Task::ready(None), cx);
             init_games_with(
                 Arc::clone(&page.games),
                 Arc::clone(&page.fake.store),
@@ -123,7 +123,7 @@ impl Page {
     /// The next look answers `game`.
     fn play(&self, game: Option<&'static str>, vcx: &mut VisualTestContext) {
         *self.computer.runs.borrow_mut() = game;
-        vcx.executor().advance_clock(GAME_POLL);
+        vcx.executor().advance_clock(LOOK_EVERY);
         vcx.run_until_parked();
     }
 

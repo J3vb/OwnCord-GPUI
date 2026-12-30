@@ -35,10 +35,31 @@ const UNINSTALLER: &str = "uninstall.exe";
 #[cfg(windows)]
 const UPDATE_ARGS: &[&str] = &["/UPDATE", "/P", "/R"];
 
+/// Where this program is, to start it again or to name it to the system: a
+/// package that was updated while the app ran put its new file there.
+///
+/// # Errors
+///
+/// When the system does not say.
+pub fn program() -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    let exe = replaced(&exe).unwrap_or(exe);
+    Ok(exe)
+}
+
+/// The new file of a program whose own was replaced: Linux then says
+/// `<path> (deleted)`.
+#[cfg(target_os = "linux")]
+fn replaced(exe: &Path) -> Option<PathBuf> {
+    let path = PathBuf::from(exe.to_str()?.strip_suffix(" (deleted)")?);
+    (!exe.exists() && path.is_file()).then_some(path)
+}
+
 /// How this copy was installed.
 #[must_use]
 pub fn kind() -> InstallKind {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = program() else {
         return InstallKind::Other;
     };
     #[cfg(windows)]
@@ -240,6 +261,23 @@ mod tests {
             appimage_of(&exe, image.clone(), &dir.join("link")),
             Some(image)
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Edge case: the package was updated while the app ran. What it writes
+    /// down and starts is the new program, not a name no file has.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_was_replaced_is_found_under_its_own_name() {
+        let dir = folder("replaced");
+        let exe = dir.join("owncord-native");
+        let said = dir.join("owncord-native (deleted)");
+        assert_eq!(replaced(&said), None, "no new one there");
+        std::fs::write(&exe, "new").unwrap();
+        assert_eq!(replaced(&said), Some(exe.clone()));
+        assert_eq!(replaced(&exe), None);
+        std::fs::write(&said, "its real name").unwrap();
+        assert_eq!(replaced(&said), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

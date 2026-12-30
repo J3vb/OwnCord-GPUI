@@ -9,6 +9,7 @@ use crate::session::{
 };
 use owncord_proto::PROTOCOL_EPOCH;
 use owncord_proto::payloads::{Auth, Ping};
+use secrecy::zeroize::Zeroizing;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -88,23 +89,8 @@ impl Task {
             cancel,
         };
 
-        // auth: last_seq is the applied watermark (D-30).
-        let auth = Auth {
-            token: self.token.clone(),
-            last_seq: ctx.asked_from,
-            epoch: PROTOCOL_EPOCH,
-            active_channel_id: self.subs.panes().main_channel,
-            full_state: self.full_state_owed,
-            wake: self.wake_next_dial,
-            identity_public_key: self.identity_key.clone(),
-            features: vec![Auth::FEATURE_VOICE_ROSTER],
-        };
-        if self.wake_next_dial {
-            bump(&self.counters.wake_dials);
-        }
-        let queued =
-            auth_text(&auth).is_some_and(|text| live.out.try_send(Outbound::Secret(text)).is_ok());
-        drop(auth);
+        let queued = (self.auth_frame(ctx.asked_from))
+            .is_some_and(|text| live.out.try_send(Outbound::Secret(text)).is_ok());
         if !queued {
             let end = AttemptEnd::dropped(DropCause::WriteFailed, &ctx);
             return self.attempt_over(end, live, &ctx);
@@ -181,6 +167,11 @@ impl Task {
                     Some(SessionCommand::NetworkUp) => {
                         if connected {
                             self.wake(&live, &mut ctx);
+                        }
+                    }
+                    Some(SessionCommand::Woke { asleep }) => {
+                        if let Some(end) = self.woke_open(asleep, &live, &mut ctx) {
+                            break end;
                         }
                     }
                     Some(SessionCommand::CertForgotten) => break AttemptEnd::GapResume,
@@ -280,12 +271,31 @@ impl Task {
         // Frames read before a drop are valid: apply them before the next
         // auth is built (section 4.5 step 2). Not on teardown or terminal.
         let end = match end {
-            AttemptEnd::Dropped { .. } => self
+            AttemptEnd::Dropped { .. } | AttemptEnd::Woke => self
                 .drain_inbound(&mut in_rx, &live, &mut ctx)
                 .unwrap_or(end),
             end => end,
         };
         self.attempt_over(end, live, &ctx)
+    }
+
+    /// The attempt's first frame. `asked_from` is the applied watermark
+    /// (D-30).
+    fn auth_frame(&self, asked_from: u64) -> Option<Zeroizing<String>> {
+        let auth = Auth {
+            token: self.token.clone(),
+            last_seq: asked_from,
+            epoch: PROTOCOL_EPOCH,
+            active_channel_id: self.subs.panes().main_channel,
+            full_state: self.full_state_owed,
+            wake: self.wake_next_dial,
+            identity_public_key: self.identity_key.clone(),
+            features: vec![Auth::FEATURE_VOICE_ROSTER],
+        };
+        if self.wake_next_dial {
+            bump(&self.counters.wake_dials);
+        }
+        auth_text(&auth)
     }
 
     pub(in crate::session) fn drain_inbound(

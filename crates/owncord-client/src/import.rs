@@ -15,6 +15,7 @@
 mod choices;
 mod consent;
 mod drafts;
+mod keys;
 mod layout;
 mod share;
 
@@ -44,10 +45,11 @@ use crate::themes::{self, ThemeStore};
 use crate::trusted_sites::{self, TrustedSites};
 use crate::voice_identity::{PeerPinImport, PeerPinStore};
 
+mod offer;
+
 pub use drafts::FoundDrafts;
 
-/// The current client's settings file; saved servers are under
-/// [`PROFILES_KEY`].
+/// The current client's settings file, with [`PROFILES_KEY`].
 pub const SETTINGS_FILE: &str = "settings.json";
 /// The current client's certificate pins, keyed like ours.
 pub const CERTS_FILE: &str = "certs.json";
@@ -449,8 +451,7 @@ impl ImportTarget {
     /// Merges `found` into the live stores and records the import as
     /// answered, unless the servers could not be kept this run. A part whose
     /// own file is unreadable or newer this run is not imported
-    /// ([`ImportIssue::NotSaved`]), so nothing is shown that would be lost at
-    /// quit.
+    /// ([`ImportIssue::NotSaved`]), so nothing shown is lost at quit.
     #[must_use]
     pub fn apply(&self, found: &Found) -> ImportReport {
         let mut report = ImportReport {
@@ -580,21 +581,15 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         reason = "clamped to a small range and rounded"
     )]
     let int = |n: f64| SettingValue::Int(n as i64);
-    let dm_call_height = number("dmCallHeight", 0.0, 2000.0).map(int);
+    let whole = |name: &str, low: f64, high: f64| number(name, low, high).map(int);
+    let dm_call_height = whole("dmCallHeight", 0.0, 2000.0);
+    let call_chat_width = whole("callChatWidth", 280.0, 640.0);
+    let voice_buffer = whole("sileroBufferMs", 0.0, 300.0);
     // A key that can go with Ctrl+Shift here too; its codes are the same.
     let shortcut_key = |name: &str| {
         let vk = i32::try_from(pref(name)?.as_i64()?).ok()?;
         let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
         Some(SettingValue::Int(i64::from(key.vk())))
-    };
-    // Its other combinations have no place here.
-    let binding = |action: &str| {
-        let keybinds = pref("keybinds")?;
-        let combo = keybinds.get("bindings")?.get(action)?;
-        let on = |name: &str| combo.get(name).and_then(|m| m.as_bool()) == Some(true);
-        let vk = i32::try_from(combo.get("vk")?.as_i64()?).ok()?;
-        let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
-        (on("ctrl") && on("shift") && !on("alt")).then(|| SettingValue::Int(i64::from(key.vk())))
     };
     // A saved key without a saved mode means push-to-talk there.
     let talk_key = pref("pttVk")
@@ -666,10 +661,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
         ("appearance.accent", accent),
-        (
-            "appearance.font_size",
-            number("fontSize", 12.0, 20.0).map(int),
-        ),
+        ("appearance.font_size", whole("fontSize", 12.0, 20.0)),
         (
             "appearance.zoom",
             // Anything that is not exactly a level reads as 100 there.
@@ -707,14 +699,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("text_images.gif_button", flag("composerShowGif")),
         ("text_images.poll_button", flag("composerShowPoll")),
         ("text_images.voice_button", flag("composerShowVoice")),
-        (
-            "voice.input_volume",
-            number("inputVolume", 0.0, 200.0).map(int),
-        ),
-        (
-            "voice.output_volume",
-            number("outputVolume", 0.0, 200.0).map(int),
-        ),
+        ("voice.input_volume", whole("inputVolume", 0.0, 200.0)),
+        ("voice.output_volume", whole("outputVolume", 0.0, 200.0)),
         ("voice.auto_sensitivity", auto),
         ("voice.sensitivity", sensitivity.map(int)),
         ("voice.echo_cancellation", flag("echoCancellation")),
@@ -723,6 +709,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "voice.enhanced_suppression",
             flag("enhancedNoiseSuppression"),
         ),
+        ("voice.voice_buffer_ms", voice_buffer),
         ("voice.auto_gain", flag("autoGainControl")),
         ("voice.input_mode", input_mode.map(text)),
         (
@@ -731,12 +718,10 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ),
         (
             "voice.push_to_talk_release_ms",
-            number("pttReleaseDelayMs", 0.0, 2000.0).map(int),
+            whole("pttReleaseDelayMs", 0.0, 2000.0),
         ),
         ("voice.mute_key", shortcut_key("globalMuteVk")),
         ("voice.deafen_key", shortcut_key("globalDeafenVk")),
-        ("voice.disconnect_key", binding("disconnect")),
-        ("voice.streamer_key", binding("toggleStreamerMode")),
         ("voice.self_muted", flag("localMuted")),
         ("voice.self_deafened", flag("localDeafened")),
         ("voice.muted_before_deafen", flag("mutedBeforeDeafen")),
@@ -747,6 +732,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.call_self_camera", flag("callShowSelfCamera")),
         ("voice.call_strip", flag("callShowStrip")),
         ("voice.call_chat", flag("callChatOpen")),
+        ("voice.call_chat_width", call_chat_width),
         ("voice.dm_call_height", dm_call_height),
         ("voice.camera_quality", word("streamQuality")),
         ("voice.share_mode", share.mode.map(|m| text(&m))),
@@ -755,8 +741,6 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "voice.share_fps",
             share.fps.map(|fps| text(&fps.to_string())),
         ),
-        ("voice.share_cursor", flag("screenShareCursor")),
-        ("voice.share_copy", flag("screenShareBackupLayer")),
         ("voice.video_format", word("videoCodec")),
         ("notifications.desktop", flag("desktopNotifications")),
         (
@@ -766,7 +750,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("notifications.suppress_everyone", flag("suppressEveryone")),
         (
             "notifications.sound_volume",
-            number("appSoundsVolume", 0.0, 100.0).map(int),
+            whole("appSoundsVolume", 0.0, 100.0),
         ),
         (
             "notifications.sound_style",
@@ -786,16 +770,23 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("app.streamer_on_obs", flag("streamerModeAutoObs")),
         ("app.share_game", flag("shareGameActivity")),
     ];
+    let picked = keys::map(pref("keybinds"));
     let sounds = SoundSwitch::ALL.map(|s| {
         let (group, own) = s.in_current_client();
         (s.key(), sound(group, own))
     });
-    (candidates.into_iter().chain(sounds))
-        .filter_map(|(key, value)| {
-            let def = registry::find(key)?;
-            Some((def.key, def.check(value?)?))
-        })
-        .collect()
+    let shares = share::SWITCHES.map(|(ours, theirs)| (ours, flag(theirs)));
+    let picked = picked.into_iter().map(|(key, value)| (key, Some(value)));
+    (candidates
+        .into_iter()
+        .chain(shares)
+        .chain(picked)
+        .chain(sounds))
+    .filter_map(|(key, value)| {
+        let def = registry::find(key)?;
+        Some((def.key, def.check(value?)?))
+    })
+    .collect()
 }
 
 /// A sensitivity from before the current client's slider was linear in
@@ -987,7 +978,7 @@ mod tests {
 
     /// A scratch folder under the OS temp directory, removed on drop
     /// (`tempfile` is owncord-persist's alone, check-deps).
-    struct Scratch(PathBuf);
+    pub(super) struct Scratch(PathBuf);
 
     impl Scratch {
         fn new(name: &str) -> Self {
@@ -997,11 +988,11 @@ mod tests {
             Self(dir)
         }
 
-        fn path(&self) -> &Path {
+        pub(super) fn path(&self) -> &Path {
             &self.0
         }
 
-        fn write(&self, name: &str, body: &str) {
+        pub(super) fn write(&self, name: &str, body: &str) {
             std::fs::write(self.0.join(name), body).unwrap();
         }
     }
@@ -1017,7 +1008,7 @@ mod tests {
     }
 
     /// A current-client folder: two good servers, one bad, one repeat.
-    fn old_client(name: &str) -> Scratch {
+    pub(super) fn old_client(name: &str) -> Scratch {
         let dir = Scratch::new(name);
         let settings = serde_json::json!({
             "windowState": {"x": 1},
@@ -1621,7 +1612,7 @@ mod tests {
             ("owncord:settings:globalDeafenVk", "119"),
             (
                 "owncord:settings:keybinds",
-                r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false},"toggleStreamerMode":{"vk":72,"ctrl":true,"shift":true}}}"#,
+                r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false},"toggleStreamerMode":{"vk":72,"ctrl":true,"shift":true,"alt":false},"search":null,"emojiPicker":{"vk":49,"ctrl":true,"shift":true,"alt":false},"gifPicker":{"vk":71,"ctrl":true}}}"#,
             ),
             ("owncord:settings:streamQuality", "\"high\""),
             ("owncord:settings:videoCodec", "\"h265\""),
@@ -1648,8 +1639,6 @@ mod tests {
                 ("voice.push_to_talk_key", SettingValue::Int(5)),
                 ("voice.push_to_talk_release_ms", SettingValue::Int(2000)),
                 ("voice.deafen_key", SettingValue::Int(119)),
-                ("voice.disconnect_key", SettingValue::Int(76)),
-                ("voice.streamer_key", SettingValue::Int(72)),
                 (
                     "voice.camera_quality",
                     SettingValue::Text(Arc::from("high"))
@@ -1663,6 +1652,12 @@ mod tests {
                 ("app.developer_mode", SettingValue::Bool(true)),
                 ("app.streamer_on_obs", SettingValue::Bool(false)),
                 ("app.share_game", SettingValue::Bool(false)),
+                (
+                    "voice.disconnect_key",
+                    SettingValue::Int(0x1000 + 0x300 + 76)
+                ),
+                ("voice.streamer_key", SettingValue::Int(0x1000 + 0x300 + 72)),
+                ("app.key_search", SettingValue::Int(0)),
             ]
         );
         let zoom = BTreeMap::from([(format!("{PREF}zoomLevel"), "125".to_owned())]);
@@ -1724,6 +1719,7 @@ mod tests {
             ("autoPlayCameras", "voice.auto_play_cameras"),
             ("mirrorSelfCamera", "voice.mirror_camera"),
             ("rememberMutedStreams", "voice.remember_muted_streams"),
+            ("screenShareWindowsPicker", "voice.share_windows_picker"),
             ("callShowNonVideo", "voice.call_people"),
             ("callShowSelfCamera", "voice.call_self_camera"),
             ("callShowStrip", "voice.call_strip"),
@@ -1741,11 +1737,18 @@ mod tests {
     }
 
     #[test]
-    fn the_height_of_a_dms_call_comes_along() {
-        for (theirs, ours) in [("311", 311), ("0", 0), ("90000", 2000)] {
-            let prefs = BTreeMap::from([(format!("{PREF}dmCallHeight"), theirs.to_owned())]);
-            let expected = (registry::DM_CALL_HEIGHT, SettingValue::Int(ours));
-            assert_eq!(map_settings(&prefs), [expected]);
+    fn a_calls_sizes_come_along() {
+        for (name, key, theirs, ours) in [
+            ("dmCallHeight", registry::DM_CALL_HEIGHT, "311", 311),
+            ("dmCallHeight", registry::DM_CALL_HEIGHT, "0", 0),
+            ("dmCallHeight", registry::DM_CALL_HEIGHT, "90000", 2000),
+            ("callChatWidth", registry::CALL_CHAT_WIDTH, "412", 412),
+            ("callChatWidth", registry::CALL_CHAT_WIDTH, "90000", 640),
+            ("sileroBufferMs", registry::VOICE_BUFFER_MS, "40", 40),
+            ("sileroBufferMs", registry::VOICE_BUFFER_MS, "900", 300),
+        ] {
+            let prefs = BTreeMap::from([(format!("{PREF}{name}"), theirs.to_owned())]);
+            assert_eq!(map_settings(&prefs), [(key, SettingValue::Int(ours))]);
         }
     }
 

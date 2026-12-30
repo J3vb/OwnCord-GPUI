@@ -7,6 +7,7 @@
 
 mod card;
 mod choice;
+mod marks;
 mod picker;
 mod running;
 mod sending;
@@ -19,12 +20,13 @@ use gpui::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, Window, WindowId, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::SettingGroup;
+use owncord_client::settings::registry;
 use owncord_client::types::{
-    ChannelId, ScreenShare, ScreenShareProblem, ScreenShareState, SessionId, ShareMode,
-    ShareQuality,
+    ChannelId, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, SessionId,
+    ShareMode, ShareQuality,
 };
-use owncord_ui::{Key, Text, Theme};
+use owncord_client::{SettingGroup, SettingValue};
+use owncord_ui::{CardButton, Key, Text, Theme};
 use owncord_viewmodel::{CallExtra, ViewModels};
 
 use crate::actions::CallActions;
@@ -32,6 +34,7 @@ use crate::preview::{PreviewPlace, PreviewSlot};
 use card::ShareCard;
 pub use choice::ShareChoice;
 use choice::{MODES, QUALITIES, RATES};
+pub(crate) use marks::{live_pill, pill, sound_words, what_text};
 pub use picker::SharePicker;
 
 /// What this client shares, as the user asked for it.
@@ -81,6 +84,8 @@ pub struct ScreenShares {
     earlier: Vec<Shared>,
     picker: Option<(WindowId, Entity<SharePicker>)>,
     card: Option<(PreviewPlace, WindowId, Entity<ShareCard>)>,
+    /// The share button of each place.
+    buttons: [Entity<CardButton>; 3],
     /// The call: its server and channel.
     place: Option<(SessionId, ChannelId)>,
     /// When a click outside closed the card.
@@ -142,10 +147,22 @@ impl ScreenShares {
             earlier: Vec::new(),
             picker: None,
             card: None,
+            buttons: std::array::from_fn(|_| CardButton::new(cx)),
             left: None,
             place: voice.read(cx).place(),
             _follows: follows,
             _subscriptions: subs,
+        }
+    }
+
+    /// The share button of `place`.
+    pub(crate) fn button(&self, place: PreviewPlace) -> &Entity<CardButton> {
+        let [panel, view, window] = &self.buttons;
+        match place {
+            // The card shows above the voice panel for both.
+            PreviewPlace::Panel | PreviewPlace::DmPanel => panel,
+            PreviewPlace::CallView => view,
+            PreviewPlace::CallWindow => window,
         }
     }
 
@@ -178,21 +195,52 @@ impl ScreenShares {
         }
         let shares = cx.entity();
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-        let card = cx.new(|cx| ShareCard::new(models, actions, shares.downgrade(), window, cx));
+        self.close_card(cx);
+        let button = self.button(place).clone();
+        button.update(cx, |b, cx| b.set_open(true, cx));
+        let card =
+            cx.new(|cx| ShareCard::new(models, actions, (shares.downgrade(), button), window, cx));
         self.card = Some((place, window.window_handle().window_id(), card));
         cx.notify();
     }
 
+    /// The screen share key: stops, or opens the picker in `window`.
+    pub(crate) fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on(cx) {
+            self.stop(cx);
+            return;
+        }
+        let voice = self.models.read(cx).voice.read(cx);
+        let can = voice.held() && voice.why_off(CallExtra::Screen).is_none();
+        if can && self.picker.is_none() {
+            self.pick(false, window, cx);
+        }
+    }
+
+    /// Stops what is shared, if anything is.
+    pub(crate) fn stop_if_on(&mut self, cx: &mut Context<Self>) {
+        if self.on(cx) {
+            self.stop(cx);
+        }
+    }
+
     /// Opens the picker in `window`; to `change` only what is shared. Where
-    /// the desktop picks, its dialog opens at once.
+    /// the desktop picks, its dialog opens at once. The one of Windows, when
+    /// the user wants that, comes after the picker's choices.
     fn pick(&mut self, change: bool, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.shared.as_ref().filter(|_| change);
-        let mut choice =
-            before.map_or_else(|| ShareChoice::of(&self.actions.store()), |s| s.choice);
-        if let Some(source) = self.actions.desktop_picks() {
+        let store = self.actions.store();
+        let mut choice = before.map_or_else(|| ShareChoice::of(&store), |s| s.choice);
+        let only = self.actions.desktop_picks(false);
+        let wanted = store.get(registry::SHARE_WINDOWS_PICKER) == Some(SettingValue::Bool(true));
+        let asks = only.or_else(|| wanted.then(|| self.actions.desktop_picks(true))?);
+        if asks.is_some() {
             // It would be all of this computer's sound: only when the user
-            // says so, on the card.
-            choice.sound &= before.is_some();
+            // says so.
+            let all = |s: &Shared| matches!(s.share.source, ScreenSource::Desktop { .. });
+            choice.sound &= before.is_some_and(all);
+        }
+        if let Some(source) = asks.filter(|_| only.is_some() || change) {
             self.close_card(cx);
             self.share(source, SharedString::default(), choice, cx);
             return;
@@ -204,7 +252,7 @@ impl ScreenShares {
         let back = self.card.as_ref().map(|c| c.2.clone());
         let back = back.and_then(|card| card.update(cx, |c, _| c.back()));
         let picker = cx.new(|cx| {
-            let mut picker = SharePicker::new(models, actions, shares, (choice, source), cx);
+            let mut picker = SharePicker::new(models, actions, shares, (choice, source, asks), cx);
             picker.open(back, window, cx);
             picker
         });
@@ -220,7 +268,9 @@ impl ScreenShares {
     }
 
     fn close_card(&mut self, cx: &mut Context<Self>) {
-        if self.card.take().is_some() {
+        if let Some((place, ..)) = self.card.take() {
+            let button = self.button(place).clone();
+            button.update(cx, |b, cx| b.set_open(false, cx));
             cx.notify();
         }
     }
@@ -300,7 +350,8 @@ struct Segment<T> {
     note: Option<SharedString>,
 }
 
-/// A row of choices of which one is picked.
+/// A row of choices of which one is picked, in the look of `.vw-quality` in
+/// J3vb/OwnCord (AGPL-3.0) `Client/src/styles/app/voice-widget.css`.
 fn segments<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: Vec<Segment<T>>,
@@ -315,45 +366,48 @@ fn segments<T: Copy + PartialEq + 'static>(
         let (on, pick) = (option.value == now, Rc::clone(&pick));
         owncord_ui::pressable(div().id(ElementId::from((id, i))), cx)
             .debug_selector(move || format!("{id}-{i}"))
-            .relative()
             .flex_1()
             .min_w_0()
+            .px(px(2.))
             .py(px(5.))
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .text_center()
+            .rounded(t.radius.sm)
             .cursor_pointer()
-            .when(i > 0, |d| d.border_l_1().border_color(c.border_strong))
-            .bg(if on { c.bg_active } else { c.bg_input })
-            .hover(move |s| s.bg(c.bg_active))
-            .text_color(if on { c.header_primary } else { c.text_muted })
-            .child(
-                div()
-                    .text_size(t.text.sm)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(option.name),
+            .map(|d| {
+                if on {
+                    d.bg(c.accent)
+                        .text_color(c.on_accent)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                } else {
+                    d.text_color(c.text_muted)
+                        .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
+                }
+            })
+            .child(option.name)
+            .children(
+                option
+                    .note
+                    .map(|note| div().text_size(t.text.xxs).child(note)),
             )
-            .children(option.note.map(|note| {
-                div()
-                    .text_size(t.text.between(11.))
-                    .text_color(c.text_muted)
-                    .child(note)
-            }))
-            .when(on, |d| d.child(crate::view::top_bar::in_use(cx)))
             .on_click(move |_, _, cx| pick(option.value, cx))
     });
     div()
         .flex()
+        .gap(px(3.))
+        .p(px(3.))
         .rounded(t.radius.sm)
         .border_1()
-        .border_color(c.border_strong)
-        .overflow_hidden()
+        .border_color(c.border)
+        .bg(c.bg_tertiary)
+        .text_size(t.text.xs)
         .children(cells)
 }
 
-fn words(key: Key) -> SharedString {
+pub(crate) fn words(key: Key) -> SharedString {
     Text::new(key).resolve()
 }
 

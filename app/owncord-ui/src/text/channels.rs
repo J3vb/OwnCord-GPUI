@@ -6,7 +6,7 @@ keys! {
     /// On the lock of a channel that not everyone sees (UI-174).
     ChannelPrivate = "Private channel";
     /// The top bar's pin button (UI-29).
-    PinsToggle = "Pinned messages";
+    PinsToggle = "Pins";
     /// The pins panel's title.
     PinsTitle = "Pinned messages";
     /// The pins panel's close button.
@@ -32,7 +32,7 @@ keys! {
     /// The first page of the archived threads.
     ThreadsShowArchived = "Show archived threads";
     /// The top bar's Media button (UI-98).
-    MediaLabel = "Channel media";
+    MediaLabel = "Media and files";
     /// The window's title.
     MediaTitle = "Media";
     /// The window's close button.
@@ -51,6 +51,8 @@ keys! {
     MediaMonth = "Month";
     /// Files from everyone.
     MediaAnyone = "Anyone";
+    /// The search over the people who may have posted them.
+    MediaFindPerson = "Find a person";
     /// The order.
     MediaNewest = "Newest first";
     /// The order, the other way.

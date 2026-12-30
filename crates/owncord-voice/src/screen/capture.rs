@@ -245,6 +245,11 @@ impl ScreenCapture {
         }
     }
 
+    /// What it gives; `None` when it never began.
+    pub(crate) fn output(&self) -> Option<Output> {
+        self.request.map(|request| request.output)
+    }
+
     /// The user did not answer the desktop's own dialog yet.
     pub(crate) fn asks(&self) -> bool {
         let portal = |r: &Request| matches!(r.source, SourceId::Portal { .. });
@@ -299,6 +304,11 @@ impl ScreenCapture {
         if let Some(drive) = &self.drive {
             drive.begin_again();
         }
+    }
+
+    /// How many pictures it gave so far.
+    pub(crate) fn given(&self) -> u64 {
+        self.outlets.given()
     }
 
     /// Black goes out, unless this capture gave a picture already.

@@ -26,6 +26,20 @@ pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
     os::restrict_to_owner(path)
 }
 
+/// [`restrict_to_owner`], unless `path` is already exactly as that leaves
+/// it. For a folder that is used again: setting its permissions anew makes
+/// Windows visit everything in it.
+///
+/// # Errors
+///
+/// As [`restrict_to_owner`].
+pub fn keep_to_owner(path: &Path) -> io::Result<()> {
+    if os::is_restricted(path).unwrap_or(false) {
+        return Ok(());
+    }
+    os::restrict_to_owner(path)
+}
+
 /// Whether `path` is accessible to the current user only, as
 /// [`restrict_to_owner`] leaves it.
 ///
@@ -81,6 +95,10 @@ mod tests {
         restrict_to_owner(&sub).unwrap();
         assert!(is_owner_only(&file).unwrap());
         assert!(is_owner_only(&sub).unwrap());
+        // What was just restricted reads as such, or a folder would be set
+        // again at each start.
+        assert!(os::is_restricted(&file).unwrap());
+        assert!(os::is_restricted(&sub).unwrap());
         // Still usable by the owner.
         std::fs::write(&file, b"{\"v\":1}").unwrap();
         std::fs::write(sub.join("x"), b"1").unwrap();
@@ -97,6 +115,44 @@ mod tests {
         assert!(!is_owner_only(&file).unwrap());
     }
 
+    /// Edge case: a folder others may read, and one its owner cannot fully
+    /// use, are both set right.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_other_permissions_is_restricted_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new();
+        for other in [0o755, 0o500] {
+            let mode = std::fs::Permissions::from_mode(other);
+            std::fs::set_permissions(dir.path(), mode).unwrap();
+            keep_to_owner(dir.path()).unwrap();
+            let now = std::fs::metadata(dir.path()).unwrap().permissions();
+            assert_eq!(now.mode() & 0o7777, 0o700, "{other:o}");
+        }
+    }
+
+    /// Setting the permissions moves a folder's change time, so a second
+    /// call that leaves it alone does not.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_already_restricted_is_left_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let (dir, clock) = (Scratch::new(), Scratch::new());
+        let changed = |path: &Path| {
+            let meta = std::fs::metadata(path).unwrap();
+            (meta.ctime(), meta.ctime_nsec())
+        };
+        keep_to_owner(dir.path()).unwrap();
+        let before = changed(dir.path());
+        // The file system's clock moves in steps.
+        let file = clock.path().join("now");
+        while std::fs::write(&file, b"x").is_err() || changed(&file) <= before {
+            std::thread::yield_now();
+        }
+        keep_to_owner(dir.path()).unwrap();
+        assert_eq!(changed(dir.path()), before);
+    }
+
     #[cfg(unix)]
     #[test]
     fn symbolic_links_are_refused_and_the_target_is_untouched() {
@@ -108,6 +164,7 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(restrict_to_owner(&link).is_err());
+        assert!(keep_to_owner(&link).is_err());
         assert!(is_owner_only(&link).is_err());
         let mode = std::fs::metadata(&target).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o644);
@@ -117,6 +174,7 @@ mod tests {
     fn missing_path_is_an_error() {
         let dir = Scratch::new();
         assert!(restrict_to_owner(&dir.path().join("absent")).is_err());
+        assert!(keep_to_owner(&dir.path().join("absent")).is_err());
         assert!(is_owner_only(&dir.path().join("absent")).is_err());
     }
 }

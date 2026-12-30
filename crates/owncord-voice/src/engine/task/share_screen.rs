@@ -152,7 +152,7 @@ impl EngineTask {
             });
         let mut output = self.pick_way(allowed.as_ref(), now);
         let mut capture = self.screen.run(allowed.as_ref(), output, unseen, now);
-        if output == Output::Video && !self.screen.makes_video() {
+        if output == Output::Video && !self.screen.makes_video(None) {
             // The graphics card said so just now.
             self.screen.kept = None;
             output = self.pick_way(allowed.as_ref(), now);
@@ -162,11 +162,15 @@ impl EngineTask {
             capture.rest(rests);
         }
         if let Some(call) = self.call.as_mut() {
-            if let Some(kept) = self.screen.kept.take()
+            if let Some((kept, declined)) = self.screen.kept.take()
                 && let Some(picked) = call.screen.share.replace(kept)
             {
                 let (picked, kept) = (picked.source, kept.source);
-                let error = VoiceError::ScreenShareKept { picked, kept };
+                let error = VoiceError::ScreenShareKept {
+                    picked,
+                    kept,
+                    declined,
+                };
                 out.push(VoiceOutputKind::Error(error));
             }
             let failed = match capture {
@@ -216,7 +220,7 @@ impl EngineTask {
     /// Picks what `share` is sent in and who makes that; what the capture is
     /// to give for it.
     fn pick_way(&mut self, share: Option<&ScreenShare>, now: Instant) -> Output {
-        let video = self.screen.makes_video();
+        let video = self.screen.makes_video(share);
         let Some(call) = self.call.as_mut() else {
             return Output::Pictures;
         };
@@ -240,7 +244,7 @@ impl EngineTask {
         let Some(call) = self.call.as_mut() else {
             return;
         };
-        let budget = budget(call.video.cap, Own::Screen, call.camera.on);
+        let budget = budget(call.video.rules.cap, Own::Screen, call.camera.on);
         let share = call.screen.share;
         let wanted = share.zip(call.screen.way);
         if let (Some((share, _)), Some(capture)) = (&wanted, self.screen.shown_mut()) {

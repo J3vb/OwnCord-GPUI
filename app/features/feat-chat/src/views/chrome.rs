@@ -1,12 +1,11 @@
 //! The top bar and the bottom bar of option D (section 10.1).
 //!
-//! The server tabs follow `docs/design/UI-08.md` (shrink to icons, then a
-//! `+N` menu); the search field is UI-09 (`super::search`). The DM tabs and
-//! the Direct button are `super::direct` (UI-12).
+//! The first row of the top bar is `top_bar`, the server tabs under it are
+//! `server_tabs` (UI-08). The DM tabs and the Direct button are
+//! `super::direct` (UI-12).
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyView, App, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -14,85 +13,21 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
-use owncord_ui::chrome::{TopBar, TopBarControl as _};
-use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
+use owncord_ui::kit::{IconName, tooltip};
 use owncord_ui::play_on_hover;
-use owncord_ui::streamer;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
-use owncord_ui::{
-    Button, Ground, Key, ServerFace, Text, Theme, ThemeTokens, name_tooltip, name_width,
-};
-use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
+use owncord_ui::{Button, Key, Text, Theme, ThemeTokens, name_tooltip, name_width};
 
-use super::dm_bar::{probe, width_probe};
+use super::dm_bar::probe;
 use super::own_face::{own_name, own_picture};
 use super::own_status::status_menu;
-use super::server_away;
-use super::server_folders::{
-    FolderLook, all_mentions, folder_extra, folder_name, folder_row, folder_tab, movable, tab_slots,
-};
-use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
-use super::tabs::{Fitted, TabMode, TabSizes, fit_tabs};
-use crate::actions::ToggleMembers;
-
-fn badge_text(badge: ConnectionBadge) -> Key {
-    match badge {
-        ConnectionBadge::Connected => Key::Connected,
-        ConnectionBadge::Connecting | ConnectionBadge::NeedsCertificate => Key::Connecting,
-        ConnectionBadge::Reconnecting => Key::Reconnecting,
-        ConnectionBadge::Ended => Key::SignedOut,
-        ConnectionBadge::Offline => Key::Offline,
-    }
-}
-
-use more_tabs::more_tabs;
 
 mod more_tabs;
+pub(super) mod server_tabs;
+mod top_bar;
 
-/// Sizes of the server tabs (UI-08).
-const TAB_ICON: f32 = 20.;
-const TAB_PAD: f32 = 10.;
-const TAB_GAP: f32 = 4.;
-const TAB_NAME_MAX: f32 = 160.;
-/// The + button after the tabs.
-const TAB_ADD: f32 = 32.;
-const TAB_SIZES: TabSizes = TabSizes {
-    icon: TAB_ICON + 2. * TAB_PAD,
-    more: 44.,
-    gap: TAB_GAP,
-};
-
-/// The width of a tab with a name `text` wide, but for its icon.
-fn tab_width(text: f32, mentions: u32) -> f32 {
-    // The pill: 8 px gap, 16 px wide for one digit, wider for "42" or "99+".
-    let badge = match mentions {
-        0 => 0.,
-        1..=9 => 24.,
-        10..=99 => 30.,
-        _ => 38.,
-    };
-    8. + text.min(TAB_NAME_MAX) + badge + 2. * TAB_PAD
-}
-
-/// The width left for the active tab when the others gave way to it;
-/// `None` while every tab fits whole or nothing was measured yet.
-fn active_room(fitted: &Fitted, room: f32) -> Option<f32> {
-    let full = |m: &&Option<TabMode>| **m == Some(TabMode::Full);
-    if room <= 0. || fitted.modes.iter().filter(full).count() != 1 {
-        return None;
-    }
-    let mut left = room;
-    for mode in &fitted.modes {
-        if *mode == Some(TabMode::Icon) {
-            left -= TAB_SIZES.icon + TAB_GAP;
-        }
-    }
-    if !fitted.overflow().is_empty() {
-        left -= TAB_SIZES.more + TAB_GAP;
-    }
-    Some(left.max(TAB_SIZES.icon))
-}
+pub(super) use top_bar::{lamp, sidebar_menu, small, top_bar};
 
 /// Opens `session`'s server.
 pub(super) fn open_server(
@@ -112,389 +47,6 @@ pub(super) fn open_server(
             cx.notify();
         }
     });
-}
-
-/// The server tabs: they fit the width the bar had at the last frame.
-fn server_tabs(
-    shell: &ServerShell,
-    window: &mut Window,
-    cx: &mut Context<ServerShell>,
-) -> impl IntoElement + use<> {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let servers = shell.models.read(cx).servers.read(cx).clone();
-    let entries = servers.entries();
-    let active_key = servers.active().map(|e| e.key.clone());
-    let active = entries
-        .iter()
-        .position(|e| Some(&e.key) == active_key.as_ref());
-    let slots = tab_slots(shell.models.read(cx), cx);
-    let mentions = |slot: &TabSlot| -> u32 {
-        let inside = slot.servers().iter().filter_map(|i| entries.get(*i));
-        all_mentions(inside.map(|e| e.mentions))
-    };
-    let name_of = |at: usize| SharedString::from(entries[at].name.to_string());
-    let names: Vec<f32> = slots
-        .iter()
-        .map(|slot| {
-            let name = match slot {
-                TabSlot::Server(at) => name_of(*at),
-                TabSlot::Folder(f) => folder_name(f),
-            };
-            let weight = window.text_style().font_weight;
-            f32::from(name_width(&name, t.text.md, weight, window))
-        })
-        .collect();
-    let widths: Vec<f32> = (slots.iter().zip(&names))
-        .map(|(slot, name)| {
-            let faces = match slot {
-                TabSlot::Server(_) => TAB_ICON,
-                TabSlot::Folder(f) => folder_extra(f, entries, active_key.as_ref()),
-            };
-            faces + tab_width(*name, mentions(slot))
-        })
-        .collect();
-    let room = shell.tabs_width.get() - TAB_ADD - TAB_GAP;
-    let active_slot = active.and_then(|a| slots.iter().position(|s| s.servers().contains(&a)));
-    let fitted = fit_tabs(room, &widths, active_slot, TAB_SIZES);
-    let active_max = active_room(&fitted, room);
-    let me = cx.entity().downgrade();
-    let add = add_button(shell, cx);
-    let keys = &shell.server_tabs;
-    keys.begin();
-    let mut tabs = Vec::new();
-    for (at, slot) in slots.iter().enumerate() {
-        let Some(mode) = fitted.modes.get(at).copied().flatten() else {
-            continue;
-        };
-        let narrowed = active_max.filter(|_| Some(at) == active_slot);
-        let cut = mode == TabMode::Icon
-            || names[at] > TAB_NAME_MAX
-            || narrowed.is_some_and(|max| max < widths[at]);
-        let i = match slot {
-            TabSlot::Server(i) => *i,
-            TabSlot::Folder(folder) => {
-                let width = match mode {
-                    TabMode::Full if Some(at) == active_slot => {
-                        active_max.map_or(widths[at], |max| max.min(widths[at]))
-                    }
-                    TabMode::Full => widths[at],
-                    TabMode::Icon => TAB_SIZES.icon,
-                };
-                let look = FolderLook {
-                    mode,
-                    width,
-                    active,
-                    cut,
-                };
-                tabs.push(folder_tab(shell, folder, &look, cx));
-                continue;
-            }
-        };
-        let e = &entries[i];
-        let is_active = Some(i) == active;
-        let name = name_of(i);
-        let away = server_away::sign(e, active_key.as_ref());
-        let group = SharedString::from(format!("server-tab-{i}"));
-        let ground = Ground::new(if is_active {
-            c.bg_primary
-        } else {
-            c.bg_tertiary
-        });
-        let ground = if is_active {
-            ground
-        } else {
-            ground.hover(group.clone(), c.bg_hover)
-        };
-        let (models, session) = (shell.models.clone(), e.session);
-        let key = e.key.to_string();
-        let tab = (keys.row(key, cx).on(div().id(("server-tab", i)), cx))
-            .debug_selector(move || format!("server-tab-{i}"))
-            .top_bar_control()
-            .group(group)
-            .relative()
-            .h_full()
-            .px(px(TAB_PAD))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_size(t.text.md)
-            .cursor_pointer()
-            .map(|d| {
-                if is_active {
-                    // Keeps its name, cut when there is no room for it.
-                    d.when_some(active_max, |d, w| d.max_w(px(w)))
-                        .bg(c.bg_primary)
-                        .text_color(c.header_primary)
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(2.))
-                                .bg(c.accent),
-                        )
-                } else {
-                    let (text, over) = match away {
-                        Some(_) => (c.text_faint, c.text_muted),
-                        None => (c.text_muted, c.text_normal),
-                    };
-                    d.text_color(text)
-                        .hover(move |s| s.bg(c.bg_hover).text_color(over))
-                }
-            })
-            .when_some(session.filter(|_| !is_active), |d, s| {
-                d.on_click(move |_, _, cx| open_server(&models, s, cx))
-            })
-            .child(
-                ServerFace {
-                    key: e.key.to_string().into(),
-                    name: name.clone(),
-                    size: TAB_ICON,
-                    unread: e.unread && e.mentions == 0,
-                    away,
-                }
-                .draw(&ground, cx),
-            )
-            .map(|d| match mode {
-                TabMode::Full => d
-                    .child(
-                        div()
-                            .min_w_0()
-                            .max_w(px(TAB_NAME_MAX))
-                            .truncate()
-                            .child(streamer::server_name(&e.key, name.clone(), cx)),
-                    )
-                    .when(e.mentions > 0, |d| d.child(mention_pill(e.mentions, cx))),
-                TabMode::Icon => d.when(e.mentions > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(4.))
-                            .right(px(2.))
-                            .child(mention_pill(e.mentions, cx)),
-                    )
-                }),
-            })
-            .when(cut || away.is_some(), |d| {
-                let why = away.map(|_| server_away::why(e, cx));
-                let name = streamer::server_text(&e.key, &e.name, cx);
-                d.tooltip(name_tooltip(name, why))
-            });
-        let key = SharedString::from(e.key.to_string());
-        let item = TabItem::Server(Arc::clone(&e.key));
-        let tab = movable(tab, item, key, name, shell, cx);
-        let Some(session) = session else {
-            tabs.push(tab.into_any_element());
-            continue;
-        };
-        // A right click on a tab: its server's menu (UI-49).
-        let (models, chat, me) = (shell.models.clone(), Rc::clone(&shell.chat), me.clone());
-        tabs.push(
-            context_menu(tab, move |cx| tab_items(&models, &chat, &me, session, cx))
-                .into_any_element(),
-        );
-    }
-    let more = more_tabs(shell, &slots, entries, fitted.overflow(), cx);
-    let shown = active_slot.map(|at| match &slots[at] {
-        TabSlot::Server(i) => entries[*i].key.to_string().into(),
-        TabSlot::Folder(folder) => folder_row(folder.id),
-    });
-    keys.end(shown.as_ref());
-    div()
-        .id("server-tabs")
-        .on_key_down(cx.listener(|this, ev, window, cx| {
-            if this.server_tabs.on_key(ev, window, cx) {
-                cx.stop_propagation();
-            }
-        }))
-        .debug_selector(|| "server-tabs".into())
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .flex()
-        .items_center()
-        .gap(px(TAB_GAP))
-        .overflow_hidden()
-        .child(width_probe(Rc::clone(&shell.tabs_width)))
-        .children(tabs)
-        .children(more)
-        .child(add)
-}
-
-/// The merged top bar: server tabs, search, state, member toggle; the window
-/// buttons come from the kit's title bar.
-pub fn top_bar(
-    shell: &ServerShell,
-    window: &mut Window,
-    cx: &mut Context<ServerShell>,
-) -> impl IntoElement + use<> {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let servers = shell.models.read(cx).servers.read(cx).clone();
-    let active = servers.active().cloned();
-    let ended = active.as_ref().is_some_and(|e| e.ended.is_some());
-    let badge = active
-        .as_ref()
-        .map_or(ConnectionBadge::Offline, |e| e.badge);
-    let dot = c.sign(match badge {
-        ConnectionBadge::Connected => c.green,
-        ConnectionBadge::Offline | ConnectionBadge::Ended => c.text_faint,
-        _ => c.yellow,
-    });
-    let tabs = server_tabs(shell, window, cx);
-    let narrow = ServerShell::fold(window) == Fold::Narrow;
-    // The column shows the other person beside a 1:1 direct message.
-    let toggle = if shell.dm_partner(cx).is_some() {
-        Key::PersonPanelToggle
-    } else {
-        Key::MemberListToggle
-    };
-    let me = cx.entity().downgrade();
-    let menu = cx.entity().downgrade();
-    let bar = TopBar::new()
-        .h(t.layout.top_bar_height)
-        .bg(c.bg_tertiary)
-        .border_color(c.bg_tertiary)
-        .child(
-            div()
-                .flex_1()
-                // The kit's bar takes its least width from what this holds;
-                // a fixed width of 0 lets the tabs give way in a small
-                // window instead of pushing the buttons out of it.
-                .w_0()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap(t.space.s4)
-                .when(narrow, |d| {
-                    d.child(
-                        div()
-                            .debug_selector(|| "sidebar-menu".into())
-                            .top_bar_control()
-                            .child(
-                                Button::icon(
-                                    "sidebar-menu",
-                                    IconName::Menu,
-                                    Text::new(Key::ChannelsMenu),
-                                )
-                                .on_click(move |_, cx| {
-                                    menu.update(cx, |s, cx| s.toggle_sidebar(cx)).ok();
-                                }),
-                            ),
-                    )
-                })
-                .child(tabs),
-        )
-        .child(super::search::search_field(shell, window, cx))
-        .children(owncord_ui::chrome::in_top_bar(cx))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(t.space.s3)
-                .pr(t.space.s2)
-                // Only while the chat is connected, as the current client.
-                .when(badge == ConnectionBadge::Connected, |d| {
-                    d.child(shell.ping.clone())
-                })
-                .child(
-                    div()
-                        .id("connection-state")
-                        .flex()
-                        .items_center()
-                        .gap(t.space.s2)
-                        .text_size(t.text.sm)
-                        .text_color(c.text_muted)
-                        .child(div().size(px(8.)).rounded_full().bg(dot))
-                        // A narrow window needs the room for the tab; the
-                        // ping beside it says "connected" there.
-                        .when(!narrow || badge != ConnectionBadge::Connected, |d| {
-                            d.child(Text::new(badge_text(badge)).resolve())
-                        }),
-                )
-                .when(shell.open.is_some() && !ended, |d| {
-                    d.child(popout_buttons(shell, cx))
-                })
-                .when(!ended, |d| {
-                    d.child(
-                        div()
-                            .debug_selector(|| "toggle-members".into())
-                            .top_bar_control()
-                            .child(
-                                Button::icon("toggle-members", IconName::Users, Text::new(toggle))
-                                    .on_click(move |window, cx| {
-                                        me.update(cx, |s, cx| {
-                                            s.toggle_members(&ToggleMembers, window, cx)
-                                        })
-                                        .ok();
-                                    }),
-                            ),
-                    )
-                }),
-        );
-    div()
-        .flex_none()
-        .debug_selector(|| "top-bar".into())
-        .child(bar)
-}
-
-/// The buttons that open the channel's pop-outs (UI-80) and its media window
-/// (UI-98). The Threads button is there only where the channel has threads.
-fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoElement + use<> {
-    let nav = shell.models.read(cx).navigator.read(cx);
-    let me = cx.entity().downgrade();
-    let button = |popout: Popout, id: &'static str, icon: IconName, label: Key| {
-        let me = cx.entity().downgrade();
-        div()
-            .debug_selector(move || id.into())
-            .top_bar_control()
-            .child(
-                Button::icon(id, icon, Text::new(label))
-                    .selected(nav.popout_channel(popout).is_some())
-                    .on_click(move |window, cx| {
-                        me.update(cx, |s, cx| s.toggle_popout(popout, window, cx))
-                            .ok();
-                    }),
-            )
-    };
-    div()
-        .relative()
-        .flex()
-        .items_center()
-        .gap(Theme::of(cx).space.s3)
-        .child(probe(Rc::clone(&shell.popout_buttons)))
-        .when(shell.offers_threads(cx), |d| {
-            d.child(button(
-                Popout::Threads,
-                "toggle-threads",
-                IconName::MessageSquare,
-                Key::ThreadsTitle,
-            ))
-        })
-        .when(!shell.asks_age(), |d| {
-            d.child(
-                div()
-                    .debug_selector(|| "toggle-media".into())
-                    .top_bar_control()
-                    .child(
-                        Button::icon("toggle-media", IconName::Image, Text::new(Key::MediaLabel))
-                            .selected(shell.open_media().is_some())
-                            .on_click(move |window, cx| {
-                                me.update(cx, |s, cx| s.toggle_media(window, cx)).ok();
-                            }),
-                    ),
-            )
-            .child(button(
-                Popout::Pins,
-                "toggle-pins",
-                IconName::Pin,
-                Key::PinsToggle,
-            ))
-        })
 }
 
 /// What hovering over the user bar says: the `name` too when it, `wide` as it
@@ -525,7 +77,8 @@ pub(super) fn own_lines(name: SharedString, line: SharedString, t: &ThemeTokens)
         .child(
             div()
                 .truncate()
-                .text_size(t.text.md)
+                .text_size(t.text.sm)
+                .line_height(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c.header_primary)
                 .child(name),
@@ -534,6 +87,7 @@ pub(super) fn own_lines(name: SharedString, line: SharedString, t: &ThemeTokens)
             div()
                 .truncate()
                 .text_size(t.text.xs)
+                .line_height(px(15.))
                 .text_color(c.text_muted)
                 .child(line),
         )
@@ -546,8 +100,16 @@ pub(super) fn own_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> [gp
     let me = cx.entity().downgrade();
     let (mute, deafen, settings) = (me.clone(), me.clone(), me);
     let buttons = shell.voice_buttons(cx);
-    let button =
-        |id: &'static str, icon: IconName, label: Key| Button::icon(id, icon, Text::new(label));
+    let red = Theme::of(cx).colors.red;
+    // Red while the user closed it, not when something else did.
+    let button = |id: &'static str, icon: IconName, label: Key| {
+        let button = Button::tool(id, icon, Text::new(label), (32., 18.), cx);
+        if matches!(label, Key::Unmute | Key::Undeafen) {
+            button.label_color(red)
+        } else {
+            button
+        }
+    };
     let mic = button("user-mute", buttons.mic.icon, buttons.mic.label)
         .disabled(buttons.mic.disabled)
         .on_click(move |_, cx| {
@@ -566,10 +128,39 @@ pub(super) fn own_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> [gp
         ("user-deafen", ears),
         ("user-settings", gear),
     ]
-    .map(|(name, button)| div().debug_selector(move || name.into()).child(button))
+    .map(|(name, button)| {
+        div()
+            .flex_none()
+            .debug_selector(move || name.into())
+            .child(button)
+    })
 }
 
-/// The bottom bar: the user bar under the sidebar, then the DM tabs and the
+/// The bottom bar without what stands in it.
+pub(super) fn bar_row(t: &ThemeTokens) -> gpui::Div {
+    div()
+        .h(t.layout.bottom_bar_height)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(t.layout.frame_gap)
+        .px(t.layout.frame_gap)
+}
+
+/// The place of the user at the start of that bar.
+pub(super) fn user_card() -> gpui::Div {
+    div()
+        .debug_selector(|| "user-bar".into())
+        .w(px(300.))
+        .min_w_0()
+        .h_full()
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+}
+
+/// The bottom bar: the user at the left, then the DM tabs and the
 /// Direct button (`super::direct`).
 pub fn bottom_bar(
     shell: &ServerShell,
@@ -585,30 +176,10 @@ pub fn bottom_bar(
     let wide = name_width(&user, t.text.md, FontWeight::SEMIBOLD, window);
     let room = Rc::default();
     let own = shell.own_presence(cx);
-    let card = |d: gpui::Div| {
-        d.h_full()
-            .rounded(t.radius.lg)
-            .bg(c.bg_secondary)
-            .border_1()
-            .border_color(c.border)
-    };
-    div()
-        .h(t.layout.bottom_bar_height)
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(t.space.s2)
-        .p(t.space.s2)
+    bar_row(&t)
         .child(owncord_ui::toast::above_here())
         .child(
-            card(div())
-                .debug_selector(|| "user-bar".into())
-                .w(t.layout.sidebar_width)
-                .flex_none()
-                .px(t.space.s2)
-                .flex()
-                .items_center()
-                .gap(t.space.s2)
+            user_card()
                 .relative()
                 .child(
                     play_on_hover(
@@ -618,11 +189,11 @@ pub fn bottom_bar(
                     .debug_selector(|| "user-identity".into())
                     .flex_1()
                     .min_w_0()
-                    .h_full()
+                    .h(px(40.))
                     .flex()
                     .items_center()
-                    .gap(t.space.s2)
-                    .px(t.space.s1)
+                    .gap(px(8.))
+                    .px(px(4.))
                     .rounded(t.radius.sm)
                     .cursor_pointer()
                     .hover(move |s| s.bg(c.bg_hover))

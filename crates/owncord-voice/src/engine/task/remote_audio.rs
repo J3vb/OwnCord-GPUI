@@ -9,6 +9,7 @@ use owncord_proto::UserId;
 use owncord_voice_api::VoiceOutputKind;
 use tokio::task::AbortHandle;
 
+use super::super::unheard::{Heard, Unheard};
 use super::{Call, EngineTask, Media, Mic};
 use crate::audio::{AudioEvent, AudioIo, MediaEvent, PeerFeed, PeerKey, Sound};
 use crate::room::{PcmStream, RemoteAudio};
@@ -30,6 +31,7 @@ pub(super) struct LiveAudio {
     /// back by then.
     pub(super) revoked: bool,
     pub(super) tracks: HashMap<Arc<str>, Track>,
+    pub(super) unheard: Box<Unheard>,
 }
 
 impl LiveAudio {
@@ -49,8 +51,9 @@ impl LiveAudio {
 }
 
 /// Copies one remote track's decoded audio into its playout ring.
-pub(super) async fn read_track(mut pcm: PcmStream, mut feed: PeerFeed) {
+pub(super) async fn read_track(mut pcm: PcmStream, mut feed: PeerFeed, heard: Heard) {
     while let Some(samples) = pcm.next().await {
+        heard.note(&samples);
         // A full ring (nothing playing) drops what does not fit.
         feed.push(&samples);
     }
@@ -116,7 +119,8 @@ impl EngineTask {
             user: Some(user),
             sound,
         });
-        let reader = self.readers.spawn(read_track(pcm, feed));
+        let heard = audio.unheard.person(user);
+        let reader = self.readers.spawn(read_track(pcm, feed, heard));
         audio.tracks.insert(
             sid,
             Track {

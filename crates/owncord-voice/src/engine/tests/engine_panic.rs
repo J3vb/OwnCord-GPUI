@@ -32,7 +32,8 @@ impl AudioIo for Faulty {
     }
     fn set_deafened(&self, _: bool) {}
     fn set_volume(&self, _: UserId, _: Sound, _: owncord_voice_api::PeerVolume) {}
-    fn watch_microphone(&self, on: bool) {
+    fn preview_microphone(&self, what: MicPreview) {
+        let on = what != MicPreview::Off;
         self.watched.fetch_add(usize::from(on), Ordering::SeqCst);
         assert!(!on, "audio device failure");
     }
@@ -165,7 +166,7 @@ async fn a_fault_that_lasts_does_not_keep_the_engine_busy() {
     let audio = Arc::new(Faulty::default());
     let h = Harness::with_audio(audio.clone());
     for _ in 0..5 {
-        h.submit(VoiceDirective::WatchMicrophone(true));
+        h.submit(VoiceDirective::PreviewMicrophone(MicPreview::Level));
     }
     let failures = || audio.watched.load(Ordering::SeqCst);
     h.settle().await;

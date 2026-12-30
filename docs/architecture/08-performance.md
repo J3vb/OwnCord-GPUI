@@ -59,7 +59,9 @@
   for any more (D-575), decode to display size,
   byte-weighted `quick_cache` caches with pinning of visible entries
   (thumbnails 96 MB, avatars 16 MB, emoji 16 MB, global ceiling 160 MB, halved
-  under memory pressure or when minimised).
+  under memory pressure or when minimised). Beside it the broker keeps the
+  files of other sites it fetched, 24 MB at most and a few minutes after their
+  last use (D-562).
 - **Startup.** Phase 0 runtime and window (<= 120 ms), phase 1 skeleton from
   the local snapshot (<= 150 ms), phase 2 cached structure (<= 250 ms), phase 3
   keychain read and network, phase 4 lazy subsystems (voice stack, emoji data,
@@ -75,5 +77,5 @@
   own `FrameTiming` (draw start and end, per-phase time) read through
   `FrameTimingCollector`, so we keep no frame recorder of our own. The `Perf`
   workflow runs it under Xvfb and lavapipe nightly and on PRs that touch what it
-  measures, and fails above a CPU-side draw p99 of 6 ms nightly and 8 ms on a
-  PR (D-460).
+  measures, and fails above a CPU-side draw p99 of 8 ms on a PR (D-460), and
+  nightly of twice what a fixed scene takes on the same machine (D-594).

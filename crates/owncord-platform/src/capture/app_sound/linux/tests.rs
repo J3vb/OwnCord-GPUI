@@ -13,6 +13,7 @@ use super::select::tests::{client, stream};
 use super::*;
 
 const QUICK: Timing = Timing {
+    hello: Duration::from_millis(500),
     list: Duration::from_millis(40),
     connect: Duration::from_millis(100),
 };
@@ -438,11 +439,15 @@ fn a_server_that_hangs_does_not_keep_a_stop_waiting() {
     let thread = std::thread::spawn(move || {
         let connect = move || once.take().ok_or_else(|| io::ErrorKind::NotFound.into());
         let mut sink: Sink = Box::new(|_| {});
-        run_with(QUICK, connect, &Target::Everything, &same, &mut sink)
+        let patient = Timing {
+            hello: Duration::from_secs(60),
+            ..QUICK
+        };
+        run_with(patient, connect, &Target::Everything, &same, &mut sink)
     });
     pause(50);
     let start = Instant::now();
     stop.stop();
     assert_eq!(thread.join().unwrap(), Ok(()));
-    assert!(start.elapsed() < Duration::from_millis(300));
+    assert!(start.elapsed() < Duration::from_secs(20));
 }

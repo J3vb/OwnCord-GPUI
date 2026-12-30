@@ -44,6 +44,7 @@ pub use dms::{DmDiff, DmState, unread_of};
 use gone::Gone;
 pub use jump::{AroundOutcome, JumpStart};
 pub use members::{Members, ReadyMembers};
+pub use messages::Arrival;
 pub use pages::{PageDir, PageOutcome, PageTicket};
 pub use reactions::RecheckTicket;
 pub use read_state::{DmMarks, MARK_BATCH, MARK_INTERVAL, ReadPanes, ReadTracker};
@@ -213,6 +214,9 @@ pub struct DomainState {
     /// DMs that opened and whose counters wait for the list, each with the
     /// newest message heard of in it when the list was asked for.
     dms_uncounted: BTreeMap<ChannelId, Option<MessageId>>,
+    /// DMs whose unread count the deletes brought to nothing, and whether the
+    /// list was asked for since the last of those.
+    dms_in_doubt: BTreeMap<ChannelId, bool>,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
     page_seq: u64,

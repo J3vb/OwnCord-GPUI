@@ -2,6 +2,7 @@
 //! hidden window needs a thread that pumps messages, which GPUI's does, and
 //! it adds the icon again when Explorer restarts (`TaskbarCreated`).
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, Submenu};
@@ -32,6 +33,9 @@ pub struct WindowsTray {
     icon: OsIcon,
     /// The starting icon, shown again when a state has none.
     base: TrayIcon,
+    /// What it shows now. Each part that is set waits for Explorer, on the
+    /// thread that draws the window.
+    shown: RefCell<TrayState>,
 }
 
 impl std::fmt::Debug for WindowsTray {
@@ -79,25 +83,40 @@ impl WindowsTray {
         Ok(Self {
             icon,
             base: icon_copy,
+            shown: RefCell::new(TrayState {
+                icon: None,
+                ..state.clone()
+            }),
         })
     }
 
-    /// Replaces the tooltip, menu and icon (`state.icon`, else the starting one).
+    /// Shows `state` (`state.icon`, else the starting icon): the parts that
+    /// changed, and one that Windows refused before.
     ///
     /// # Errors
     ///
     /// When Windows refuses the change.
     pub fn update(&self, state: &TrayState) -> Result<(), TrayError> {
-        let shown = state.icon.as_ref().unwrap_or(&self.base);
-        let image = Icon::from_rgba(shown.rgba.clone(), shown.width, shown.height)
-            .map_err(|_| TrayError::BadIcon)?;
-        self.icon
-            .set_icon(Some(image))
-            .map_err(|e| TrayError::Unavailable(e.to_string()))?;
-        self.icon
-            .set_tooltip(Some(&state.tooltip))
-            .map_err(|e| TrayError::Unavailable(e.to_string()))?;
-        self.icon.set_menu(Some(Box::new(menu(state)?)));
+        let mut shown = self.shown.borrow_mut();
+        if shown.icon != state.icon {
+            let new = state.icon.as_ref().unwrap_or(&self.base);
+            let image = Icon::from_rgba(new.rgba.clone(), new.width, new.height)
+                .map_err(|_| TrayError::BadIcon)?;
+            self.icon
+                .set_icon(Some(image))
+                .map_err(|e| TrayError::Unavailable(e.to_string()))?;
+            shown.icon.clone_from(&state.icon);
+        }
+        if shown.tooltip != state.tooltip {
+            self.icon
+                .set_tooltip(Some(&state.tooltip))
+                .map_err(|e| TrayError::Unavailable(e.to_string()))?;
+            shown.tooltip.clone_from(&state.tooltip);
+        }
+        if shown.entries != state.entries {
+            self.icon.set_menu(Some(Box::new(menu(state)?)));
+            shown.entries.clone_from(&state.entries);
+        }
         Ok(())
     }
 }

@@ -11,12 +11,14 @@ use feat_voice_ui::share::problem_text as share_problem;
 use gpui::{App, Entity};
 use owncord_client::ClientHandle;
 use owncord_client::types::{
-    CallEnd, ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, SharedSound,
+    CallEnd, ChannelId, DeviceKind, DeviceReport, DeviceStatus, PeerTrust, SessionId, SharedSound,
     SoundShareProblem, UserId, VoiceError, VoiceNotice, VoiceRoomWarning, WsErrorCode,
 };
 use owncord_ui::errors::refusal;
+use owncord_ui::toast::withdraw;
+use owncord_ui::voice::person_name;
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{KeyReview, ViewModels};
 
 /// How long the warning about a nearly full room shows: it asks for a
 /// decision.
@@ -57,16 +59,39 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
             return;
         }
     }
+    if let VoiceNotice::Device(report) = notice
+        && matches!(
+            report.status,
+            DeviceStatus::Working | DeviceStatus::Switched
+        )
+    {
+        trouble_is_over(report.kind, cx);
+    }
     if let Some((kind, text)) = message(notice, models, cx) {
         let mut toast = Toast::new(kind, text);
-        // It stays until it is closed, also when a notification opens another
+        if let Some(review) = key_to_review(notice) {
+            let voice = models.read(cx).voice.downgrade();
+            toast = toast.action(Text::new(Key::VoiceReviewKey), move |_, cx| {
+                // The notice may stand in the call's window.
+                crate::window::main::bring_forward(cx);
+                let review = review.clone();
+                let asked = voice.update(cx, |v, cx| {
+                    v.review_key(review);
+                    cx.notify();
+                });
+                drop(asked);
+            });
+        }
+        // It stays until it is closed or the device works again, also when a notification opens another
         // server: the user may be away, or the PC only just awake. Trouble
         // with a device is about this PC, not about a server.
         if matches!(
             (notice, kind),
             (VoiceNotice::Device(_), ToastKind::Error)
                 | (
-                    VoiceNotice::EndedWhileAway { .. } | VoiceNotice::PeerKeyChanged { .. },
+                    VoiceNotice::EndedWhileAway { .. }
+                        | VoiceNotice::PeerKeyChanged { .. }
+                        | VoiceNotice::PeerBlocked { .. },
                     _
                 )
         ) {
@@ -100,6 +125,7 @@ fn goes_on(notice: &VoiceNotice) -> bool {
         | VoiceNotice::Device(_)
         | VoiceNotice::MicrophoneNotSent
         | VoiceNotice::PeerKeyChanged { .. }
+        | VoiceNotice::PeerBlocked { .. }
         | VoiceNotice::Camera(_)
         | VoiceNotice::CameraKept
         | VoiceNotice::CameraRefused { .. }
@@ -122,6 +148,7 @@ fn message(
     cx: &App,
 ) -> Option<(ToastKind, Text)> {
     use ToastKind::{Error, Info, Warning};
+    let named = |key, session: &SessionId, user| about(key, *session, user, models, cx);
     Some(match notice {
         VoiceNotice::JoinRefused { code, .. } => {
             let key = match code {
@@ -153,6 +180,14 @@ fn message(
         } => (Info, Text::new(Key::VoiceElsewhere)),
         VoiceNotice::Disconnected { end, .. } => (Error, Text::new(call_ended(*end))),
         VoiceNotice::EndedWhileAway { .. } => (Info, Text::new(Key::VoiceEndedAway)),
+        VoiceNotice::Failed {
+            session,
+            error: VoiceError::HolderRefused(peer),
+            ..
+        } => (Error, named(holder_refused(peer.trust), session, peer.user)),
+        VoiceNotice::PeerBlocked { session, peer } => {
+            (Warning, named(Key::VoicePeerBlocked, session, peer.user))
+        }
         VoiceNotice::Failed {
             error,
             was_connected,
@@ -208,13 +243,45 @@ fn message(
             (Error, Text::new(key))
         }
         VoiceNotice::PeerKeyChanged { session, user } => {
-            let name = models.read(cx).username(*session, *user, cx).map_or_else(
-                || Text::new(Key::VoiceUnknownMember).resolve(),
-                |n| UserText::new(n.to_string()).0,
-            );
-            let text = Text::new(Key::VoicePeerKeyChanged).arg("name", name);
-            (Warning, text)
+            (Warning, named(Key::VoicePeerKeyChanged, session, *user))
         }
+    })
+}
+
+/// Why a join ended by the key of whoever holds the call's.
+fn holder_refused(trust: PeerTrust) -> Key {
+    match trust {
+        PeerTrust::Blocked => Key::VoiceHolderBlocked,
+        PeerTrust::StoreFailed => Key::VoiceHolderUnknown,
+        _ => Key::VoiceHolderUnverified,
+    }
+}
+
+/// `key` with the name of `user`.
+fn about(
+    key: Key,
+    session: SessionId,
+    user: UserId,
+    models: &Entity<ViewModels>,
+    cx: &App,
+) -> Text {
+    Text::new(key).arg("name", person_name(session, user, models.read(cx), cx))
+}
+
+/// The key `notice` is about, when the user can trust it.
+fn key_to_review(notice: &VoiceNotice) -> Option<KeyReview> {
+    let (session, peer) = match notice {
+        VoiceNotice::PeerBlocked { session, peer }
+        | VoiceNotice::Failed {
+            session,
+            error: VoiceError::HolderRefused(peer),
+            ..
+        } => (*session, peer),
+        _ => return None,
+    };
+    (peer.trust == PeerTrust::Blocked && peer.key.is_some()).then(|| KeyReview {
+        session,
+        peer: peer.clone(),
     })
 }
 
@@ -268,6 +335,19 @@ fn moved(
             .arg("name", by.name.to_string())
             .arg("channel", channel),
         None => Text::new(Key::VoiceMoved).arg("channel", channel),
+    }
+}
+
+/// Takes back what was said about `kind`: one works again.
+fn trouble_is_over(kind: DeviceKind, cx: &mut App) {
+    for status in [
+        DeviceStatus::Missing,
+        DeviceStatus::Failed,
+        DeviceStatus::Refused,
+    ] {
+        if let Some((_, text)) = device(DeviceReport { kind, status }) {
+            withdraw(text, cx);
+        }
     }
 }
 

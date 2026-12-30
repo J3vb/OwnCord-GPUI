@@ -26,7 +26,8 @@ pub fn lists(stayed: &DeltaView, fresh: &DeltaView) -> Vec<String> {
         offline && !a.members.contains_key(id)
     };
     out.rows("members", &a.members, &b.members, never_seen, member);
-    out.rows("presence", &a.presence, &b.presence, never_seen, presence);
+    let ends = same_ends(&a.presence, &b.presence);
+    out.rows("presence", &ends, &b.presence, never_seen, presence);
     out.compare("roles", &a.roles, &b.roles);
     out.compare("timeouts", &a.timeouts, &b.timeouts);
     out.compare("blocked users", &a.blocks, &b.blocks);
@@ -170,8 +171,30 @@ fn member(m: &MemberRow) -> String {
     )
 }
 
-/// Without when the status ends, which the device keeps to itself. When the
-/// custom status does, the server knows to the second.
+/// How much later than the device that set it the server may let a custom
+/// status end: the time goes out in whole seconds, rounded up, and counts from
+/// when the server has it.
+const END_SLACK_MS: i64 = 3_000;
+
+/// `stayed`, with the end of a custom status as `fresh` has it where the two
+/// differ by no more than that.
+fn same_ends(
+    stayed: &BTreeMap<UserId, Arc<PresenceRow>>,
+    fresh: &BTreeMap<UserId, Arc<PresenceRow>>,
+) -> BTreeMap<UserId, Arc<PresenceRow>> {
+    let mut rows = stayed.clone();
+    for (id, row) in &mut rows {
+        let theirs = fresh.get(id).and_then(|p| p.custom_until_ms);
+        if let (Some(mine), Some(theirs)) = (row.custom_until_ms, theirs)
+            && (0..=END_SLACK_MS).contains(&(theirs - mine))
+        {
+            Arc::make_mut(row).custom_until_ms = Some(theirs);
+        }
+    }
+    rows
+}
+
+/// Without when the status ends, which the device keeps to itself.
 fn presence(p: &PresenceRow) -> String {
     let ends = p.custom_until_ms.map(|ms| ms / 1000);
     format!(
@@ -233,4 +256,30 @@ fn message(m: &MessageRow) -> String {
         m.attachments.len(),
         m.state
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A view with one member whose custom status ends at `end`.
+    fn view(end: Option<i64>) -> DeltaView {
+        let mut row = PresenceRow::new(UserStatus::Dnd);
+        row.custom_status = Some("busy".into());
+        row.custom_until_ms = end;
+        let mut view = DeltaView::default();
+        view.presence.insert(UserId::new(2).unwrap(), Arc::new(row));
+        view
+    }
+
+    #[test]
+    fn a_custom_status_may_end_a_moment_later_on_the_server() {
+        let same = |a, b| lists(&view(a), &view(b)).is_empty();
+        assert!(same(Some(1_914_999), Some(1_915_000)));
+        assert!(same(Some(1_914_001), Some(1_917_000)));
+        assert!(!same(Some(1_914_000), Some(1_918_000)));
+        assert!(!same(Some(1_915_000), Some(1_914_999)), "never earlier");
+        assert!(!same(Some(1_914_000), None));
+        assert!(!same(None, Some(1_914_000)));
+    }
 }

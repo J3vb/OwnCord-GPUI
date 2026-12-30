@@ -30,17 +30,14 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
     Button, ButtonKind, CertificateCard, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OnChoice,
     OverlayHost, Reveal, Text, TextField, Theme, Toast, ToastKind, UserText, ask_remove_server,
-    streamer, time_text,
+    streamer,
 };
-use owncord_viewmodel::{
-    ComeBack, DraftKey, OnConnect, Route, RouteKind, TimeFormats, TimeZone, ViewModels, local_time,
-    today,
-};
+use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, RouteKind, ViewModels};
 
 use crate::backend::NoteToast;
 use crate::backend::{
-    BackendStep, ConnectBackend, ImportRowState, ImportServer, KeepChoice, RecoverForm,
-    RegisterForm, SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
+    BackendStep, ConnectBackend, ImportServer, KeepChoice, RecoverForm, RegisterForm,
+    SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
 };
 use crate::flow::{ConnectFlow, Job, Next, Stage, normalized_code};
 use crate::qr_sign_in::QrSignIn;
@@ -56,7 +53,13 @@ mod login_choices;
 mod narrow;
 mod open_servers;
 mod row_marks;
+mod server_table;
 mod way_back;
+
+mod importing;
+
+/// The width of the form's panel beside the server table.
+const FORM_PANEL: f32 = 440.;
 
 actions!(
     connect,
@@ -132,6 +135,8 @@ pub struct ConnectView {
     /// The current client's saved servers, once read (UI-34).
     import_offer: Vec<ImportServer>,
     import_card: ImportCard,
+    /// An import runs: its card waits.
+    importing: bool,
     /// Whether the sign-in screen was the route at the last change.
     pub(crate) shown: bool,
     _import_read: Task<()>,
@@ -252,6 +257,7 @@ impl ConnectView {
             _health_checks: Self::check_health_now_and_then(cx),
             import_offer: Vec::new(),
             import_card: ImportCard::Hidden,
+            importing: false,
             shown,
             _import_read: Self::read_import_offer(cx),
             _subscriptions: subs,
@@ -340,40 +346,6 @@ impl ConnectView {
     pub fn decline_import(&mut self, cx: &mut Context<Self>) {
         self.backend.decline_import();
         self.import_card = ImportCard::Hidden;
-        cx.notify();
-    }
-
-    /// Import: the servers join the list and the card shows the result.
-    pub fn import_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.flow.is_busy() {
-            return;
-        }
-        let Some(done) = self.backend.import_now(cx) else {
-            self.import_card = ImportCard::Hidden;
-            cx.notify();
-            return;
-        };
-        self.servers = self.backend.saved_servers();
-        let first = done
-            .rows
-            .iter()
-            .find(|(_, s)| *s == ImportRowState::Imported)
-            .map(|(s, _)| s.key.to_string());
-        // Only an untouched form takes the first imported server.
-        let untouched = self.host.value(cx).is_empty() && self.username.value(cx).is_empty();
-        if self.selected.is_none()
-            && untouched
-            && let Some(key) = first
-        {
-            self.pick_server(&key, window, cx);
-        }
-        // The new rows get their health line now, not at the next round.
-        for (server, state) in &done.rows {
-            if *state == ImportRowState::Imported {
-                self.check_one(server.key.to_string(), server.address.to_string(), cx);
-            }
-        }
-        self.import_card = ImportCard::Done(done);
         cx.notify();
     }
 
@@ -571,7 +543,7 @@ impl ConnectView {
                 if let Some(key) = saved.map(|s| s.key.clone()) {
                     self.pick_server(&key, window, cx);
                 } else {
-                    self.backend.vouch(&invite);
+                    self.vouch_if_new(&invite, cx);
                     self.show_register(host, invite.code.as_str(), window, cx);
                 }
             }
@@ -1536,31 +1508,6 @@ impl ConnectView {
         })
     }
 
-    fn logo(&self, cx: &App) -> impl IntoElement + use<> {
-        let t = Theme::of(cx);
-        div()
-            .mb(px(28.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(div().mb(t.space.s3).child(OcLogo::new(px(56.))))
-            .child(
-                div()
-                    .text_size(t.text.display)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.header_primary)
-                    // Product name, never translated.
-                    .child(SharedString::new_static("OwnCord")),
-            )
-            .child(
-                div()
-                    .mt(t.space.s1)
-                    .text_size(t.text.md)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::BrandTagline).resolve()),
-            )
-    }
-
     /// The name of a saved server; one without a name goes by its address.
     fn row_name(server: &SavedServer, cx: &App) -> AnyElement {
         let name = UserText::new(server.shown_name().to_owned()).0;
@@ -1602,108 +1549,6 @@ impl ConnectView {
         .with_menu(auto.into_iter().chain([edit, remove.danger()]).collect())
     }
 
-    fn server_row(&self, server: &SavedServer, cx: &Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let active = self.selected.as_deref() == Some(server.key.as_str());
-        let pick = cx.entity().downgrade();
-        let auto_on = server.auto_login;
-        let id = SharedString::from(format!("server-{}", server.key));
-        let m = self.models.read(cx);
-        let last = last_line(server, m.times.read(cx), m.tz());
-        let [k1, key, last_key] = std::array::from_fn(|_| server.key.clone());
-        let (dot, line, line_color) = self.row_health(server, cx);
-        owncord_ui::pressable(div().id(gpui::ElementId::Name(id.clone())), cx)
-            .debug_selector({
-                let id = id.clone();
-                move || id.to_string()
-            })
-            .mx(t.space.s2)
-            .px(t.space.s3)
-            .py(t.space.s2)
-            .rounded(t.radius.md)
-            .flex()
-            .items_center()
-            .gap(t.space.s3)
-            .cursor_pointer()
-            .map(|d| {
-                if active {
-                    d.bg(c.bg_active)
-                } else {
-                    d.hover(move |s| s.bg(c.bg_hover))
-                }
-            })
-            .on_click(move |_, window, cx| {
-                pick.update(cx, |v, cx| v.click_server(&k1, window, cx))
-                    .ok();
-            })
-            .child(Self::row_icon(server, px(40.), dot, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.space.s2)
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(t.text.md)
-                                    .text_color(c.header_primary)
-                                    .child(Self::row_name(server, cx)),
-                            )
-                            .when(auto_on, |d| {
-                                d.child(
-                                    div()
-                                        .flex_none()
-                                        .debug_selector({
-                                            let key = server.key.clone();
-                                            move || format!("auto-login-{key}")
-                                        })
-                                        .px(t.space.s1)
-                                        .rounded(t.radius.sm)
-                                        .bg(c.bg_active)
-                                        .text_size(t.text.xs)
-                                        .text_color(c.text_muted)
-                                        .child(Text::new(Key::ServersAutoLogin).resolve()),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .text_color(c.text_muted)
-                            .child(streamer::cover(UserText::new(server.address.clone()).0, cx)),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(move || format!("last-{last_key}"))
-                            .truncate()
-                            .text_size(t.text.xs)
-                            .text_color(c.text_muted)
-                            .child(last),
-                    )
-                    .when_some(line, |d, line| {
-                        d.child(
-                            div()
-                                .debug_selector(move || format!("health-{key}"))
-                                .truncate()
-                                .text_size(t.text.xs)
-                                .text_color(line_color)
-                                .child(line),
-                        )
-                    }),
-            )
-            .child(self.row_menu(server, cx))
-            .into_any_element()
-    }
-
     /// The offer to import from the current client, or what came of it.
     fn import_part(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let me = cx.entity().downgrade();
@@ -1713,7 +1558,7 @@ impl ConnectView {
                 let (later, now) = (me.clone(), me.clone());
                 Some(import_card::offer(
                     &self.import_offer,
-                    self.flow.is_busy(),
+                    self.flow.is_busy() || self.importing,
                     move |_, cx| {
                         later.update(cx, |v, cx| v.decline_import(cx)).ok();
                     },
@@ -1758,63 +1603,6 @@ impl ConnectView {
         })
     }
 
-    fn server_panel(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let rows: Vec<AnyElement> = self
-            .servers
-            .iter()
-            .map(|s| self.server_row(s, cx))
-            .collect();
-        let card = self.import_part(cx);
-        let empty = rows.is_empty() && card.is_none();
-        div()
-            .id("server-panel")
-            .flex_none()
-            .w(px(400.))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(t.colors.bg_secondary)
-            .border_r_1()
-            .border_color(t.colors.border)
-            .children(self.way_back_button(cx))
-            .child(
-                div()
-                    .px(t.space.s5)
-                    .pt(t.space.s5)
-                    .pb(t.space.s2)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_faint)
-                    .child(Text::new(Key::ServersHeading).resolve().to_uppercase()),
-            )
-            .child(
-                div()
-                    .id("server-list")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .children(card)
-                    .children(rows)
-                    .when(empty, |d| {
-                        d.child(
-                            div()
-                                .px(t.space.s5)
-                                .py(t.space.s2)
-                                .text_size(t.text.sm)
-                                .text_color(t.colors.text_muted)
-                                .child(Text::new(Key::ServersEmpty).resolve()),
-                        )
-                    })
-                    .with_bar(Bar::List),
-            )
-            .child(
-                div()
-                    .p(t.space.s4)
-                    .child(self.add_button(cx).full_width())
-                    .children(self.import_link(cx)),
-            )
-    }
-
     fn sign_in_form(&self, room: Room, cx: &Context<Self>) -> AnyElement {
         let space = Theme::of(cx).space;
         // Between the fields, and around the tick boxes.
@@ -1847,16 +1635,26 @@ impl ConnectView {
                     me.update(cx, |v, cx| v.submit(window, cx)).ok();
                 }
             });
-        let choices = div().child(self.login_choices_row(busy, cx));
+        let choices = div().child(self.login_choices_row(busy, room, cx));
         // The password shows with the button under it, where both fit.
         let password = div()
             .child(password.mb(gap))
             .child(part("choices", choices).mb(gap))
             .child(part("sign-in", div().child(submit)));
-        let links = div().child(self.account_links(cx));
+        let links = div().child(self.account_links(room, cx));
         div()
             .id("sign-in-form")
-            .when(room == Room::Wide, |d| d.child(self.logo(cx)))
+            .when(room == Room::Wide, |d| {
+                let subtitle = Text::new(Key::ConnectSubtitle).resolve();
+                d.child(
+                    div()
+                        .mt(px(6.))
+                        .mb(px(24.))
+                        .text_center()
+                        .text_color(Theme::of(cx).colors.text_muted)
+                        .child(subtitle),
+                )
+            })
             .children(self.notice_banners(cx))
             .children(self.deleted_banner(cx))
             .children(self.error_banner(cx))
@@ -1889,7 +1687,9 @@ impl ConnectView {
 
     /// The ways in without a password: register and recover. While a sign-in
     /// runs Cancel takes their place, so nothing on the form moves.
-    fn account_links(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn account_links(&self, room: Room, cx: &Context<Self>) -> impl IntoElement + use<> {
+        // Beside the server table they start where the fields do.
+        let beside = room == Room::Wide;
         let t = Theme::of(cx);
         let off = self.flow.is_busy() || self.sign_in_blocked();
         let link = |id: &'static str, key: Key| {
@@ -1901,10 +1701,9 @@ impl ConnectView {
             };
             el.debug_selector(move || id.into())
                 .max_w_full()
-                .text_center()
+                .when(!beside, |d| d.text_center().underline())
                 .text_size(t.text.sm)
                 .text_color(t.colors.text_link)
-                .underline()
                 .when(!off, |d| d.cursor_pointer())
                 .child(Text::new(key).resolve())
         };
@@ -1927,7 +1726,10 @@ impl ConnectView {
         let links = div()
             .flex()
             .flex_col()
-            .items_center()
+            .map(|d| match beside {
+                true => d.items_start(),
+                false => d.items_center(),
+            })
             .gap(t.space.s2)
             .when(off, |d| d.opacity(0.5))
             .when(cancel.is_some(), |d| d.invisible())
@@ -1946,7 +1748,12 @@ impl ConnectView {
             .children(cancel)
     }
 
-    fn login_choices_row(&self, busy: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn login_choices_row(
+        &self,
+        busy: bool,
+        room: Room,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         let saved = self.uses_saved_password(cx);
         let me = cx.entity().downgrade();
@@ -1981,8 +1788,10 @@ impl ConnectView {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .gap(t.space.s4)
+                    .map(|d| match room {
+                        Room::Wide => d.flex_col().gap(t.space.s2),
+                        _ => d.flex_wrap().gap(t.space.s4),
+                    })
                     .when(busy, |d| d.opacity(0.5))
                     .child(tick(
                         "remember-password",
@@ -2165,42 +1974,71 @@ impl ConnectView {
 }
 
 impl ConnectView {
-    /// The saved servers beside the form.
-    fn wide_page(&self, content: AnyElement, cx: &Context<Self>) -> AnyElement {
+    /// The app's name over the screen, the saved servers beside the form
+    /// and what is known about them along the bottom.
+    fn wide_page(&self, content: AnyElement, window: &Window, cx: &Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
+        let c = t.colors;
+        let brand = div()
+            .flex_none()
+            .h(px(38.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .border_b_1()
+            .border_color(c.border)
+            .child(OcLogo::new(px(24.)))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c.header_primary)
+                    // Product name, never translated.
+                    .child("OwnCord"),
+            )
+            .child(
+                div()
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::BrandTagline).resolve()),
+            );
         let form = div()
             .id("connect-panel")
             .size_full()
             .overflow_y_scroll()
-            // As high as the panel or as its content: the top stays in
-            // reach either way.
-            .child(
-                div()
-                    .min_h_full()
-                    .p(px(40.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(div().w_full().max_w(t.layout.form_width).child(content)),
-            )
+            .child(div().p(px(18.)).child(content))
             .with_bar_of(self.reveal.scroll(), Bar::Page);
         let settings = (self.settings_button(cx))
             .absolute()
-            .top(t.space.s3)
-            .right(t.space.s3);
+            .top(px(4.))
+            .right(px(8.));
+        let form = div()
+            .relative()
+            .flex_none()
+            .w(px(FORM_PANEL))
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(c.border)
+            .bg(c.bg_secondary)
+            .child(form)
+            .child(settings);
         div()
             .size_full()
             .flex()
-            .child(self.server_panel(cx))
+            .flex_col()
+            .bg(c.bg_tertiary)
+            .child(brand)
             .child(
                 div()
-                    .relative()
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(form)
-                    .child(settings),
+                    .min_h_0()
+                    .p(px(8.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(self.server_panel(window, cx))
+                    .child(form),
             )
+            .child(self.status_bar(cx))
             .into_any_element()
     }
 }
@@ -2314,25 +2152,6 @@ pub(crate) fn put_in_tab(
     }
 }
 
-/// Who signed in last on a saved server and when, as times are written
-/// everywhere: "alder · 22/12/2026 18:02".
-fn last_line(server: &SavedServer, times: &TimeFormats, tz: &TimeZone) -> SharedString {
-    let when = server
-        .last_connected
-        .and_then(|at| local_time(at, tz))
-        .map_or_else(
-            || Text::new(Key::ServerNever).resolve(),
-            |t| time_text(times.time_label(t, today(tz))),
-        );
-    if server.username.is_empty() {
-        return when;
-    }
-    Text::new(Key::ServerLastUser)
-        .arg("user", UserText::new(server.username.clone()).0)
-        .arg("when", when)
-        .resolve()
-}
-
 impl Render for ConnectView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
@@ -2343,7 +2162,7 @@ impl Render for ConnectView {
             _ => self.sign_in_form(room, cx),
         };
         let page = if room == Room::Wide {
-            self.wide_page(content, cx)
+            self.wide_page(content, window, cx)
         } else {
             self.narrow_page(room, content, cx)
         };
@@ -2369,28 +2188,5 @@ impl Render for ConnectView {
             .when(self.overlay.read(cx).depth() > 0, |d| {
                 d.child(self.overlay.clone())
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use owncord_viewmodel::{ClockCycle, DateOrder};
-
-    use super::*;
-
-    #[test]
-    fn a_row_says_who_signed_in_last_and_when() {
-        let times = TimeFormats::new(None, DateOrder::DayFirst, ClockCycle::Twelve);
-        let profiles = owncord_client::ProfileStore::new(None);
-        let key = profiles.add("Friends", "chat.example").unwrap();
-        let line = || last_line(&profiles.list()[0], &times, &TimeZone::UTC).to_string();
-        assert_eq!(line(), "Never");
-        // 2025-12-22 18:02 UTC, long enough ago for its date.
-        let at = 1_766_426_520;
-        profiles
-            .remember(&key, "chat.example", "alder", None, at)
-            .unwrap();
-        let shown = line().replace('\u{202f}', " ");
-        assert_eq!(shown, "alder \u{b7} 22/12/2025 6:02 pm");
     }
 }

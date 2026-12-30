@@ -1,7 +1,11 @@
+// Modified for OwnCord-GPUI (see patches/README.md): the icon turns in the frame
+// that is drawn already.
+
 use crate::{Icon, IconName, Sizable, Size};
 use gpui::{
-    Animation, AnimationExt as _, App, Hsla, IntoElement, ParentElement, RenderOnce, Styled as _,
-    Transformation, Window, div, ease_in_out, percentage, prelude::FluentBuilder as _,
+    Animation, AnimationExt as _, App, Easing, Hsla, IntoElement, ParentElement, RenderOnce,
+    Styled as _, TimedTransformation, Transformation, Window, div, percentage,
+    prelude::FluentBuilder as _,
 };
 use std::time::Duration;
 
@@ -11,7 +15,8 @@ pub struct Spinner {
     size: Size,
     icon: Icon,
     speed: Duration,
-    easing: Box<dyn Fn(f32) -> f32>,
+    /// An easing of the caller; it needs a draw for each step.
+    easing: Option<Box<dyn Fn(f32) -> f32>>,
     color: Option<Hsla>,
 }
 
@@ -21,7 +26,7 @@ impl Spinner {
         Self {
             size: Size::Medium,
             speed: Duration::from_secs_f64(0.8),
-            easing: Box::new(ease_in_out),
+            easing: None,
             icon: Icon::new(IconName::Loader),
             color: None,
         }
@@ -45,7 +50,7 @@ impl Spinner {
 
     /// Set the easing function.
     pub fn ease(mut self, easing: impl Fn(f32) -> f32 + 'static) -> Self {
-        self.easing = Box::new(easing);
+        self.easing = Some(Box::new(easing));
         self
     }
 }
@@ -59,21 +64,26 @@ impl Sizable for Spinner {
 
 impl RenderOnce for Spinner {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let icon = self
+            .icon
+            .with_size(self.size)
+            .when_some(self.color, |this, color| this.text_color(color));
+        let Some(easing) = self.easing else {
+            let turn = TimedTransformation::rotation(self.speed, Transformation::default())
+                .with_easing(Easing::EaseInOut)
+                .with_max_fps(30.);
+            return div().child(icon.timed_transform(turn)).into_element();
+        };
         div()
-            .child(
-                self.icon
-                    .with_size(self.size)
-                    .when_some(self.color, |this, color| this.text_color(color))
-                    .with_animation(
-                        "circle",
-                        Animation::new(self.speed).repeat().with_easing(self.easing),
-                        |this, delta| {
-                            // Easing may overshoot `0..=1`; `percentage`
-                            // accepts a fraction of one turn only.
-                            this.transform(Transformation::rotate(percentage(delta.clamp(0., 1.))))
-                        },
-                    ),
-            )
+            .child(icon.with_animation(
+                "circle",
+                Animation::new(self.speed).repeat().with_easing(easing),
+                |this, delta| {
+                    // Easing may overshoot `0..=1`; `percentage`
+                    // accepts a fraction of one turn only.
+                    this.transform(Transformation::rotate(percentage(delta.clamp(0., 1.))))
+                },
+            ))
             .into_element()
     }
 }
@@ -94,6 +104,21 @@ mod tests {
     #[gpui::test]
     fn reduced_motion_spinner_is_static_and_requests_no_frame(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_reduce_motion(true));
+        let window = cx.open_window(size(px(100.), px(100.)), |_, _| SpinnerHost);
+        cx.run_until_parked();
+
+        assert_eq!(
+            window
+                .update(cx, |_, window, cx| window.simulate_next_frame(cx))
+                .unwrap(),
+            0
+        );
+    }
+
+    /// The icon turns in the frame that is there: a draw for each step would
+    /// draw the view the spinner stands in, for as long as it is shown.
+    #[gpui::test]
+    fn a_spinner_turns_without_a_draw(cx: &mut TestAppContext) {
         let window = cx.open_window(size(px(100.), px(100.)), |_, _| SpinnerHost);
         cx.run_until_parked();
 
