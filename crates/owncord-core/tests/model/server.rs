@@ -107,6 +107,10 @@ pub struct Server {
     /// The silent threads whose follow is what the client missed: reading
     /// one tells its counters, and not that.
     follows_lost: BTreeSet<i64>,
+    /// Channels opened while a hint of them waited, until that hint goes out
+    /// or a read is answered while they are open: the client was told nothing
+    /// of one that it left before.
+    pub untold: BTreeSet<i64>,
     /// Channels hinted at since they were last opened.
     hinted: BTreeSet<i64>,
     /// Messages stored by `client_message_id`.
@@ -237,6 +241,7 @@ impl Server {
                 // It says all this better.
                 c.low.clear();
                 self.silent.clear();
+                self.untold.clear();
                 self.follows_lost.clear();
                 let ready = text("ready", &self.world.ready(), None, None);
                 c.wire.push_back(ready);
@@ -417,6 +422,7 @@ impl Server {
             }
             let read = self.hint_read.get(&ch).copied().unwrap_or(0);
             self.hinted.insert(ch);
+            self.untold.remove(&ch);
             let entry = |(id, by): (i64, i64), you: bool| {
                 (id > read).then(|| {
                     json!({"channel_id": ch, "message_id": id, "author_id": by,
@@ -433,10 +439,11 @@ impl Server {
         }
     }
 
-    /// A channel is on screen. Its hints go out first: for what is open the
-    /// server sends none.
+    /// A channel is on screen. A hint of it that still waits is left out,
+    /// if it is open by then too (G-940).
     fn opened(&mut self, ch: Option<i64>) {
-        self.send_hints();
+        let waits = ch.filter(|ch| self.hints.contains_key(ch));
+        self.untold.extend(waits);
         if let Some(ch) = ch
             && self.hinted.remove(&ch)
         {
@@ -500,13 +507,28 @@ impl Server {
         self.calls[i].served = Some(page.ok_or(404));
     }
 
+    /// Whether `ch` is open, and the client did not say anything else yet.
+    fn stays_open(&self, ch: i64) -> bool {
+        self.conn.as_ref().is_some_and(|c| {
+            (c.focus == Some(ch) || c.thread == Some(ch))
+                && !c.uplink.iter().any(|f| f.contains("_focus"))
+        })
+    }
+
     /// Answers call `i`, with an error when `fail`.
     pub fn answer(&mut self, i: usize, fail: bool) {
         self.serve(i);
         if i < self.calls.len() {
             let call = self.calls.swap_remove(i);
             let answer = call.served.filter(|_| !fail).unwrap_or(Err(503));
-            let _ = call.tx.send(answer);
+            let read = answer.is_ok();
+            if call.tx.send(answer).is_ok()
+                && read
+                && let Ask::Latest(ch) | Ask::After(ch, _) = call.ask
+                && self.stays_open(ch)
+            {
+                self.untold.remove(&ch);
+            }
         }
     }
 
