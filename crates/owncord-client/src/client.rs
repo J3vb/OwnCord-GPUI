@@ -777,6 +777,11 @@ fn note_output(events: &EventLog, kind: &VoiceOutputKind) {
         VoiceOutputKind::Error(e) => events.record(Event::Trouble {
             what: CallTrouble::of(e),
         }),
+        VoiceOutputKind::CameraFlow(flow) => {
+            if let Some(event) = Event::camera(flow) {
+                events.record(event);
+            }
+        }
         _ => {}
     }
 }

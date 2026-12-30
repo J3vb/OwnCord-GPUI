@@ -234,6 +234,11 @@ impl ScreenCapture {
         self.outlets.send_to(sink);
     }
 
+    /// How many pictures it gave so far.
+    pub(crate) fn given(&self) -> u64 {
+        self.outlets.given()
+    }
+
     /// Black goes out, unless this capture gave a picture already.
     pub(crate) fn blank(&self, size: PictureSize) {
         if self.state() == CaptureState::Starting {

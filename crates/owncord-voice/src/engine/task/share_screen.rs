@@ -64,6 +64,11 @@ pub(super) struct LocalScreen {
 }
 
 impl LocalScreen {
+    /// How many pictures the capture gave so far.
+    pub(super) fn given(&self) -> Option<u64> {
+        self.capture.as_ref().map(ScreenCapture::given)
+    }
+
     pub(super) fn new(screens: Arc<dyn Screens>) -> Self {
         Self {
             screens,
@@ -395,7 +400,7 @@ impl EngineTask {
         if share.is_none() {
             call.screen.pick = FormatPick::default();
         }
-        let budget = budget(call.video.cap, Own::Screen, call.camera.on);
+        let budget = budget(call.video.rules.cap, Own::Screen, call.camera.on);
         // Nothing while a capture starts: what is published stays, for the
         // pictures of another window.
         let spec = match (capture, &share) {

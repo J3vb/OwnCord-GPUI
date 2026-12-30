@@ -757,6 +757,10 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ),
         ("voice.share_cursor", flag("screenShareCursor")),
         ("voice.share_copy", flag("screenShareBackupLayer")),
+        (
+            "voice.share_windows_picker",
+            flag("screenShareWindowsPicker"),
+        ),
         ("voice.video_format", word("videoCodec")),
         ("notifications.desktop", flag("desktopNotifications")),
         (
@@ -1724,6 +1728,7 @@ mod tests {
             ("autoPlayCameras", "voice.auto_play_cameras"),
             ("mirrorSelfCamera", "voice.mirror_camera"),
             ("rememberMutedStreams", "voice.remember_muted_streams"),
+            ("screenShareWindowsPicker", "voice.share_windows_picker"),
             ("callShowNonVideo", "voice.call_people"),
             ("callShowSelfCamera", "voice.call_self_camera"),
             ("callShowStrip", "voice.call_strip"),

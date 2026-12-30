@@ -189,6 +189,7 @@ pub async fn rarer_frames(t: &Arc<Transport>, general: i64, voice: i64) -> Vec<R
     let settings = json!({
         "game_activity_enabled": "false",
         "voice_max_video_kbps": "2000",
+        "voice_video_fec_enabled": "false",
         "default_notification_level": "mentions",
         "voice_text_chat_enabled": "false",
         "voice_room_max_users": "2",

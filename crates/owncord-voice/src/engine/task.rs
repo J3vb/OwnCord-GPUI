@@ -337,9 +337,9 @@ impl EngineTask {
                     self.set_camera(on);
                 }
             }
-            VoiceDirective::SetVideoCap { owner, bps } => {
+            VoiceDirective::SetVideoRules { owner, rules } => {
                 if let Some(call) = self.call.as_mut().filter(|c| c.owner == owner) {
-                    call.video.cap = bps;
+                    call.set_video_rules(rules);
                 }
             }
             VoiceDirective::SetVideo(settings) => self.camera.settings = settings,

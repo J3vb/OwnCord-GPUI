@@ -211,7 +211,7 @@ impl Task {
             _ => Vec::new(),
         };
         self.emit(d);
-        self.signal_video_cap();
+        self.signal_video_rules();
         Ok(())
     }
 }

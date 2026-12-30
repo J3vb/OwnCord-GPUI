@@ -9,12 +9,15 @@ use owncord_voice_api::VoiceOutputKind;
 use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
+use super::super::camera_flow::CameraWatch;
+use super::super::video::Own;
 use super::{Call, Done, EngineTask, Media};
-use crate::room::{RoomCounters, StatsMeter};
+use crate::room::{RoomCounters, StatsMeter, StreamCounters};
 
 /// The statistics of a live room.
 pub(super) struct LiveStats {
     pub(super) meter: StatsMeter,
+    pub(super) camera: CameraWatch,
     /// The next reading; `None` while one runs.
     pub(super) due: Option<Instant>,
     /// Ends a running reading with the room.
@@ -26,6 +29,7 @@ impl LiveStats {
         let now = Instant::now();
         Self {
             meter: StatsMeter::new(now),
+            camera: CameraWatch::new(now),
             due: Some(now + STATS_EVERY),
             stop: stop.child_token().drop_guard(),
         }
@@ -38,6 +42,9 @@ pub(crate) const STATS_EVERY: Duration = Duration::from_secs(2);
 impl EngineTask {
     /// Starts reading the live room's counters when that is due.
     pub(super) fn count_if_due(&mut self) {
+        let camera = (self.call.as_ref())
+            .filter(|call| call.secured && call.camera.on)
+            .and_then(|call| call.own_video_counters(Own::Camera));
         let Some(Call {
             media: Media::Live {
                 id, room, stats, ..
@@ -57,17 +64,33 @@ impl EngineTask {
         let id = *id;
         let stop = stats.stop.token().clone();
         self.work.spawn(async move {
-            let counters = tokio::select! {
-                c = AssertUnwindSafe(counters).catch_unwind() => c.unwrap_or(None),
-                () = stop.cancelled() => None,
+            let camera = async {
+                match camera {
+                    Some(camera) => camera.await,
+                    None => None,
+                }
+            };
+            let both = async { tokio::join!(counters, camera) };
+            let (counters, camera) = tokio::select! {
+                c = AssertUnwindSafe(both).catch_unwind() => c.unwrap_or((None, None)),
+                () = stop.cancelled() => (None, None),
             };
             let counters = counters.map(Box::new);
-            Done::Counted { id, counters }
+            Done::Counted {
+                id,
+                counters,
+                camera,
+            }
         });
     }
 
     /// A reading ended: the statistics go out, and the next one is planned.
-    pub(super) async fn counted(&mut self, id: u64, counters: Option<Box<RoomCounters>>) {
+    pub(super) async fn counted(
+        &mut self,
+        id: u64,
+        counters: Option<Box<RoomCounters>>,
+        camera: Option<StreamCounters>,
+    ) {
         let Some(Call {
             owner,
             media:
@@ -88,12 +111,17 @@ impl EngineTask {
         let now = Instant::now();
         stats.due = Some(now + STATS_EVERY);
         let owner = *owner;
+        let flows = stats.camera.next(camera, now);
         if let Some(counters) = counters {
             audio
                 .unheard
                 .arrived(counters.inbound.values().map(|p| p.arrived).sum());
             let stats = stats.meter.next(*counters, now);
             self.emit(owner, VoiceOutputKind::Stats(stats)).await;
+        }
+        for flow in flows {
+            tracing::info!(target: "owncord_voice", ?flow, "the camera's pictures");
+            self.emit(owner, VoiceOutputKind::CameraFlow(flow)).await;
         }
     }
 }

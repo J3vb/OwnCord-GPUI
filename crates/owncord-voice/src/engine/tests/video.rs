@@ -190,3 +190,66 @@ async fn a_received_track_reaches_its_view_until_it_ends() {
     assert!(tile.take().is_none());
     h.engine.close().await;
 }
+
+/// Whether each room was told to repair video.
+fn repairs(script: &Script) -> Vec<(u64, bool)> {
+    script
+        .log()
+        .into_iter()
+        .filter_map(|l| match l {
+            Log::RepairVideo { room, on } => Some((room, on)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The server's switch reaches the room that is live and each later one, and
+/// another rule beside it does not send it again.
+#[tokio::test(start_paused = true)]
+async fn every_room_repairs_video_while_the_server_wants_it() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    let rules = |cap, repair| VoiceDirective::SetVideoRules {
+        owner: a,
+        rules: VideoRules { cap, repair },
+    };
+    h.start(a, KeyRole::Holder);
+    h.outputs(a).await;
+    assert_eq!(repairs(&h.script), [], "a server that says nothing");
+    h.submit(rules(0, true));
+    h.submit(rules(2_000_000, true));
+    h.settle().await;
+    assert_eq!(repairs(&h.script), [(1, true)]);
+    h.script.signal(1, RoomSignal::Lost).await;
+    h.settle().await;
+    tokio::time::sleep(rejoin_delay(1)).await;
+    h.settle().await;
+    assert_eq!(repairs(&h.script), [(1, true), (2, true)]);
+    h.submit(rules(2_000_000, false));
+    h.settle().await;
+    assert_eq!(repairs(&h.script)[2..], [(2, false)]);
+}
+
+/// Switched while the room is away: the next one starts as the server says
+/// now.
+#[tokio::test(start_paused = true)]
+async fn a_switch_during_a_rejoin_reaches_the_new_room() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    h.outputs(a).await;
+    h.script.signal(1, RoomSignal::Lost).await;
+    h.settle().await;
+    h.submit(VoiceDirective::SetVideoRules {
+        owner: a,
+        rules: VideoRules {
+            cap: 0,
+            repair: true,
+        },
+    });
+    h.settle().await;
+    assert_eq!(repairs(&h.script), []);
+    tokio::time::sleep(rejoin_delay(1)).await;
+    h.settle().await;
+    assert_eq!(repairs(&h.script), [(2, true)]);
+}

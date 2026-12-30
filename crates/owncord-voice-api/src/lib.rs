@@ -45,7 +45,10 @@ pub use call::{
     CallOwnership, DisconnectReason, EngineState, JoinAttempt, KeyRole, Traffic, VoiceOwner,
     VoiceParticipant, VoiceStats, VoiceToken,
 };
-pub use camera::{CameraProblem, CameraQuality, CameraState, VideoFormat, VideoSettings};
+pub use camera::{
+    CameraFacts, CameraFlow, CameraProblem, CameraQuality, CameraState, HeldBack, VideoFormat,
+    VideoRules, VideoSettings,
+};
 pub use devices::{
     AudioProcessing, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
     MicLevel, Sensitivity, TalkGate,
@@ -74,6 +77,6 @@ pub use sound::{
     SoundSource, SoundTarget,
 };
 pub use video::{
-    Arrived, Draw, InfoWatch, Picture, PictureSize, StreamInfo, StreamLimit, VideoFeed, VideoKind,
-    VideoSource, VideoStage, VideoState, VideoView, VideoViews, video_channel,
+    Arrived, Draw, InfoWatch, Picture, PictureSize, StreamCopy, StreamInfo, StreamLimit, VideoFeed,
+    VideoKind, VideoSource, VideoStage, VideoState, VideoView, VideoViews, video_channel,
 };

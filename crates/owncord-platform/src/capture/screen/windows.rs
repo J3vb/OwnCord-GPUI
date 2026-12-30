@@ -36,6 +36,7 @@ mod capture;
 mod duplication;
 mod encoder;
 mod gpu;
+mod picker;
 mod previews;
 mod read;
 mod run;
@@ -137,21 +138,26 @@ fn display_number(device: &[u16]) -> u32 {
 
 unsafe extern "system" fn note_window(window: HWND, list: LPARAM) -> BOOL {
     let list: *mut Vec<HWND> = std::ptr::with_exposed_provenance_mut(list.0.cast_unsigned());
-    // SAFETY: `windows` passes its own list, which nothing else uses until
+    // SAFETY: `all_windows` passes its own list, which nothing else uses until
     // the enumeration returned.
     let list = unsafe { &mut *list };
     list.push(window);
     (list.len() < MOST).into()
 }
 
-/// The windows that can be shared, from front to back.
-fn windows() -> Vec<Source> {
+/// Every window there is, from front to back.
+fn all_windows() -> Vec<HWND> {
     let mut handles: Vec<HWND> = Vec::new();
     let list = LPARAM((&raw mut handles).expose_provenance().cast_signed());
     // SAFETY: the callback only uses `handles`, which outlives the call.
     let _ = unsafe { EnumWindows(Some(note_window), list) };
-    let own = std::process::id();
     handles
+}
+
+/// The windows that can be shared, from front to back.
+fn windows() -> Vec<Source> {
+    let own = std::process::id();
+    all_windows()
         .into_iter()
         .map(|window| (window, facts(window)))
         .filter(|(_, facts)| shareable(facts, own))
@@ -301,9 +307,9 @@ fn item(source: SourceId) -> Result<GraphicsCaptureItem, ScreenProblem> {
     }
 }
 
-/// The app's own picker does.
-pub(super) fn desktop_picks() -> Option<SourceId> {
-    None
+/// The app's own picker does, unless Windows' own is `wanted`.
+pub(super) fn desktop_picks(wanted: bool) -> Option<SourceId> {
+    wanted.then(SourceId::ask)
 }
 
 pub(in crate::capture::screen) use previews::{previews, previews_show};

@@ -8,7 +8,7 @@
 //! process, its memory is not read, and no higher rights are asked for.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::taskbar::NativeWindow;
@@ -69,12 +69,27 @@ pub enum SourceId {
         /// since the listing is refused.
         process: u32,
     },
-    /// What the user picks in the desktop's own dialog, which opens when the
-    /// share starts (Wayland): no app may list screens and windows there.
+    /// What the user picks in the system's own dialog, which opens when the
+    /// share starts: on Wayland no app may list screens and windows, and on
+    /// Windows the user can want it.
     Portal {
         /// Another number is another question.
         ask: u32,
     },
+}
+
+impl SourceId {
+    /// Another question for the system's own dialog.
+    #[cfg_attr(
+        not(any(windows, target_os = "linux")),
+        expect(dead_code, reason = "no dialog here")
+    )]
+    fn ask() -> Self {
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        Self::Portal {
+            ask: ASKED.fetch_add(1, Ordering::Relaxed),
+        }
+    }
 }
 
 /// Something that can be shared.
@@ -277,10 +292,11 @@ pub fn name_app(id: &str) {
     let _ = id;
 }
 
-/// Where the desktop's own dialog picks what is shared (Wayland), the source
-/// that opens it, another one each time; `None` where [`sources`] lists them.
-pub fn desktop_picks() -> Option<SourceId> {
-    os::desktop_picks()
+/// The source that opens the system's own dialog, another one each time, where
+/// only that picks what is shared (Wayland) or where it can and is `wanted`
+/// (Windows); `None` where [`sources`] lists them.
+pub fn desktop_picks(wanted: bool) -> Option<SourceId> {
+    os::desktop_picks(wanted)
 }
 
 /// The screens, then the windows from front to back, without this app's own;

@@ -60,7 +60,7 @@ pub(in crate::capture::screen) fn previews(
                 continue;
             }
             // One that does not start has no picture; the others may.
-            if let Ok(capture) = Capture::start(&request(source), &gpu, &link, 1) {
+            if let Ok(capture) = Capture::start(&request(source), None, &gpu, &link, 1) {
                 let until = Instant::now() + PATIENCE;
                 waiting.push(Waiting {
                     index,

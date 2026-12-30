@@ -280,6 +280,9 @@ pub const SHARE_FPS: &str = "voice.share_fps";
 pub const SHARE_CURSOR: &str = "voice.share_cursor";
 /// `voice.share_copy`: a smaller copy goes out beside a shared screen.
 pub const SHARE_COPY: &str = "voice.share_copy";
+/// `voice.share_windows_picker`: Windows' own dialog picks what is shared.
+/// The other systems do not look at it.
+pub const SHARE_WINDOWS_PICKER: &str = "voice.share_windows_picker";
 /// `voice.remember_muted_streams`: a shared screen that was muted is muted
 /// the next time that person shares.
 pub const REMEMBER_MUTED_STREAMS: &str = "voice.remember_muted_streams";
@@ -694,6 +697,13 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(false),
                 &["screen", "share", "stream", "simulcast", "slow"],
+            ),
+            def(
+                SHARE_WINDOWS_PICKER,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                &["screen", "share", "stream", "source"],
             ),
             def(
                 REMEMBER_MUTED_STREAMS,

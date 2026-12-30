@@ -204,9 +204,14 @@ pub enum VoiceSignal {
         /// How long the server wants no other one.
         retry_after: Option<Duration>,
     },
-    /// The most this server lets a person send in video, in bit/s (`0`: no
-    /// limit). Sent once it is known and when it changes.
-    VideoCap(u64),
+    /// What this server says of the video in its calls. Sent once it is known
+    /// and when it changes; until then there is no limit and no repair.
+    VideoRules {
+        /// The most a person may send, in bit/s (`0`: no limit).
+        cap: u64,
+        /// The media server repairs received video while packets get lost.
+        repair: bool,
+    },
     /// What the others in this user's voice channel watch and hear, all of
     /// it each time; those who do neither are not in it.
     Watching(Arc<[VoiceWatching]>),
@@ -290,7 +295,11 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("user", user)
                 .field("speaking", speaking)
                 .finish(),
-            Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
+            Self::VideoRules { cap, repair } => f
+                .debug_struct("VideoRules")
+                .field("cap", cap)
+                .field("repair", repair)
+                .finish(),
             Self::SessionOver => f.write_str("SessionOver"),
             Self::Resync {
                 roster,

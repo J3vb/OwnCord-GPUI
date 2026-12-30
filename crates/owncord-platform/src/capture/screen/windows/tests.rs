@@ -212,7 +212,7 @@ fn both_ways_to_capture_give_the_whole_screen() {
     let source = SourceId::Screen {
         monitor: number(screen.handle.0),
     };
-    let capture = Capture::start(&request(source), &gpu, &link, 1).ok();
+    let capture = Capture::start(&request(source), None, &gpu, &link, 1).ok();
     if let Some(mut capture) = needs("capture", capture) {
         let grab = first(|| capture.newest(), &link);
         assert_eq!(grab.content, screen.size);
@@ -329,7 +329,7 @@ fn captures(screen: Option<SourceId>) -> bool {
         return false;
     };
     let link = link();
-    let Ok(mut capture) = Capture::start(&request(source), &gpu, &link, 1) else {
+    let Ok(mut capture) = Capture::start(&request(source), None, &gpu, &link, 1) else {
         return false;
     };
     let end = Instant::now() + Duration::from_secs(5);

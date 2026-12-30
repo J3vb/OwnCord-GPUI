@@ -5,7 +5,7 @@ use owncord_proto::UserId;
 use std::sync::Arc;
 
 use crate::call::{EngineState, VoiceOwner, VoiceStats};
-use crate::camera::{CameraProblem, CameraState};
+use crate::camera::{CameraFlow, CameraProblem, CameraState};
 use crate::devices::{DeviceId, DeviceReport};
 use crate::rights::ShareRights;
 use crate::screen::{ScreenShareProblem, ScreenShareState, ScreenSource};
@@ -150,6 +150,8 @@ pub enum VoiceOutputKind {
     /// What this client's camera does now, sent when it changes. A call
     /// starts with [`CameraState::Off`].
     Camera(CameraState),
+    /// The camera's pictures stopped going out or go out again.
+    CameraFlow(CameraFlow),
     /// Whether the media server takes no microphone from this user now
     /// (no permission to speak, the AFK channel, a moderator's mute). A
     /// call starts with `false`; sent when it changes.

@@ -16,6 +16,7 @@ use super::capture::{BUFFERS, Capture, Grab};
 use super::duplication::Duplication;
 use super::encoder::{Encoder, Input, Want};
 use super::gpu::{Gpu, Picture, Scaler, size_of_texture};
+use super::picker::{self, Picked};
 use super::read::{About, Reader};
 use super::{failed, hidden, monitor_of, noted};
 use crate::com::Com;
@@ -27,7 +28,7 @@ use crate::screen::{
 };
 
 /// The longest sleep, so that the owner sees the thread is alive.
-const NAP: Duration = Duration::from_millis(250);
+pub(super) const NAP: Duration = Duration::from_millis(250);
 /// A capture of a screen gives a picture at once; one that gives none for
 /// this long does not work here.
 const FIRST: Duration = Duration::from_secs(5);
@@ -57,9 +58,27 @@ pub(super) fn run(mut request: Request, link: &Arc<Link>, mut sink: Sink) {
     let own = unsafe { GetCurrentThread() };
     // SAFETY: a plain call about this thread.
     let _ = unsafe { SetThreadPriority(own, THREAD_PRIORITY_HIGHEST) };
+    // The user is asked once: another try goes on with what they picked.
+    let mut picked = None;
+    if matches!(request.source, SourceId::Portal { .. }) {
+        match picker::ask(link) {
+            Ok(Some(pick)) => {
+                sink(Event::Picked {
+                    window: pick.window,
+                });
+                picked = Some(pick);
+            }
+            Ok(None) => return, // The owner ended it before the user answered.
+            Err(problem) => {
+                sink(Event::Ended(problem));
+                return;
+            }
+        }
+    }
+    let picked = picked.as_ref();
     let mut tries = Tries::default();
     let mut duplicated = false;
-    while let Err(problem) = session(&mut request, link, &mut sink, &mut duplicated) {
+    while let Err(problem) = session(&mut request, picked, link, &mut sink, &mut duplicated) {
         tracing::info!(target: "owncord_platform", %problem, "the screen share stopped");
         let over = matches!(problem, ScreenProblem::Unsupported | ScreenProblem::Gone);
         if over || !tries.again(problem, Instant::now()) {
@@ -81,14 +100,15 @@ pub(super) fn run(mut request: Request, link: &Arc<Link>, mut sink: Sink) {
 /// Duplication worked, now or in a session before.
 fn session(
     request: &mut Request,
+    picked: Option<&Picked>,
     link: &Arc<Link>,
     sink: &mut Sink,
     duplicated: &mut bool,
 ) -> Result<(), ScreenProblem> {
-    let monitor = monitor_of(request.source);
-    if monitor.is_none() {
-        return Err(ScreenProblem::Gone);
-    }
+    let monitor = match picked {
+        Some(picked) => picked.monitor,
+        None => Some(monitor_of(request.source).ok_or(ScreenProblem::Gone)?),
+    };
     let (gpu, scales) = match Gpu::new(monitor, request.priority) {
         // Pictures do not need a card that knows video.
         Err(_) if request.output == Output::Pictures => (Gpu::without_video(monitor), false),
@@ -105,7 +125,8 @@ fn session(
         noted("graphics card", problem)(e)
     })?;
     let gpu = Arc::new(gpu);
-    Session::new(request, &gpu, link, scales, duplicated)?
+    let pictures = Pictures::start(request, picked, &gpu, link, *duplicated)?;
+    Session::new(request, &gpu, pictures, scales, duplicated)
         .run(link, sink)
         // Everything fails once the driver was restarted: that is no reason
         // to give up on the window or the encoder.
@@ -132,15 +153,17 @@ enum Pictures {
 impl Pictures {
     fn start(
         request: &Request,
+        picked: Option<&Picked>,
         gpu: &Arc<Gpu>,
         link: &Arc<Link>,
         duplicated: bool,
     ) -> Result<Self, ScreenProblem> {
         let screen = matches!(request.source, SourceId::Screen { .. });
+        let item = picked.map(|p| &p.item);
         match (request.method, screen) {
             (Method::Duplication, false) => Err(ScreenProblem::Unsupported),
             (Method::Duplication, true) => Duplication::start(gpu, link).map(Self::Duplication),
-            (Method::Auto, _) => match Capture::start(request, gpu, link, BUFFERS) {
+            (Method::Auto, _) => match Capture::start(request, item, gpu, link, BUFFERS) {
                 Ok(capture) => Ok(Self::Capture(capture)),
                 Err(problem) if !screen || problem == ScreenProblem::Gone => Err(problem),
                 Err(problem) => Duplication::start(gpu, link)
@@ -191,13 +214,12 @@ impl<'a> Session<'a> {
     fn new(
         request: &'a mut Request,
         gpu: &'a Arc<Gpu>,
-        link: &Arc<Link>,
+        pictures: Pictures,
         scales: bool,
         duplicated: &'a mut bool,
-    ) -> Result<Self, ScreenProblem> {
-        let pictures = Pictures::start(request, gpu, link, *duplicated)?;
+    ) -> Self {
         *duplicated |= matches!(pictures, Pictures::Duplication(_));
-        Ok(Self {
+        Self {
             pictures,
             duplicated,
             pace: Pace::new(request.shape.fps),
@@ -214,7 +236,7 @@ impl<'a> Session<'a> {
             skipped: 0,
             captured: 0,
             begun: Instant::now(),
-        })
+        }
     }
 
     fn run(&mut self, link: &Arc<Link>, sink: &mut Sink) -> Result<(), ScreenProblem> {

@@ -1,8 +1,28 @@
 //! The other people's cameras and screens in the live room: what the views
 //! want of them and what the room signals.
 
+use owncord_voice_api::VideoRules;
+
 use super::{Call, EngineTask, Media};
 use crate::room::VideoSignal;
+
+impl Call {
+    /// What the server says of video, from now on.
+    pub(super) fn set_video_rules(&mut self, rules: VideoRules) {
+        let repair = self.video.rules.repair != rules.repair;
+        self.video.rules = rules;
+        if repair {
+            self.repair_video();
+        }
+    }
+
+    /// Tells the live room whether lost video packets are repaired.
+    pub(super) fn repair_video(&self) {
+        if let Media::Live { room, .. } = &self.media {
+            room.repair_video(self.video.rules.repair);
+        }
+    }
+}
 
 impl EngineTask {
     /// Asks the live room for the cameras and screens the views want, when
