@@ -432,6 +432,9 @@ pub trait ChatActions: 'static {
         self.join_voice(session, channel, cx);
     }
 
+    /// The same, with the user's camera on as soon as they are in the call.
+    fn answer_call_with_video(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
     /// [`ChatActions::join_voice`] with the channel's password (UI-59);
     /// returns whether the join was sent. A refusal reaches
     /// `VoiceCall::join_refused`.
@@ -503,6 +506,9 @@ pub trait ChatActions: 'static {
 
     /// Calls the DM `channel`: joins its call and rings the others.
     fn start_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
+    /// The same, with the user's camera on as soon as they are in the call.
+    fn start_video_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
 
     /// Opens (or creates) the DM with `user`, shows it and starts its call,
     /// or joins the one that runs.

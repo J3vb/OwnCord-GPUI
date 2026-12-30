@@ -188,13 +188,27 @@ impl ClientChat {
     }
 }
 
-/// Calls in the DM `channel`: joins it and rings there.
-pub(super) fn start_call(chat: &ClientChat, session: SessionId, channel: ChannelId, cx: &mut App) {
+/// Calls in the DM `channel`, with `video` with the camera on: joins it and
+/// rings there.
+pub(super) fn start_call(
+    chat: &ClientChat,
+    (session, channel): (SessionId, ChannelId),
+    video: bool,
+    cx: &mut App,
+) {
     let client = chat.client.clone();
-    let call = spawn_tokio(
-        cx,
-        async move { client.start_dm_call(session, channel).await },
-    );
+    let call = spawn_tokio(cx, async move {
+        if video {
+            client.start_dm_video_call(session, channel).await
+        } else {
+            client.start_dm_call(session, channel).await
+        }
+    });
+    let by = if video {
+        JoinBy::VideoRing
+    } else {
+        JoinBy::Ring
+    };
     let (this, models) = (chat.clone(), chat.models.clone());
     let number = try_ring(&models, cx);
     cx.spawn(async move |cx| {
@@ -206,7 +220,7 @@ pub(super) fn start_call(chat: &ClientChat, session: SessionId, channel: Channel
         cx.update(|cx| {
             rang(&models, (session, channel), number, outcome, cx);
             if let Some(e) = error {
-                this.join_not_sent(e, (session, channel), JoinBy::Ring, cx);
+                this.join_not_sent(e, (session, channel), by, cx);
             }
         });
     })
@@ -250,7 +264,7 @@ pub(super) fn call_person(chat: &ClientChat, session: SessionId, user: UserId, c
             return;
         }
         match models.read(cx).dm_call(session, channel, cx) {
-            DmCallView::None => start_call(chat, session, channel, cx),
+            DmCallView::None => start_call(chat, (session, channel), false, cx),
             DmCallView::Incoming(_) | DmCallView::Live { .. } => {
                 chat.answer_call(session, channel, cx);
             }

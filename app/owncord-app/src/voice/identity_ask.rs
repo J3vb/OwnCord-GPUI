@@ -79,7 +79,9 @@ impl ClientChat {
         match by {
             JoinBy::Channel => self.join_voice(session, channel, cx),
             JoinBy::Answer => self.answer_call(session, channel, cx),
+            JoinBy::VideoAnswer => self.answer_call_with_video(session, channel, cx),
             JoinBy::Ring => self.start_call(session, channel, cx),
+            JoinBy::VideoRing => self.start_video_call(session, channel, cx),
         }
     }
 

@@ -71,12 +71,39 @@ impl ClientHandle {
         session: SessionId,
         channel: ChannelId,
     ) -> Result<DmCallOutcome, ClientError> {
+        self.call_dm((session, channel), false).await
+    }
+
+    /// The same, with the user's camera on as soon as they are in the call.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClientHandle::start_dm_call`].
+    pub async fn start_dm_video_call(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+    ) -> Result<DmCallOutcome, ClientError> {
+        self.call_dm((session, channel), true).await
+    }
+
+    async fn call_dm(
+        &self,
+        (session, channel): (SessionId, ChannelId),
+        camera: bool,
+    ) -> Result<DmCallOutcome, ClientError> {
         // Before the join: until the server answers, a second one would
         // replace the first.
         let Some(_calling) = Calling::begin(self, (session, channel)) else {
+            if camera {
+                self.voice().camera_in(session, channel);
+            }
             return Ok(DmCallOutcome::AlreadyCalling);
         };
         let join = self.join_voice(session, channel)?;
+        if camera {
+            self.voice().camera_in(session, channel);
+        }
         if !self.media_connected(join).await {
             return Ok(DmCallOutcome::NotJoined);
         }
@@ -193,6 +220,21 @@ impl ClientHandle {
     ) -> Result<RequestId, ClientError> {
         let request = self.join_voice(session, channel)?;
         let _ = self.call_action(session, CallAction::Answered { channel });
+        Ok(request)
+    }
+
+    /// The same, with the user's camera on as soon as they are in the call.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClientHandle::answer_dm_call`].
+    pub fn answer_dm_video_call(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+    ) -> Result<RequestId, ClientError> {
+        let request = self.answer_dm_call(session, channel)?;
+        self.voice().camera_in(session, channel);
         Ok(request)
     }
 }
