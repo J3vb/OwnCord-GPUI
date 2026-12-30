@@ -9,6 +9,7 @@ pub mod about;
 pub mod accessibility;
 pub mod account;
 pub mod actions;
+mod activity;
 pub mod advanced;
 mod appeal_dialog;
 pub mod appearance;
@@ -55,6 +56,7 @@ pub mod voice_keys;
 pub mod whats_new;
 pub mod window;
 pub mod your_games;
+pub mod your_players;
 
 use std::future::Future;
 use std::path::PathBuf;

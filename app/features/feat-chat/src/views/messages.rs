@@ -26,12 +26,14 @@ use owncord_ui::{
     time_text,
 };
 use owncord_viewmodel::{
-    Date, DayLabel, Fold, MainContent, MemberList, MessageWindow, ViewModels, WindowRow,
-    call_channel, local_time, now_unix, parse_rfc3339,
+    Date, Fold, MainContent, MemberList, MessageWindow, ViewModels, WindowRow, call_channel,
+    local_time, now_unix, parse_rfc3339,
 };
 
 use super::blocked_run::blocked_line;
 use super::chat_bar::Place;
+use super::conversation::bars::count_text;
+use super::day_line::day_line;
 use super::memo::Memo;
 use super::panels::glyph;
 use super::plain::{SayTime, one_line, say_time, worded};
@@ -164,14 +166,6 @@ pub(crate) fn row_renderer(ctx: RowContext) -> RenderRow {
         let picked = ctx.picked(&r.row, cx).is_some();
         owncord_ui::with_stops(picked, || row(r, ix, &ctx, window, cx))
     })
-}
-
-fn day_text(label: DayLabel) -> SharedString {
-    match label {
-        DayLabel::Today => Text::new(Key::DayToday).resolve(),
-        DayLabel::Yesterday => Text::new(Key::DayYesterday).resolve(),
-        DayLabel::Other(s) => s.into(),
-    }
 }
 
 /// The colour of the author's name: the member's role colour, an imported
@@ -314,7 +308,8 @@ fn reactions(
     let view = ReactionChips::new(
         ElementId::NamedInteger("reactions".into(), ix as u64),
         chips,
-    );
+    )
+    .log(ctx.look.get().is_log());
     let view = match row.server_id() {
         Some(message) if row.state == RowState::Delivered => {
             let (ctx, list, channel) = (Rc::clone(ctx), Arc::clone(&row.reactions), row.channel);
@@ -474,9 +469,12 @@ fn row(
         return div().into_any_element();
     }
     let today = ctx.today.get();
-    let new_line = ctx.line.get().is_some() && ctx.line.get() == r.row.server_id();
+    // How many the NEW line counts, on the row it stands above.
+    let new_line = (ctx.line.get())
+        .filter(|(id, _)| Some(*id) == r.row.server_id())
+        .map(|(_, count)| SharedString::from(count_text(count)));
     // Under the NEW line a message names its author again.
-    let starts_group = r.starts_group || new_line;
+    let starts_group = r.starts_group || new_line.is_some();
     let look = ctx.look.get();
     let times = ctx.models.read(cx).times.read(cx);
     let time = match (starts_group, r.local_time) {
@@ -487,7 +485,7 @@ fn row(
     let day = r
         .local_time
         .filter(|_| r.starts_day)
-        .map(|local| day_text(times.day_label(local.date(), today)));
+        .map(|local| day_line(times, local.date(), today, look));
     let Fold::Head { count, open } = fold else {
         return message(r, ix, (day, new_line, starts_group, time), ctx, window, cx);
     };
@@ -498,7 +496,7 @@ fn row(
         let el = div().id(("blocked-line", ix)).child(line);
         return super::message_pick::picked_look(el, picked.as_ref(), cx).into_any_element();
     }
-    let first = message(r, ix, (None, false, true, time), ctx, window, cx);
+    let first = message(r, ix, (None, None, true, time), ctx, window, cx);
     let around = (picked.is_some().then(|| ctx.shell.upgrade()).flatten())
         .and_then(|s| s.read(cx).around_pick().cloned());
     div()
@@ -527,12 +525,21 @@ fn tinted<E: gpui::Styled + ParentElement>(
     )
 }
 
+/// What stands over a message: the day's label and the NEW line's count,
+/// then whether it names its author and the time it shows.
+type Dividers = (
+    Option<SharedString>,
+    Option<SharedString>,
+    bool,
+    SharedString,
+);
+
 /// The message of row `ix`, or its line when the server wrote it, under its
 /// `day` and the NEW line.
 fn message(
     r: &WindowRow,
     ix: usize,
-    (day, new_line, starts_group, time): (Option<SharedString>, bool, bool, SharedString),
+    (day, new_line, starts_group, time): Dividers,
     ctx: &Rc<RowContext>,
     window: &mut Window,
     cx: &mut App,

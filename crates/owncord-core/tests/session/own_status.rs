@@ -133,6 +133,66 @@ async fn the_running_game_follows_the_servers_switch_and_the_connection() {
     h.finish().await;
 }
 
+/// The song goes the same way, beside the game: one refused for now is not
+/// queued, and a connection that was cut gets it once.
+#[tokio::test(start_paused = true)]
+async fn the_song_follows_the_servers_switch_and_the_connection() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let sent = |h: &Harness| -> Vec<serde_json::Value> {
+        let frames = h.server.client_frames("listening_update");
+        let song = |f: &serde_json::Value| f["payload"]["listening"]["title"].clone();
+        frames.iter().map(song).collect()
+    };
+    let play = |h: &Harness, title: &str| {
+        let song = owncord_core::song::PlayedSong {
+            title: title.into(),
+            artist: "Band".into(),
+            player: "Spotify".into(),
+            started_at_ms: 7,
+            duration_ms: 200_000,
+        };
+        h.handle
+            .command(SessionCommand::Listening(Some(song)))
+            .unwrap();
+    };
+    let policy = |h: &Harness, on: bool| {
+        h.server
+            .broadcast("game_activity_policy", json!({ "enabled": on }));
+    };
+    let pause = || tokio::time::sleep(Duration::from_millis(100));
+    play(&h, "One");
+    pause().await;
+    assert!(sent(&h).is_empty(), "this server shows no songs");
+    policy(&h, true);
+    pause().await;
+    assert_eq!(sent(&h), ["One"]);
+    let id = h.server.client_frames("listening_update")[0]["id"].clone();
+    let refusal = json!({"code": "RATE_LIMITED", "message": "slow down"});
+    let frame = json!({"type": "error", "id": id, "payload": refusal});
+    h.server.inject(&frame.to_string());
+    pause().await;
+    assert_eq!(sent(&h), ["One"], "quiet until the app speaks again");
+    play(&h, "Two");
+    pause().await;
+    assert_eq!(sent(&h), ["One", "Two"]);
+
+    h.server.cut_all();
+    h.until("reconnect", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    policy(&h, true);
+    pause().await;
+    assert_eq!(sent(&h), ["One", "Two", "Two"]);
+    h.handle.command(SessionCommand::Listening(None)).unwrap();
+    pause().await;
+    assert_eq!(sent(&h).len(), 4);
+    assert_eq!(sent(&h)[3], serde_json::Value::Null);
+    h.finish().await;
+}
+
 /// A reconnect sends no status the server already has, and a status chosen
 /// on another device meanwhile stays.
 #[tokio::test(start_paused = true)]

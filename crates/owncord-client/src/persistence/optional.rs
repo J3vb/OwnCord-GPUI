@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use owncord_persist::{
     Access, AppPaths, DocFile, Document, GamesFile, NotifyChoicesFile, PeerVolumeFile,
-    PersistError, ThemePictureDir, ThemesFile, TrustedSitesFile,
+    PersistError, PlayersFile, ThemePictureDir, ThemesFile, TrustedSitesFile,
 };
 
 use super::{DebouncedSaver, DocSink, LoadIssue, LoadProblem, Outbox, SavedDoc, problem};
@@ -14,6 +14,8 @@ use crate::games::GameStore;
 use crate::layout::LayoutFile;
 use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
+use crate::players::PlayerStore;
+use crate::saved_choices::ChoicesSink;
 use crate::themes::{ThemePictures, ThemeStore};
 use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 
@@ -149,16 +151,41 @@ pub(super) fn load_games(
     problems: &mut Vec<LoadProblem>,
 ) -> GameStore {
     let path = paths.games_file();
-    let Some(doc) = load_or_go_without(SavedDoc::Games, path, GamesFile::load, problems) else {
-        return GameStore::unread();
-    };
+    load_or_go_without(SavedDoc::Games, path, GamesFile::load, problems)
+        .map(|doc| choices(doc, outbox))
+        .map_or_else(GameStore::unread, |(file, sink)| GameStore::new(file, sink))
+}
+
+/// What the user decided about their media players; as with the games, none is
+/// shared when that does not load.
+pub(super) fn load_players(
+    paths: &AppPaths,
+    outbox: &Arc<Outbox>,
+    problems: &mut Vec<LoadProblem>,
+) -> PlayerStore {
+    let path = paths.players_file();
+    load_or_go_without(SavedDoc::Players, path, PlayersFile::load, problems)
+        .map(|doc| choices(doc, outbox))
+        .map_or_else(PlayerStore::unread, |(file, sink)| {
+            PlayerStore::new(file, sink)
+        })
+}
+
+/// Where the changes of a loaded file go.
+type Sink<T> = Arc<dyn ChoicesSink<T>>;
+
+/// The choices of a loaded file, and where their changes go: nowhere for one
+/// from a newer version.
+fn choices<T: Document + Clone + Send + 'static>(
+    doc: DocFile<T>,
+    outbox: &Arc<Outbox>,
+) -> (T, Option<Sink<T>>) {
     let file = doc.value.clone();
-    if doc.access() != Access::ReadWrite {
-        return GameStore::new(file, None);
-    }
-    let sink = Arc::new(DocSink {
-        doc: Mutex::new(doc),
-        outbox: Arc::clone(outbox),
+    let sink = (doc.access() == Access::ReadWrite).then(|| {
+        Arc::new(DocSink {
+            doc: Mutex::new(doc),
+            outbox: Arc::clone(outbox),
+        }) as Sink<T>
     });
-    GameStore::new(file, Some(sink))
+    (file, sink)
 }

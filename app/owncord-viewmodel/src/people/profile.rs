@@ -29,7 +29,7 @@ impl Joined {
         let today = tz.to_datetime(Timestamp::now()).date();
         let (years, months) = age(local.date(), today);
         Some(Self {
-            date: times.medium_date(local),
+            date: times.medium_date(local.date()),
             years,
             months,
         })

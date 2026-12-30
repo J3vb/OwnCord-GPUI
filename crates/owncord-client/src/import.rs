@@ -28,7 +28,8 @@ use owncord_parse::pins::{
 };
 use owncord_persist::{
     GamesFile, ImportStateFile, MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES,
-    NotifyChoicesFile, PeerVolumeFile, ThemesFile, WebStore, read_capped, read_web_store,
+    NotifyChoicesFile, PeerVolumeFile, PlayersFile, ThemesFile, WebStore, read_capped,
+    read_web_store,
 };
 use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr};
 use serde_json::{Map, Value};
@@ -38,6 +39,7 @@ use crate::layout::FoundLayout;
 use crate::notify_choices::{self, NotifyChoices};
 use crate::peer_volumes::{self, PeerVolumeStore};
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
+use crate::players::{self, PlayerStore};
 use crate::profiles::{ProfileImport, ProfileStore, SavedServer};
 use crate::settings::{SettingValue, SettingsStore, registry};
 use crate::sounds::SoundSwitch;
@@ -107,6 +109,8 @@ pub struct Found {
     pub trusted_sites: Vec<String>,
     /// The user's games: added, hidden, renamed and seen.
     pub games: GamesFile,
+    /// The user's media players: hidden and seen.
+    pub players: PlayersFile,
     /// The user's own themes, and the one in use.
     pub themes: ThemesFile,
     /// How the server tabs and the sidebar were arranged. The view models own
@@ -133,6 +137,7 @@ impl Found {
             && self.volumes == PeerVolumeFile::default()
             && self.trusted_sites.is_empty()
             && self.games == GamesFile::default()
+            && self.players == PlayersFile::default()
             && self.themes.themes.is_empty()
     }
 }
@@ -335,6 +340,7 @@ impl ImportSource {
         found.volumes =
             peer_volumes::from_current_client(&parsed, |host| server_key(host).map(|(key, _)| key));
         found.games = games::from_current_client(&parsed);
+        found.players = players::from_current_client(&parsed);
         let base = found
             .settings
             .iter()
@@ -378,6 +384,7 @@ pub struct ImportTarget {
     volumes: Arc<PeerVolumeStore>,
     trusted_sites: Arc<TrustedSites>,
     games: Arc<GameStore>,
+    players: Arc<PlayerStore>,
     themes: Arc<ThemeStore>,
     settings: Option<Arc<SettingsStore>>,
     servers_blocked: bool,
@@ -388,6 +395,7 @@ pub struct ImportTarget {
     sites_blocked: bool,
     themes_blocked: bool,
     games_blocked: bool,
+    players_blocked: bool,
     peer_pins_blocked: bool,
 }
 
@@ -415,6 +423,7 @@ impl ImportTarget {
             volumes: Arc::clone(&persistence.peer_volumes),
             trusted_sites: Arc::clone(&persistence.trusted_sites),
             games: Arc::clone(&persistence.games),
+            players: Arc::clone(&persistence.players),
             themes: Arc::clone(&persistence.themes),
             settings: None,
             servers_blocked: blocked(SavedDoc::Servers),
@@ -425,6 +434,7 @@ impl ImportTarget {
             sites_blocked: blocked(SavedDoc::TrustedSites),
             themes_blocked: blocked(SavedDoc::Themes),
             games_blocked: blocked(SavedDoc::Games),
+            players_blocked: blocked(SavedDoc::Players),
             peer_pins_blocked: folders,
         }
     }
@@ -769,6 +779,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("app.streamer_on_share", flag("streamerModeAutoShare")),
         ("app.streamer_on_obs", flag("streamerModeAutoObs")),
         ("app.share_game", flag("shareGameActivity")),
+        ("app.share_music", flag("shareMusicActivity")),
     ];
     let picked = keys::map(pref("keybinds"));
     let sounds = SoundSwitch::ALL.map(|s| {
@@ -1350,6 +1361,7 @@ mod tests {
         for file in [
             paths.themes_file(),
             paths.games_file(),
+            paths.players_file(),
             paths.trusted_sites_file(),
         ] {
             std::fs::write(file, br#"{"version":99}"#).unwrap();
@@ -1601,6 +1613,7 @@ mod tests {
             ("owncord:settings:developerMode", "true"),
             ("owncord:settings:streamerModeAutoObs", "false"),
             ("owncord:settings:shareGameActivity", "false"),
+            ("owncord:settings:shareMusicActivity", "false"),
             ("owncord:settings:showEmbeds", "false"),
             ("owncord:settings:inlineMedia", "1"),
             ("owncord:settings:composerShowPoll", "false"),
@@ -1652,6 +1665,7 @@ mod tests {
                 ("app.developer_mode", SettingValue::Bool(true)),
                 ("app.streamer_on_obs", SettingValue::Bool(false)),
                 ("app.share_game", SettingValue::Bool(false)),
+                ("app.share_music", SettingValue::Bool(false)),
                 (
                     "voice.disconnect_key",
                     SettingValue::Int(0x1000 + 0x300 + 76)

@@ -2,15 +2,16 @@
 //! click saves it), the size and a download button. A text or code file's
 //! card shows its start too (`file_preview`, UI-210). An audio clip's card
 //! has a player row instead of the icon: play or pause, the time, a seek bar,
-//! a mute toggle and a volume bar. A video shows as a 16:9 poster with a round
-//! play button that opens it in the system's player (O-05, D-157) and a name
-//! and size label; there is no decoder for a real frame. A
+//! a mute toggle and a volume bar. A video shows as a black poster of its shape
+//! with a round play button that opens it in the system's player (O-05,
+//! D-157) and a name and size label, with no frame of the clip on it. A
 //! video marked as a spoiler stays under a cover until the reader clicks it;
 //! the card of any other marked file says so (D-492). A voice message has a
 //! card of its own (`voice_message`).
 
 mod download_button;
 mod file_preview;
+mod video;
 
 pub(crate) use download_button::download_button;
 use std::rc::Rc;
@@ -28,12 +29,12 @@ use owncord_client::text_files::{TextFile, TextFileState};
 use owncord_client::types::{Attachment, MessageKey, SessionId};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, Key, Text, Theme, UserText, over_picture, over_picture_button};
+use owncord_ui::{Button, Key, Text, Theme, UserText};
 use owncord_viewmodel::files::{clip_time, is_video, plays_inline, preview_type, size_text};
-use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
+use owncord_viewmodel::media_layout;
 
 use super::messages::{RowContext, place_in_text, reveal};
-use super::pictures::{Reveal, spoiler_cover};
+use super::pictures::Reveal;
 use super::press_bar::press_bar;
 use super::voice_message;
 use owncord_services::clips::{ClipPlace, ClipView, Clips, Rest};
@@ -91,9 +92,9 @@ pub(super) fn cards(
         } else if !is_video(a) {
             card((session, place), a, (row, ix), &fold, cx)
         } else if let Some(reveal) = cover(a) {
-            covered_poster((row, ix), reveal, cx)
+            video::covered_poster(a, (row, ix), reveal, cx)
         } else {
-            poster(session, a, (row, ix), cx)
+            video::poster(session, a, (row, ix), cx)
         });
     }
     Some(out.into_any_element())
@@ -223,140 +224,6 @@ fn head(
             state.as_ref(),
             move |cx| Downloads::save(session, &on_button, cx),
         ))
-}
-
-/// The 16:9 box of a video.
-fn poster_box(cx: &App) -> Div {
-    let t = *Theme::of(cx);
-    div()
-        .relative()
-        .w_full()
-        .max_w(px(MAX_WIDTH))
-        .aspect_ratio(16. / 9.)
-        .bg(t.colors.bg_tertiary)
-        .border_1()
-        .border_color(t.colors.border)
-        .rounded(t.radius.md)
-        .overflow_hidden()
-}
-
-/// The cover over a video marked as a spoiler, its name included.
-fn covered_poster((row, ix): (usize, usize), reveal: Reveal, cx: &App) -> AnyElement {
-    let id = ElementId::NamedInteger(format!("video-spoiler-{ix}").into(), row as u64);
-    let cover = poster_box(cx)
-        .id(id)
-        .debug_selector(move || format!("video-spoiler-{row}-{ix}"));
-    spoiler_cover(cover, reveal, cx)
-}
-
-/// A video's poster: the play button opens it in the system's player
-/// (downloading it into the account's cache first), a button at the top
-/// right saves it.
-fn poster(
-    session: SessionId,
-    a: &Attachment,
-    (row, ix): (usize, usize),
-    cx: &mut App,
-) -> AnyElement {
-    let t = *Theme::of(cx);
-    let state = Downloads::state(session, &a.id, cx);
-    let saving = Downloads::saving(session, &a.id, cx);
-    let id = |part: &str| ElementId::NamedInteger(format!("video-{part}-{ix}").into(), row as u64);
-    let center: AnyElement = match &state {
-        Some(d @ Download::Running { .. }) => div()
-            .text_size(t.text.sm)
-            .child(
-                Text::new(if saving {
-                    Key::Downloading
-                } else {
-                    Key::VideoOpening
-                })
-                .arg("percent", d.percent().unwrap_or(0).to_string())
-                .resolve(),
-            )
-            .into_any_element(),
-        _ => icon(IconName::Play).size(px(24.)).into_any_element(),
-    };
-    let label: SharedString =
-        format!("{} · {}", shown_file_name(&a.filename), size_text(a.size)).into();
-    let failed = match &state {
-        Some(Download::Failed(why)) if saving => Some(failure_text(*why)),
-        Some(Download::Failed(_)) => Some(Text::new(Key::VideoFailed)),
-        _ => None,
-    };
-    let on_play = a.clone();
-    let on_save = a.clone();
-    poster_box(cx)
-        .debug_selector(move || format!("video-poster-{row}-{ix}"))
-        .child(
-            div()
-                .absolute()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    over_picture_button(div().id(id("play")), cx)
-                        .debug_selector(move || format!("video-play-{row}-{ix}"))
-                        .size(px(56.))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .tooltip(owncord_ui::kit::tooltip(
-                            Text::new(Key::VideoOpen).resolve(),
-                        ))
-                        .on_click(move |_, _, cx| {
-                            Downloads::open(session, &on_play, cx);
-                        })
-                        .child(center),
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(6.))
-                .right(px(6.))
-                .child(download_button(
-                    (id("save"), Key::Download),
-                    (session, &a.id),
-                    state.as_ref(),
-                    move |cx| Downloads::save(session, &on_save, cx),
-                )),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(8.))
-                .bottom(px(8.))
-                .max_w(relative(0.8))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    over_picture(div(), cx)
-                        .debug_selector(move || format!("video-label-{row}-{ix}"))
-                        .px(px(6.))
-                        .py(px(2.))
-                        .rounded(t.radius.sm)
-                        .text_size(t.text.xs)
-                        .truncate()
-                        .text_ellipsis_middle()
-                        .child(UserText::new(label).0),
-                )
-                .when_some(failed, |d, failed| {
-                    d.child(
-                        over_picture(div(), cx)
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(t.radius.sm)
-                            .text_size(t.text.xs)
-                            .child(failed.resolve()),
-                    )
-                }),
-        )
-        .into_any_element()
 }
 
 /// The player row of an audio clip's card.

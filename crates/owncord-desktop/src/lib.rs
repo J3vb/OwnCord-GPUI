@@ -1,8 +1,8 @@
 //! `owncord-desktop` (L2).
 //!
 //! Owns: Safe logic over the platform adapters: the tray menu, the unread
-//! badge, notification text, game detection, idle time, what the last run left
-//! behind and the desktop events.
+//! badge, notification text, game detection, the song that plays, idle time,
+//! what the last run left behind and the desktop events.
 //!
 //! Never: No `unsafe`, no OS API crates, no network.
 //!
@@ -16,6 +16,7 @@ pub mod event;
 pub mod games;
 pub mod idle;
 pub mod last_run;
+pub mod music;
 pub mod notify;
 pub mod tray;
 

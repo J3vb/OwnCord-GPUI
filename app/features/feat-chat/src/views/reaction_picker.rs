@@ -12,12 +12,13 @@
 
 use owncord_ui::dialog::popup;
 use owncord_ui::scroll_bar::{Bar, barred_list};
+use owncord_ui::{ArrowInk, ArrowSide, card_arrow};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId,
-    Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    Anchor, AnchoredPositionMode, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context,
+    ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle,
     WeakEntity, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
@@ -42,11 +43,13 @@ pub(crate) const COLUMNS: usize = 8;
 /// The server refuses a new emoji on a message that already has this many.
 pub(crate) const MAX_DISTINCT_REACTIONS: usize = 20;
 const CELL: f32 = 40.;
-const WIDTH: f32 = CELL * COLUMNS as f32 + 16.;
+/// As wide as the current client's popup (`deck-pickers.css`).
+const WIDTH: f32 = 392.;
 /// Room between the popup and the window's edge.
 const MARGIN: f32 = 8.;
 
 mod category_bar;
+mod deck;
 
 /// A heading of the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,20 +78,22 @@ impl Section {
         }
     }
 
-    fn icon(self) -> IconName {
+    /// The emoji on the category's rail button, as the current client's; the
+    /// server's category shows its first one instead.
+    fn glyph(self) -> &'static str {
         match self {
-            Self::Recent => IconName::Clock,
-            Self::Server => IconName::Server,
+            Self::Recent => "\u{1F552}",
+            Self::Server => "",
             Self::Group(g) => match g {
-                EmojiGroup::Smileys => IconName::FaceSlightlySmiling,
-                EmojiGroup::People => IconName::Hand,
-                EmojiGroup::Nature => IconName::Leaf,
-                EmojiGroup::Food => IconName::Pizza,
-                EmojiGroup::Travel => IconName::Car,
-                EmojiGroup::Activities => IconName::Gamepad2,
-                EmojiGroup::Objects => IconName::Lightbulb,
-                EmojiGroup::Symbols => IconName::Heart,
-                EmojiGroup::Flags => IconName::Flag,
+                EmojiGroup::Smileys => "\u{1F600}",
+                EmojiGroup::People => "\u{1F44B}",
+                EmojiGroup::Nature => "\u{1F33F}",
+                EmojiGroup::Food => "\u{1F354}",
+                EmojiGroup::Travel => "\u{1F697}",
+                EmojiGroup::Activities => "\u{26BD}",
+                EmojiGroup::Objects => "\u{1F4A1}",
+                EmojiGroup::Symbols => "\u{1F49F}",
+                EmojiGroup::Flags => "\u{1F3C1}",
             },
         }
     }
@@ -262,7 +267,7 @@ impl ReactionPicker {
                 target,
                 search: search.clone(),
                 focus: cx.focus_handle(),
-                bar: RowFocus::across(),
+                bar: RowFocus::default(),
                 tone_rows: RowFocus::default(),
                 grid: Rc::default(),
                 hovered: None,
@@ -428,17 +433,28 @@ impl ReactionPicker {
             .child(
                 pressable(div().id("skin-tone-button"), cx)
                     .debug_selector(|| "skin-tone-button".into())
-                    .size(px(34.))
+                    .h(px(34.))
+                    .px(px(6.))
                     .flex()
                     .items_center()
-                    .justify_center()
+                    .gap(px(2.))
                     .rounded(t.radius.sm)
                     .border_1()
-                    .border_color(if self.tones { c.accent } else { c.border })
+                    .border_color(if self.tones {
+                        c.accent
+                    } else {
+                        c.border_control
+                    })
+                    .bg(c.bg_tertiary)
                     .cursor_pointer()
                     .hover(move |d| d.bg(c.bg_hover))
                     .tooltip(tooltip(Text::new(Key::EmojiSkinTone).resolve()))
                     .child(hand(now))
+                    .child(
+                        owncord_ui::kit::icon(IconName::ChevronDown)
+                            .size(px(12.))
+                            .text_color(c.text_muted),
+                    )
                     .on_click(cx.listener(|p, ev, _, cx| {
                         p.tones = !p.tones;
                         p.enter_tones = p.tones && matches!(ev, ClickEvent::Keyboard(_));
@@ -621,7 +637,8 @@ impl Render for ReactionPicker {
         }
         let names = Rc::clone(&self.names.borrow());
         let scale = window.scale_factor();
-        let bar = self.category_bar(&names, cx);
+        let current = self.current_section();
+        let bar = self.category_bar(&names, current, scale, cx);
 
         let grid = Rc::clone(&self.grid);
         let (hovered, active) = (self.hovered.clone(), self.active);
@@ -644,17 +661,10 @@ impl Render for ReactionPicker {
                 let c = t.colors;
                 range
                     .map(|ix| match &grid.rows.rows[ix] {
-                        GridRow::Heading(s) => div()
-                            .h(px(CELL))
-                            .px(t.space.s1)
-                            .flex()
-                            .items_end()
-                            .pb(t.space.s1)
-                            .text_size(t.text.xs)
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c.text_muted)
-                            .child(Text::new(s.key()).resolve().to_uppercase())
-                            .into_any_element(),
+                        GridRow::Heading(s) => {
+                            let count = (current == Some(*s)).then(|| grid.counter(*s));
+                            deck::heading(*s, count, &t)
+                        }
                         GridRow::Cells(r) => div()
                             .h(px(CELL))
                             .flex()
@@ -702,25 +712,8 @@ impl Render for ReactionPicker {
                 .into_any_element()
         };
 
-        let preview = hovered.or_else(|| self.grid.cells.get(active.unwrap_or(0)).cloned());
-        let preview_name = preview.as_ref().map(|e| match EmojiCatalog::get().find(e) {
-            Some(entry) => SharedString::from(format!(":{}:", entry.name())),
-            None => e.clone(),
-        });
-        let preview = preview.map(|e| cell(&e, px(24.), &names, scale, cx));
-        let footer = div()
-            .debug_selector(|| "emoji-preview".into())
-            .h(px(40.))
-            .px(t.space.s3)
-            .flex()
-            .items_center()
-            .gap(t.space.s2)
-            .border_t_1()
-            .border_color(c.border)
-            .text_size(t.text.sm)
-            .text_color(c.text_normal)
-            .when_some(preview, |d, e| d.child(div().text_size(px(22.)).child(e)))
-            .when_some(preview_name, |d, n| d.child(n));
+        let preview = hovered.or_else(|| self.grid.cells.get(active?).cloned());
+        let footer = deck::footer(preview, &names, scale, cx);
 
         let panel = div()
             .track_focus(&self.focus)
@@ -743,8 +736,7 @@ impl Render for ReactionPicker {
                     )
                     .child(self.tone_button(cx)),
             )
-            .child(bar)
-            .child(list)
+            .child(div().flex_1().min_h_0().flex().child(bar).child(list))
             .child(footer);
         let corner = match self.target {
             Target::Message(_, _, at) | Target::Pick(_, _, at) => (Anchor::TopLeft, at),
@@ -755,18 +747,18 @@ impl Render for ReactionPicker {
                     .into_any_element();
             }
         };
-        picker_frame("emoji-picker", &self.shell, corner, 420., panel, window, cx)
-            .into_any_element()
+        let place = (corner, None);
+        picker_frame("emoji-picker", &self.shell, place, 420., panel, window, cx).into_any_element()
     }
 }
 
 /// The popup of a picker, `height` high where the window has the room, with
-/// `corner` at a window point, over everything but a dialog. A press outside
-/// closes it.
+/// `corner` at a window point, over everything but a dialog, with an arrow
+/// down to `button` when there is one. A press outside closes it.
 pub(super) fn picker_frame(
     id: &'static str,
     shell: &WeakEntity<ServerShell>,
-    corner: (Anchor, Point<Pixels>),
+    (corner, button): ((Anchor, Point<Pixels>), Option<Bounds<Pixels>>),
     height: f32,
     panel: impl IntoElement,
     window: &Window,
@@ -774,6 +766,7 @@ pub(super) fn picker_frame(
 ) -> impl IntoElement {
     let shell = shell.clone();
     let room = window.viewport_size().height - px(2. * MARGIN);
+    let t = Theme::of(cx);
     deferred(
         anchored()
             .position_mode(AnchoredPositionMode::Window)
@@ -781,21 +774,30 @@ pub(super) fn picker_frame(
             .position(corner.1)
             .snap_to_window_with_margin(px(MARGIN))
             .child(
-                popup(Theme::of(cx))
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .w(px(WIDTH))
-                    .h(px(height).min(room))
-                    .on_mouse_down_out(move |ev, window, cx| {
-                        shell
-                            .update(cx, |s, cx| {
-                                let tab = s.expressions().map(|p| p.read(cx).tab());
-                                s.close_reaction_picker(window, cx);
-                                s.picker_shut_at = Some((ev.position, tab));
+                div()
+                    .relative()
+                    .child(
+                        popup(t)
+                            .id(id)
+                            .debug_selector(move || id.into())
+                            .rounded(t.radius.sm)
+                            .border_color(t.colors.border_strong)
+                            .w(px(WIDTH))
+                            .h(px(height).min(room))
+                            .on_mouse_down_out(move |ev, window, cx| {
+                                shell
+                                    .update(cx, |s, cx| {
+                                        let tab = s.expressions().map(|p| p.read(cx).tab());
+                                        s.close_reaction_picker(window, cx);
+                                        s.picker_shut_at = Some((ev.position, tab));
+                                    })
+                                    .ok();
                             })
-                            .ok();
-                    })
-                    .child(panel),
+                            .child(panel),
+                    )
+                    .children(
+                        button.map(|b| card_arrow(b, ArrowSide::Bottom, ArrowInk::strong(cx))),
+                    ),
             ),
     )
     .with_priority(2)

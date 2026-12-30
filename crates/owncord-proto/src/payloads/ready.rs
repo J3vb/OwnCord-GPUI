@@ -28,9 +28,10 @@ pub struct Capabilities {
     /// Game activity (outranked by `auth_ok.game_activity_policy`).
     #[serde(default)]
     pub game_activity: bool,
-    /// Listening activity.
+    /// Listening activity: absent on a server that knows no songs, `false`
+    /// while its switch for games and songs is off.
     #[serde(default)]
-    pub listening_activity: bool,
+    pub listening_activity: Option<bool>,
     /// The server builds link cards.
     #[serde(default)]
     pub link_previews: bool,

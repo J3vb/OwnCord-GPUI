@@ -10,6 +10,7 @@
   "app.feedback": ["none", "due", "done"],
   "app.seen_version": ["1.2.3", ""],
   "app.share_game": [true, false],
+  "app.share_music": [true, false],
   "app.start_minimized": [true, false],
   "app.status": ["online", "idle", "dnd", "invisible"],
   "app.status_chosen": [0, 9223372036854775807],

@@ -4,7 +4,7 @@
 //! holds the formats, so the names of days and months are the region's too.
 
 use icu_calendar::Iso;
-use icu_datetime::fieldsets::{T, YMD, YMDE, YMDET, YMDT};
+use icu_datetime::fieldsets::{MDE, T, YMD, YMDE, YMDET, YMDT};
 use icu_datetime::input::{Date as IcuDate, DateTime as IcuDateTime, Time as IcuTime};
 use icu_datetime::options::{Alignment, YearStyle};
 use icu_datetime::preferences::HourCycle;
@@ -51,13 +51,16 @@ struct Icu {
     seconds: NoCalendarFormatter<T>,
     /// "14/12/2026".
     numeric: DateTimeFormatter<YMD>,
-    /// "14 Dec 2026".
-    medium: DateTimeFormatter<YMD>,
     /// "14 December 2026", with and without the time.
     written: DateTimeFormatter<YMD>,
     written_time: DateTimeFormatter<YMDT>,
     /// "Monday, 14 December 2026", with and without the time.
     full: DateTimeFormatter<YMDE>,
+    /// "Fri 28 Nov", with and without the year.
+    short_day: DateTimeFormatter<MDE>,
+    short_day_year: DateTimeFormatter<YMDE>,
+    /// "14 Dec 2026".
+    medium: DateTimeFormatter<YMD>,
     full_time: DateTimeFormatter<YMDET>,
 }
 
@@ -121,12 +124,6 @@ impl TimeFormats {
         )
     }
 
-    /// The date with its month cut short ("14 Dec 2026").
-    #[must_use]
-    pub fn medium_date(&self, local: DateTime) -> String {
-        self.write(local, "%F", |f, at| f.medium.format(at).to_string())
-    }
-
     /// The label of `local` seen on `today`.
     #[must_use]
     pub fn time_label(&self, local: DateTime, today: Date) -> TimeLabel {
@@ -169,6 +166,26 @@ impl TimeFormats {
         }
         let at = date.to_datetime(jiff::civil::Time::midnight());
         DayLabel::Other(self.write(at, "%A %F", |f, at| f.full.format(at).to_string()))
+    }
+
+    /// The weekday, day and month of `date`, with the year when it is not
+    /// `today`'s.
+    #[must_use]
+    pub fn short_day(&self, date: Date, today: Date) -> String {
+        let at = date.to_datetime(jiff::civil::Time::midnight());
+        if date.year() == today.year() {
+            return self.write(at, "%a %-d %b", |f, at| f.short_day.format(at).to_string());
+        }
+        self.write(at, "%a %-d %b %Y", |f, at| {
+            f.short_day_year.format(at).to_string()
+        })
+    }
+
+    /// The date with its month by name ("14 Dec 2026").
+    #[must_use]
+    pub fn medium_date(&self, date: Date) -> String {
+        let at = date.to_datetime(jiff::civil::Time::midnight());
+        self.write(at, "%-d %b %Y", |f, at| f.medium.format(at).to_string())
     }
 
     /// The full date and time a hovered time shows ("Monday, 14 December
@@ -230,10 +247,20 @@ impl Icu {
             clock: time(T::hm())?,
             seconds: time(T::hms())?,
             numeric: DateTimeFormatter::try_new(prefs, numeric).ok()?,
-            medium: DateTimeFormatter::try_new(prefs, YMD::medium()).ok()?,
             written: DateTimeFormatter::try_new(prefs, YMD::long()).ok()?,
             written_time: DateTimeFormatter::try_new(prefs, YMD::long().with_time_hm()).ok()?,
             full: DateTimeFormatter::try_new(prefs, YMDE::long()).ok()?,
+            short_day: DateTimeFormatter::try_new(prefs, MDE::medium()).ok()?,
+            short_day_year: DateTimeFormatter::try_new(
+                prefs,
+                YMDE::medium().with_year_style(YearStyle::Full),
+            )
+            .ok()?,
+            medium: DateTimeFormatter::try_new(
+                prefs,
+                YMD::medium().with_year_style(YearStyle::Full),
+            )
+            .ok()?,
             full_time: DateTimeFormatter::try_new(prefs, YMDE::long().with_time_hm()).ok()?,
         })
     }
@@ -324,6 +351,16 @@ mod tests {
     }
 
     #[test]
+    fn a_short_day_names_the_year_only_when_it_is_another() {
+        let f = region("en-GB");
+        let day = at().date();
+        assert_eq!(f.short_day(day, day), "Sun 4 Jan");
+        assert_eq!(f.short_day(day, date(2027, 1, 1)), "Sun, 4 Jan 2026");
+        assert_eq!(f.medium_date(day), "4 Jan 2026");
+        assert_eq!(region("en-US").medium_date(day), "Jan 4, 2026");
+    }
+
+    #[test]
     fn a_chosen_order_and_clock_win_over_the_region() {
         let f = |order, clock| TimeFormats::new(Some("nl-BE"), order, clock);
         let us = f(DateOrder::MonthFirst, ClockCycle::Region);
@@ -392,7 +429,6 @@ mod tests {
         assert_eq!(s(TimestampStyle::LongTime), "18:04:09");
         assert_eq!(s(TimestampStyle::ShortDate), "04/01/2026");
         assert_eq!(s(TimestampStyle::LongDate), "4 January 2026");
-        assert_eq!(f.medium_date(at()), "4 Jan 2026");
         assert_eq!(s(TimestampStyle::ShortDateTime), "4 January 2026 at 18:04");
         assert_eq!(
             s(TimestampStyle::LongDateTime),
