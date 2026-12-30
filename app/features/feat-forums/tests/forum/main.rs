@@ -16,11 +16,12 @@ mod settings;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Modifiers, TestAppContext, px, size};
+use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, point, px, size};
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::types::{
-    ConnectionState, DeltaKind, ForumSort, MemberRow, PresenceRow, TagId, UserId, UserStatus,
+    ConnectionState, DeltaKind, ForumSort, ForumTag, MemberRow, PresenceRow, TagId, UserId,
+    UserStatus,
 };
 use owncord_viewmodel::fixtures;
 use sample::{Forum, ideas, posts};
@@ -202,6 +203,33 @@ fn a_narrow_pane_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let at = f.bounds("forum-post-70").center();
     f.vcx.simulate_click(at, Modifiers::none());
     assert_eq!(f.open_post(), Some(70));
+}
+
+/// Twenty long tags in a narrow pane scroll among themselves and leave the
+/// posts their room.
+#[gpui::test]
+fn many_tags_leave_the_posts_their_room(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(300.), px(700.)));
+    let mut board = ideas(&[1]);
+    board.tags = (1..=20)
+        .map(|n| ForumTag {
+            id: tag(n),
+            name: format!("A long tag name {n:02}").into(),
+            emoji: None,
+        })
+        .collect();
+    f.set_forum(board);
+    let tags = f.bounds("forum-tags");
+    assert!(tags.size.height <= px(120.), "{tags:?}");
+    assert!(f.bounds("forum-post-70").top() < px(600.));
+    assert!(f.bounds("forum-tag-20").top() >= tags.bottom());
+    f.vcx.simulate_event(ScrollWheelEvent {
+        position: tags.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+        ..Default::default()
+    });
+    f.settle();
+    assert!(f.bounds("forum-tag-20").bottom() <= tags.bottom() + px(1.));
 }
 
 /// The members' names are looked up while a forum shows, once for each

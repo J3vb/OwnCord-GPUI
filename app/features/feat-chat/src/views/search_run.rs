@@ -289,6 +289,7 @@ impl ServerShell {
         p.wait = None;
         p.sent = Some(now);
         p.scroll.scroll_to_item(0);
+        self.keep_unfinished_filter();
         self.dispatch_search(ticket, cx);
         cx.notify();
     }

@@ -283,6 +283,31 @@ fn typing_searches_once_it_pauses(cx: &mut TestAppContext) {
     assert_eq!(searches(&sent)[1].query, "lobbys");
 }
 
+/// The search made once typing pauses takes the list of a finished filter
+/// away, so the arrows are the results'. A half typed one keeps its list.
+#[gpui::test]
+fn a_pause_closes_only_a_finished_filter_s_list(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    script(&sent, 0, Ok(three_hits()));
+    let pause = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_millis(600));
+        vcx.run_until_parked();
+    };
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("lobby in:gen");
+    pause(&mut vcx);
+    assert_eq!(searches(&sent).len(), 1);
+    bounds(&mut vcx, "filter-list");
+
+    vcx.simulate_input("eral");
+    pause(&mut vcx);
+    assert_eq!(searches(&sent)[1].query, "lobby in:general");
+    assert!(vcx.debug_bounds("filter-list").is_none());
+    vcx.simulate_keystrokes("down");
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(1));
+}
+
 /// A click and Enter open a hit: its channel opens, the list is asked to
 /// jump to the message and the window stays, with the keys in its field.
 #[gpui::test]

@@ -94,6 +94,12 @@ impl ForumView {
         });
         Some(
             div()
+                .id("forum-tags")
+                .debug_selector(|| "forum-tags".into())
+                .flex_none()
+                // Many long tags in a narrow pane leave the posts their room.
+                .max_h(px(120.))
+                .overflow_y_scroll()
                 .flex()
                 .flex_wrap()
                 .items_center()

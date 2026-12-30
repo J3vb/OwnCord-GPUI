@@ -35,6 +35,15 @@ pub(crate) struct FilterList {
     scroll: ScrollHandle,
 }
 
+impl FilterList {
+    fn unfinished(&self) -> bool {
+        let mut values = self.rows.iter().filter(|r| !r.is_word()).peekable();
+        self.token.key.is_some()
+            && values.peek().is_some()
+            && !values.any(|r| r.is_typed(&self.before))
+    }
+}
+
 impl ServerShell {
     /// The picked row of the filter list (tests).
     pub fn filter_pick(&self) -> Option<usize> {
@@ -93,6 +102,12 @@ impl ServerShell {
             pick: 0,
             scroll: ScrollHandle::new(),
         });
+    }
+
+    /// A search starts for the words in the field: the list stays only while
+    /// a filter's value is half typed, so that the keys are the results'.
+    pub(super) fn keep_unfinished_filter(&mut self) {
+        self.search_suggest = self.search_suggest.take().filter(FilterList::unfinished);
     }
 
     /// Up, Down and Tab while the list shows; `false` leaves the key alone.
