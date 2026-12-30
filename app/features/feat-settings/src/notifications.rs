@@ -1,6 +1,5 @@
 //! The Notifications page: what alerts the user (UI-15) and the app's sounds
-//! as tiles (UI-37). A tile turns its sound on or off; its arrow plays it,
-//! whatever the switch says, and stops it when pressed again.
+//! in groups of tiles (UI-37), whose arrows play a preview.
 //!
 //! The preview follows J3vb/OwnCord (AGPL-3.0),
 //! `Client/src/lib/media/soundPreview.ts`: one at a time, a tile's sounds
@@ -11,25 +10,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::sounds::SoundSwitch;
-use owncord_ui::kit::{Button, ButtonKind, IconName, SliderField, icon};
-use owncord_ui::{Key, Text, Theme, focus_ring};
+use owncord_ui::kit::{Button, ButtonKind, SliderField};
+use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use crate::SettingsActions;
 use crate::controls::{SetSwitch, on_off};
-use crate::narrow::tight;
 use crate::notify_lists::Lists;
 use crate::pages::{self, SetSegment, Setting, row, section};
-use crate::search::marked;
 
 mod play_button;
+mod sounds;
 
 /// The silence between two sounds of one preview.
 pub const PREVIEW_GAP: Duration = Duration::from_millis(300);
@@ -65,12 +63,6 @@ const LEVELS: &[(&str, Key)] = &[
     ("nothing", Key::NotifyLevelNothing),
 ];
 
-/// The sound styles: setting value and label.
-const STYLES: &[(&str, Key)] = &[
-    ("modern", Key::SettingsSoundModern),
-    ("classic", Key::SettingsSoundClassic),
-];
-
 /// The headings and notes the settings search finds beside those.
 pub const SEARCH_NOTES: &[Key] = &[
     Key::SettingsNotificationsHeading,
@@ -84,8 +76,9 @@ pub const SEARCH_NOTES: &[Key] = &[
     Key::SettingsSuppressEveryoneDesc,
     Key::SettingsUnreadBadgeDesc,
     Key::SettingsSoundsHeading,
-    Key::SettingsSoundTiles,
-    Key::SettingsSoundTilesDesc,
+    Key::SettingsSoundsMessagesDesc,
+    Key::SettingsSoundsCallsDesc,
+    Key::SettingsSoundsVoiceDesc,
 ];
 
 /// What the settings search finds on this page.
@@ -105,6 +98,9 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new(registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
     Setting::new(registry::SOUND_VOLUME, Key::SettingsSoundVolume),
     Setting::new(registry::SOUND_STYLE, Key::SettingsSoundStyle),
+    Setting::new(registry::SOUNDS_MESSAGES, Key::SettingsSoundsMessages),
+    Setting::new(registry::SOUNDS_CALLS, Key::SettingsSoundsCalls),
+    Setting::new(registry::SOUNDS_VOICE, Key::SettingsSoundsVoice),
     Setting::new(registry::SOUND_MESSAGE, Key::SettingsSoundMessage),
     Setting::new(registry::SOUND_MENTION, Key::SettingsSoundMention),
     Setting::new(registry::SOUND_RING, Key::SettingsSoundRing),
@@ -115,21 +111,6 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new(registry::SOUND_STREAM, Key::SettingsSoundStream),
     Setting::new(registry::SOUND_CONNECTION, Key::SettingsSoundConnection),
 ];
-
-/// A tile's icon and name.
-fn tile_look(switch: SoundSwitch) -> (IconName, Key) {
-    match switch {
-        SoundSwitch::Message => (IconName::MessageSquare, Key::SettingsSoundMessage),
-        SoundSwitch::Mention => (IconName::AtSign, Key::SettingsSoundMention),
-        SoundSwitch::Ring => (IconName::PhoneIncoming, Key::SettingsSoundRing),
-        SoundSwitch::Ringback => (IconName::Phone, Key::SettingsSoundRingback),
-        SoundSwitch::JoinLeave => (IconName::LogIn, Key::SettingsSoundJoinLeave),
-        SoundSwitch::MuteDeafen => (IconName::MicOff, Key::SettingsSoundMuteDeafen),
-        SoundSwitch::Talk => (IconName::Mic, Key::VoiceKeyTalk),
-        SoundSwitch::Stream => (IconName::Monitor, Key::SettingsSoundStream),
-        SoundSwitch::Connection => (IconName::WifiOff, Key::SettingsSoundConnection),
-    }
-}
 
 /// Whether the system lets a window ask for attention: Wayland does not.
 pub fn can_flash(cx: &App) -> bool {
@@ -412,155 +393,6 @@ impl NotificationsPage {
         let desc = Some(Text::new(Key::SettingsLevelDesc).resolve());
         row(Key::SettingsLevel, desc, control, cx)
     }
-
-    fn sounds(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let percent = self.volume.value(cx).to_string();
-        let volume = div()
-            .flex()
-            .items_center()
-            .gap(px(14.))
-            .child(
-                div()
-                    .debug_selector(|| "settings-sound-volume".into())
-                    .w(px(180.))
-                    .child(self.volume.render()),
-            )
-            .child(
-                div()
-                    .w(px(40.))
-                    .text_size(t.text.sm)
-                    .text_color(t.colors.text_muted)
-                    .child(
-                        Text::new(Key::SettingPercent)
-                            .arg("value", percent)
-                            .resolve(),
-                    ),
-            );
-        let style = self.actions.store().get(registry::SOUND_STYLE);
-        let style = style.as_ref().and_then(|v| v.as_text()).unwrap_or_default();
-        let chosen = STYLES.iter().position(|(v, _)| *v == style).unwrap_or(0);
-        let me = cx.entity().downgrade();
-        let set: SetSegment = Rc::new(move |i, _, cx| {
-            let Some((value, _)) = STYLES.get(i) else {
-                return;
-            };
-            me.update(cx, |this, cx| {
-                let value = SettingValue::Text(Arc::from(*value));
-                this.set(registry::SOUND_STYLE, value, cx);
-                // The styles only differ by how they sound.
-                this.stop_preview(cx);
-                this.play_from(SoundSwitch::Message, 0, cx);
-            })
-            .ok();
-        });
-        let styles = pages::segments(
-            "sound-style",
-            STYLES,
-            &self.style_focus,
-            chosen,
-            true,
-            set,
-            window,
-            cx,
-        );
-        let tiles: Vec<AnyElement> = SoundSwitch::ALL
-            .into_iter()
-            .zip(&self.tile_focus)
-            .map(|(switch, focus)| self.tile(switch, focus, window, cx))
-            .collect();
-        let tiles = div()
-            .child(row(
-                Key::SettingsSoundTiles,
-                Some(Text::new(Key::SettingsSoundTilesDesc).resolve()),
-                div(),
-                cx,
-            ))
-            .child(
-                div()
-                    .pb(px(10.))
-                    .grid()
-                    .grid_cols(if tight(cx) { 1 } else { 3 })
-                    .gap(px(8.))
-                    .children(tiles),
-            )
-            .into_any_element();
-        section(
-            Key::SettingsSoundsHeading,
-            [
-                row(Key::SettingsSoundVolume, None, volume, cx),
-                row(Key::SettingsSoundStyle, None, styles, cx),
-                tiles,
-            ],
-            cx,
-        )
-    }
-
-    fn tile(
-        &self,
-        switch: SoundSwitch,
-        [tile, arrow]: &[FocusHandle; 2],
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let on = self.is_on(switch.key());
-        let (picture, label) = tile_look(switch);
-        let name = short(switch.key());
-        let id = SharedString::from(format!("settings-{name}"));
-        let sel = id.to_string();
-        let flip = move |this: &mut Self, cx: &mut Context<Self>| {
-            let on = this.is_on(switch.key());
-            this.set(switch.key(), SettingValue::Bool(!on), cx);
-        };
-        div()
-            .id(id)
-            .debug_selector(move || sel.clone())
-            .h(px(38.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded(t.radius.sm)
-            .border_1()
-            .border_color(if tile.is_focused(window) {
-                c.focus_ring
-            } else if on {
-                c.accent
-            } else {
-                c.border
-            })
-            // An edge in the accent can be the colour of the ring.
-            .when(tile.is_focused(window), |d| d.shadow(focus_ring(cx)))
-            .bg(c.bg_tertiary)
-            .cursor_pointer()
-            .hover(move |s| s.bg(c.bg_hover))
-            .track_focus(tile)
-            .on_click(cx.listener(move |this, _, _, cx| flip(this, cx)))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(if on { c.accent_text } else { c.text_muted })
-                    .child(icon(picture).size(px(16.))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(t.text.sm)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if on { c.text_normal } else { c.text_muted })
-                    .child(marked(Text::new(label).resolve(), cx)),
-            )
-            .child(self.play_button(switch, arrow, window, cx))
-            .child(div().size(px(16.)).flex_none().when(on, |d| {
-                d.text_color(c.accent_text)
-                    .child(icon(IconName::Check).size(px(16.)))
-            }))
-            .into_any_element()
-    }
 }
 
 impl Render for NotificationsPage {
@@ -574,6 +406,8 @@ impl Render for NotificationsPage {
 
 #[cfg(test)]
 mod tests {
+    use owncord_client::sounds::SoundGroup;
+
     use super::*;
 
     #[test]
@@ -581,6 +415,7 @@ mod tests {
         let found = |key: &str| SEARCH_LABELS.iter().any(|s| s.key == key);
         assert!(ALERTS.iter().all(|(k, ..)| found(k)));
         assert!(SoundSwitch::ALL.iter().all(|s| found(s.key())));
+        assert!(SoundGroup::ALL.iter().all(|g| found(g.key())));
         assert!(found(registry::NOTIFICATION_LEVEL));
         assert!(found(registry::SOUND_VOLUME) && found(registry::SOUND_STYLE));
     }

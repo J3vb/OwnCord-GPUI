@@ -7,6 +7,7 @@ use std::time::Duration;
 use gpui::{App, Entity, Global, Subscription, Task, WeakEntity};
 use owncord_client::notify::AlertPrefs;
 use owncord_client::settings::registry;
+use owncord_client::sounds::SoundSwitch;
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_viewmodel::NotifyLevels;
 
@@ -83,8 +84,8 @@ pub fn prefs(cx: &App) -> AlertPrefs {
         let on = store.group(SettingGroup::Notifications);
         prefs.desktop_notifications = on.bool(registry::DESKTOP_NOTIFICATIONS);
         prefs.flash_taskbar = on.bool(registry::FLASH_TASKBAR);
-        prefs.message_sound = on.bool(registry::SOUND_MESSAGE);
-        prefs.mention_sound = on.bool(registry::SOUND_MENTION);
+        prefs.message_sound = SoundSwitch::Message.on(&on);
+        prefs.mention_sound = SoundSwitch::Mention.on(&on);
         prefs.suppress_everyone = on.bool(registry::SUPPRESS_EVERYONE);
     }
     prefs

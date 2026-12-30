@@ -222,6 +222,9 @@ pub enum VoiceNotice {
     CameraKept,
     /// The shared screen stopped by itself.
     ScreenShare(ScreenShareProblem),
+    /// The screen that was shared before the connection dropped could not
+    /// come back with the call.
+    ScreenShareLost,
     /// The screen or window picked in place of another does not work: the one
     /// before it is still shared.
     ScreenShareKept,
@@ -2090,11 +2093,7 @@ impl VoiceOrchestrator {
                     self.notify_user(VoiceNotice::CameraKept);
                 }
                 VoiceOutputKind::Error(VoiceError::ScreenShare(problem)) => {
-                    self.screen_runs(&mut st, false);
-                    // The user knows what they pressed.
-                    if *problem != ScreenShareProblem::Declined {
-                        self.notify_user(VoiceNotice::ScreenShare(*problem));
-                    }
+                    self.screen_ended(&mut st, *problem);
                 }
                 VoiceOutputKind::Error(VoiceError::ScreenShareKept {
                     picked,
@@ -2108,9 +2107,7 @@ impl VoiceOrchestrator {
                     }
                 }
                 VoiceOutputKind::ScreenShare(state) => {
-                    if *state != ScreenShareState::Off {
-                        self.screen_runs(&mut st, true);
-                    }
+                    self.screen_is(&mut st, *state);
                     self.sync_self(&mut st, output.owner);
                 }
                 VoiceOutputKind::Error(VoiceError::SoundShare(sound, problem)) => {

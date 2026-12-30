@@ -3,8 +3,8 @@
 use super::{
     Key, age, calls, channels, composer, connect, device_sign_in, diagnostics, dms, forums,
     forward, games, invites, keybinds, manage, media, members, messages, moderation, music, people,
-    polls, profile, search, servers, settings, share, shell, songs, standing, streamer, themes,
-    updates, video, voice, voice_keys_trust, voice_messages, watching,
+    polls, profile, search, servers, settings, share, shell, songs, sounds, standing, streamer,
+    themes, updates, video, voice, voice_keys_trust, voice_messages, watching,
 };
 
 /// Every text, by area. An area that is missing here is unused code to
@@ -38,6 +38,7 @@ const AREAS: &[&[Key]] = &[
     share::ALL,
     shell::ALL,
     songs::ALL,
+    sounds::ALL,
     standing::ALL,
     streamer::ALL,
     themes::ALL,

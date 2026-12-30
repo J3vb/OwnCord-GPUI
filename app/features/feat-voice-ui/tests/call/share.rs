@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use gpui::RenderImage;
 use owncord_client::images::picture_frame;
 use owncord_client::types::{Picture, Resumes, ShareMode, ShareQuality, SoundShareState};
+use owncord_ui::{Key, Text, Toast, ToastKind};
 
 use super::*;
 
@@ -735,4 +736,43 @@ fn the_screen_share_key_picks_and_stops(cx: &mut TestAppContext) {
     c.sharing(ScreenShareState::On, SoundShareState::Off);
     c.keys("alt-l");
     assert_eq!(c.asked(), [Asked::Share(None, false)]);
+}
+
+/// The notice of a share that was lost with the connection opens the picker,
+/// and goes once a screen is shared or the call is over.
+#[gpui::test]
+fn a_lost_share_is_picked_again_from_its_notice(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    let lost = |c: &mut Call| {
+        let text = Text::new(Key::ShareLost);
+        let toast = Toast::new(ToastKind::Warning, text).sticky();
+        c.vcx.update(|_, cx| toast.show(cx));
+    };
+    let said = |c: &mut Call| c.vcx.update(|_, cx| owncord_ui::toast::shown(cx).len());
+    let again = |c: &mut Call| {
+        c.vcx.update(|w, cx| {
+            w.activate_window();
+            w.dispatch_action(Box::new(feat_voice_ui::ShareAgain), cx);
+        });
+        c.vcx.run_until_parked();
+    };
+    lost(&mut c);
+    again(&mut c);
+    assert!(c.shown("share-picker"));
+    assert_eq!(said(&mut c), 1, "until it works");
+    c.click("share-go");
+    c.asked();
+    c.sharing(ScreenShareState::Starting, SoundShareState::Off);
+    assert_eq!(said(&mut c), 0);
+
+    // Pressed late, it leaves the new share alone.
+    again(&mut c);
+    assert!(!c.shown("share-picker"));
+    assert_eq!(c.asked(), []);
+
+    c.sharing(ScreenShareState::Off, SoundShareState::Off);
+    lost(&mut c);
+    c.set_status(CallStatus::Idle);
+    c.vcx.run_until_parked();
+    assert_eq!(said(&mut c), 0, "the call is over");
 }

@@ -272,6 +272,58 @@ async fn the_screen_is_back_after_a_lost_call_only() {
     h.shutdown().await;
 }
 
+/// A window that was closed while the call was lost does not come back, and
+/// the user hears that it was the connection. Once it is seen again, what
+/// ends it is said as ever.
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_cannot_come_back_is_lost_with_the_connection() {
+    let ends = |why| VoiceOutputKind::Error(VoiceError::ScreenShare(why));
+    let gone = || ends(ScreenShareProblem::Gone);
+    for (seen, why, said) in [
+        (
+            ScreenShareState::Starting,
+            ScreenShareProblem::Gone,
+            Some(VoiceNotice::ScreenShareLost),
+        ),
+        (
+            ScreenShareState::Starting,
+            ScreenShareProblem::NotAllowed,
+            Some(VoiceNotice::ScreenShare(ScreenShareProblem::NotAllowed)),
+        ),
+        (
+            ScreenShareState::On,
+            ScreenShareProblem::Gone,
+            Some(VoiceNotice::ScreenShare(ScreenShareProblem::Gone)),
+        ),
+    ] {
+        let server = server();
+        let (client, engine) = start(ClientTimings::default());
+        let h = client.handle();
+        let mut notices = h.take_voice_notices().unwrap();
+        let (sid, call) = held_call(&server, &h).await;
+        h.share_screen(Some(SHARE), true);
+        screen(&engine, call, ScreenShareState::On).await;
+        server.restart_notice(2, 1_000);
+        settle().await;
+        server.restart_process(0);
+        until("rejoined", || owner(&h, sid).is_some_and(|o| o != call)).await;
+        let again = owner(&h, sid).unwrap();
+        screen(&engine, again, seen).await;
+        while notices.try_recv().is_ok() {}
+        emit(&engine, again, ends(why)).await;
+        assert_eq!(notices.try_recv().ok(), said);
+
+        // One the user picks after that is a new one.
+        h.share_screen(Some(SHARE), true);
+        emit(&engine, again, gone()).await;
+        assert_eq!(
+            notices.try_recv().ok(),
+            Some(VoiceNotice::ScreenShare(ScreenShareProblem::Gone))
+        );
+        h.shutdown().await;
+    }
+}
+
 /// Edge case: the user stops the screen while a lost call is joined again.
 /// The status says that it would be back, and it is not.
 #[tokio::test(start_paused = true)]

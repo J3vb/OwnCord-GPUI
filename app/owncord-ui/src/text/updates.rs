@@ -54,6 +54,10 @@ keys! {
     AboutUpdateDesc = "You have {current}. The app restarts to finish the update.";
     /// About: under it, where the app cannot install it.
     AboutUpdateByHand = "You have {current}. Update it the way you installed it.";
+    /// About: over the notes of the offer.
+    AboutUpdateNotesFor = "What's coming in {version}";
+    /// About: in place of them, when the offer has none.
+    AboutUpdateNotesMissing = "See the release notes on GitHub.";
     /// About: nothing was heard for weeks.
     AboutUpdateOverdue =
         "OwnCord couldn't check for updates for a long time. See the releases on GitHub.";

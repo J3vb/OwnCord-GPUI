@@ -376,40 +376,6 @@ keys! {
     SettingsSuppressEveryone = "Suppress @everyone";
     /// Its description.
     SettingsSuppressEveryoneDesc = "Mute @everyone and @here — messages that name you still notify";
-    /// The Notifications page's sounds section.
-    SettingsSoundsHeading = "Sounds";
-    /// The app sounds' volume.
-    SettingsSoundVolume = "App sounds volume";
-    /// Which set of sounds plays.
-    SettingsSoundStyle = "Sound style";
-    /// The musical set.
-    SettingsSoundModern = "Modern";
-    /// The plain set.
-    SettingsSoundClassic = "Classic";
-    /// Over the sound tiles.
-    SettingsSoundTiles = "Play a sound for";
-    /// How the tiles work.
-    SettingsSoundTilesDesc = "Click to turn one on or off, the arrow plays it";
-    /// The message sound's tile.
-    SettingsSoundMessage = "Messages";
-    /// The mention sound's tile.
-    SettingsSoundMention = "Mentions";
-    /// The tile of a call that rings.
-    SettingsSoundRing = "Someone calls you";
-    /// The tile of the user's own call ringing at the others.
-    SettingsSoundRingback = "Calling someone";
-    /// The tile of joins, leaves and moves.
-    SettingsSoundJoinLeave = "Join and leave";
-    /// The tile of mute and deafen.
-    SettingsSoundMuteDeafen = "Mute and deafen";
-    /// The tile of shared screens, and of who watches the user's own.
-    SettingsSoundStream = "Shared screens";
-    /// The tile of a call dropping and coming back.
-    SettingsSoundConnection = "Connection";
-    /// "Play" (a tile's arrow).
-    SettingsSoundPlay = "Play";
-    /// "Stop" (the same, while it plays).
-    SettingsSoundStop = "Stop";
     /// A switch's off segment.
     SettingOff = "Off";
     /// "Dark".

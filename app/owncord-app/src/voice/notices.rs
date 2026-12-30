@@ -5,10 +5,11 @@
 
 use std::time::Duration;
 
+use feat_voice_ui::ShareAgain;
 use feat_voice_ui::music::problem_text as music_problem;
 use feat_voice_ui::preview::problem_text;
 use feat_voice_ui::share::problem_text as share_problem;
-use gpui::{App, Entity};
+use gpui::{App, Entity, Window};
 use owncord_client::ClientHandle;
 use owncord_client::types::{
     CallEnd, ChannelId, DeviceKind, DeviceReport, DeviceStatus, PeerTrust, SessionId, SharedSound,
@@ -19,6 +20,8 @@ use owncord_ui::toast::withdraw;
 use owncord_ui::voice::person_name;
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::{KeyReview, ViewModels};
+
+use crate::desktop::notices::open_after_settings;
 
 /// How long the warning about a nearly full room shows: it asks for a
 /// decision.
@@ -59,6 +62,10 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
             return;
         }
     }
+    if *notice == VoiceNotice::ScreenShareLost && models.read(cx).voice.read(cx).place().is_none() {
+        // The call ended before this was shown.
+        return;
+    }
     if let VoiceNotice::Device(report) = notice
         && matches!(
             report.status,
@@ -82,6 +89,14 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
                 drop(asked);
             });
         }
+        if *notice == VoiceNotice::ScreenShareLost {
+            let models = models.downgrade();
+            toast = toast.action(Text::new(Key::ShareAgain), move |window, cx| {
+                if let Some(models) = models.upgrade() {
+                    share_again(&models, window, cx);
+                }
+            });
+        }
         // It stays until it is closed or the device works again, also when a notification opens another
         // server: the user may be away, or the PC only just awake. Trouble
         // with a device is about this PC, not about a server.
@@ -91,7 +106,8 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
                 | (
                     VoiceNotice::EndedWhileAway { .. }
                         | VoiceNotice::PeerKeyChanged { .. }
-                        | VoiceNotice::PeerBlocked { .. },
+                        | VoiceNotice::PeerBlocked { .. }
+                        | VoiceNotice::ScreenShareLost,
                     _
                 )
         ) {
@@ -102,6 +118,25 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
         } else {
             toast.show(cx);
         }
+    }
+}
+
+/// "Share again" in `window`: the settings would lie over the picker, so they
+/// close first.
+fn share_again(models: &Entity<ViewModels>, window: &Window, cx: &mut App) {
+    let m = models.read(cx);
+    if !m.voice.read(cx).held() {
+        // The call is lost once more. The notice waits for it.
+        let models = models.clone();
+        cx.defer(move |cx| show(&VoiceNotice::ScreenShareLost, &models, cx));
+        return;
+    }
+    let navigator = m.navigator.clone();
+    let in_main = crate::window::main::main_window(cx) == Some(window.window_handle());
+    if in_main && navigator.read(cx).settings().is_some() {
+        open_after_settings(&navigator, |cx| cx.dispatch_action(&ShareAgain), cx);
+    } else {
+        cx.dispatch_action(&ShareAgain);
     }
 }
 
@@ -130,6 +165,7 @@ fn goes_on(notice: &VoiceNotice) -> bool {
         | VoiceNotice::CameraKept
         | VoiceNotice::CameraRefused { .. }
         | VoiceNotice::ScreenShare(_)
+        | VoiceNotice::ScreenShareLost
         | VoiceNotice::ScreenShareKept
         | VoiceNotice::ScreenShareRefused { .. }
         | VoiceNotice::SoundShare(..) => true,
@@ -224,6 +260,7 @@ fn message(
             (Error, Text::new(key))
         }
         VoiceNotice::ScreenShare(problem) => (Error, share_problem(*problem)),
+        VoiceNotice::ScreenShareLost => (Warning, Text::new(Key::ShareLost)),
         VoiceNotice::ScreenShareKept => (Warning, Text::new(Key::ShareKept)),
         // The window goes with its app, and that is said.
         VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::AppGone) => return None,

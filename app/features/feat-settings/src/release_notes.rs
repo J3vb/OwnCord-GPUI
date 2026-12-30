@@ -52,9 +52,23 @@ pub fn parse(changelog: &str) -> Vec<Release> {
         .into_iter()
         .map(|(version, lines)| Release {
             version,
-            notes: Rc::new(parse_markup(lines.join("\n").trim())),
+            notes: joined(&lines),
         })
         .collect()
+}
+
+/// The notes of one version: its section without the heading.
+#[must_use]
+pub fn section_notes(section: &str) -> Rc<RichText> {
+    let mut lines = Vec::new();
+    for line in section.lines() {
+        add_line(&mut lines, line);
+    }
+    joined(&lines)
+}
+
+fn joined(lines: &[String]) -> Rc<RichText> {
+    Rc::new(parse_markup(lines.join("\n").trim()))
 }
 
 /// Adds a line of the file: one that only goes on where the line before was
@@ -124,6 +138,9 @@ mod tests {
         assert!(!first.contains("Not yet"), "{first}");
         assert_eq!(text(&all[1]), "First.");
         assert!(parse("").is_empty());
+        let one = section_notes("\nA line\nin two parts.\n\n- One\n  thing\n");
+        assert!(one.text().starts_with("A line in two parts."), "{one:?}");
+        assert!(one.text().contains("One thing"), "{one:?}");
     }
 
     #[test]

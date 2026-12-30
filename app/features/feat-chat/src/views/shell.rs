@@ -1470,8 +1470,9 @@ impl Render for ServerShell {
             .children(self.mini_player())
             .children(self.picker_view())
             .children(self.volume_menu.clone())
-            .children(self.share_picker())
             .child(self.overlay.clone())
+            // Over a dialog: a notice opens it too (UI-157).
+            .children(self.share_picker())
     }
 }
 
