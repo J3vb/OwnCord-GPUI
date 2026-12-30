@@ -6,7 +6,6 @@
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use owncord_text::TimestampStyle;
 
 use crate::TimeFormats;
 
@@ -30,7 +29,7 @@ impl Joined {
         let today = tz.to_datetime(Timestamp::now()).date();
         let (years, months) = age(local.date(), today);
         Some(Self {
-            date: times.styled(local, TimestampStyle::LongDate),
+            date: times.medium_date(local.date()),
             years,
             months,
         })

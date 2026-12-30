@@ -17,9 +17,9 @@ pub(super) fn status_times(status: UserStatus, cx: &mut Context<ServerShell>) ->
     div().children(TIMES.map(|(id, key, ms)| {
         owncord_ui::pressable(div().id(SharedString::from(format!("status-for-{id}"))), cx)
             .debug_selector(move || format!("status-for-{id}"))
-            .pl(px(26.))
-            .pr(t.space.s2)
-            .py(px(4.))
+            .ml(px(20.))
+            .px(px(10.))
+            .py(t.space.s2)
             .rounded(t.radius.sm)
             .cursor_pointer()
             .text_color(c.text_normal)

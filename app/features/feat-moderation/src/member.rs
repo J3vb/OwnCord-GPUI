@@ -134,8 +134,7 @@ fn ask_act(
         cx.spawn(async move |cx| {
             let done = match answer.await {
                 Ok(None) => Key::ModDoneWarn,
-                Ok(Some(VoiceHalf::Muted)) => Key::ModDoneTimeoutVoice,
-                Ok(Some(VoiceHalf::NotMuted)) => Key::ModDoneTimeout,
+                Ok(Some(half)) => timed_out(half),
                 Err(e) => return Err(Text::new(refused(e))),
             };
             cx.update(|cx| {
@@ -145,6 +144,39 @@ fn ask_act(
         })
     });
     ActDialog::open(host, kind, name, send, window, cx);
+}
+
+/// What a window says once somebody is timed out.
+fn timed_out(voice: VoiceHalf) -> Key {
+    match voice {
+        VoiceHalf::Muted => Key::ModDoneTimeoutVoice,
+        VoiceHalf::NotMuted => Key::ModDoneTimeout,
+    }
+}
+
+/// Times `member` out for `seconds` without a reason, as a length picked in
+/// their menu does.
+pub(crate) fn time_out_now(
+    actions: &Rc<dyn MemberActions>,
+    member: &Member,
+    seconds: u32,
+    cx: &mut App,
+) {
+    let user = member.user;
+    let answer = call(
+        actions,
+        member.session,
+        move |api| api.time_out(user, seconds, String::new()),
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(half) => Toast::new(ToastKind::Success, Text::new(timed_out(half))).show(cx),
+            Err(e) => Toast::new(ToastKind::Error, Text::new(refused(e))).show(cx),
+        });
+    })
+    .detach();
 }
 
 /// Ends the timeout of `member`.

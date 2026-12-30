@@ -166,20 +166,6 @@ impl ServerShell {
         });
     }
 
-    /// Asks before logging out of the active session (UI-17): Cancel has
-    /// the focus; Escape or a click outside cancels.
-    pub fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.status_menu = false;
-        cx.notify();
-        let Some(session) = self.own_presence(cx).session else {
-            return;
-        };
-        // The dialog hands the focus back on close. The menu that had it
-        // is closed now, so the composer takes it.
-        self.focus_composer(window, cx);
-        self.confirm_log_out_of(session, window, cx);
-    }
-
     /// Whether an open confirm dialog has Cancel focused; `None` when no
     /// dialog is open.
     pub fn confirm_cancel_focused(&self, window: &Window, cx: &gpui::App) -> Option<bool> {

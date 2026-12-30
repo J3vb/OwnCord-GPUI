@@ -2,7 +2,6 @@
 //! is drawn again for every key, wheel step and caret blink in the window.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{App, SharedString};
@@ -11,7 +10,7 @@ use owncord_ui::{ListFocus, VirtualRows};
 use owncord_viewmodel::ViewModels;
 
 use super::super::direct::DirectDock;
-use super::{PeopleFilter, Person, Voice, count, people, shown};
+use super::{PeopleFilter, Person, count, people, shown};
 
 /// The tab's rows in the dock.
 pub(in super::super) struct PeopleList {
@@ -43,40 +42,16 @@ impl PeopleList {
 pub(super) struct Around {
     pub(super) session: SessionId,
     pub(super) me: Option<UserId>,
-    /// Whom this device is in a call with.
-    pub(super) called: Option<UserId>,
-    /// Everybody in a voice channel.
-    pub(super) voices: HashMap<UserId, Voice>,
+    /// Whom the viewer blocked, by id.
+    pub(super) blocked: Vec<UserId>,
 }
 
 impl Around {
     fn now(m: &ViewModels, session: SessionId, cx: &App) -> Self {
-        let me = m.servers.read(cx).user(session);
-        let called = m.voice.read(cx).place().filter(|(s, _)| *s == session);
-        let called = called
-            .and_then(|(_, dm)| m.direct.read(cx).entry(session, dm))
-            .filter(|dm| !dm.row.is_group)
-            .and_then(|dm| dm.row.peers.first())
-            .map(|p| p.id);
-        let tree = m.shown_tree().read(cx);
-        let places = tree.voice_places();
-        let mine = me.and_then(|me| places.get(&me)).copied();
-        let voice = |(user, id)| {
-            // A channel the tree does not hold is a DM call, which is not
-            // everyone's to see.
-            let name = &tree.channel(id)?.name;
-            let voice = Voice {
-                channel: id,
-                name: SharedString::from(name.to_string()),
-                join: mine != Some(id) && m.may_join_member(session, user, id, cx),
-            };
-            Some((user, voice))
-        };
         Self {
             session,
-            me,
-            called,
-            voices: places.into_iter().filter_map(voice).collect(),
+            me: m.servers.read(cx).user(session),
+            blocked: m.blocks.read(cx).users(session).to_vec(),
         }
     }
 }
@@ -84,7 +59,7 @@ impl Around {
 /// The tab as shown: how many each chip stands for, and the rows.
 #[derive(Clone)]
 pub(super) struct Listed {
-    pub(super) counts: [usize; 4],
+    pub(super) counts: [usize; 2],
     pub(super) rows: Rc<Vec<Person>>,
 }
 

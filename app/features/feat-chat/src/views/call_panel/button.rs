@@ -1,67 +1,12 @@
-//! The round buttons of a DM's call, and the Call button of its header.
-
-use std::rc::Rc;
+//! The buttons of a DM's call.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Entity, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    App, Hsla, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use owncord_client::types::{ChannelId, SessionId};
+use owncord_ui::Theme;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{DmCallView, ViewModels};
-
-use crate::ChatActions;
-use crate::views::{call_card, dm_waiting};
-
-/// The Call button of a DM's header: calls, or joins a call that runs. It is
-/// green and does nothing while the user is in the call.
-pub(in crate::views) fn call_header_button(
-    id: &'static str,
-    models: &Entity<ViewModels>,
-    chat: &Rc<dyn ChatActions>,
-    (session, dm): (SessionId, ChannelId),
-    cx: &App,
-) -> AnyElement {
-    let m = models.read(cx);
-    let view = m.dm_call(session, dm, cx);
-    let (label, look, start) = match view {
-        DmCallView::None => (Key::CallStart, Look::Bare, true),
-        DmCallView::Live { .. } => (Key::CallJoin, Look::Bare, false),
-        DmCallView::Incoming(_) => (Key::CallAcceptLong, Look::Bare, false),
-        _ => (Key::CallRunning, Look::Running, false),
-    };
-    let ready = call_card::may_join(m, session, dm, cx);
-    let label = Text::new(label).resolve();
-    let label = match dm_waiting::waits_for(m, session, dm, cx).filter(|_| start) {
-        Some(name) => Text::new(Key::DmWaitingCall)
-            .arg("action", label)
-            .arg("name", name)
-            .resolve(),
-        None => label,
-    };
-    let look = if ready || look == Look::Running {
-        look
-    } else {
-        Look::Off
-    };
-    let (models, chat) = (models.clone(), Rc::clone(chat));
-    call_button(id, IconName::Phone, label, look, Size::Header, cx)
-        .when(look == Look::Bare, |d| {
-            d.on_click(move |_, _, cx| {
-                if !call_card::may_join(models.read(cx), session, dm, cx) {
-                    return;
-                }
-                if start {
-                    chat.start_call(session, dm, cx);
-                } else {
-                    chat.answer_call(session, dm, cx);
-                }
-            })
-        })
-        .into_any_element()
-}
 
 /// How a button of the call looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +40,7 @@ impl Size {
     /// The width and height, and the size of the icon.
     fn of(self, look: Look) -> (f32, f32, f32) {
         match (self, look) {
-            (Self::Header, _) => (32., 32., 15.),
+            (Self::Header, _) => (28., 28., 18.),
             (Self::Large, Look::Accept | Look::Leave) => (56., 44., 20.),
             (Self::Large, _) => (44., 44., 20.),
             (Self::Row, Look::Leave) => (44., 36., 20.),
@@ -132,9 +77,21 @@ pub(super) fn call_button(
     size: Size,
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
+    let (.., side) = size.of(look);
+    call_face(id, label, look, size, cx).child(icon(glyph).size(px(side)))
+}
+
+/// A button of the call without its icon.
+pub(super) fn call_face(
+    id: &'static str,
+    label: SharedString,
+    look: Look,
+    size: Size,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
     let t = Theme::of(cx);
     let (bg, hover, text) = colors(look, cx);
-    let (w, h, side) = size.of(look);
+    let (w, h, _) = size.of(look);
     owncord_ui::pressable(div().id(id), cx)
         // Where a press does nothing Tab goes on, but one that was just
         // pressed keeps the keyboard.
@@ -159,5 +116,4 @@ pub(super) fn call_button(
             Look::Running => d,
             _ => d.cursor_pointer().hover(move |s| s.bg(hover)),
         })
-        .child(icon(glyph).size(px(side)))
 }
