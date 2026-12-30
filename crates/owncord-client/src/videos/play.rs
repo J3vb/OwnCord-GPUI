@@ -147,8 +147,9 @@ impl Screen {
     }
 
     fn fail(&self) {
-        self.failed.store(true, Ordering::Release);
+        // Stopped first: whoever sees that it failed sees it stand still.
         self.head.pause();
+        self.failed.store(true, Ordering::Release);
         self.changed.notify_one();
     }
 }

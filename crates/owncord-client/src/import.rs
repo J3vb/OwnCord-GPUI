@@ -720,6 +720,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             flag("enhancedNoiseSuppression"),
         ),
         ("voice.voice_buffer_ms", voice_buffer),
+        ("voice.soft_speech", flag("softSpeech")),
         ("voice.auto_gain", flag("autoGainControl")),
         ("voice.input_mode", input_mode.map(text)),
         (
@@ -1728,7 +1729,7 @@ mod tests {
     }
 
     #[test]
-    fn the_camera_and_call_view_choices_come_along() {
+    fn the_call_choices_come_along() {
         let names = [
             ("autoPlayCameras", "voice.auto_play_cameras"),
             ("mirrorSelfCamera", "voice.mirror_camera"),
@@ -1738,6 +1739,7 @@ mod tests {
             ("callShowSelfCamera", "voice.call_self_camera"),
             ("callShowStrip", "voice.call_strip"),
             ("callChatOpen", "voice.call_chat"),
+            ("softSpeech", "voice.soft_speech"),
         ];
         let prefs: BTreeMap<String, String> = names
             .iter()

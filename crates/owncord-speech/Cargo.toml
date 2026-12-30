@@ -1,0 +1,15 @@
+[package]
+name = "owncord-speech"
+description = "OwnCord-GPUI L0: whether a microphone hears a voice, with the speech models of the current client."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+owncord-testutil.workspace = true
+
+[lints]
+workspace = true
