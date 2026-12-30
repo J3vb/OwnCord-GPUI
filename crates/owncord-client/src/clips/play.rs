@@ -59,7 +59,7 @@ impl Playhead {
     }
 
     /// A stopped playhead at the start of `frames` at `rate` a second.
-    pub(super) fn over(frames: u64, rate: u32) -> Self {
+    pub(crate) fn over(frames: u64, rate: u32) -> Self {
         Self {
             frames: frames.min(LAST_FRAME),
             rate,
