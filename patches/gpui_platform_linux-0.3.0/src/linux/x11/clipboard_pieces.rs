@@ -42,6 +42,14 @@ struct Transfer {
 pub(super) struct Transfers(Vec<Transfer>);
 
 impl Transfers {
+    /// A program that asks again with `property` has given up what was coming
+    /// there; so has one that left its piece too long.
+    pub(super) fn forget(&mut self, requestor: Window, property: Atom) {
+        self.0.retain(|t| {
+            (t.requestor, t.property) != (requestor, property) && t.moved.elapsed() < IDLE
+        });
+    }
+
     /// Says in `property` of `requestor` that `bytes` follow in pieces.
     pub(super) fn start(
         &mut self,
@@ -54,9 +62,6 @@ impl Transfers {
         conn.change_window_attributes(requestor, &watch)?;
         let size = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
         conn.change_property32(PropMode::REPLACE, requestor, property, incr, &[size])?;
-        self.0.retain(|t| {
-            (t.requestor, t.property) != (requestor, property) && t.moved.elapsed() < IDLE
-        });
         if self.0.len() >= MOST_TRANSFERS {
             self.0.remove(0);
         }
@@ -79,11 +84,9 @@ impl Transfers {
         requestor: Window,
         property: Atom,
     ) -> Result<bool, ConnectionError> {
-        let Some(at) = self
-            .0
-            .iter()
-            .position(|t| (t.requestor, t.property) == (requestor, property))
-        else {
+        let Some(at) = self.0.iter().position(|t| {
+            (t.requestor, t.property) == (requestor, property) && t.moved.elapsed() < IDLE
+        }) else {
             return Ok(false);
         };
         let t = &mut self.0[at];

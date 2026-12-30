@@ -1335,6 +1335,15 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
  /*
   * Copyright 2022 - 2025 Zed Industries, Inc.
   * License: Apache-2.0
+@@ -24,7 +29,7 @@
+     collections::hash_map::Entry,
+     sync::{
+         Arc,
+-        atomic::{AtomicBool, Ordering},
++        atomic::{AtomicBool, AtomicUsize, Ordering},
+     },
+     thread::JoinHandle,
+     thread_local,
 @@ -47,7 +52,10 @@
      wrapper::ConnectionExt as _,
  };
@@ -1359,10 +1368,13 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
          // This is just some random name for the property on our window, into which
          // the clipboard owner writes the data we requested.
          ARBOARD_CLIPBOARD,
-@@ -105,6 +118,51 @@
+@@ -104,6 +117,53 @@
+ // `SelectionNotify`. Multiple seconds long.
  const LONG_TIMEOUT_DUR: Duration = Duration::from_millis(4000);
  const SHORT_TIMEOUT_DUR: Duration = Duration::from_millis(10);
- 
++/// The most a closing app waits for the clipboard manager.
++const LONGEST_HANDOVER: Duration = Duration::from_secs(2);
++
 +/// How long the owner of the clipboard may take, and how much it may hand over.
 +#[derive(Clone, Copy)]
 +struct Patience<'a> {
@@ -1407,11 +1419,19 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
 +        Ok(())
 +    }
 +}
-+
+ 
  #[derive(Debug, PartialEq, Eq)]
  enum ManagerHandoverState {
-     Idle,
-@@ -188,6 +246,9 @@
+@@ -138,6 +198,8 @@
+ 
+     handover_state: Mutex<ManagerHandoverState>,
+     handover_cv: Condvar,
++    /// Counts the requests served, to see that a handover still moves.
++    served: AtomicUsize,
+ 
+     serve_stopped: AtomicBool,
+ }
+@@ -188,6 +250,9 @@
  #[derive(Default)]
  struct Selection {
      data: RwLock<Option<Vec<ClipboardData>>>,
@@ -1421,7 +1441,15 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
      /// Mutex around nothing to use with the below condvar.
      mutex: Mutex<()>,
      /// A condvar that is notified when the contents of this clipboard are changed.
-@@ -287,6 +348,9 @@
+@@ -227,6 +292,7 @@
+             secondary: Selection::default(),
+             handover_state: Mutex::new(ManagerHandoverState::Idle),
+             handover_cv: Condvar::new(),
++            served: AtomicUsize::new(0),
+             serve_stopped: AtomicBool::new(false),
+         })
+     }
+@@ -287,6 +353,9 @@
      /// The first format from `formats`, which the clipboard owner supports will be the
      /// format of the return value.
      fn read(&self, formats: &[Atom], selection: ClipboardKind) -> Result<ClipboardData> {
@@ -1431,7 +1459,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
          // if we are the current owner, we can get the current clipboard ourselves
          if self.is_owner(selection)? {
              let data = self.selection_of(selection).data.read();
-@@ -303,30 +367,20 @@
+@@ -303,30 +372,20 @@
          }
          let reader = XContext::new(&self.display)?;
  
@@ -1474,7 +1502,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
              if !formats.contains(&data.format) {
                  // This shouldn't happen since the format is from the TARGETS list.
                  log::trace!(
-@@ -341,7 +395,7 @@
+@@ -341,7 +400,7 @@
  
          log::trace!("Falling back on attempting to convert clipboard to each format.");
          for format in formats {
@@ -1483,7 +1511,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
                  Ok(data) => {
                      if formats.contains(&data.format) {
                          return Ok(data);
-@@ -367,6 +421,37 @@
+@@ -367,6 +426,37 @@
          Err(Error::ContentNotAvailable)
      }
  
@@ -1521,7 +1549,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
      fn parse_formats(bytes: &[u8]) -> Vec<Atom> {
          bytes
              .chunks_exact(4)
-@@ -379,6 +464,7 @@
+@@ -379,6 +469,7 @@
          reader: &XContext,
          selection: ClipboardKind,
          target_format: Atom,
@@ -1529,7 +1557,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
      ) -> Result<ClipboardData> {
          // Delete the property so that we can detect (using property notify)
          // when the selection owner receives our request.
-@@ -405,9 +491,12 @@
+@@ -405,9 +496,12 @@
          let mut incr_data: Vec<u8> = Vec::new();
          let mut using_incr = false;
  
@@ -1543,7 +1571,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
              let event = reader.conn.poll_for_event().map_err(into_unknown)?;
              let event = match event {
                  Some(e) => e,
-@@ -425,6 +514,7 @@
+@@ -425,6 +519,7 @@
                          target_format,
                          &mut using_incr,
                          &mut incr_data,
@@ -1551,7 +1579,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
                          event,
                      )?;
                      match result {
-@@ -433,7 +523,7 @@
+@@ -433,7 +528,7 @@
                              // This means we received an indication that an the
                              // data is going to be sent INCRementally. Let's
                              // reset our timeout.
@@ -1560,7 +1588,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
                          }
                          ReadSelNotifyResult::EventNotRecognized => (),
                      }
-@@ -448,6 +538,7 @@
+@@ -448,6 +543,7 @@
                          using_incr,
                          &mut incr_data,
                          &mut timeout_end,
@@ -1568,7 +1596,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
                          event,
                      )?;
                      if result {
-@@ -464,7 +555,7 @@
+@@ -464,7 +560,7 @@
              }
          }
          log::info!("Time-out hit while reading the clipboard.");
@@ -1577,7 +1605,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
      }
  
      fn atom_of(&self, selection: ClipboardKind) -> Atom {
-@@ -541,6 +632,7 @@
+@@ -541,6 +637,7 @@
          target_format: u32,
          using_incr: &mut bool,
          incr_data: &mut Vec<u8>,
@@ -1585,7 +1613,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
          event: SelectionNotifyEvent,
      ) -> Result<ReadSelNotifyResult> {
          // The property being set to NONE means that the `convert_selection`
-@@ -576,7 +668,7 @@
+@@ -576,7 +673,7 @@
                  event.property,
                  property_type,
                  0,
@@ -1594,7 +1622,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
              )
              .map_err(into_unknown)?
              .reply()
-@@ -596,7 +688,7 @@
+@@ -596,7 +693,7 @@
                      event.property,
                      self.atoms.INCR,
                      0,
@@ -1603,7 +1631,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
                  )
                  .map_err(into_unknown)?
                  .reply()
-@@ -607,11 +699,13 @@
+@@ -607,11 +704,13 @@
                  let min_data_len = reply
                      .value32()
                      .and_then(|mut vals| vals.next())
@@ -1619,7 +1647,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
              Ok(ReadSelNotifyResult::GotData(ClipboardData {
                  bytes: reply.value,
                  format: reply.type_,
-@@ -627,6 +721,7 @@
+@@ -627,6 +726,7 @@
          using_incr: bool,
          incr_data: &mut Vec<u8>,
          timeout_end: &mut Instant,
@@ -1627,7 +1655,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
          event: PropertyNotifyEvent,
      ) -> Result<bool> {
          if event.atom != self.atoms.ARBOARD_CLIPBOARD || event.state != Property::NEW_VALUE {
-@@ -649,7 +744,7 @@
+@@ -649,7 +749,7 @@
                      target_format
                  },
                  0,
@@ -1636,7 +1664,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
              )
              .map_err(into_unknown)?
              .reply()
-@@ -660,27 +755,34 @@
+@@ -660,27 +760,35 @@
              // This indicates that all the data has been sent.
              return Ok(true);
          }
@@ -1669,12 +1697,13 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
              }
          };
  
++        transfers.forget(event.requestor, event.property);
          let success;
 +        let mut in_pieces = false;
          // we are asked for a list of supported conversion targets
          if event.target == self.atoms.TARGETS {
              log::trace!(
-@@ -720,6 +822,14 @@
+@@ -720,6 +828,14 @@
              let data = self.selection_of(selection).data.read();
              if let Some(data_list) = &*data {
                  success = match data_list.iter().find(|d| d.format == event.target) {
@@ -1689,7 +1718,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
                      Some(data) => {
                          self.server
                              .conn
-@@ -768,7 +878,8 @@
+@@ -768,7 +884,8 @@
              )
              .map_err(into_unknown)?;
  
@@ -1699,7 +1728,59 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
      }
  
      fn ask_clipboard_manager_to_request_our_data(&self) -> Result<()> {
-@@ -854,6 +965,7 @@
+@@ -811,27 +928,32 @@
+         self.server.conn.flush().map_err(into_unknown)?;
+ 
+         *handover_state = ManagerHandoverState::InProgress;
+-        let max_handover_duration = Duration::from_millis(100);
++        // A large picture goes in pieces, each a round trip: the manager gets
++        // longer while it keeps asking.
++        let longest = Instant::now() + LONGEST_HANDOVER;
++        loop {
++            let served = self.served.load(Ordering::Relaxed);
++            // Note that we are using a parking_lot condvar here, which doesn't wake up
++            // spuriously
++            let result = self
++                .handover_cv
++                .wait_for(&mut handover_state, Duration::from_millis(100));
+ 
+-        // Note that we are using a parking_lot condvar here, which doesn't wake up
+-        // spuriously
+-        let result = self
+-            .handover_cv
+-            .wait_for(&mut handover_state, max_handover_duration);
+-
+-        if *handover_state == ManagerHandoverState::Finished {
+-            return Ok(());
+-        }
+-        if result.timed_out() {
+-            log::warn!(
+-                "Could not hand the clipboard contents over to the clipboard manager. The request timed out."
+-            );
+-            return Ok(());
++            if *handover_state == ManagerHandoverState::Finished {
++                return Ok(());
++            }
++            if !result.timed_out() {
++                return Err(Error::unknown(
++                    "The handover was not finished and the condvar didn't time out, yet the condvar wait ended. This should be unreachable.",
++                ));
++            }
++            if served == self.served.load(Ordering::Relaxed) || Instant::now() >= longest {
++                log::warn!(
++                    "Could not hand the clipboard contents over to the clipboard manager. The request timed out."
++                );
++                return Ok(());
++            }
+         }
+-
+-        Err(Error::unknown(
+-            "The handover was not finished and the condvar didn't time out, yet the condvar wait ended. This should be unreachable.",
+-        ))
+     }
+ }
+ 
+@@ -854,6 +976,7 @@
  
      let mut written = false;
      let mut notified = false;
@@ -1707,18 +1788,19 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
  
      loop {
          match context.server.conn.wait_for_event().map_err(into_unknown)? {
-@@ -889,8 +1001,8 @@
+@@ -889,8 +1012,9 @@
                      context.atom_name(event.target),
                  );
                  // Someone is requesting the clipboard content from us.
 -                context
 -                    .handle_selection_request(event)
++                context.served.fetch_add(1, Ordering::Relaxed);
 +                let whole = context
 +                    .handle_selection_request(event, &mut transfers)
                      .map_err(into_unknown)?;
  
                  // if we are in the progress of saving to the clipboard manager
-@@ -899,7 +1011,7 @@
+@@ -899,7 +1023,7 @@
                  if *handover_state == ManagerHandoverState::InProgress {
                      // Only set written, when the actual contents were written,
                      // not just a response to what TARGETS we have.
@@ -1727,11 +1809,12 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
                          log::trace!("The contents were written to the clipboard manager.");
                          written = true;
                          // if we have written and notified, make sure to notify that we are done
-@@ -909,6 +1021,18 @@
+@@ -909,6 +1033,19 @@
                      }
                  }
              }
 +            Event::PropertyNotify(event) if event.state == Property::DELETE => {
++                context.served.fetch_add(1, Ordering::Relaxed);
 +                let sent = transfers
 +                    .taken(&context.server.conn, event.window, event.atom)
 +                    .map_err(into_unknown)?;
@@ -1746,7 +1829,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
              Event::SelectionNotify(event) => {
                  // We've requested the clipboard content and this is the answer.
                  // Considering that this thread is not responsible for reading
-@@ -1009,26 +1133,68 @@
+@@ -1009,26 +1146,68 @@
          }
      }
  
@@ -1826,7 +1909,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
          let text_format_atoms: &[Atom] = &[
              self.inner.atoms.UTF8_STRING,
              self.inner.atoms.UTF8_MIME_0,
-@@ -1038,10 +1204,9 @@
+@@ -1038,10 +1217,9 @@
              self.inner.atoms.TEXT_MIME_UNKNOWN,
          ];
  
@@ -1839,7 +1922,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
          format_atoms.extend_from_slice(text_format_atoms);
  
          let result = self.inner.read(&format_atoms, selection)?;
-@@ -1051,16 +1216,11 @@
+@@ -1051,16 +1229,11 @@
              self.inner.atom_name(result.format)
          );
  
@@ -1861,7 +1944,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
          }
  
          let text = if result.format == self.inner.atoms.STRING {
-@@ -1222,6 +1382,9 @@
+@@ -1222,6 +1395,9 @@
      /// an incompatible format to the requested one (eg when calling `get_image` on text)
      ContentNotAvailable,
  
@@ -1871,7 +1954,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
      /// The native clipboard is not accessible due to being held by an other party.
      ///
      /// This "other party" could be a different process or it could be within
-@@ -1248,6 +1411,7 @@
+@@ -1248,6 +1424,7 @@
      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
          match self {
  			Error::ContentNotAvailable => f.write_str("The clipboard contents were not available in the requested format or the clipboard is empty."),
@@ -1879,7 +1962,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
  			Error::ClipboardOccupied => f.write_str("The native clipboard is not accessible due to being held by an other party."),
  			Error::ConversionFailure => f.write_str("The image or the text that was about the be transferred to/from the clipboard could not be converted to the appropriate format."),
  			Error::Unknown { description } => f.write_fmt(format_args!("Unknown error while interacting with the clipboard: {description}")),
-@@ -1271,6 +1435,7 @@
+@@ -1271,6 +1448,7 @@
  		}
          let name = kind_to_str!(
              ContentNotAvailable,
@@ -1887,7 +1970,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
              ClipboardOccupied,
              ConversionFailure,
              Unknown { .. }
-@@ -1286,3 +1451,313 @@
+@@ -1286,3 +1464,431 @@
          }
      }
  }
@@ -2200,11 +2283,129 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
 +        }
 +        assert!(pasted(&display) == large);
 +    }
++
++    /// Asks `own`'s server for `target` in `property` and waits for the answer.
++    fn ask(own: &XContext, atoms: &Atoms, target: Atom, property: Atom) {
++        own.conn
++            .convert_selection(
++                own.win_id,
++                atoms.CLIPBOARD,
++                target,
++                property,
++                Time::CURRENT_TIME,
++            )
++            .unwrap();
++        own.conn.flush().unwrap();
++        loop {
++            if let Event::SelectionNotify(_) = own.conn.wait_for_event().unwrap() {
++                break;
++            }
++        }
++    }
++
++    #[test]
++    fn a_new_request_ends_the_transfer_before_it() {
++        let Some((_server, display)) = xvfb() else {
++            return;
++        };
++        let own = clipboard(&display);
++        served(&own);
++        copy_picture(&own, vec![7u8; 3 * 1024 * 1024]);
++        let other = XContext::new(&display).unwrap();
++        let atoms = Atoms::new(&other.conn).unwrap().reply().unwrap();
++        let property = atoms.ARBOARD_CLIPBOARD;
++        ask(&other, &atoms, atoms.PNG__MIME, property);
++        ask(&other, &atoms, atoms.TARGETS, property);
++        other.conn.delete_property(other.win_id, property).unwrap();
++        // Answered after the deletion was seen.
++        ask(&other, &atoms, atoms.TARGETS, atoms.SAVE_TARGETS);
++        let left = other
++            .conn
++            .get_property(false, other.win_id, property, AtomEnum::ANY, 0, 1)
++            .unwrap()
++            .reply()
++            .unwrap();
++        assert_eq!(left.type_, 0, "nothing more of the picture was written");
++    }
++
++    /// A clipboard manager that takes the picture when asked, each piece after
++    /// `pause`; what it got comes over the channel.
++    fn manager(display: &str, pause: Duration) -> mpsc::Receiver<Vec<u8>> {
++        let own = XContext::new(display).unwrap();
++        let atoms = Atoms::new(&own.conn).unwrap().reply().unwrap();
++        own.conn
++            .set_selection_owner(own.win_id, atoms.CLIPBOARD_MANAGER, Time::CURRENT_TIME)
++            .unwrap();
++        own.conn.sync().unwrap();
++        let (got, kept) = mpsc::channel();
++        std::thread::spawn(move || {
++            let asked = loop {
++                if let Event::SelectionRequest(asked) = own.conn.wait_for_event().unwrap() {
++                    break asked;
++                }
++            };
++            let property = atoms.ARBOARD_CLIPBOARD;
++            ask(&own, &atoms, atoms.PNG__MIME, property);
++            own.conn.delete_property(own.win_id, property).unwrap();
++            own.conn.flush().unwrap();
++            let mut bytes = Vec::new();
++            loop {
++                match own.conn.wait_for_event().unwrap() {
++                    Event::PropertyNotify(e)
++                        if e.atom == property && e.state == Property::NEW_VALUE => {}
++                    _ => continue,
++                }
++                std::thread::sleep(pause);
++                let piece = own
++                    .conn
++                    .get_property(true, own.win_id, property, AtomEnum::ANY, 0, u32::MAX / 4)
++                    .unwrap()
++                    .reply()
++                    .unwrap();
++                if piece.value.is_empty() {
++                    break;
++                }
++                bytes.extend(piece.value);
++            }
++            let done = SelectionNotifyEvent {
++                response_type: SELECTION_NOTIFY_EVENT,
++                sequence: asked.sequence,
++                time: asked.time,
++                requestor: asked.requestor,
++                selection: asked.selection,
++                target: asked.target,
++                property: asked.property,
++            };
++            own.conn
++                .send_event(false, asked.requestor, EventMask::NO_EVENT, done)
++                .unwrap();
++            own.conn.flush().unwrap();
++            got.send(bytes).ok();
++        });
++        kept
++    }
++
++    #[test]
++    fn a_manager_that_takes_a_picture_slowly_gets_all_of_it() {
++        let Some((_server, display)) = xvfb() else {
++            return;
++        };
++        let own = clipboard(&display);
++        served(&own);
++        let large = vec![5u8; 6 * 1024 * 1024];
++        copy_picture(&own, large.clone());
++        let kept = manager(&display, Duration::from_millis(40));
++        own.inner
++            .ask_clipboard_manager_to_request_our_data()
++            .unwrap();
++        let got = kept.recv_timeout(Duration::from_millis(50)).unwrap();
++        assert!(got == large, "the handover waited for the whole picture");
++    }
 +}
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard_pieces.rs b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard_pieces.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard_pieces.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard_pieces.rs
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,109 @@
 +// Modified for OwnCord-GPUI (see patches/README.md): a file of ours.
 +//! Contents too large for one X11 request are handed over in pieces (ICCCM 2.7.2,
 +//! `INCR`): the next one is written each time the program takes the last.
@@ -2249,6 +2450,14 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard_pieces.rs b/gpui_p
 +pub(super) struct Transfers(Vec<Transfer>);
 +
 +impl Transfers {
++    /// A program that asks again with `property` has given up what was coming
++    /// there; so has one that left its piece too long.
++    pub(super) fn forget(&mut self, requestor: Window, property: Atom) {
++        self.0.retain(|t| {
++            (t.requestor, t.property) != (requestor, property) && t.moved.elapsed() < IDLE
++        });
++    }
++
 +    /// Says in `property` of `requestor` that `bytes` follow in pieces.
 +    pub(super) fn start(
 +        &mut self,
@@ -2261,9 +2470,6 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard_pieces.rs b/gpui_p
 +        conn.change_window_attributes(requestor, &watch)?;
 +        let size = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
 +        conn.change_property32(PropMode::REPLACE, requestor, property, incr, &[size])?;
-+        self.0.retain(|t| {
-+            (t.requestor, t.property) != (requestor, property) && t.moved.elapsed() < IDLE
-+        });
 +        if self.0.len() >= MOST_TRANSFERS {
 +            self.0.remove(0);
 +        }
@@ -2286,11 +2492,9 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard_pieces.rs b/gpui_p
 +        requestor: Window,
 +        property: Atom,
 +    ) -> Result<bool, ConnectionError> {
-+        let Some(at) = self
-+            .0
-+            .iter()
-+            .position(|t| (t.requestor, t.property) == (requestor, property))
-+        else {
++        let Some(at) = self.0.iter().position(|t| {
++            (t.requestor, t.property) == (requestor, property) && t.moved.elapsed() < IDLE
++        }) else {
 +            return Ok(false);
 +        };
 +        let t = &mut self.0[at];

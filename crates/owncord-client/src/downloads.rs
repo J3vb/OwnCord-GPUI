@@ -274,6 +274,8 @@ pub async fn write_pieces(
         }
     }
     let total = part.written();
+    // The slow part of putting it in place, while it can still be stopped.
+    part = blocking(move || part.sync().map(|()| part)).await?;
     if !progress.finish() {
         return Err(SaveError::Stopped);
     }

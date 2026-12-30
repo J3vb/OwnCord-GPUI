@@ -29,7 +29,7 @@ use std::{
     collections::hash_map::Entry,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::JoinHandle,
     thread_local,
@@ -117,6 +117,8 @@ thread_local! {
 // `SelectionNotify`. Multiple seconds long.
 const LONG_TIMEOUT_DUR: Duration = Duration::from_millis(4000);
 const SHORT_TIMEOUT_DUR: Duration = Duration::from_millis(10);
+/// The most a closing app waits for the clipboard manager.
+const LONGEST_HANDOVER: Duration = Duration::from_secs(2);
 
 /// How long the owner of the clipboard may take, and how much it may hand over.
 #[derive(Clone, Copy)]
@@ -196,6 +198,8 @@ struct Inner {
 
     handover_state: Mutex<ManagerHandoverState>,
     handover_cv: Condvar,
+    /// Counts the requests served, to see that a handover still moves.
+    served: AtomicUsize,
 
     serve_stopped: AtomicBool,
 }
@@ -288,6 +292,7 @@ impl Inner {
             secondary: Selection::default(),
             handover_state: Mutex::new(ManagerHandoverState::Idle),
             handover_cv: Condvar::new(),
+            served: AtomicUsize::new(0),
             serve_stopped: AtomicBool::new(false),
         })
     }
@@ -781,6 +786,7 @@ impl Inner {
             }
         };
 
+        transfers.forget(event.requestor, event.property);
         let success;
         let mut in_pieces = false;
         // we are asked for a list of supported conversion targets
@@ -922,27 +928,32 @@ impl Inner {
         self.server.conn.flush().map_err(into_unknown)?;
 
         *handover_state = ManagerHandoverState::InProgress;
-        let max_handover_duration = Duration::from_millis(100);
+        // A large picture goes in pieces, each a round trip: the manager gets
+        // longer while it keeps asking.
+        let longest = Instant::now() + LONGEST_HANDOVER;
+        loop {
+            let served = self.served.load(Ordering::Relaxed);
+            // Note that we are using a parking_lot condvar here, which doesn't wake up
+            // spuriously
+            let result = self
+                .handover_cv
+                .wait_for(&mut handover_state, Duration::from_millis(100));
 
-        // Note that we are using a parking_lot condvar here, which doesn't wake up
-        // spuriously
-        let result = self
-            .handover_cv
-            .wait_for(&mut handover_state, max_handover_duration);
-
-        if *handover_state == ManagerHandoverState::Finished {
-            return Ok(());
+            if *handover_state == ManagerHandoverState::Finished {
+                return Ok(());
+            }
+            if !result.timed_out() {
+                return Err(Error::unknown(
+                    "The handover was not finished and the condvar didn't time out, yet the condvar wait ended. This should be unreachable.",
+                ));
+            }
+            if served == self.served.load(Ordering::Relaxed) || Instant::now() >= longest {
+                log::warn!(
+                    "Could not hand the clipboard contents over to the clipboard manager. The request timed out."
+                );
+                return Ok(());
+            }
         }
-        if result.timed_out() {
-            log::warn!(
-                "Could not hand the clipboard contents over to the clipboard manager. The request timed out."
-            );
-            return Ok(());
-        }
-
-        Err(Error::unknown(
-            "The handover was not finished and the condvar didn't time out, yet the condvar wait ended. This should be unreachable.",
-        ))
     }
 }
 
@@ -1001,6 +1012,7 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
                     context.atom_name(event.target),
                 );
                 // Someone is requesting the clipboard content from us.
+                context.served.fetch_add(1, Ordering::Relaxed);
                 let whole = context
                     .handle_selection_request(event, &mut transfers)
                     .map_err(into_unknown)?;
@@ -1022,6 +1034,7 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
                 }
             }
             Event::PropertyNotify(event) if event.state == Property::DELETE => {
+                context.served.fetch_add(1, Ordering::Relaxed);
                 let sent = transfers
                     .taken(&context.server.conn, event.window, event.atom)
                     .map_err(into_unknown)?;
@@ -1759,5 +1772,123 @@ mod tests {
             leaver.conn.sync().unwrap();
         }
         assert!(pasted(&display) == large);
+    }
+
+    /// Asks `own`'s server for `target` in `property` and waits for the answer.
+    fn ask(own: &XContext, atoms: &Atoms, target: Atom, property: Atom) {
+        own.conn
+            .convert_selection(
+                own.win_id,
+                atoms.CLIPBOARD,
+                target,
+                property,
+                Time::CURRENT_TIME,
+            )
+            .unwrap();
+        own.conn.flush().unwrap();
+        loop {
+            if let Event::SelectionNotify(_) = own.conn.wait_for_event().unwrap() {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_request_ends_the_transfer_before_it() {
+        let Some((_server, display)) = xvfb() else {
+            return;
+        };
+        let own = clipboard(&display);
+        served(&own);
+        copy_picture(&own, vec![7u8; 3 * 1024 * 1024]);
+        let other = XContext::new(&display).unwrap();
+        let atoms = Atoms::new(&other.conn).unwrap().reply().unwrap();
+        let property = atoms.ARBOARD_CLIPBOARD;
+        ask(&other, &atoms, atoms.PNG__MIME, property);
+        ask(&other, &atoms, atoms.TARGETS, property);
+        other.conn.delete_property(other.win_id, property).unwrap();
+        // Answered after the deletion was seen.
+        ask(&other, &atoms, atoms.TARGETS, atoms.SAVE_TARGETS);
+        let left = other
+            .conn
+            .get_property(false, other.win_id, property, AtomEnum::ANY, 0, 1)
+            .unwrap()
+            .reply()
+            .unwrap();
+        assert_eq!(left.type_, 0, "nothing more of the picture was written");
+    }
+
+    /// A clipboard manager that takes the picture when asked, each piece after
+    /// `pause`; what it got comes over the channel.
+    fn manager(display: &str, pause: Duration) -> mpsc::Receiver<Vec<u8>> {
+        let own = XContext::new(display).unwrap();
+        let atoms = Atoms::new(&own.conn).unwrap().reply().unwrap();
+        own.conn
+            .set_selection_owner(own.win_id, atoms.CLIPBOARD_MANAGER, Time::CURRENT_TIME)
+            .unwrap();
+        own.conn.sync().unwrap();
+        let (got, kept) = mpsc::channel();
+        std::thread::spawn(move || {
+            let asked = loop {
+                if let Event::SelectionRequest(asked) = own.conn.wait_for_event().unwrap() {
+                    break asked;
+                }
+            };
+            let property = atoms.ARBOARD_CLIPBOARD;
+            ask(&own, &atoms, atoms.PNG__MIME, property);
+            own.conn.delete_property(own.win_id, property).unwrap();
+            own.conn.flush().unwrap();
+            let mut bytes = Vec::new();
+            loop {
+                match own.conn.wait_for_event().unwrap() {
+                    Event::PropertyNotify(e)
+                        if e.atom == property && e.state == Property::NEW_VALUE => {}
+                    _ => continue,
+                }
+                std::thread::sleep(pause);
+                let piece = own
+                    .conn
+                    .get_property(true, own.win_id, property, AtomEnum::ANY, 0, u32::MAX / 4)
+                    .unwrap()
+                    .reply()
+                    .unwrap();
+                if piece.value.is_empty() {
+                    break;
+                }
+                bytes.extend(piece.value);
+            }
+            let done = SelectionNotifyEvent {
+                response_type: SELECTION_NOTIFY_EVENT,
+                sequence: asked.sequence,
+                time: asked.time,
+                requestor: asked.requestor,
+                selection: asked.selection,
+                target: asked.target,
+                property: asked.property,
+            };
+            own.conn
+                .send_event(false, asked.requestor, EventMask::NO_EVENT, done)
+                .unwrap();
+            own.conn.flush().unwrap();
+            got.send(bytes).ok();
+        });
+        kept
+    }
+
+    #[test]
+    fn a_manager_that_takes_a_picture_slowly_gets_all_of_it() {
+        let Some((_server, display)) = xvfb() else {
+            return;
+        };
+        let own = clipboard(&display);
+        served(&own);
+        let large = vec![5u8; 6 * 1024 * 1024];
+        copy_picture(&own, large.clone());
+        let kept = manager(&display, Duration::from_millis(40));
+        own.inner
+            .ask_clipboard_manager_to_request_our_data()
+            .unwrap();
+        let got = kept.recv_timeout(Duration::from_millis(50)).unwrap();
+        assert!(got == large, "the handover waited for the whole picture");
     }
 }
