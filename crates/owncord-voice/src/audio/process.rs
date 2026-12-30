@@ -18,7 +18,7 @@ use owncord_voice_api::AudioProcessing;
 
 use super::capture::CaptureStage;
 use super::denoise::{
-    Denoiser, Gated, apply_gain, buffer, enhances, module, module_parts, rms, volume,
+    Denoiser, Gated, apply_gain, buffer, enhances, module, module_parts, rms, soft_speech, volume,
 };
 use super::frames::{FRAME, Framer, SAMPLE_RATE};
 use super::processing::{Processing, TALK_UP};
@@ -156,7 +156,8 @@ impl CaptureStage for Processor {
         let target = volume(&self.settings);
         let voice = self.gated.as_mut().and_then(|gated| {
             let opens_at = gated.gate.opens_at();
-            gated.speech.hear(frame, target, opens_at)
+            let soft = soft_speech(&self.settings);
+            gated.speech.hear(frame, target, opens_at, soft)
         });
         if enhances(&self.settings) {
             self.denoise

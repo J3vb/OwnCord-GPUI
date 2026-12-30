@@ -160,6 +160,11 @@ keys! {
     MicTestInCall = "Leave the voice channel to test your mic.";
     /// No device for it.
     MicTestFailed = "The mic test could not start.";
+    /// More soft words get through.
+    MicSoftSpeech = "Let more soft speech through";
+    /// Its explanation.
+    MicSoftSpeechDesc =
+        "Used with Enhanced noise suppression in Voice activity. A soft \"hmm\" or \"yes\" gets through more often. Turn it off if coughs or other short sounds get through too much.";
     /// How far the sent voice runs behind the voice gate.
     MicBuffer = "Voice buffer";
     /// Its explanation.

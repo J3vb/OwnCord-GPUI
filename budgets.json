@@ -1,14 +1,14 @@
 {
   "installers": {
-    "x64-setup.exe": 30850000,
-    "arm64-setup.exe": 26400000,
-    ".deb": 35350000,
-    ".AppImage": 47400000
+    "x64-setup.exe": 32500000,
+    "arm64-setup.exe": 28450000,
+    ".deb": 36950000,
+    ".AppImage": 49200000
   },
   "installed": {
-    "windows-x64": 120450000,
-    "windows-arm64": 99650000,
-    "linux-x64": 121900000
+    "windows-x64": 123850000,
+    "windows-arm64": 103750000,
+    "linux-x64": 124800000
   },
   "copied-code-lines": { "production": 3200, "tests": 5800 },
   "new-copied-lines": { "production": 100, "tests": 300 },

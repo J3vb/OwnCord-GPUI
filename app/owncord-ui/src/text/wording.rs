@@ -213,6 +213,7 @@ const AS_THERE: &[Key] = &[
     Key::PictureOpenLink,
     Key::PictureSave,
     Key::MicBufferDesc,
+    Key::MicSoftSpeechDesc,
     Key::MicGrant,
     Key::MicRequesting,
     Key::MicStillBlocked,

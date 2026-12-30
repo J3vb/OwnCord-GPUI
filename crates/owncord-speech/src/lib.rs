@@ -17,9 +17,12 @@ use silero::{SAMPLES, Silero};
 pub const FRAME: usize = 480;
 /// Samples at 48 kHz of one scored frame.
 const CAPTURED: usize = SAMPLES * 3;
-/// The score that is a voice, for the first model and for the second.
+/// The score that is a voice, for the first model and for the second. The
+/// second has a strict bar too: fewer coughs and thumps are over it, and fewer
+/// soft words.
 const FIRST_BAR: f32 = 0.35;
 const SECOND_BAR: f32 = 0.9;
+const STRICT_SECOND_BAR: f32 = 0.95;
 /// Quiet frames (half a second) after which the second model rests.
 const REST: u32 = 16;
 /// The power under which a stretch is quiet: -55 dBFS, the lowest automatic
@@ -65,14 +68,20 @@ impl Speech {
 
     /// Takes one frame as the microphone picked it up, at `gain`. Every 32 ms
     /// it returns whether they held a voice. `threshold` is the gate's level
-    /// (RMS, 0 to 1). Without models everything is a voice, so that the level
-    /// alone opens the gate.
-    pub fn hear(&mut self, frame: &[i16; FRAME], gain: f32, threshold: f32) -> Option<bool> {
+    /// (RMS, 0 to 1), and `soft` lets more soft words through. Without models
+    /// everything is a voice, so that the level alone opens the gate.
+    pub fn hear(
+        &mut self,
+        frame: &[i16; FRAME],
+        gain: f32,
+        threshold: f32,
+        soft: bool,
+    ) -> Option<bool> {
         let samples = frame.iter().map(|s| f32::from(*s) / 32768.0 * gain);
         self.heard.extend(samples);
         let captured = self.heard.first_chunk::<CAPTURED>()?;
         let voice = match &mut self.models {
-            Some(models) => models.voice(captured, threshold),
+            Some(models) => models.voice(captured, threshold, soft),
             None => true,
         };
         self.heard.drain(..CAPTURED);
@@ -105,22 +114,23 @@ impl<M: Model> Models<M> {
         }
     }
 
-    fn voice(&mut self, captured: &[f32; CAPTURED], threshold: f32) -> bool {
+    fn voice(&mut self, captured: &[f32; CAPTURED], threshold: f32, soft: bool) -> bool {
         let frame = self.filter.pass(captured);
         let first = self.first.score(&frame) >= FIRST_BAR;
         // Both run on every frame: each has a memory to keep.
-        let second = self.rested(&frame, is_quiet(captured, threshold));
+        let bar = if soft { SECOND_BAR } else { STRICT_SECOND_BAR };
+        let second = self.rested(&frame, is_quiet(captured, threshold)) >= bar;
         first || second
     }
 
-    /// The second model, which rests in a silence and wakes with the last
-    /// frame of it.
-    fn rested(&mut self, frame: &[f32; SAMPLES], quiet: bool) -> bool {
+    /// The score of the second model, which rests in a silence and wakes with
+    /// the last frame of it.
+    fn rested(&mut self, frame: &[f32; SAMPLES], quiet: bool) -> f32 {
         if quiet {
             self.quiet = REST.min(self.quiet + 1);
             if self.quiet == REST {
                 self.before = *frame;
-                return false;
+                return 0.0;
             }
         } else {
             if self.quiet == REST {
@@ -129,7 +139,7 @@ impl<M: Model> Models<M> {
             }
             self.quiet = 0;
         }
-        self.second.score(frame) >= SECOND_BAR
+        self.second.score(frame)
     }
 }
 
@@ -214,9 +224,9 @@ mod tests {
         let after = |before: &[[f32; CAPTURED]]| {
             let mut models = Models::new().unwrap();
             for frame in before.iter().chain(&[[0.0; CAPTURED]; 20]) {
-                models.voice(frame, 0.01);
+                models.voice(frame, 0.01, true);
             }
-            models.voice(&frames[2], 0.01);
+            models.voice(&frames[2], 0.01, true);
             models.second.score(&[0.0; SAMPLES])
         };
         assert_eq!(after(&[]).to_bits(), after(frames).to_bits());
@@ -250,9 +260,17 @@ mod tests {
     #[test]
     fn each_model_has_its_own_bar() {
         let mut models = Models::with(Scripted::default(), Scripted::default());
-        for (first, second, voice) in [(0.34, 0.89, false), (0.35, 0.0, true), (0.0, 0.9, true)] {
+        // A voice while more soft words get through, and while they do not.
+        for (first, second, soft, strict) in [
+            (0.34, 0.89, false, false),
+            (0.35, 0.0, true, true),
+            (0.0, 0.9, true, false),
+            (0.0, 0.94, true, false),
+            (0.0, 0.95, true, true),
+        ] {
             (models.first.score, models.second.score) = (first, second);
-            assert_eq!(models.voice(&hum(0.1), 0.01), voice, "{first} {second}");
+            let voice = [true, false].map(|soft| models.voice(&hum(0.1), 0.01, soft));
+            assert_eq!(voice, [soft, strict], "{first} {second}");
         }
     }
 
@@ -262,16 +280,16 @@ mod tests {
     fn the_second_model_rests_in_a_silence() {
         let mut models = Models::with(Scripted::default(), Scripted::default());
         for _ in 0..15 {
-            models.voice(&hum(0.0001), 0.01);
+            models.voice(&hum(0.0001), 0.01, true);
         }
         assert_eq!(models.second.asked.len(), 15);
-        models.voice(&hum(0.0001), 0.01);
+        models.voice(&hum(0.0001), 0.01, true);
         for _ in 0..3 {
-            models.voice(&hum(0.0005), 0.01);
+            models.voice(&hum(0.0005), 0.01, true);
         }
         assert_eq!(models.second.asked.len(), 15, "it rests");
         models.second.asked.clear();
-        models.voice(&hum(0.1), 0.01);
+        models.voice(&hum(0.1), 0.01, true);
         let asked: Vec<_> = models
             .second
             .asked
@@ -285,7 +303,7 @@ mod tests {
         // A short pause is no rest.
         models.second.asked.clear();
         for level in [0.0001, 0.0001, 0.1] {
-            models.voice(&hum(level), 0.01);
+            models.voice(&hum(level), 0.01, true);
         }
         assert_eq!(models.second.asked.iter().flatten().count(), 3);
         assert_eq!(models.second.asked.len(), 3);
@@ -295,7 +313,7 @@ mod tests {
     fn a_verdict_comes_every_32_ms() {
         let mut speech = Speech::new();
         let frames: Vec<bool> = (0..16)
-            .map(|_| speech.hear(&[0; FRAME], 1.0, 0.01).is_some())
+            .map(|_| speech.hear(&[0; FRAME], 1.0, 0.01, true).is_some())
             .collect();
         let at: Vec<usize> = (1..=16).filter(|n| frames[n - 1]).collect();
         assert_eq!(at, [4, 7, 10, 13, 16]);

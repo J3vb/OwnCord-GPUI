@@ -134,6 +134,12 @@ pub(super) fn buffer(s: &AudioProcessing) -> usize {
     }
 }
 
+/// More soft words get through: the user's own choice with the enhanced
+/// suppression.
+pub(super) fn soft_speech(s: &AudioProcessing) -> bool {
+    s.soft_speech || !enhances(s)
+}
+
 /// The voice gate with what runs around it.
 pub(super) struct Gated {
     pub(super) gate: VoiceGate,

@@ -18,6 +18,7 @@ const RAW: AudioProcessing = AudioProcessing {
     noise_suppression: false,
     enhanced_suppression: false,
     voice_buffer_ms: 100,
+    soft_speech: true,
     auto_gain: false,
     input_volume: PeerVolume::DEFAULT,
     output_volume: PeerVolume::DEFAULT,
@@ -510,6 +511,22 @@ fn the_voice_buffer_counts_with_the_enhanced_suppression_only() {
         ..at(true)
     };
     assert_eq!(buffer(&off), LOOKAHEAD);
+}
+
+#[test]
+fn soft_speech_is_kept_back_with_the_enhanced_suppression_only() {
+    let at = |noise_suppression, enhanced_suppression, soft_speech| {
+        super::soft_speech(&AudioProcessing {
+            noise_suppression,
+            enhanced_suppression,
+            soft_speech,
+            ..RAW
+        })
+    };
+    assert!(at(true, true, true));
+    assert!(!at(true, true, false));
+    assert!(at(true, false, false));
+    assert!(at(false, true, false));
 }
 
 /// The setting reaches the voice's delay when the processing starts, when it

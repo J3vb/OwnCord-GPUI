@@ -144,6 +144,7 @@ const VOICE_VIDEO: &[Setting] = {
         mic::NOISE,
         Setting::new(registry::ENHANCED_SUPPRESSION, Key::MicNoise),
         crate::mic_test::TEST,
+        mic::SOFT_SPEECH,
         crate::voice_buffer::BUFFER,
         mic::ECHO,
         mic::GAIN,
