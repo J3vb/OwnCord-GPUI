@@ -281,6 +281,19 @@ async def general_chat(ws, channel_ids, users, tokens):
     return plan, long
 
 
+CODE = b"""# Says hello to everyone in a list.
+import sys
+
+def greet(names, polite=True):
+    for number, name in enumerate(names, 1):
+        word = "Hello" if polite else "Hey"
+        print(f"{number}. {word}, {name}!")
+
+if __name__ == "__main__":
+    greet(sys.argv[1:] or ["alice", "bob"])
+"""
+
+
 async def files(ws, channel_ids, tokens):
     general, pictures = channel_ids["general"], channel_ids["pictures"]
     sizes = (((1600, 900), (90, 130, 190)), ((600, 1400), (190, 90, 120)),
@@ -297,6 +310,7 @@ async def files(ws, channel_ids, tokens):
     await ws["bob"].say(general, "Files", files=[
         upload(tokens["bob"], long_name, b"%PDF-1.4 test" * 900, "application/pdf"),
         upload(tokens["bob"], "notes.txt", b"hello\n" * 50, "text/plain"),
+        upload(tokens["bob"], "greet.py", CODE, "text/plain"),
         upload(tokens["bob"], "sound.wav", sound(6), "audio/wav")])
 
 

@@ -493,6 +493,10 @@ async fn files_up_and_down() {
 
     let reply = h.media_fetch().fetch(sid, path, 1024).await.unwrap();
     assert_eq!(&reply.bytes[..], &bytes[..]);
+    // The start of a file, for a preview: the server honours the range.
+    let path = owncord_client::downloads::file_path(&attachment.id).unwrap();
+    let head = h.text_fetch().head(sid, path, 4).await.unwrap();
+    assert_eq!(&head[..], &bytes[..4]);
     let dest: PathBuf = std::env::temp_dir().join(format!("owncord-{}.txt", attachment.id));
     let written = h
         .file_saver()
