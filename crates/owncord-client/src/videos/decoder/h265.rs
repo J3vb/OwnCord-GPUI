@@ -143,16 +143,11 @@ impl Decoder {
 
 fn colors(set: &Sps) -> Option<Colors> {
     let vui = set.vui.as_ref()?;
-    let known = |number: u8| if number == 0 { 2 } else { number };
-    let (matrix, transfer) = (
-        known(vui.matrix_coeffs),
-        known(vui.transfer_characteristics),
-    );
-    (matrix != 2 || vui.video_full_range_flag).then_some(Colors {
-        matrix,
-        transfer,
-        full: vui.video_full_range_flag,
-    })
+    Colors::said(
+        vui.matrix_coeffs,
+        vui.transfer_characteristics,
+        vui.video_full_range_flag,
+    )
 }
 
 fn buffers(set: &Sps) -> u64 {

@@ -6,13 +6,15 @@
 mod boxes;
 mod entry;
 mod fragments;
+mod index;
 mod tables;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use self::boxes::{Boxes, Fields, full};
+use self::index::{Index, Part, Sample};
 use super::file::VideoFile;
-use super::{Codec, REORDER, Shape, SoundFormat, Turn, Unit, VideoError, nanos};
+use super::{Codec, REORDER, Shape, SoundFormat, Turn, Unit, VideoError};
 
 /// The most bytes the boxes about the tracks may take together: some twenty
 /// hours of video.
@@ -28,106 +30,20 @@ const MAX_SAMPLE: u32 = 32 * 1024 * 1024;
 /// The most boxes a file may be made of.
 const MAX_BOXES: usize = 200_000;
 
-/// One picture or packet of sound in the file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Sample {
-    at: u64,
-    len: u32,
-    /// Decoding can start here.
-    key: bool,
-    /// When it is shown, in the track's own ticks.
-    time: i64,
-}
+/// How many fragments may go by before one has sound, and how many of the last
+/// ones are asked how long the file plays.
+const MAX_LOOK: usize = 8;
 
-/// A track that can be read.
-#[derive(Debug, Clone)]
-struct Track<F> {
-    format: F,
-    samples: Vec<Sample>,
-    /// The first time of all samples from each one on.
-    settled: Vec<i64>,
-    /// Ticks a second.
-    scale: u32,
-    /// How long it lasts, in ticks.
-    length: i64,
-}
-
-impl<F> Track<F> {
-    fn new(format: F, part: Part) -> Self {
-        let mut settled: Vec<i64> = part.samples.iter().map(|s| s.time).collect();
-        let mut least = i64::MAX;
-        for time in settled.iter_mut().rev() {
-            least = least.min(*time);
-            *time = least;
-        }
-        let last = part.samples.iter().map(|s| s.time).max().unwrap_or(0);
-        Self {
-            format,
-            settled,
-            scale: part.scale,
-            length: last.saturating_add(i64::from(part.last)),
-            samples: part.samples,
-        }
-    }
-
-    /// The last sample at or before `time` (in nanoseconds) where decoding
-    /// can start; the first one there is when all are later.
-    fn start(&self, time: i64) -> usize {
-        let mut best = None;
-        for (ix, sample) in self.samples.iter().enumerate().filter(|(_, s)| s.key) {
-            if best.is_some() && nanos(sample.time, self.scale) > time {
-                break;
-            }
-            best = Some(ix);
-        }
-        best.unwrap_or(0)
-    }
-
-    fn unit(&self, file: &VideoFile, ix: usize) -> Result<Option<Unit>, VideoError> {
-        let (Some(sample), Some(settled)) = (self.samples.get(ix), self.settled.get(ix + 1..))
-        else {
-            return Ok(None);
-        };
-        if sample.len > MAX_SAMPLE {
-            return Err(VideoError::Corrupt);
-        }
-        let settled = settled.first().map_or(i64::MAX, |t| nanos(*t, self.scale));
-        let mut unit = Unit {
-            time: nanos(sample.time, self.scale),
-            settled,
-            next: i64::MAX,
-            key: sample.key,
-            data: file.read(sample.at, sample.len.into())?,
-            trim: (0, 0),
-        };
-        let later = self.samples.iter().skip(ix + 1).take(REORDER);
-        unit.before(later.map(|s| nanos(s.time, self.scale)));
-        Ok(Some(unit))
-    }
-}
-
-/// What the boxes say about one track, before it is known what it holds.
-#[derive(Debug, Default)]
-struct Part {
-    id: u32,
-    scale: u32,
-    samples: Vec<Sample>,
-    /// How long the last sample lasts.
-    last: u32,
-    /// What the edit list takes off every time.
-    shift: i64,
-    /// Where the next fragment goes on.
-    next: i64,
-}
-
-/// An MP4 or MOV file whose boxes are read.
+/// An MP4 or MOV file whose tracks are known. One written in fragments says
+/// along the way where its samples are: those boxes are read as they are
+/// needed.
 #[derive(Debug)]
 pub(super) struct Mp4 {
     file: Arc<VideoFile>,
-    pictures: Track<(Codec, Shape)>,
-    sound: Option<Track<SoundFormat>>,
-    /// Not all fragments were read.
-    partly: bool,
+    codec: Codec,
+    shape: Shape,
+    sound: Option<SoundFormat>,
+    index: Mutex<Index>,
 }
 
 /// The pictures or the sound of a file, from a place on.
@@ -146,105 +62,216 @@ pub(super) fn is_mp4(head: &[u8]) -> bool {
 }
 
 impl Mp4 {
-    /// Reads the boxes of `file`. Of one written in fragments all are read
-    /// when `whole`, else up to the first pictures.
-    pub(super) fn open(file: Arc<VideoFile>, whole: bool) -> Result<Self, VideoError> {
+    /// Reads the boxes of `file` up to the first pictures, and up to the first
+    /// sound when that is played too (`sounds`).
+    pub(super) fn open(file: Arc<VideoFile>, sounds: bool) -> Result<Self, VideoError> {
         let mut at = 0;
-        let mut index = Vec::new();
-        let mut found = None;
         for _ in 0..MAX_BOXES {
             let Some(outer) = boxes::outer(&file, at)? else {
                 break;
             };
-            if outer.name == *b"moov" && found.is_none() {
-                index = outer.read(&file, MAX_INDEX)?;
-                let movie = Movie::read(&index, &file)?;
-                if !movie.fragmented {
-                    return movie.done(file, false);
-                }
-                found = Some(movie);
-            } else if outer.name == *b"moof"
-                && let Some(movie) = &mut found
-            {
-                let left = MAX_INDEX.saturating_sub(index.len() as u64);
-                let moof = outer.read(&file, left)?;
-                fragments::add(&moof, at, &file, movie);
-                index.extend_from_slice(&moof);
-                if !whole && movie.has_pictures() {
-                    break;
-                }
+            if outer.name == *b"moov" {
+                let moov = outer.read(&file, MAX_INDEX)?;
+                let mut mp4 = Movie::read(&moov, &file)?.done(file, outer.end)?;
+                mp4.begin(sounds)?;
+                return Ok(mp4);
             }
             at = outer.end;
         }
-        found.ok_or(VideoError::Unsupported)?.done(file, !whole)
+        Err(VideoError::Unsupported)
+    }
+
+    fn begin(&mut self, sounds: bool) -> Result<(), VideoError> {
+        let index = self.until(|index| !index.pictures.samples.is_empty())?;
+        if index.pictures.samples.is_empty() {
+            return Err(VideoError::Corrupt);
+        }
+        drop(index);
+        let is_quiet = |index: &Index| {
+            let sound = index.sound.as_ref();
+            sound.is_some_and(|part| part.samples.is_empty())
+        };
+        for _ in 0..MAX_LOOK {
+            if !sounds || !is_quiet(&self.index()) || !self.more()? {
+                break;
+            }
+        }
+        // A track that stays empty is none: it would be looked for up to the
+        // end of the file.
+        if is_quiet(&self.index()) {
+            self.index().sound = None;
+            self.sound = None;
+        }
+        Ok(())
+    }
+
+    fn index(&self) -> MutexGuard<'_, Index> {
+        self.index.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads on until `enough` is known, or nothing more is to be read.
+    fn until(&self, enough: impl Fn(&Index) -> bool) -> Result<MutexGuard<'_, Index>, VideoError> {
+        loop {
+            let index = self.index();
+            if index.more.is_none() || enough(&index) {
+                return Ok(index);
+            }
+            drop(index);
+            self.more()?;
+        }
+    }
+
+    /// Reads the next box; `false` when there is none. The pictures and the
+    /// sound are read at the same time: one that waits for the file here does
+    /// not hold up the other.
+    fn more(&self) -> Result<bool, VideoError> {
+        let (at, left) = {
+            let index = self.index();
+            let Some(at) = index.more else {
+                return Ok(false);
+            };
+            (at, index.left)
+        };
+        let read = || {
+            let Some(outer) = boxes::outer(&self.file, at)? else {
+                return Ok(None);
+            };
+            let moof = if outer.name == *b"moof" {
+                outer.read(&self.file, left)?
+            } else {
+                Vec::new()
+            };
+            Ok(Some((outer.end, moof)))
+        };
+        let next = match read() {
+            // What is damaged further on ends there.
+            Err(VideoError::Corrupt | VideoError::Unsupported) => None,
+            next => next?,
+        };
+        let mut index = self.index();
+        if index.more == Some(at) {
+            index.boxes += 1;
+            index.more = (next.as_ref().map(|(end, _)| *end)).filter(|_| index.boxes < MAX_BOXES);
+            let moof = next.map(|(_, moof)| moof).unwrap_or_default();
+            index.left -= moof.len() as u64;
+            fragments::add(&moof, at, &self.file, &mut index);
+        }
+        Ok(true)
     }
 
     pub(super) fn codec(&self) -> Codec {
-        self.pictures.format.0.clone()
+        self.codec.clone()
     }
 
     pub(super) fn shape(&self) -> Shape {
-        self.pictures.format.1
+        self.shape
+    }
+
+    pub(super) fn sound(&self) -> Option<&SoundFormat> {
+        self.sound.as_ref()
     }
 
     /// How long it plays, unless the rest of its fragments says more.
     pub(super) fn stated_length(&self) -> Option<i64> {
-        (!self.partly).then(|| self.length())
+        let index = self.index();
+        index.more.is_none().then(|| index.length())
     }
 
-    pub(super) fn start_near(&self, time: i64) -> Option<i64> {
-        let track = &self.pictures;
-        let start = track.samples.get(track.start(time))?;
-        Some(nanos(start.time, track.scale))
+    /// When the last picture or sound ends, in nanoseconds. The last fragments
+    /// say so; where they do not, all are read.
+    pub(super) fn length(&self) -> Result<i64, VideoError> {
+        let (from, mut last) = {
+            let index = self.index();
+            let Some(from) = index.more else {
+                return Ok(index.length());
+            };
+            (from, index.without_samples())
+        };
+        let is_known = |last: &Index| {
+            let sound = last.sound.as_ref();
+            !last.pictures.samples.is_empty() && sound.is_none_or(|s| !s.samples.is_empty())
+        };
+        let mut looks = 0;
+        self.file.find_last(*b"moof", from, |at| {
+            // The size is in front of the name.
+            let at = at.saturating_sub(4);
+            if !fragments::is_moof(&self.file, at)? {
+                return Ok(None);
+            }
+            looks += 1;
+            let moof = match boxes::outer(&self.file, at) {
+                Ok(Some(outer)) => outer.read(&self.file, MAX_INDEX),
+                Ok(None) => Ok(Vec::new()),
+                Err(why) => Err(why),
+            };
+            match moof {
+                Ok(moof) if fragments::says_when(&moof) => {
+                    fragments::add(&moof, at, &self.file, &mut last);
+                }
+                Err(why @ (VideoError::Fetch | VideoError::Stopped)) => return Err(why),
+                // One that broke off; those before it may be whole.
+                _ => {}
+            }
+            Ok((looks == MAX_LOOK || is_known(&last)).then_some(()))
+        })?;
+        if last.pictures.samples.is_empty() {
+            return Ok(self.until(|_| false)?.length());
+        }
+        Ok(last.length().max(self.index().length()))
     }
 
-    /// When the last picture or sound ends, in nanoseconds.
-    pub(super) fn length(&self) -> i64 {
-        let sound = self.sound.as_ref();
-        let sound = sound.map_or(0, |s| nanos(s.length, s.scale));
-        nanos(self.pictures.length, self.pictures.scale).max(sound)
+    /// The last time at or before `time` where decoding can start. With
+    /// `look` the boxes up to there are read, which may block.
+    pub(super) fn start_near(&self, time: i64, look: bool) -> Option<i64> {
+        let index = if look {
+            self.until(|index| index.pictures.reaches(time)).ok()?
+        } else {
+            self.index()
+        };
+        let part = &index.pictures;
+        let start = part.samples.get(part.start(time))?;
+        Some(part.nanos(start))
     }
 
-    pub(super) fn sound(&self) -> Option<&SoundFormat> {
-        self.sound.as_ref().map(|s| &s.format)
+    fn samples(self: &Arc<Self>, sound: bool, time: i64) -> Result<Samples, VideoError> {
+        let index = self.until(|index| index.part(sound).is_none_or(|part| part.reaches(time)))?;
+        let next = index.part(sound).map_or(0, |part| part.start(time));
+        Ok(Samples {
+            mp4: Arc::clone(self),
+            sound,
+            next,
+        })
     }
 
     /// The pictures from the last place at or before `time` where decoding
     /// can start.
-    pub(super) fn pictures(self: &Arc<Self>, time: i64) -> Samples {
-        Samples {
-            mp4: Arc::clone(self),
-            sound: false,
-            next: self.pictures.start(time),
-        }
+    pub(super) fn pictures(self: &Arc<Self>, time: i64) -> Result<Samples, VideoError> {
+        self.samples(false, time)
     }
 
     /// The sound from `time` on.
-    pub(super) fn sound_from(self: &Arc<Self>, time: i64) -> Samples {
-        let sound = self.sound.as_ref();
-        Samples {
-            mp4: Arc::clone(self),
-            sound: true,
-            next: sound.map_or(0, |s| s.start(time)),
-        }
+    pub(super) fn sound_from(self: &Arc<Self>, time: i64) -> Result<Samples, VideoError> {
+        self.samples(true, time)
     }
 }
 
 impl Samples {
     pub(super) fn next(&mut self) -> Result<Option<Unit>, VideoError> {
-        let Mp4 {
-            file,
-            pictures,
-            sound,
-            ..
-        } = &*self.mp4;
         let ix = self.next;
+        // Those after it say when it goes.
+        let enough = |part: &Part| part.samples.len() > ix + REORDER;
+        let index = (self.mp4).until(|index| index.part(self.sound).is_none_or(enough))?;
+        let found = index.part(self.sound).and_then(|part| part.unit(ix));
+        drop(index);
         self.next += 1;
-        match (self.sound, sound) {
-            (false, _) => pictures.unit(file, ix),
-            (true, Some(sound)) => sound.unit(file, ix),
-            (true, None) => Ok(None),
+        let Some((sample, mut unit)) = found else {
+            return Ok(None);
+        };
+        if sample.len > MAX_SAMPLE {
+            return Err(VideoError::Corrupt);
         }
+        unit.data = self.mp4.file.read(sample.at, sample.len.into())?;
+        Ok(Some(unit))
     }
 }
 
@@ -319,28 +346,23 @@ impl Movie {
         Ok(())
     }
 
-    fn has_pictures(&self) -> bool {
-        (self.pictures.as_ref()).is_some_and(|(_, _, part)| !part.samples.is_empty())
-    }
-
-    /// The track with this id.
-    fn part(&mut self, id: u32) -> Option<&mut Part> {
-        let pictures = self.pictures.as_mut().map(|(_, _, part)| part);
-        let sound = self.sound.as_mut().map(|(_, part)| part);
-        (pictures.into_iter().chain(sound)).find(|part| part.id == id)
-    }
-
-    fn done(self, file: Arc<VideoFile>, partly: bool) -> Result<Mp4, VideoError> {
-        let (codec, shape, part) = self.pictures.ok_or(VideoError::Unsupported)?;
-        if part.samples.is_empty() {
-            return Err(VideoError::Corrupt);
-        }
-        let sound = self.sound.filter(|(_, part)| !part.samples.is_empty());
+    /// The file, whose boxes behind this one start at `after`.
+    fn done(self, file: Arc<VideoFile>, after: u64) -> Result<Mp4, VideoError> {
+        let (codec, shape, pictures) = self.pictures.ok_or(VideoError::Unsupported)?;
+        let (sound, part) = self.sound.unzip();
         Ok(Mp4 {
             file,
-            pictures: Track::new((codec, shape), part),
-            sound: sound.map(|(format, part)| Track::new(format, part)),
-            partly,
+            codec,
+            shape,
+            sound,
+            index: Mutex::new(Index {
+                pictures,
+                sound: part,
+                defaults: self.defaults,
+                more: self.fragmented.then_some(after),
+                boxes: 0,
+                left: MAX_INDEX,
+            }),
         })
     }
 }
