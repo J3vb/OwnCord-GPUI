@@ -1,6 +1,6 @@
 //! Core error types (section 6.1).
 
-use owncord_transport::{PendingCert, TransportError};
+use owncord_transport::TransportError;
 
 /// Why a session ended for good. Only an outcome on the current attempt
 /// counts (section 4.5); the client shows a dedicated screen for each.
@@ -28,22 +28,6 @@ pub enum TerminalReason {
     SignInTimedOut,
     /// The session task stopped by itself: a bug in this app.
     Failed,
-}
-
-/// A session-level error (section 6.1).
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum SessionError {
-    /// The session ended for good.
-    #[error("the session ended: {0:?}")]
-    Terminal(TerminalReason),
-    /// Waiting for the user to confirm a certificate.
-    #[error("waiting for a certificate decision")]
-    Paused(PendingCert),
-    /// The request could not reach the server; it was not sent (direct
-    /// replies are never replayed).
-    #[error("offline")]
-    Offline,
 }
 
 /// A command queue is full: the UI shows a busy state (section 3.2).

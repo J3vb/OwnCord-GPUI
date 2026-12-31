@@ -61,8 +61,11 @@ impl Drop for Running {
     }
 }
 
+/// The upload routes; `viewer` is the user who calls them (`None`: nobody in
+/// particular, whose group pictures are only noted).
 struct FakeUploads {
     server: FakeServer,
+    viewer: Option<i64>,
 }
 
 impl FakeServer {
@@ -86,6 +89,16 @@ impl FakeServer {
     pub fn uploads(&self) -> Arc<dyn UploadSource> {
         Arc::new(FakeUploads {
             server: self.clone(),
+            viewer: None,
+        })
+    }
+
+    /// The upload routes as user `viewer` calls them: a group's icon they
+    /// remove is gone for its members.
+    pub fn uploads_for(&self, viewer: i64) -> Arc<dyn UploadSource> {
+        Arc::new(FakeUploads {
+            server: self.clone(),
+            viewer: Some(viewer),
         })
     }
 
@@ -287,7 +300,7 @@ impl UploadSource for FakeUploads {
         place: PicturePlace,
         body: Option<UploadBody>,
     ) -> BoxFuture<'static, Result<(), UploadError>> {
-        let server = self.server.clone();
+        let (server, viewer) = (self.server.clone(), self.viewer);
         Box::pin(async move {
             let bytes = match body {
                 Some(mut body) => {
@@ -303,6 +316,12 @@ impl UploadSource for FakeUploads {
                 let mut st = server.lock();
                 if let Some(error) = st.uploads.picture_failures.pop_front() {
                     return Err(error);
+                }
+                if let (Some(viewer), PicturePlace::GroupIcon(channel), None) =
+                    (viewer, place, &bytes)
+                {
+                    st.remove_group_icon(viewer, channel)
+                        .map_err(|(status, _)| UploadError::Refused(status))?;
                 }
                 st.uploads.pictures.push((place, bytes));
             }

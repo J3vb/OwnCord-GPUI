@@ -44,11 +44,6 @@ pub enum GroupDmOp {
         /// The new owner, a member.
         user: UserId,
     },
-    /// `DELETE /dms/{id}/icon`.
-    RemoveIcon {
-        /// The group.
-        channel: ChannelId,
-    },
 }
 
 /// What a DM task delivers to the session.
@@ -165,9 +160,6 @@ impl Task {
                     .transfer_owner(channel, user)
                     .await
                     .map(|s| (channel, s)),
-                GroupDmOp::RemoveIcon { channel } => {
-                    dms.remove_icon(channel).await.map(|s| (channel, s))
-                }
             };
             match done {
                 Ok((channel, summary)) => {

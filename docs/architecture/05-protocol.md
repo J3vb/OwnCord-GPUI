@@ -90,7 +90,7 @@ reply matched by envelope `id`) is taken from the delivery table in OwnCord's
 | Presence and typing (`presence`) | `presence`, `presence_batch`, `typing` | A full `presence_batch` replaces the presence set |
 | Emoji and stickers (`assets`) | `emoji_update`, `sticker_update` | Full sets |
 | DMs and calls (`dms`) | `dm_channel_open`, `dm_channel_close`, `dm_request`, `call_incoming`, `call_declined` | Not replayed; recovered from `ready` or REST |
-| Voice signalling (`voice` -> `VoiceInbound`) | `voice_state`, `voice_leave`, `voice_token`, `voice_config`, `voice_moved`, `voice_disconnected`, `voice_channel_session`, `voice_roster`, `voice_speaking`, `voice_watching`, `voice_room_warning`, `voice_text_chat`, `voice_e2ee_announce`, `voice_e2ee_offer`, `video_bitrate_cap` | Routed through call ownership (9.2); E2EE frames ordered with roster changes |
+| Voice signalling (`voice` -> `VoiceSignal`) | `voice_state`, `voice_leave`, `voice_token`, `voice_config`, `voice_moved`, `voice_disconnected`, `voice_channel_session`, `voice_roster`, `voice_speaking`, `voice_watching`, `voice_room_warning`, `voice_text_chat`, `voice_e2ee_announce`, `voice_e2ee_offer`, `video_bitrate_cap` | Routed through call ownership (9.2); E2EE frames ordered with roster changes |
 | Policies (`policy`) | `upload_policy`, `game_activity_policy`, `notification_default` | Also carried on every `auth_ok` |
 | Moderation and safety (`moderation`) | `mod_queue`, `mod_action`, `appeal_status`, `join_alarm` | |
 | Plugins (`plugins`) | `command_reply`, `plugin_broadcast` | |

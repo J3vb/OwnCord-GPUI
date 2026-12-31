@@ -103,14 +103,6 @@ pub trait DmSource: Send + Sync + 'static {
         user: UserId,
     ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>>;
 
-    /// `DELETE /api/v1/dms/{id}/icon`. `None` is a `204`, as for
-    /// [`DmSource::rename_group`]. Uploading an icon is not a DM route of
-    /// this trait.
-    fn remove_icon(
-        &self,
-        channel: ChannelId,
-    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>>;
-
     /// `GET /api/v1/dm-requests`: the viewer's waiting message requests,
     /// newest first. The only way to recover a `dm_request` frame missed
     /// while offline (D-135).
@@ -180,13 +172,6 @@ impl DmSource for NoDms {
         &self,
         _channel: ChannelId,
         _user: UserId,
-    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        Box::pin(async { Err(ApiError::Unavailable) })
-    }
-
-    fn remove_icon(
-        &self,
-        _channel: ChannelId,
     ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
         Box::pin(async { Err(ApiError::Unavailable) })
     }
@@ -296,15 +281,6 @@ impl DmSource for RestDms {
         let request = TransferGroupOwnerRequest { user_id: user };
         let sent = self.calls.put(path, request, DM_SMALL_BODY_CAP);
         reply::answer(sent, |body| summary_or_none("group dm owner", body))
-    }
-
-    fn remove_icon(
-        &self,
-        channel: ChannelId,
-    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let path = format!("{DMS}/{channel}/icon");
-        let sent = self.calls.delete(path, DM_SMALL_BODY_CAP);
-        reply::answer(sent, |body| summary_or_none("group dm icon", body))
     }
 
     fn list_requests(&self) -> BoxFuture<'static, Result<DmRequestList, ApiError>> {

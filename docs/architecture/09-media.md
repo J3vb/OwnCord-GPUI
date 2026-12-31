@@ -18,11 +18,11 @@ UI: join(channel) ─► client VoiceOrchestrator ─► core: voice_join{channe
                          ◄─ voice_token (matched to the one outstanding join) ◄─
 client ─► engine: VoiceDirective::Connect { owner: VoiceOwner, url, token, initial_role, devices }
 engine ─► client: VoiceOutput { owner, Frame(announce|offer|speak|watch) | State | Stats | Error }
-core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
+core   ─► client: VoiceSignal, with its session     (ordered, lossless)
 ```
 
 - `VoiceOwner { session_id, channel, join_attempt, request_id }`. The router
-  drops every `VoiceInbound` and `VoiceOutput` that does not match the current
+  drops every `VoiceSignal` and `VoiceOutput` that does not match the current
   owner. Leave bumps `join_attempt`, so a `voice_moved` queued before the leave
   cannot rejoin.
 - `CallOwnership` per account: `HeldHere(VoiceOwner)`,
@@ -147,7 +147,7 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
   peer that announced `bound_offers`), driving the LiveKit key provider (`EncryptionType::Gcm`, shared key =
   UTF-8 bytes of the base64 room key, ratchet window 0, failure tolerance -1,
   slots 0/1 validated before every SDK call).
-- Roster events reach the machine in order through `VoiceInbound`: the roster
+- Roster events reach the machine in order through `VoiceSignal`: the roster
   diff on a full `ready` and replayed `voice_state`/`voice_leave` become
   explicit join and leave events, so rotation on leave and holder changes are
   never missed across a reconnect. After every frame that changed it core also
