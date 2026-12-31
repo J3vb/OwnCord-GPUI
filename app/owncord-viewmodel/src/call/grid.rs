@@ -227,6 +227,8 @@ impl CallGrid {
             *self = Self {
                 // Its window goes along to another channel.
                 out: self.out && place.is_some(),
+                // The same camera may go on filling the window there.
+                covers: self.covers && place.is_some(),
                 folded: self.folded,
                 raised: self.raised,
                 endings: self.endings,

@@ -471,3 +471,15 @@ fn another_call_starts_anew_but_the_choices_stay() {
     assert!(!g.set_people(place(11), nameless));
     assert_eq!(&*g.person(uid(2)).unwrap().name, "p2");
 }
+
+/// Moved to another channel with the own camera over the whole window: it
+/// goes on there, and still hides what is under it.
+#[test]
+fn a_cover_goes_along_to_another_channel() {
+    let mut g = grid();
+    g.set_covers(true);
+    g.set_people(place(11), people());
+    assert!(g.covers());
+    g.set_people(None, Vec::new());
+    assert!(!g.covers());
+}
