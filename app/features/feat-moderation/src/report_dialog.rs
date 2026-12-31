@@ -14,9 +14,7 @@ use owncord_bridge::ask;
 use owncord_client::moderation::{ModerationError, ReportReason};
 use owncord_client::standing::{MAX_REPORT_CHARS, REPORT_REASONS, Reported};
 use owncord_client::types::SessionId;
-use owncord_ui::dialog::{
-    buttons, close_later, error_line, frame, help, present_form, room_line, tell_if_closed,
-};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present_form, room_line};
 use owncord_ui::moderation_words::{plain_line, reason_key};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, KeptAs, Key, OverlayHost, Text, Theme, Toast, ToastKind,
@@ -202,12 +200,16 @@ impl ReportDialog {
                 }
                 cx.notify();
             });
-            cx.update(|cx| {
-                if why.is_none() {
+            cx.update(|cx| match why {
+                None => {
                     kept.take(cx);
                     Toast::new(ToastKind::Success, Text::new(Key::ReportSent)).show(cx);
                 }
-                tell_if_closed(&in_window, why, cx);
+                // The window was closed meanwhile.
+                Some(why) if in_window.is_err() => {
+                    Toast::new(ToastKind::Error, why).show(cx);
+                }
+                Some(_) => {}
             });
         })
         .detach();

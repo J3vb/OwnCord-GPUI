@@ -138,11 +138,6 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     fn preview_failed(&self) -> bool {
         false
     }
-    /// How often a microphone was opened so far. Nothing is sent while it is
-    /// opened again.
-    fn mic_opens(&self) -> u64 {
-        0
-    }
     /// The open microphone's level since the last call.
     fn mic_level(&self) -> Option<MicLevel> {
         None

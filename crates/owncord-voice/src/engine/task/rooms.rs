@@ -237,7 +237,7 @@ impl EngineTask {
             own: Box::default(),
             shares: Box::default(),
             video: Box::default(),
-            stats: Box::new(LiveStats::new(self.audio.mic_opens(), &self.stop)),
+            stats: Box::new(LiveStats::new(&self.stop)),
             restoring: None,
         };
         // A new room repairs no video and receives no sounds by itself.

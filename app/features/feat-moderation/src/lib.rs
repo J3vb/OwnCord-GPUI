@@ -15,7 +15,6 @@ mod parts;
 mod purge_dialog;
 mod questions;
 mod report_dialog;
-mod sending;
 
 pub use actions::{ActRights, MemberActions, ModerationActions, NoticeActions, StandingActions};
 pub use center::page::CenterPage;
@@ -25,7 +24,6 @@ pub use member::ban_dialog::BanDialog;
 pub use member::banned::BannedList;
 pub use member::menu::{member_items, report_member, role_items};
 pub use member::nickname_dialog::NicknameDialog;
-pub use member::warn_dialog::WarnDialog;
 pub use notices::Notices;
 pub use purge_dialog::{PurgeDialog, Purged};
 pub use report_dialog::ReportDialog;

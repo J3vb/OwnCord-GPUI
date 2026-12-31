@@ -413,9 +413,6 @@ impl DeviceThread {
             let health = Arc::new(StreamHealth::default());
             match self.open_on(direction, &device, health.clone(), now) {
                 Ok(open) => {
-                    if direction == Direction::Input {
-                        self.shared.mic_opens.fetch_add(1, Ordering::Relaxed);
-                    }
                     let lane = self.lane(direction);
                     lane.open = Some(open);
                     lane.expire_at = None;

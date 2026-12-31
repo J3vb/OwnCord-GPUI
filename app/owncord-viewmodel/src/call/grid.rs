@@ -148,8 +148,6 @@ pub struct CallGrid {
     out: bool,
     /// The main pane shows the channel's chat instead of the call.
     closed: bool,
-    /// A tile lies over the whole main window.
-    covers: bool,
     /// The panel of a DM's call is one row, without its tiles.
     folded: bool,
     /// Counts the asks to bring a window to the front, and which was asked

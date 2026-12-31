@@ -120,26 +120,6 @@ impl Call {
         Self::open(cx, CameraState::Off, size(px(1200.), px(800.)))
     }
 
-    /// Binds Alt+L to the screen share.
-    pub(super) fn share_key_alt_l(&mut self) {
-        let pick = owncord_client::keybinds::KeyCombo {
-            key: owncord_client::platform::global_keys::KeyCode::from_key_name("l").unwrap(),
-            ctrl: false,
-            shift: false,
-            alt: true,
-        };
-        let key = owncord_client::SettingValue::Int(pick.code());
-        self.store
-            .set(owncord_client::settings::registry::SCREEN_SHARE_KEY, key)
-            .unwrap();
-        let store = Arc::clone(&self.store);
-        self.vcx.update(|w, cx| {
-            w.activate_window();
-            let keys = owncord_client::keybinds::Keys::load(&store);
-            feat_voice_ui::rebind(&keys, cx);
-        });
-    }
-
     /// What the engine says of the shared screen.
     pub(super) fn sharing(&mut self, screen: ScreenShareState, sound: SoundShareState) {
         self.vcx.update(|_, cx| {
@@ -733,7 +713,22 @@ fn the_pointer_and_the_copy_follow_the_settings(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_screen_share_key_picks_and_stops(cx: &mut TestAppContext) {
     let mut c = Call::off(cx);
-    c.share_key_alt_l();
+    let pick = owncord_client::keybinds::KeyCombo {
+        key: owncord_client::platform::global_keys::KeyCode::from_key_name("l").unwrap(),
+        ctrl: false,
+        shift: false,
+        alt: true,
+    };
+    let key = owncord_client::SettingValue::Int(pick.code());
+    c.store
+        .set(owncord_client::settings::registry::SCREEN_SHARE_KEY, key)
+        .unwrap();
+    let store = Arc::clone(&c.store);
+    c.vcx.update(|w, cx| {
+        w.activate_window();
+        let keys = owncord_client::keybinds::Keys::load(&store);
+        feat_voice_ui::rebind(&keys, cx);
+    });
     c.keys("alt-l");
     assert!(c.shown("share-picker"));
     c.click("share-go");

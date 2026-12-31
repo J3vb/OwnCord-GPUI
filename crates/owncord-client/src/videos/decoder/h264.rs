@@ -8,7 +8,7 @@ use rusty_h264_common::nal::{emulation_unprevent, split_annex_b};
 use rusty_h264_decoder::{DecodeError, Decoder as Plain, Decoder16 as Deep};
 
 use super::{Decoder, pieces};
-use crate::videos::{Colors, MAX_PIXELS, VideoError};
+use crate::videos::{MAX_PIXELS, VideoError};
 
 const START: [u8; 4] = [0, 0, 0, 1];
 
@@ -24,8 +24,6 @@ pub(in crate::videos) struct Lengths {
     size: usize,
     /// The piece with its start codes, kept for its memory.
     unit: Vec<u8>,
-    /// What the newest parameter set says about the colors.
-    colors: Option<Colors>,
 }
 
 fn size(setup: &[u8]) -> Option<usize> {
@@ -55,8 +53,8 @@ pub(super) fn open(setup: &Arc<[u8]>) -> Result<Decoder, VideoError> {
     let lengths = Lengths {
         size,
         unit: Vec::new(),
-        colors: sequence(&head)?.flatten(),
     };
+    fits(&head)?;
     let mut decoder = Box::new(Plain::new());
     match decoder.decode(&head) {
         Ok(_) => Ok(Decoder::H264(decoder, lengths)),
@@ -71,17 +69,15 @@ pub(super) fn open(setup: &Arc<[u8]>) -> Result<Decoder, VideoError> {
 }
 
 impl Lengths {
-    /// A packet as the decoder takes it, and which colors its picture has.
-    pub(super) fn unit(&mut self, data: &[u8]) -> Result<(&[u8], Option<Colors>), VideoError> {
+    /// A packet as the decoder takes it.
+    pub(super) fn unit(&mut self, data: &[u8]) -> Result<&[u8], VideoError> {
         self.unit.clear();
         for piece in pieces(data, self.size) {
             self.unit.extend(START);
             self.unit.extend(piece?);
         }
-        if let Some(colors) = sequence(&self.unit)? {
-            self.colors = colors;
-        }
-        Ok((&self.unit, self.colors))
+        fits(&self.unit)?;
+        Ok(&self.unit)
     }
 }
 
@@ -92,40 +88,34 @@ pub(super) fn is_key(setup: &[u8], data: &[u8]) -> bool {
         .any(|piece| piece.first().is_some_and(|first| first & 31 == KEY))
 }
 
-/// What the sequence parameter sets in `unit` say about the colors; `None`
-/// when it has none. Refuses pictures larger than this client decodes: the
-/// decoder itself takes four times that. The pieces are told apart as the
-/// decoder does.
-fn sequence(unit: &[u8]) -> Result<Option<Option<Colors>>, VideoError> {
-    let mut said = None;
+/// Refuses pictures larger than this client decodes: the decoder itself takes
+/// four times that. The pieces are told apart as the decoder does.
+fn fits(unit: &[u8]) -> Result<(), VideoError> {
     for piece in split_annex_b(unit) {
         let Some((kind, set)) = piece.split_first() else {
             continue;
         };
-        if kind & 31 != SEQUENCE {
-            continue;
-        }
-        let set = emulation_unprevent(set);
-        let mut at = BitReader::new(&set);
         // One that cannot be read is refused by the decoder too.
-        if pixels(&mut at).is_ok_and(|all| all > MAX_PIXELS) {
+        if kind & 31 == SEQUENCE
+            && pixels(&emulation_unprevent(set)).is_ok_and(|all| all > MAX_PIXELS)
+        {
             return Err(VideoError::Unsupported);
         }
-        said = Some(colors(&mut at).unwrap_or(None));
     }
-    Ok(said)
+    Ok(())
 }
 
 /// How many pixels the pictures of a sequence parameter set have (7.3.2.1.1).
-fn pixels(at: &mut BitReader<'_>) -> Result<u64, OutOfData> {
+fn pixels(set: &[u8]) -> Result<u64, OutOfData> {
+    let mut at = BitReader::new(set);
     let profile = at.read_bits(8)?;
     at.read_bits(16)?;
     at.read_ue()?;
     if HIGH.contains(&profile) {
-        let lists = samples(at)?;
+        let lists = samples(&mut at)?;
         for list in 0..lists {
             if at.read_bit()? {
-                scaling(at, if list < 6 { 16 } else { 64 })?;
+                scaling(&mut at, if list < 6 { 16 } else { 64 })?;
             }
         }
     }
@@ -147,46 +137,8 @@ fn pixels(at: &mut BitReader<'_>) -> Result<u64, OutOfData> {
     at.read_ue()?;
     at.read_bit()?;
     let (width, height) = (u64::from(at.read_ue()?) + 1, u64::from(at.read_ue()?) + 1);
-    let fields = if at.read_bit()? {
-        1
-    } else {
-        at.read_bit()?;
-        2
-    };
+    let fields = if at.read_bit()? { 1 } else { 2 };
     Ok(width.saturating_mul(height).saturating_mul(fields * 256))
-}
-
-/// What a sequence parameter set says about its colors, from behind its size
-/// on (7.3.2.1.1 and E.1.1).
-fn colors(at: &mut BitReader<'_>) -> Result<Option<Colors>, OutOfData> {
-    at.read_bit()?;
-    if at.read_bit()? {
-        for _ in 0..4 {
-            at.read_ue()?;
-        }
-    }
-    if !at.read_bit()? {
-        return Ok(None);
-    }
-    // The shape of a pixel, by its number or in full.
-    if at.read_bit()? && at.read_bits(8)? == 255 {
-        at.read_bits(32)?;
-    }
-    if at.read_bit()? {
-        at.read_bit()?;
-    }
-    if !at.read_bit()? {
-        return Ok(None);
-    }
-    at.read_bits(3)?;
-    let full = at.read_bit()?;
-    let (mut transfer, mut matrix) = (2, 2);
-    if at.read_bit()? {
-        at.read_bits(8)?;
-        transfer = at.read_bits(8)? as u8;
-        matrix = at.read_bits(8)? as u8;
-    }
-    Ok(Colors::said(matrix, transfer, full))
 }
 
 /// Goes past what the samples are; says how many scaling lists follow.
@@ -224,9 +176,8 @@ mod tests {
 
     use super::*;
 
-    /// A sequence parameter set for pictures of this size, with `colors` as
-    /// values and their lengths in bits.
-    fn set(profile: u32, width: u32, height: u32, colors: &[(u32, u8)]) -> Vec<u8> {
+    /// A sequence parameter set for pictures of this size.
+    fn sequence(profile: u32, width: u32, height: u32) -> Vec<u8> {
         let mut bits = BitWriter::new();
         bits.write_bits(profile, 8);
         bits.write_bits(51, 16);
@@ -253,11 +204,8 @@ mod tests {
         bits.write_bit(false);
         bits.write_ue(width / 16 - 1);
         bits.write_ue(height / 16 - 1);
-        for bit in [true, true, false, !colors.is_empty()] {
+        for bit in [true, true, false, false] {
             bits.write_bit(bit);
-        }
-        for (value, len) in colors {
-            bits.write_bits(*value, (*len).into());
         }
         bits.rbsp_trailing_bits();
         let mut set = vec![0x67];
@@ -276,12 +224,12 @@ mod tests {
     #[test]
     fn pictures_that_are_too_large_are_not_decoded() {
         for profile in [66, 100, 110] {
-            let good = setup(&set(profile, 4096, 2304, &[]));
+            let good = setup(&sequence(profile, 4096, 2304));
             let Ok(Decoder::H264(_, mut lengths) | Decoder::H264Deep(_, mut lengths)) = open(&good)
             else {
                 panic!("{profile}: the largest size plays");
             };
-            let large = set(profile, 4096, 2320, &[]);
+            let large = sequence(profile, 4096, 2320);
             let refused = open(&setup(&large)).err();
             assert_eq!(refused, Some(VideoError::Unsupported), "{profile}");
             // The size may change along the way, also inside another piece.
@@ -292,45 +240,6 @@ mod tests {
                 let refused = lengths.unit(&packet).err();
                 assert_eq!(refused, Some(VideoError::Unsupported), "{profile}");
             }
-        }
-    }
-    #[test]
-    fn pictures_say_which_colors_they_have() {
-        // A pixel of 1 by 1 in full, the edges, then full range with the
-        // matrix of BT.709.
-        let full = [
-            (1, 1),
-            (255, 8),
-            (1, 16),
-            (1, 16),
-            (0b10, 2),
-            (1, 1),
-            (5, 3),
-            (0b11, 2),
-            (1, 8),
-            (1, 8),
-            (1, 8),
-            (0, 1),
-        ];
-        let wanted = Colors {
-            matrix: 1,
-            transfer: 1,
-            full: true,
-        };
-        for profile in [66, 100, 110] {
-            let plain = set(profile, 640, 480, &[]);
-            let Ok(Decoder::H264(_, mut lengths) | Decoder::H264Deep(_, mut lengths)) =
-                open(&setup(&set(profile, 640, 480, &full)))
-            else {
-                panic!("{profile}: opens");
-            };
-            assert_eq!(lengths.colors, Some(wanted), "{profile}");
-            let mut packet = |piece: &[u8]| {
-                let len = u32::try_from(piece.len()).unwrap().to_be_bytes();
-                lengths.unit(&[&len, piece].concat()).unwrap().1
-            };
-            assert_eq!(packet(&[0x41, 0]), Some(wanted), "a picture keeps them");
-            assert_eq!(packet(&plain), None, "a new set has its own");
         }
     }
 }

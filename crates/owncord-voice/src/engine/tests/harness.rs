@@ -605,8 +605,6 @@ pub(super) struct FakeAudio {
     /// How often the engine asked whether it may capture (once per
     /// publish check): a measure of how often its timer fires.
     pub(super) asked: AtomicU64,
-    /// How often the microphone was opened.
-    pub(super) mic_opens: AtomicU64,
 }
 
 impl std::fmt::Debug for FakeAudio {
@@ -626,7 +624,6 @@ impl FakeAudio {
             events: Mutex::new(Some(events)),
             events_tx,
             asked: AtomicU64::new(0),
-            mic_opens: AtomicU64::new(0),
         })
     }
 
@@ -643,9 +640,6 @@ impl AudioIo for FakeAudio {
         Vec::new()
     }
     fn select(&self, _: &DeviceSelection) {}
-    fn mic_opens(&self) -> u64 {
-        self.mic_opens.load(Ordering::SeqCst)
-    }
     fn set_processing(&self, processing: &owncord_voice_api::AudioProcessing) {
         self.script
             .push(Log::Processing(processing.input_volume.percent()));

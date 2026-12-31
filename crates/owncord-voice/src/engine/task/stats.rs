@@ -18,8 +18,6 @@ use crate::room::{RoomCounters, StatsMeter, StreamCounters};
 pub(super) struct LiveStats {
     pub(super) meter: StatsMeter,
     pub(super) camera: CameraWatch,
-    /// How often the microphone was opened up to the last reading.
-    mic_opens: u64,
     /// The next reading; `None` while one runs.
     pub(super) due: Option<Instant>,
     /// Ends a running reading with the room.
@@ -27,13 +25,11 @@ pub(super) struct LiveStats {
 }
 
 impl LiveStats {
-    /// `mic_opens`: how often the microphone was opened so far.
-    pub(super) fn new(mic_opens: u64, stop: &CancellationToken) -> Self {
+    pub(super) fn new(stop: &CancellationToken) -> Self {
         let now = Instant::now();
         Self {
             meter: StatsMeter::new(now),
             camera: CameraWatch::new(now),
-            mic_opens,
             due: Some(now + STATS_EVERY),
             stop: stop.child_token().drop_guard(),
         }
@@ -123,10 +119,6 @@ impl EngineTask {
             audio
                 .unheard
                 .arrived(counters.inbound.values().map(|p| p.arrived).sum());
-            let opens = self.audio.mic_opens();
-            if std::mem::replace(&mut stats.mic_opens, opens) != opens {
-                stats.meter.paused();
-            }
             let stats = stats.meter.next(*counters, now);
             self.emit(owner, VoiceOutputKind::Stats(stats)).await;
         }

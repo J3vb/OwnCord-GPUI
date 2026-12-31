@@ -4,28 +4,42 @@
 use gpui::SharedString;
 use owncord_client::member_actions::MAX_PURGE;
 use owncord_client::moderation::ActionKind;
-use owncord_ui::{Key, Question, Text};
+use owncord_ui::{ButtonKind, Key, Question, Text};
 
-/// The warning of `name`.
-pub(crate) fn warn(name: SharedString) -> Question {
-    Question::new(
-        Text::new(Key::ModWarnTitle).arg("name", name),
-        Text::new(Key::ModWarnBody),
-        Key::ModWarnSend,
-    )
-}
-
-/// Whether to do `kind` to `name`, from a report; `None` for what is not asked
-/// first.
-pub(crate) fn act(kind: ActionKind, name: SharedString) -> Option<Question> {
-    let (title, body, send) = match kind {
-        ActionKind::Removal => (Key::ModRemoveTitle, Key::ModRemoveBody, Key::ModRemoveSend),
-        ActionKind::Kick => return Some(sign_out(name)),
-        ActionKind::Ban => (Key::ModBanTitle, Key::ModBanBody, Key::ModBan),
-        ActionKind::Warning | ActionKind::Timeout | ActionKind::Unknown => return None,
+/// The window for `kind` about `name`, and how its button looks; `None` for
+/// a kind this build does not know.
+pub(crate) fn act(kind: ActionKind, name: SharedString) -> Option<(Question, ButtonKind)> {
+    use ButtonKind::{Danger, Primary};
+    let (title, body, send, look) = match kind {
+        ActionKind::Warning => (
+            Key::ModWarnTitle,
+            Key::ModWarnBody,
+            Key::ModWarnSend,
+            Primary,
+        ),
+        ActionKind::Timeout => (
+            Key::ModTimeOutTitle,
+            Key::ModTimeOutBody,
+            Key::ModTimeOut,
+            Primary,
+        ),
+        ActionKind::Removal => (
+            Key::ModRemoveTitle,
+            Key::ModRemoveBody,
+            Key::ModRemoveSend,
+            Danger,
+        ),
+        ActionKind::Kick => (
+            Key::ModKickTitle,
+            Key::ModKickBody,
+            Key::ModKickSend,
+            Danger,
+        ),
+        ActionKind::Ban => (Key::ModBanTitle, Key::ModBanBody, Key::ModBan, Danger),
+        ActionKind::Unknown => return None,
     };
     let title = Text::new(title).arg("name", name);
-    Some(Question::new(title, Text::new(body), send))
+    Some((Question::new(title, Text::new(body), send), look))
 }
 
 /// Whether to sign `name` out on every device.
@@ -102,29 +116,47 @@ mod tests {
 
     #[test]
     fn each_action_on_a_report_has_its_own_words() {
-        for (kind, title, body, send) in [
+        use ButtonKind::{Danger, Primary};
+        for (kind, title, body, send, look) in [
+            (
+                ActionKind::Warning,
+                Key::ModWarnTitle,
+                Key::ModWarnBody,
+                Key::ModWarnSend,
+                Primary,
+            ),
+            (
+                ActionKind::Timeout,
+                Key::ModTimeOutTitle,
+                Key::ModTimeOutBody,
+                Key::ModTimeOut,
+                Primary,
+            ),
             (
                 ActionKind::Removal,
                 Key::ModRemoveTitle,
                 Key::ModRemoveBody,
                 Key::ModRemoveSend,
+                Danger,
             ),
             (
                 ActionKind::Kick,
                 Key::ModKickTitle,
                 Key::ModKickBody,
                 Key::ModKickSend,
+                Danger,
             ),
             (
                 ActionKind::Ban,
                 Key::ModBanTitle,
                 Key::ModBanBody,
                 Key::ModBan,
+                Danger,
             ),
         ] {
             let title = Text::new(title).arg("name", "Kai");
             let question = Question::new(title, Text::new(body), send);
-            assert_eq!(act(kind, "Kai".into()), Some(question));
+            assert_eq!(act(kind, "Kai".into()), Some((question, look)));
         }
         assert_eq!(act(ActionKind::Unknown, "Kai".into()), None);
     }

@@ -79,8 +79,6 @@ pub(super) struct Shared {
     pub(super) listed: Condvar,
     /// A wake is queued and not yet taken.
     pub(super) wake: AtomicBool,
-    /// [`AudioIo::mic_opens`].
-    pub(super) mic_opens: AtomicU64,
     pub(super) devices: Mutex<Arc<[DeviceInfo]>>,
     pub(super) mixer: Arc<SharedMixer>,
     /// The mixer's control side: the engine's calls and the device thread
@@ -167,7 +165,6 @@ impl SystemAudio {
                 served: Mutex::new(0),
                 listed: Condvar::new(),
                 wake: AtomicBool::new(false),
-                mic_opens: AtomicU64::new(0),
                 devices: Mutex::new(Arc::from(Vec::new())),
                 mixer: Arc::new(shared_mixer),
                 control: Mutex::new(control),
@@ -321,10 +318,6 @@ impl AudioIo for SystemAudio {
         }
         drop(served);
         lock(&self.shared.devices).to_vec()
-    }
-
-    fn mic_opens(&self) -> u64 {
-        self.shared.mic_opens.load(Ordering::Relaxed)
     }
 
     fn select(&self, devices: &DeviceSelection) {

@@ -385,16 +385,3 @@ fn a_voice_shortcut_works_in_the_calls_own_window(cx: &mut TestAppContext) {
     out.simulate_keystrokes("ctrl-m");
     assert_eq!(c.asked(), [Asked::Key]);
 }
-
-#[gpui::test]
-fn the_screen_share_key_opens_the_picker_in_a_videos_window(cx: &mut TestAppContext) {
-    let mut c = Call::standard(cx);
-    c.share_key_alt_l();
-    let mut out = c.pop_out_fox();
-    out.update(|w, _| w.activate_window());
-    out.run_until_parked();
-    out.simulate_keystrokes("alt-l");
-    out.run_until_parked();
-    assert!(out.debug_bounds("share-picker").is_some());
-    assert!(!c.shown("share-picker"));
-}

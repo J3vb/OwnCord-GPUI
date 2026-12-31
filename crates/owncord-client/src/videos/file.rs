@@ -234,33 +234,6 @@ impl VideoFile {
     }
 }
 
-impl VideoFile {
-    /// What `take` makes of the last place of `mark` it wants, looking from the
-    /// end of the file back to `from`. Blocks while the parts gone over arrive.
-    pub(super) fn find_last<T>(
-        &self,
-        mark: [u8; 4],
-        from: u64,
-        mut take: impl FnMut(u64) -> Result<Option<T>, VideoError>,
-    ) -> Result<Option<T>, VideoError> {
-        let mut end = self.len;
-        while end > from {
-            let start = ((end - 1) / RUN * RUN).max(from);
-            // A mark may lie across the end of a stretch.
-            let bytes = self.read(start, (end + 3).min(self.len) - start)?;
-            for (ix, found) in bytes.windows(4).enumerate().rev() {
-                if found == mark
-                    && let Some(out) = take(start + ix as u64)?
-                {
-                    return Ok(Some(out));
-                }
-            }
-            end = start;
-        }
-        Ok(None)
-    }
-}
-
 impl State {
     fn is_missing(&self, ix: usize) -> bool {
         matches!(self.pieces.get(ix), Some(None))

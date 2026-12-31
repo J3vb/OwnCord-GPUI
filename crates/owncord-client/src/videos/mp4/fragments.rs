@@ -2,8 +2,7 @@
 //! `moof` box says what the data next to it holds.
 
 use super::boxes::{Boxes, Fields, find, full};
-use super::{Index, MAX_SAMPLES, Part, Sample};
-use crate::videos::VideoError;
+use super::{MAX_SAMPLES, Movie, Part, Sample};
 use crate::videos::file::VideoFile;
 
 /// The bit of a sample's flags that says decoding cannot start at it.
@@ -38,27 +37,11 @@ pub(super) fn defaults(mvex: &[u8]) -> Vec<Defaults> {
         .collect()
 }
 
-/// Whether a `moof` box starts at `at`: the name alone may be in a picture too.
-pub(super) fn is_moof(file: &VideoFile, at: u64) -> Result<bool, VideoError> {
-    if file.len().saturating_sub(at) < 16 {
-        return Ok(false);
-    }
-    let head = file.read(at, 16)?;
-    Ok(head.get(4..8) == Some(b"moof") && head.get(12..) == Some(b"mfhd"))
-}
-
-/// Whether `moof` says itself when its samples are shown, not only that they
-/// follow those before it.
-pub(super) fn says_when(moof: &[u8]) -> bool {
-    let mut tracks = Boxes(moof).filter(|(name, _)| name == b"traf");
-    tracks.all(|(_, traf)| find(traf, &[b"tfdt"]).is_some())
-}
-
 /// Adds the samples of the `moof` box at `start`.
-pub(super) fn add(moof: &[u8], start: u64, file: &VideoFile, index: &mut Index) {
+pub(super) fn add(moof: &[u8], start: u64, file: &VideoFile, movie: &mut Movie) {
     let mut end = start;
     for (_, traf) in Boxes(moof).filter(|(name, _)| name == b"traf") {
-        end = track(traf, (start, end), file, index).unwrap_or(end);
+        end = track(traf, (start, end), file, movie).unwrap_or(end);
     }
 }
 
@@ -68,11 +51,11 @@ fn track(
     traf: &[u8],
     (start, before): (u64, u64),
     file: &VideoFile,
-    index: &mut Index,
+    movie: &mut Movie,
 ) -> Option<u64> {
     let (_, flags, mut at) = full(find(traf, &[b"tfhd"])?)?;
     let id = at.u32()?;
-    let known = index.defaults.iter().find(|d| d.track == id);
+    let known = movie.defaults.iter().find(|d| d.track == id);
     let mut own = known.copied().unwrap_or_default();
     let has = |bit: u32| flags & bit != 0;
     let base = if has(1) {
@@ -94,7 +77,7 @@ fn track(
     if has(0x20) {
         own.flags = at.u32()?;
     }
-    let part = index.track(id)?;
+    let part = movie.part(id)?;
     if let Some((version, _, mut at)) = find(traf, &[b"tfdt"]).and_then(full) {
         part.next = at.either(version != 1)?.try_into().ok()?;
     }

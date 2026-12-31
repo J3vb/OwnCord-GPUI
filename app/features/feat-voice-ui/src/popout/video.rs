@@ -17,6 +17,7 @@ use owncord_viewmodel::ViewModels;
 
 use super::keys::{let_keys_go, voice_keys};
 use super::{POP_OUT_CONTEXT, Press, movable, on_tab};
+use crate::Own;
 use crate::actions::CallActions;
 use crate::key_bindings::ToggleFullScreen;
 use crate::music::Music;
@@ -25,7 +26,6 @@ use crate::view::call_view::CONTROLS_IDLE;
 use crate::view::plate::shown_name;
 use crate::view::surface::{Shape, Surface, open_source};
 use crate::view::watching::{chips, ended_cover, stream, volume_strip};
-use crate::{Own, Pickers};
 
 /// One video in a window of its own: only the picture, and its buttons while
 /// the pointer moves on it or the keyboard is on them.
@@ -34,8 +34,6 @@ pub struct PopOut {
     actions: Rc<dyn CallActions>,
     source: VideoSource,
     surface: Entity<Surface>,
-    /// The screen share key works here too.
-    pickers: Entity<Pickers>,
     title: gpui::SharedString,
     controls: bool,
     /// The keyboard is on one of the buttons.
@@ -57,13 +55,11 @@ impl PopOut {
         models: Entity<ViewModels>,
         actions: Rc<dyn CallActions>,
         source: VideoSource,
-        own: Own,
+        Own { shares, music, .. }: Own,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         request_client_decorations(window);
-        let pickers = Pickers::new(&own, window, cx);
-        let Own { shares, music, .. } = own;
         let grid = models.read(cx).call_grid.clone();
         // The window closes with the call, so the session is this one's.
         let session = grid.read(cx).place().map(|p| p.0);
@@ -114,7 +110,6 @@ impl PopOut {
             actions,
             source,
             surface,
-            pickers,
             title: Default::default(),
             controls: false,
             keyed: false,
@@ -348,11 +343,7 @@ impl Render for PopOut {
         } else {
             movable(picture, &self.actions, &self.press)
         };
-        let content = div()
-            .relative()
-            .size_full()
-            .child(picture)
-            .child(self.pickers.clone());
+        let content = div().size_full().child(picture);
         window_frame().child(voice_keys(content, &self.actions))
     }
 }

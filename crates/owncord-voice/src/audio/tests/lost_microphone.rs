@@ -22,7 +22,6 @@ fn an_unplugged_microphone_is_told_when_its_stream_reports_nothing() {
         a.attach_microphone(Some(Arc::new(Frames::default())));
         let on = |mic: &str| until_blocking(mic, || open_input(&rig).as_deref() == Some(mic));
         on("mic-2");
-        until_blocking("counted", || a.mic_opens() == 1);
         a.set_muted(muted);
         if muted {
             until_blocking("closed", || open_input(&rig).is_none());
@@ -32,7 +31,6 @@ fn an_unplugged_microphone_is_told_when_its_stream_reports_nothing() {
         a.listed_devices();
         a.set_muted(false);
         on("mic-1");
-        until_blocking("counted again", || a.mic_opens() == 2);
         let mut told = None;
         until_blocking("the report", || {
             told = events.try_recv().ok();

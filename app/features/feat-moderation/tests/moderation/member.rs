@@ -3,8 +3,8 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use feat_moderation::member::{ask_sign_out, set_role};
-use feat_moderation::{BanDialog, Member, MemberActions, NicknameDialog, WarnDialog};
+use feat_moderation::member::{ask_sign_out, ask_time_out, ask_warn, set_role};
+use feat_moderation::{BanDialog, Member, MemberActions, NicknameDialog};
 use gpui::{App, Entity, TestAppContext, Window, px};
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{RoleId, UserId};
@@ -57,17 +57,22 @@ impl Screen {
 #[gpui::test]
 fn a_refused_warning_keeps_its_window_and_reason(cx: &mut TestAppContext) {
     let mut s = screen(cx);
-    s.open(WarnDialog::open);
-    s.click("mod-warn-confirm");
-    assert!(s.shows("mod-warn-error") && s.api.calls().is_empty());
+    s.open(ask_warn);
+    s.click("mod-act-confirm");
+    assert!(s.shows("mod-act-error") && s.api.calls().is_empty());
     s.vcx.simulate_input("be kind");
     s.api.refuse(Some(ModerationError::Forbidden));
-    s.click("mod-warn-confirm");
-    assert!(s.shows("mod-warn") && s.shows("mod-warn-error"));
+    s.click("mod-act-confirm");
+    assert!(s.shows("mod-act") && s.shows("mod-act-error"));
     s.api.refuse(None);
-    s.click("mod-warn-confirm");
-    assert!(!s.shows("mod-warn"));
+    s.click("mod-act-confirm");
+    assert!(!s.shows("mod-act"));
     assert_eq!(s.api.calls(), ["warn 9 be kind", "warn 9 be kind"]);
+
+    s.open(ask_time_out);
+    s.click("mod-length-3");
+    s.click("mod-act-confirm");
+    assert_eq!(s.api.calls(), ["time out 9 3600 "]);
 }
 
 #[gpui::test]
@@ -246,8 +251,20 @@ fn signing_out_asks_first_and_a_role_does_not(cx: &mut TestAppContext) {
 fn enter_in_a_field_only_goes_to_the_button(cx: &mut TestAppContext) {
     let mut s = screen(cx);
     type Open = fn(&mut Screen);
-    let windows: [(Open, &str); 2] = [
-        (|s| s.open(WarnDialog::open), "warn 9 spam"),
+    let windows: [(Open, &str); 3] = [
+        (|s| s.open(ask_warn), "warn 9 spam"),
+        (
+            |s| {
+                s.open(ask_time_out);
+                s.click("mod-length-6");
+                s.vcx.simulate_input("5");
+                key_down(&mut s.vcx, "enter");
+                key_up(&mut s.vcx, "enter");
+                assert!(s.api.calls().is_empty(), "nor in the length");
+                s.click("mod-act-reason");
+            },
+            "time out 9 300 spam",
+        ),
         (|s| s.ban(false), "ban 9 None 0 spam"),
     ];
     for (open, call) in windows {
@@ -264,34 +281,15 @@ fn enter_in_a_field_only_goes_to_the_button(cx: &mut TestAppContext) {
     }
 }
 
-/// Edge case: the window is closed before the server answers.
-#[gpui::test]
-fn a_closed_warning_still_tells_how_it_ended(cx: &mut TestAppContext) {
-    let mut s = screen(cx);
-    let answer = Duration::from_secs(1);
-    s.api.answers_after(answer, cx.executor());
-    for refused in [None, Some(ModerationError::Forbidden)] {
-        s.api.refuse(refused);
-        s.open(WarnDialog::open);
-        s.vcx.simulate_input("be kind");
-        s.click("mod-warn-confirm");
-        s.vcx.simulate_keystrokes("escape");
-        assert!(!s.shows("mod-warn"));
-        let before = s.toasts();
-        s.wait(answer);
-        assert_eq!(s.toasts(), before + 1);
-    }
-}
-
 /// A click beside a window somebody types in leaves it open.
 #[gpui::test]
 fn a_click_beside_a_window_keeps_what_was_typed(cx: &mut TestAppContext) {
     let mut s = screen(cx);
     let beside = gpui::point(px(20.), px(780.));
-    s.open(WarnDialog::open);
+    s.open(ask_warn);
     s.vcx.simulate_click(beside, gpui::Modifiers::none());
-    assert!(s.shows("mod-warn"));
-    s.click("mod-warn-cancel");
+    assert!(s.shows("mod-act"));
+    s.click("mod-act-cancel");
     s.ban(false);
     s.vcx.simulate_click(beside, gpui::Modifiers::none());
     assert!(s.shows("mod-ban"));
@@ -322,12 +320,12 @@ fn a_ban_says_for_how_long(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_length_is_picked_with_the_keyboard(cx: &mut TestAppContext) {
     let mut s = screen(cx);
-    s.ban(false);
+    s.open(ask_time_out);
     // From the reason back over the last length to the one before it.
     for _ in 0..2 {
         press(&mut s.vcx, "shift-tab");
     }
     press(&mut s.vcx, "space");
-    s.click("mod-ban-confirm");
-    assert_eq!(s.api.calls(), ["ban 9 Some(168) 0 "]);
+    s.click("mod-act-confirm");
+    assert_eq!(s.api.calls(), ["time out 9 604800 "]);
 }

@@ -338,53 +338,6 @@ async fn a_silent_video_waits_for_its_pictures() {
     assert_eq!(showing.head().position(), showing.length());
 }
 
-/// Two videos recorded without their length, as a browser and a camera do,
-/// with much that says nothing before the last pictures. That is in pieces, as
-/// what is recorded is: only going over all of them finds the end from here.
-fn recorded() -> [Vec<u8>; 2] {
-    const PIECES: usize = 40;
-    let mut webm = include_bytes!("fixtures/videos/live.webm").to_vec();
-    let last = webm.windows(4).rposition(|n| n == [0x1F, 0x43, 0xB6, 0x75]);
-    let mut nothing = vec![0xEC, 1];
-    nothing.extend(&(MB as u64).to_be_bytes()[1..]);
-    nothing.extend(vec![0; MB]);
-    let last = last.unwrap();
-    webm.splice(last..last, nothing.repeat(PIECES));
-
-    let mut mp4 = include_bytes!("fixtures/videos/fragments.mp4").to_vec();
-    let last = mp4.windows(4).rposition(|n| n == b"moof").unwrap() - 4;
-    let mut nothing = (MB as u32).to_be_bytes().to_vec();
-    nothing.extend(b"free");
-    nothing.resize(MB, 0);
-    mp4.splice(last..last, nothing.repeat(PIECES));
-    [webm, mp4]
-}
-
-/// Edge case: most of a video that does not say how long it is has not arrived.
-/// Its end says so, and it plays from its start.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_recorded_video_plays_before_all_of_it_is_there() {
-    for (name, file) in ["webm", "mp4"].into_iter().zip(recorded()) {
-        let end = (file.len() - 4 * MB) as u64;
-        let server = Server::new(file, move |_, range| {
-            if (4 * MB as u64..end).contains(&range.start) {
-                Answer::Never
-            } else {
-                Answer::Part
-            }
-        });
-        let showing = showing(server.load(Load::Play).await.unwrap());
-        let showing = tokio::time::timeout(Duration::from_secs(20), showing).await;
-        let showing = showing.expect(name).unwrap();
-        let length = showing.length().as_secs_f32();
-        assert!((1.95..2.1).contains(&length), "{name}: {length}");
-        showing.head().play();
-        let _clock = SilentClock::start(showing.fill());
-        until(name, || showing.take_picture().is_some()).await;
-        assert!(!showing.failed(), "{name}");
-    }
-}
-
 /// A WebM that says how long it is, with `size` bytes that say nothing before
 /// its last pictures.
 fn large_webm(size: usize) -> Vec<u8> {

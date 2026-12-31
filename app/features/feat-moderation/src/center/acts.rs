@@ -20,7 +20,7 @@ use super::report_view::Cx;
 use crate::center::ModerationCenter;
 use crate::center::queue::Load;
 use crate::center::reports::{Holder, Offers, ReportWrite, offers};
-use crate::member::lengths::{UNITS, other_length};
+use crate::member::act_dialog::{UNITS, other_length};
 use crate::parts::{button, field_label, heading, hint, hint_key, wrong};
 use crate::questions;
 
@@ -288,7 +288,7 @@ impl ModerationCenter {
         let listed = row.map(|r| r.subject_name.as_str());
         let name = self.names().both(r.subject_id, listed, cx);
         let (me, id) = (cx.weak_entity(), r.id.clone());
-        let Some(asked) = questions::act(kind, name) else {
+        let Some((asked, look)) = questions::act(kind, name) else {
             return;
         };
         let send = move |_: &mut Window, cx: &mut App| {
@@ -309,7 +309,7 @@ impl ModerationCenter {
             &self.overlay.clone(),
             "mod-confirm",
             asked,
-            ButtonKind::Danger,
+            look,
             send,
             window,
             cx,

@@ -115,10 +115,7 @@ impl Known {
     /// Counts what `rows` changes of what messages show of the threads.
     fn note_shown(&mut self, rows: &[Arc<ThreadRow>]) {
         let place = |t: &ThreadRow| (Arc::clone(&t.name), t.parent, t.owner, t.locked);
-        let chip = |t: &ThreadRow| {
-            let last = t.last_message_at.clone();
-            (Arc::clone(&t.name), t.replies(), last, t.archived)
-        };
+        let chip = |t: &ThreadRow| (Arc::clone(&t.name), t.replies(), t.last_message_at.clone());
         let mut chip_moved = |t: &ThreadRow| {
             for of in [t.id, t.parent] {
                 self.chips.entry(of).or_default().bump();
@@ -270,15 +267,6 @@ mod tests {
 
         let replied = [followed_row(50, 1, one), followed_row(60, 2, two)];
         assert_eq!(changes(&replied), [false, false, true, false], "a reply");
-
-        let archived = followed_row(60, 2, |t| (t.archived, t.following) = (true, None));
-        let rows = [Arc::clone(&replied[0]), archived];
-        assert_eq!(changes(&rows), [true, false, false, true], "archived");
-        let left = followed_row(60, 2, |t| t.following = None);
-        let rows = [Arc::clone(&replied[0]), left];
-        assert_eq!(changes(&rows), [false, false, false, true], "opened again");
-        let rows = [Arc::clone(&replied[0]), followed_row(60, 2, two)];
-        assert_eq!(changes(&rows), [true, false, false, false], "followed");
 
         let locked = followed_row(60, 2, |t| t.locked = true);
         let rows = [Arc::clone(&replied[0]), locked];

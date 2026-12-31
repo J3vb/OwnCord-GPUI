@@ -261,23 +261,16 @@ impl Webm {
         list.get(later.checked_sub(1)?).map(|c| c.time)
     }
 
-    /// How long it plays, when need be from its last cluster.
+    /// How long it plays, when need be by reading to its end.
     pub(super) fn length(&self) -> Result<i64, VideoError> {
         if let Some(length) = self.length {
             return Ok(length);
         }
-        let mark = CLUSTER.to_be_bytes();
-        let last = self.file.find_last(mark, self.first, |at| {
-            let cluster = Place::of(&self.file, at)?;
-            let Some(cluster) = cluster.filter(|cluster| cluster.data < self.end) else {
-                return Ok(None);
-            };
-            let first = Place::of(&self.file, cluster.data)?;
-            Ok(first
-                .is_some_and(|first| first.id == TIMESTAMP)
-                .then_some(at))
-        })?;
-        let mut packets = self.packets(last.unwrap_or(self.first), TrackType::Video)?;
+        let last = self.all().last().map_or(self.first, |cluster| cluster.at);
+        if let Some(why) = self.file.end() {
+            return Err(why);
+        }
+        let mut packets = self.packets(last, TrackType::Video)?;
         // The last cluster may have only sound.
         packets.track = None;
         let mut end = 0;

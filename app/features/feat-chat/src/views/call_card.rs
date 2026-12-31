@@ -90,7 +90,7 @@ pub struct CallCard {
     last: Option<(Rung, Option<SharedString>)>,
     /// Draws the time left again, while a call rings.
     tick: Option<Task<()>>,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 6],
 }
 
 impl CallCard {
@@ -107,7 +107,6 @@ impl CallCard {
             m.shown_members().clone(),
             m.navigator.clone(),
         );
-        let grid = m.call_grid.clone();
         let mut this = Self {
             models,
             chat,
@@ -121,8 +120,6 @@ impl CallCard {
                 cx.observe(&direct, |this, _, cx| this.changed(cx)),
                 cx.observe(&members, |this, _, cx| this.changed(cx)),
                 cx.observe(&navigator, |this, _, cx| this.changed(cx)),
-                // A tile over the whole window hides the panels.
-                cx.observe(&grid, |this, _, cx| this.changed(cx)),
             ],
         };
         this.follow(cx);

@@ -374,19 +374,6 @@ fn the_popup_answers_in_one_row(cx: &mut TestAppContext) {
     assert!(r.shown("call-row") && !r.shown("call-card"));
     r.click("call-accept");
     assert_eq!(r.answers(), [(1, DM, true)]);
-    let covers = |r: &mut Rig, on| {
-        r.with(|m, cx| {
-            let grid = m.read(cx).call_grid.clone();
-            grid.update(cx, |g, cx| {
-                assert!(g.set_covers(on));
-                cx.notify();
-            });
-        });
-    };
-    covers(&mut r, true);
-    assert!(r.shown("call-card"), "a tile lies over the popup");
-    covers(&mut r, false);
-    assert!(!r.shown("call-card"));
 }
 
 #[gpui::test]

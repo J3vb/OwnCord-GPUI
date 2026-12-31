@@ -5,20 +5,21 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Subscription, Window, div,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Subscription, WeakEntity, Window, div,
 };
 use owncord_client::member_actions::MAX_PURGE;
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{ChannelId, SessionId};
-use owncord_ui::dialog::{buttons_of, error_line, frame, help, present_form};
-use owncord_ui::{ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, ToastKind};
+use owncord_ui::dialog::{buttons_of, close_later, error_line, frame, help, present};
+use owncord_ui::{
+    ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
+};
 
 use crate::MemberActions;
 use crate::member::call;
 use crate::parts::field_label;
 use crate::questions;
-use crate::sending::{Sending, Sends, told};
 
 /// What the field starts with.
 const FIRST: &str = "50";
@@ -36,10 +37,13 @@ pub struct Purged {
 
 /// The window.
 pub struct PurgeDialog {
+    host: WeakEntity<OverlayHost>,
+    window: AnyWindowHandle,
     actions: Rc<dyn MemberActions>,
     of: Purged,
     count: TextField,
-    sending: Sending,
+    busy: bool,
+    error: Option<Text>,
     _field: Subscription,
 }
 
@@ -57,12 +61,6 @@ fn refused(e: ModerationError) -> Key {
     }
 }
 
-impl Sends for PurgeDialog {
-    fn sending(&mut self) -> &mut Sending {
-        &mut self.sending
-    }
-}
-
 impl PurgeDialog {
     /// Opens the window on `host`.
     pub fn open(
@@ -74,38 +72,42 @@ impl PurgeDialog {
     ) {
         let count = TextField::new(count_label(), false, window, cx);
         count.set_value(FIRST.to_owned(), window, cx);
-        let sending = Sending::new(host, window);
+        let handle = window.window_handle();
         let dialog = cx.new(|cx| {
             // Enter does not send: this cannot be undone.
             let _field = count.subscribe(window, cx, |this: &mut Self, ev, _, cx| {
-                if matches!(ev, FieldEvent::Changed) {
-                    this.typed(cx);
+                if matches!(ev, FieldEvent::Changed) && this.error.take().is_some() {
+                    cx.notify();
                 }
             });
             Self {
+                host: host.downgrade(),
+                window: handle,
                 actions,
                 of,
                 count,
-                sending,
+                busy: false,
+                error: None,
                 _field,
             }
         });
-        present_form(host, &dialog, window, cx);
+        present(host, &dialog, window, cx);
         dialog.update(cx, |d, cx| d.count.focus_all(window, cx));
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
-        if self.sending.busy {
+        if self.busy {
             return;
         }
         cx.notify();
         let count = self.count.value(cx).trim().parse::<u32>().ok();
         let Some(count) = count.filter(|n| (1..=MAX_PURGE).contains(n)) else {
             let max = MAX_PURGE.to_string();
-            self.sending.error = Some(Text::new(Key::ModPurgeInvalid).arg("max", max));
+            self.error = Some(Text::new(Key::ModPurgeInvalid).arg("max", max));
             return;
         };
-        self.sending.start();
+        self.busy = true;
+        self.error = None;
         let channel = self.of.channel;
         let answer = call(
             &self.actions,
@@ -115,7 +117,8 @@ impl PurgeDialog {
         );
         let name = self.of.name.clone();
         cx.spawn(async move |this, cx| {
-            let (kind, said) = match answer.await {
+            let answer = answer.await;
+            let (kind, said) = match answer {
                 Ok(gone) => {
                     let (kind, key) = match gone {
                         0 => (ToastKind::Info, Key::ModPurgedNone),
@@ -130,7 +133,20 @@ impl PurgeDialog {
                 }
                 Err(e) => (ToastKind::Error, Text::new(refused(e))),
             };
-            told(&this, kind, said, cx);
+            let in_window = this.update(cx, |this, cx| {
+                this.busy = false;
+                cx.notify();
+                if answer.is_ok() {
+                    close_later(&this.host, cx.entity_id(), this.window, cx);
+                    return false;
+                }
+                this.error = Some(said.clone());
+                true
+            });
+            // The window may be closed already: how it ended is told anyway.
+            if !in_window.unwrap_or(false) {
+                cx.update(|cx| Toast::new(kind, said).show(cx));
+            }
         })
         .detach();
     }
@@ -141,7 +157,7 @@ impl Render for PurgeDialog {
         let t = *Theme::of(cx);
         let (cancel, send) = (cx.weak_entity(), cx.weak_entity());
         let asked = questions::purge(self.of.name.clone());
-        let error = self.sending.error.clone();
+        let error = self.error.clone();
         frame(&t, asked.title)
             .debug_selector(|| "mod-purge".into())
             .children(asked.lines.into_iter().map(|line| help(&t, line)))
@@ -157,9 +173,13 @@ impl Render for PurgeDialog {
                 "mod-purge",
                 (ButtonKind::Danger, asked.confirm),
                 true,
-                self.sending.busy,
+                self.busy,
                 move |_, cx| {
-                    cancel.update(cx, |d, cx| d.close(cx)).ok();
+                    cancel
+                        .update(cx, |d, cx| {
+                            close_later(&d.host.clone(), cx.entity_id(), d.window, cx);
+                        })
+                        .ok();
                 },
                 move |_, cx| {
                     send.update(cx, |d, cx| d.send(cx)).ok();

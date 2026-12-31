@@ -134,8 +134,7 @@ pub(super) fn panel_shows(
     cx: &App,
 ) -> bool {
     let nav = m.navigator.read(cx);
-    let covered = nav.settings().is_some() || m.call_grid.read(cx).covers();
-    if nav.session() != Some(session) || covered {
+    if nav.session() != Some(session) || nav.settings().is_some() {
         return false;
     }
     let popup = nav.open_dm() == Some(channel) && !super::direct::DirectDock::narrow(window);

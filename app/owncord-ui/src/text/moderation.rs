@@ -257,6 +257,10 @@ keys! {
     ModWarnSend = "Send warning";
     /// A warning without a reason.
     ModWarnReason = "Write a reason: a warning without one tells the member nothing.";
+    /// The window that times out: its title.
+    ModTimeOutTitle = "Time out {name}";
+    /// What it does.
+    ModTimeOutBody = "From 1 minute to 28 days. Until it ends they can't send messages or react. If they're in a voice channel where you can moderate voice, they're also server-muted there.";
     /// Over the lengths.
     ModLength = "Timeout length";
     /// How long a timeout is.
@@ -271,6 +275,8 @@ keys! {
     ModSpanDay = "1 day";
     /// How long a timeout is.
     ModSpanDays = "{count} days";
+    /// Another length.
+    ModLengthOther = "Other";
     /// Its number.
     ModLengthNumber = "Number";
     /// Its unit.
@@ -293,6 +299,12 @@ keys! {
     ModBanBody = "They are disconnected now and can't sign in until the ban ends or is lifted.";
     /// Over the reason.
     ModReason = "Warning reason, shown to the member";
+    /// Over the reason for a timeout.
+    ModReasonTimeout = "Timeout reason, shown to the member";
+    /// Over the reason for signing out, which nobody but moderators sees.
+    ModReasonKept = "Reason for a removal, log-out or ban";
+    /// The empty reason field.
+    ModReasonOptional = "Optional, up to 500 characters.";
 
     /// It worked: taken.
     ModDoneTake = "You're now reviewing this report.";
