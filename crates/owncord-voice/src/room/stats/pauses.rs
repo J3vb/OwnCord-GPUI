@@ -14,6 +14,8 @@ use super::Streams;
 
 /// Packets after which nothing of a pause or of the start is left in the
 /// estimate, with the second that the media server's report can be behind.
+/// Packets and not time, because the estimate fades with each packet: who says
+/// nothing sends few, and their jitter counts later.
 const SETTLED: u64 = 200;
 
 /// The pauses of the streams this client sends.
