@@ -50,6 +50,18 @@ impl CallGrid {
         std::mem::replace(&mut self.closed, closed) != closed
     }
 
+    /// Whether a tile lies over the whole main window, and hides the rest of
+    /// it.
+    pub fn covers(&self) -> bool {
+        self.covers
+    }
+
+    /// A tile lies over the whole main window, or no more. Whether that
+    /// changed anything.
+    pub fn set_covers(&mut self, covers: bool) -> bool {
+        std::mem::replace(&mut self.covers, covers) != covers
+    }
+
     /// Whether the panel of a DM's call is one row.
     pub fn folded(&self) -> bool {
         self.folded

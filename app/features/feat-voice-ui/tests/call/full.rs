@@ -129,3 +129,22 @@ fn the_buttons_cover_neither_the_name_nor_the_volume(cx: &mut TestAppContext) {
         assert!(bar.left() >= px(0.) && bar.right() <= px(width));
     }
 }
+
+/// What the rest of the window shows is hidden: a ringing call's card counts
+/// on it.
+#[gpui::test]
+fn a_tile_over_the_whole_window_covers_it(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, LARGE);
+    assert!(!c.grid(|g| g.covers()));
+    c.fill();
+    assert!(c.grid(|g| g.covers()));
+    c.click("tile-full");
+    assert!(!c.grid(|g| g.covers()));
+
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    c.frames(2);
+    out.simulate_keystrokes("f");
+    out.run_until_parked();
+    assert!(!c.grid(|g| g.covers()), "it fills a window of its own");
+}

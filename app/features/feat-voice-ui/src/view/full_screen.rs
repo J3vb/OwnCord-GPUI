@@ -7,6 +7,7 @@ use owncord_viewmodel::TileKey;
 
 use super::call_view::CallView;
 use super::tile::tile_id;
+use crate::preview::PreviewPlace;
 
 /// A tile over the whole screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,17 @@ impl CallView {
         // The user may have left it already with the window's own key.
         if !full.was && window.is_fullscreen() {
             window.toggle_fullscreen();
+        }
+    }
+
+    /// Tells the grid whether a tile hides the rest of the main window. The
+    /// views of that window share the grid, so each says only what changed.
+    pub(super) fn tell_covers(&mut self, cx: &mut App) {
+        let covers = self.full.is_some() && self.at != PreviewPlace::CallWindow;
+        if std::mem::replace(&mut self.covers, covers) != covers {
+            self.with_grid(cx, |g| {
+                g.set_covers(covers);
+            });
         }
     }
 
