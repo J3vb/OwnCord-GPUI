@@ -565,6 +565,13 @@ mod tests {
         let times = changes.borrow().len();
         assert!((10..=21).contains(&times), "{times} draws in a second");
         assert_eq!(pass(50, 9_500), [State::Playing(Cause::OnScreen); 2]);
-        assert_eq!(pass(50, 11_000), [State::Stopped; 2]);
+        let end = pass(50, 11_000);
+        let how = |p: &GifPlayer, _: &App| {
+            let (task, decoding) = (p.task.is_some(), p.decoding.get());
+            let (played, active) = (p.played, p.active);
+            format!("played {played:?}, active {active}, task {task}, decoding {decoding}")
+        };
+        let how = players.each_ref().map(|p| p.read_with(vcx, how));
+        assert_eq!(end, [State::Stopped; 2], "{how:?}");
     }
 }

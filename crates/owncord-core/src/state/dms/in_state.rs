@@ -28,6 +28,7 @@ impl DomainState {
     /// counters. Counters are seeded by the caller.
     pub(in crate::state) fn replace_dms(&mut self, list: &[DmSummary]) -> Vec<DeltaKind> {
         let diff = self.dms.replace(list);
+        self.note_dm_windows();
         self.dms_uncounted.clear();
         self.dms_in_doubt.clear();
         let mut out = Vec::new();
@@ -40,6 +41,13 @@ impl DomainState {
             });
         }
         out
+    }
+
+    /// A window may have opened before its DM was known to be one.
+    fn note_dm_windows(&mut self) {
+        for (w, win) in &mut self.windows {
+            win.dm |= self.dms.contains(w.0);
+        }
     }
 
     fn drop_dm(&mut self, c: ChannelId) -> Vec<DeltaKind> {
@@ -143,6 +151,7 @@ impl DomainState {
         if whole {
             changed |= self.dms.place(list);
         }
+        self.note_dm_windows();
         if changed {
             out.push(DeltaKind::DmsChanged {
                 dms: self.dms.list(),
@@ -159,6 +168,7 @@ impl DomainState {
     pub fn apply_dm_open(&mut self, s: &DmSummary) -> Vec<DeltaKind> {
         self.dms.note_frame(s.channel_id);
         let (changed, added) = self.dms.open(s);
+        self.note_dm_windows();
         if added && s.last_message_id.is_none() {
             self.dms_uncounted.insert(s.channel_id, None);
             self.dm_list_stale = true;

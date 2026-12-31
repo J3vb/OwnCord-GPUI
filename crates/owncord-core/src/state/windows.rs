@@ -45,7 +45,8 @@ impl DomainState {
 
     // ----- windows --------------------------------------------------------
 
-    /// Opens `w` if needed and marks it visible now.
+    /// Opens `w` if needed and marks it visible now. `dm`: in the popup; an
+    /// open DM is one in the main pane too.
     pub fn open_window(&mut self, w: WindowKey, dm: bool) {
         self.visible_clock = self.visible_clock.saturating_add(1);
         let clock = self.visible_clock;
@@ -55,7 +56,7 @@ impl DomainState {
             newer: HistoryEdge::End,
             ..Window::default()
         });
-        win.dm = dm;
+        win.dm = dm || self.dms.contains(w.0);
         win.last_visible = clock;
         if let Some((pw, id)) = self.pending_jump
             && pw == w
@@ -296,7 +297,7 @@ impl DomainState {
         if let Some(heard) = heard
             && newest_fetched.is_none_or(|n| heard > n)
         {
-            read.gone(w.0, heard);
+            read.missing(w.0, heard);
         }
         let me = me.filter(|_| !win.dm)?.id;
         let rows = win.rows.iter().map(|(id, row)| (*id, row.author == me));
