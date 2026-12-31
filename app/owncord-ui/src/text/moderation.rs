@@ -93,7 +93,13 @@ keys! {
     /// Asks again.
     ModRetry = "Try again";
     /// A list or an item on its way.
-    ModLoading = "Loading…";
+    ModReportsLoading = "Loading reports…";
+    /// "Loading appeals…".
+    ModAppealsLoading = "Loading appeals…";
+    /// "Loading report…".
+    ModReportLoading = "Loading report…";
+    /// "Loading appeal…".
+    ModAppealLoading = "Loading appeal…";
     /// The user may not moderate any more.
     ModDenied = "You no longer have permission to moderate on this server.";
     /// The list of reports did not come.
@@ -141,7 +147,7 @@ keys! {
     /// What it does.
     ModKickBody = "Every device they're signed in on is disconnected now. They can sign in again; to keep them out, ban them instead.";
     /// Its button.
-    ModKickSend = "Sign out";
+    ModKickSend = "Log out";
     /// It worked: signed out.
     ModDoneKick = "Logged out of every session. They can sign in again.";
     /// It worked: the timeout ended.

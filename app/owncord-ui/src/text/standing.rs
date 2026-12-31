@@ -14,8 +14,10 @@ keys! {
     StandHistory = "Moderation history";
     /// Under its rows.
     StandHistoryHint = "Warnings, timeouts, removed messages and lifted bans on your account. Moderators, reporters and internal notes are never shown.";
-    /// On its way.
-    StandLoading = "Loading…";
+    /// The history on its way.
+    StandLoading = "Loading your moderation history…";
+    /// The reports on their way.
+    StandReportsLoading = "Loading your reports…";
     /// It did not come.
     StandHistoryFailed = "Your moderation history couldn't be loaded.";
     /// The appeals did not come.

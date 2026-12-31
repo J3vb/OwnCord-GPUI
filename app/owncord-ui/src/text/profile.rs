@@ -8,8 +8,10 @@ keys! {
     /// What a log out forgets on this PC.
     LogOutForgets =
         "This also forgets the saved password and turns off Auto connect for this account on this PC.";
-    /// "Edit Profile".
+    /// "Edit Profile" (the menu under your own name).
     EditProfile = "Edit Profile";
+    /// The same in Settings.
+    SettingsEditProfile = "Edit profile";
     /// "Profile".
     ProfileHeading = "Profile";
     /// "Display name".
@@ -147,6 +149,8 @@ keys! {
     AccountSecurityDone = "Done";
     /// "Copied".
     AccountSecurityCopied = "Copied";
+    /// The same under codes and a recovery kit, which show once.
+    AccountSecretCopied = "Copied!";
     /// "That password is not right.".
     AccountSecurityWrongPassword = "That password is not right.";
     /// "Password is required.".

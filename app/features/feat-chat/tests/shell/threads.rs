@@ -324,8 +324,8 @@ fn followed_threads_stand_under_their_channel(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let menu = vcx.read_entity(&shell, |s, cx| s.followed_menu(ch(55), cx));
     let labels: Vec<&str> = menu.iter().map(|i| i.label()).collect();
-    assert_eq!(labels, ["Mark as read", "Unfollow Thread"]);
-    pick(&mut vcx, &menu, "Mark as read");
+    assert_eq!(labels, ["Mark as Read", "Unfollow Thread"]);
+    pick(&mut vcx, &menu, "Mark as Read");
     assert_eq!(sent.marks_read.borrow().last(), Some(&vec![ch(55)]));
     pick(&mut vcx, &menu, "Unfollow Thread");
     assert!(matches!(

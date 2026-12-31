@@ -13,8 +13,8 @@ keys! {
     DmClosedElsewhere = "This conversation was closed";
     /// "You're no longer in this group conversation."
     DmGroupLeft = "You're no longer in this group conversation";
-    /// "Mark as read" (a DM's menu).
-    DmMarkRead = "Mark as read";
+    /// "Mark As Read" (a DM's menu).
+    DmMarkRead = "Mark As Read";
     /// "Mute conversation"
     DmMute = "Mute Conversation";
     /// "Unmute conversation"
@@ -183,7 +183,7 @@ keys! {
     /// A group name over the limit.
     LimitGroupNameTooLong = "Group name must be at most {max} characters.";
     /// The DM menu's entry that leaves a group.
-    DmLeaveGroup = "Leave group";
+    DmLeaveGroup = "Leave Group";
     /// The DM menu's entry that closes a 1:1 DM.
     DmCloseDm = "Close DM";
     /// The leave dialog's title.
@@ -210,7 +210,7 @@ keys! {
     /// The Direct panel's "+" button (tooltip): "New DM".
     DmNew = "New DM";
     /// The new message picker's title.
-    PickerTitle = "New DM";
+    PickerTitle = "New Direct Message";
     /// The new message picker's line, "Select one member for a DM, or up to {max} for a group".
     PickerGroupHint = "Select one member for a DM, or up to {max} for a group";
     /// The new message picker's group name field, shown with two picks.

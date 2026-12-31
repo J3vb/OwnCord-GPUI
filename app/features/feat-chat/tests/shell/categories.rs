@@ -64,7 +64,7 @@ fn managing_shows_by_right(cx: &mut TestAppContext) {
         labels(&items[plain..]),
         [
             "",
-            "Create channel",
+            "Create Channel",
             "Create Category",
             "Rename Category",
             "Move Category Up",

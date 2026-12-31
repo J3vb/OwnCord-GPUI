@@ -209,8 +209,6 @@ keys! {
     ComposerNotSentNoText = "Failed to send";
     /// Over the message box: slow mode held back a sticker or a GIF.
     ComposerSlowModeWait = "Slow mode — wait before sending again";
-    /// "Message {channel}": a voice channel's chat.
-    ComposerPlaceholderVoice = "Message {channel}";
     /// The "+" of a message box.
     PlusLabel = "Attach";
     /// The "+" menu: files.

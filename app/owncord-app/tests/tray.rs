@@ -66,7 +66,7 @@ fn the_menu_follows_the_sign_in(cx: &mut TestAppContext) {
             "Status",
             "Mute / Unmute",
             "Deafen / Undeafen",
-            "Open log folder",
+            "Open Log Folder",
             "Quit"
         ]
     );

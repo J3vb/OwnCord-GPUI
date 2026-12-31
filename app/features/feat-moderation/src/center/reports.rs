@@ -183,8 +183,10 @@ fn running_timeout(report: &ReportDetail, now: i64) -> Option<&str> {
 
 impl Drafts for Reports {
     const FILTERS: &'static [(Self::Filter, Key)] = &REPORT_FILTERS;
+    const LIST_LOADING: Key = Key::ModReportsLoading;
     const LIST_FAILED: Key = Key::ModReportsFailed;
     const INTRO: Key = Key::ModIntro;
+    const DETAIL_LOADING: Key = Key::ModReportLoading;
     const DETAIL_FAILED: Key = Key::ModReportFailed;
     const OUTSIDE_LIST: Key = Key::ModOutsideList;
 

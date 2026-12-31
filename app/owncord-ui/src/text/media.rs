@@ -92,8 +92,8 @@ keys! {
     GifAttribution = "Powered by Klipy";
     /// Lets the GIF picker load from the provider's site.
     GifLoad = "Load GIFs from Klipy";
-    /// "Loading…" (the GIF picker).
-    GifLoading = "Loading…";
+    /// "Loading..." (the GIF picker).
+    GifLoading = "Loading...";
     /// A GIF search without a result.
     GifNone = "No GIFs found";
     /// The GIF search did not work.
@@ -130,8 +130,8 @@ keys! {
     YouTubePlayHere = "Play here";
     /// "Open in your browser" (under a video that plays in its message).
     YouTubeOpenBrowser = "Open in your browser";
-    /// "YouTube video" (a video card without a title).
-    YouTubeFallbackTitle = "YouTube video";
+    /// "YouTube Video" (a video card without a title).
+    YouTubeFallbackTitle = "YouTube Video";
     /// "Preview unavailable" (a page preview from another site failed).
     PreviewFailed = "Preview unavailable";
     /// "Retry preview".

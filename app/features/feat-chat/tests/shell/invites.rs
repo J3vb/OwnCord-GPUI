@@ -1,4 +1,4 @@
-//! "Invite people" (UI-108).
+//! "Invite People" (UI-108).
 
 use owncord_client::platform::deep_link::InviteCode;
 use owncord_client::types::Timestamp;
@@ -61,7 +61,7 @@ fn inviting_is_offered_by_right(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let offered = |vcx: &mut VisualTestContext, id| {
         let items = shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-        labels(&items).contains(&"Invite people".into())
+        labels(&items).contains(&"Invite People".into())
     };
     assert!(!shown(&mut vcx, "server-invite"));
     assert!(!offered(&mut vcx, 1) && !offered(&mut vcx, 10));

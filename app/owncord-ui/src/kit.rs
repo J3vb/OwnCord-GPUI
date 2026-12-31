@@ -396,11 +396,14 @@ pub struct TextField {
 impl TextField {
     /// A field with `placeholder`; `masked` hides the text (passwords).
     pub fn new(placeholder: Text, masked: bool, window: &mut Window, cx: &mut App) -> Self {
-        let state = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(placeholder.resolve())
-                .masked(masked)
-        });
+        let field = Self::plain(masked, window, cx);
+        field.set_placeholder(placeholder, window, cx);
+        field
+    }
+
+    /// A field that shows nothing while it is empty: its label says it all.
+    pub fn plain(masked: bool, window: &mut Window, cx: &mut App) -> Self {
+        let state = cx.new(|cx| InputState::new(window, cx).masked(masked));
         Self {
             state,
             locked: Rc::default(),

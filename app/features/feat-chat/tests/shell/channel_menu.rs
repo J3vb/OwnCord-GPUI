@@ -14,19 +14,19 @@ fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
         labels(&items),
         [
             "#games",
-            "Mark as read",
+            "Mark as Read",
             "Mute Channel",
             "Notification Settings",
-            "Copy link"
+            "Copy Link"
         ]
     );
     assert!(!items[1].is_enabled(), "nothing to read");
     vcx.update(|_, cx| fixtures::set_unread(&models, session(), 2, 3, 0, cx));
     let items = menu(&mut vcx);
-    choose(&mut vcx, &items, &["Mark as read"]);
+    choose(&mut vcx, &items, &["Mark as Read"]);
     assert_eq!(sent.marks_read.borrow().as_slice(), [vec![ch(2)]]);
 
-    choose(&mut vcx, &items, &["Mute Channel", "For 1 hour"]);
+    choose(&mut vcx, &items, &["Mute Channel", "For 1 Hour"]);
     let items = menu(&mut vcx);
     let unmute = &items[2];
     assert_eq!(unmute.label(), "Unmute Channel");
@@ -39,11 +39,11 @@ fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
     };
     let items = menu(&mut vcx);
     assert_eq!(items[2].label(), "Mute Channel");
-    assert_eq!(picked(&items), ["Use server default (Only @mentions)"]);
+    assert_eq!(picked(&items), ["Use Server Default (Only @mentions)"]);
     choose(&mut vcx, &items, &["Notification Settings", "Nothing"]);
     assert_eq!(picked(&menu(&mut vcx)), ["Nothing"]);
 
-    choose(&mut vcx, &items, &["Copy link"]);
+    choose(&mut vcx, &items, &["Copy Link"]);
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(
         copied.as_deref(),
@@ -55,7 +55,7 @@ fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
     };
     assert_eq!(voice(&mut vcx), ["Lounge", "Open chat"]);
     vcx.update(|_, cx| fixtures::set_unread(&models, session(), 10, 4, 1, cx));
-    assert_eq!(voice(&mut vcx), ["Lounge", "Open chat", "Mark as read"]);
+    assert_eq!(voice(&mut vcx), ["Lounge", "Open chat", "Mark as Read"]);
 }
 
 /// Open Chat shows what was written in a voice channel and joins nothing. A

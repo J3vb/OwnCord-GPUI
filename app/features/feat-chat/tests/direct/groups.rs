@@ -409,7 +409,7 @@ fn a_group_icon_is_changed_and_removed(cx: &mut TestAppContext) {
     let menu = r.dm_menu(GROUP);
     assert_eq!(
         labels(&menu),
-        ["Mute Conversation", "Rename Group", "Leave group"]
+        ["Mute Conversation", "Rename Group", "Leave Group"]
     );
 }
 
@@ -424,7 +424,7 @@ fn the_dm_menus_offer_what_exists(cx: &mut TestAppContext) {
             "Mute Conversation",
             "Rename Group",
             "Change Group Icon",
-            "Leave group"
+            "Leave Group"
         ]
     );
     let one = r.dm_menu(DM);
@@ -452,11 +452,11 @@ fn leave_asks_then_closes_the_dm(cx: &mut TestAppContext) {
         group(Some(2), "Trip", &[2, 3]),
     );
     let menu = r.dm_menu(GROUP);
-    r.pick(&menu, "Leave group");
+    r.pick(&menu, "Leave Group");
     assert!(r.drawn("dm-leave-confirm") && r.asked().is_empty());
     r.click("dm-leave-cancel");
     assert!(!r.drawn("dm-leave-confirm") && r.asked().is_empty());
-    r.pick(&menu, "Leave group");
+    r.pick(&menu, "Leave Group");
     r.click("dm-leave-confirm");
     assert_eq!(r.asked(), [DmAction::Close { channel: ch(GROUP) }]);
     r.answer(Ok(()));
@@ -708,7 +708,7 @@ fn a_group_that_closes_takes_its_panel_and_dialogs_with_it(cx: &mut TestAppConte
         group(Some(2), "Trip", &[2, 3]),
     );
     let menu = r.dm_menu(GROUP);
-    r.pick(&menu, "Leave group");
+    r.pick(&menu, "Leave Group");
     assert!(r.drawn("dm-leave-confirm"));
     gone(&mut r);
     assert!(!r.drawn("dm-leave-confirm"));
@@ -852,15 +852,15 @@ fn the_dm_menu_reads_and_mutes(cx: &mut TestAppContext) {
     let items = r.dm_menu(DM);
     assert_eq!(
         labels(&items),
-        ["Mark as read", "Mute Conversation", "Close DM"]
+        ["Mark As Read", "Mute Conversation", "Close DM"]
     );
-    r.pick(items[1].items(), "For 1 hour");
+    r.pick(items[1].items(), "For 1 Hour");
     assert_eq!(direct(&mut r), 1, "muted: its mention only");
     let items = r.dm_menu(DM);
     assert_eq!(items[1].label(), "Unmute Conversation");
     r.pick(&items, "Unmute Conversation");
     assert_eq!(direct(&mut r), 3);
-    r.pick(&items, "Mark as read");
+    r.pick(&items, "Mark As Read");
     assert_eq!(r.sent.16.borrow().as_slice(), [vec![ch(DM)]]);
 }
 
@@ -937,13 +937,13 @@ fn a_dm_menu_acts_on_its_own_server_only(cx: &mut TestAppContext) {
         r.vcx.run_until_parked();
     };
     go(&mut r, other);
-    r.pick(&menu, "Leave group");
+    r.pick(&menu, "Leave Group");
     assert!(!r.drawn("dm-leave-confirm"));
     r.pick(&menu, "Rename Group");
     assert_eq!(r.rename(), None);
     assert!(r.asked().is_empty());
 
     go(&mut r, session());
-    r.pick(&menu, "Leave group");
+    r.pick(&menu, "Leave Group");
     assert!(r.drawn("dm-leave-confirm"));
 }

@@ -95,8 +95,10 @@ pub fn standing(appeal: &AppealDetail, me: UserId) -> Standing {
 
 impl Drafts for Appeals {
     const FILTERS: &'static [(Self::Filter, Key)] = &APPEAL_FILTERS;
+    const LIST_LOADING: Key = Key::ModAppealsLoading;
     const LIST_FAILED: Key = Key::ModAppealsFailed;
     const INTRO: Key = Key::ModAppealIntro;
+    const DETAIL_LOADING: Key = Key::ModAppealLoading;
     const DETAIL_FAILED: Key = Key::ModAppealFailed;
     const OUTSIDE_LIST: Key = Key::ModOutsideAppeals;
 

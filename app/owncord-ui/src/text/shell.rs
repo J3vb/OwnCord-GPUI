@@ -131,8 +131,8 @@ keys! {
     TrayMute = "Mute / Unmute";
     /// "Deafen / undeafen" (tray menu).
     TrayDeafen = "Deafen / Undeafen";
-    /// "Open log folder" (tray menu).
-    TrayOpenLogs = "Open log folder";
+    /// "Open Log Folder" (tray menu).
+    TrayOpenLogs = "Open Log Folder";
     /// What the first close to the tray says.
     TrayStillRunning = "OwnCord is still running in the tray";
     /// "Quit" (tray menu).

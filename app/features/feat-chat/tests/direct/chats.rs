@@ -169,7 +169,7 @@ fn a_muted_chat_is_dimmed_but_for_a_mention(cx: &mut TestAppContext) {
     assert_eq!(
         labels(&menu),
         [
-            "Mark as read",
+            "Mark As Read",
             "Pin Conversation",
             "Unmute Conversation",
             "Close DM"

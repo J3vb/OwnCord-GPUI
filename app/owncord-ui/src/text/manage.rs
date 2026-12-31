@@ -36,13 +36,13 @@ keys! {
     CategoryDeleteWarning =
         "Delete the category {category}? Its channels move to no category. No channels or messages are deleted.";
     /// A channel's menu: one place up in its group.
-    ChannelMoveUp = "Move up";
+    ChannelMoveUp = "Move Up";
     /// One place down.
-    ChannelMoveDown = "Move down";
+    ChannelMoveDown = "Move Down";
     /// The server did not take a channel's new place.
     ChannelMoveFailed = "Failed to move channel";
     /// The menu entry and the "+" that open the dialog.
-    ChannelCreateMenu = "Create channel";
+    ChannelCreateMenu = "Create Channel";
     /// The dialog's title and its button (UI-109).
     ChannelCreate = "Create channel";
     /// Beside the title: `{group}`.
@@ -170,7 +170,7 @@ keys! {
     /// Join to create.
     ChannelJoinToCreateHint = "Joining this channel opens the member's own temporary room next to it. The room is deleted once it has been empty for 30 seconds.";
     /// The button.
-    ChannelSave = "Save";
+    ChannelSave = "Save Changes";
     /// The server did not take the settings.
     ChannelUpdateFailed = "Failed to update channel";
     /// The mark of a voice channel with "Join to create" (UI-114).

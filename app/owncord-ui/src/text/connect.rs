@@ -15,8 +15,8 @@ keys! {
     SigningIn = "Signing in…";
     /// "Logging out…": `connect` waits for a sign-out of the same profile.
     SigningOut = "Logging out...";
-    /// "Two-factor authentication".
-    TotpTitle = "Two-factor authentication";
+    /// "Two-Factor Authentication".
+    TotpTitle = "Two-Factor Authentication";
     /// The TOTP explanation; `{server}` asks for the code.
     TotpDescription = "Enter the 6-digit code for {server} from your authenticator app, or a recovery code.";
     /// Under the code field.

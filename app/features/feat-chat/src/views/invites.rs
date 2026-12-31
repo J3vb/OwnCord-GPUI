@@ -53,7 +53,7 @@ fn short_code(code: &str) -> String {
 }
 
 impl MenuSource {
-    /// "Invite people", for those who may.
+    /// "Invite People", for those who may.
     pub(super) fn invite_item(&self, cx: &App) -> Option<MenuItem> {
         let rights = self.models.read(cx).rights(self.session, cx);
         let source = self.clone();

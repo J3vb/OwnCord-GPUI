@@ -455,7 +455,7 @@ impl Standing {
         }
         match &self.reports.rows {
             None if self.reports.failed => {}
-            None => rows.push(quiet(Key::StandLoading, cx)),
+            None => rows.push(quiet(Key::StandReportsLoading, cx)),
             Some(all) => {
                 rows.extend(all.iter().map(|r| {
                     let id = r.id.clone();

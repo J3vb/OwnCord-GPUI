@@ -117,7 +117,7 @@ keys! {
     ThreadDeleteBody =
         "\u{201c}{name}\u{201d} and all of its messages will be deleted. This can't be undone.";
     /// Its button.
-    ThreadDeleteConfirm = "Delete thread";
+    ThreadDeleteConfirm = "Delete Thread";
     /// In place of the composer of a locked thread.
     ThreadComposerLocked = "Thread locked";
     /// Above the composer of an archived thread.
@@ -173,7 +173,7 @@ keys! {
     /// A thread's last message: "{n} d ago".
     ThreadAgoDays = "{n} d ago";
     /// The thread composer's placeholder.
-    ThreadPlaceholder = "Message {name}";
+    ThreadPlaceholder = "Reply in thread";
     /// The message menu's Create thread (UI-31).
     MenuCreateThread = "Create Thread";
     /// The Create Thread dialog's title.
@@ -220,7 +220,7 @@ keys! {
     /// The channel menu's last entry in developer mode.
     MenuCopyChannelId = "Copy Channel ID";
     /// The channel menu's entry that reads the channel.
-    MenuMarkRead = "Mark as read";
+    MenuMarkRead = "Mark as Read";
     /// The channel menu's entry that pins the channel in the sidebar.
     MenuPinToTop = "Pin to Top";
     /// The channel menu's entry that takes it out of the pinned group.
@@ -242,7 +242,7 @@ keys! {
     /// A mute length: `{count}` minutes.
     MenuMuteMinutes = "For {count} Minutes";
     /// A mute length: one hour.
-    MenuMuteHour = "For 1 hour";
+    MenuMuteHour = "For 1 Hour";
     /// A mute length: `{count}` hours.
     MenuMuteHours = "For {count} Hours";
     /// A mute without an end.
@@ -254,7 +254,7 @@ keys! {
     /// The channel menu's entry that opens its notification levels.
     MenuNotifySettings = "Notification Settings";
     /// The channel follows the server; `{level}` is what that gives.
-    MenuNotifyDefault = "Use server default ({level})";
+    MenuNotifyDefault = "Use Server Default ({level})";
     /// The category menu's entry that reads its channels.
     MenuMarkCategoryRead = "Mark Category as Read";
     /// The category menu's entry that unfolds it.

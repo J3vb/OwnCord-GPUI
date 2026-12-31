@@ -156,7 +156,7 @@ keys! {
     /// "Leave" under its button.
     CallLeaveShort = "Leave";
     /// The call, while its channel or conversation has no name here.
-    CallUnnamed = "Voice channel";
+    CallUnnamed = "Voice Channel";
     /// Why the display stays on, where the system shows that.
     CallShowsPictures = "Video in a call";
     /// A video that is not watched.

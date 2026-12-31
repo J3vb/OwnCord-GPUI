@@ -137,7 +137,7 @@ keys! {
     /// Closes that bar.
     WelcomeClose = "Close this message";
     /// Server tab menu (UI-49).
-    ServerMarkRead = "Mark as read";
+    ServerMarkRead = "Mark as Read";
     /// Server tab menu.
     ServerCopyAddress = "Copy server address";
     /// Server tab menu; asks first.

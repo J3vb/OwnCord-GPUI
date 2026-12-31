@@ -14,8 +14,10 @@ keys! {
     UpdateSeeNew = "See what's new";
     /// Closes the card.
     UpdateLater = "Later";
-    /// Installs the new version.
-    UpdateNow = "Update now";
+    /// Installs the new version (the title bar).
+    UpdateNow = "Update Now";
+    /// The same in Settings.
+    AboutUpdateNow = "Update now";
     /// Installs it although a server does not work with it yet.
     UpdateAnyway = "Update anyway";
     /// The card and About: the saved server the new version does not work with.

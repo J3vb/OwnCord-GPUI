@@ -250,7 +250,7 @@ fn a_forums_own_part_is_not_lost(cx: &mut TestAppContext) {
     });
     let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(GAMES), cx));
     assert!(
-        !labels(&items).contains(&"Mark as read".into()),
+        !labels(&items).contains(&"Mark as Read".into()),
         "its posts are read one by one"
     );
     let ways: [fn(&mut VisualTestContext); 4] = [

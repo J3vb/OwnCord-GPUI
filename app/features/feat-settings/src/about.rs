@@ -189,10 +189,10 @@ impl AboutPage {
             (_, None) => (current(Key::AboutUpdateByHand), false),
         };
         let by_itself = offer.package.is_some();
-        let label = if by_itself {
-            take_label(&offer)
-        } else {
-            Key::UpdateDownload
+        let label = match take_label(&offer) {
+            _ if !by_itself => Key::UpdateDownload,
+            Key::UpdateNow => Key::AboutUpdateNow,
+            other => other,
         };
         let (act, page) = (updates.downgrade(), offer.clone());
         let button = Button::new("about-update-now", ButtonKind::Primary, Text::new(label))

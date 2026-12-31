@@ -751,10 +751,10 @@ impl AccountPage {
             Copy::Codes => "account-copy",
         };
         let copied = self.copied == Some(what);
-        let label = if copied {
-            Key::AccountSecurityCopied
-        } else {
-            label
+        let label = match what {
+            _ if !copied => label,
+            Copy::Key => Key::AccountSecurityCopied,
+            Copy::Codes => Key::AccountSecretCopied,
         };
         self.plain_button(
             name.into(),

@@ -149,10 +149,9 @@ impl RegisterDialog {
         let fields = [
             TextField::new(Text::new(Key::HostPlaceholder), false, window, cx)
                 .sensitive(window, cx),
-            TextField::new(Text::new(Key::UsernameLabel), false, window, cx),
-            TextField::new(Text::new(Key::PasswordLabel), true, window, cx),
-            TextField::new(Text::new(Key::InviteCodeLabel), false, window, cx)
-                .sensitive(window, cx),
+            TextField::plain(false, window, cx),
+            TextField::plain(true, window, cx),
+            TextField::plain(false, window, cx).sensitive(window, cx),
         ];
         let mut subscriptions: Vec<Subscription> = fields
             .iter()

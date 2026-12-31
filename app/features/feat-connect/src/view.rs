@@ -167,8 +167,8 @@ impl ConnectView {
     ) -> Self {
         let host = TextField::new(Text::new(Key::HostPlaceholder), false, window, cx)
             .sensitive(window, cx);
-        let username = TextField::new(Text::new(Key::UsernameLabel), false, window, cx);
-        let password = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
+        let username = TextField::plain(false, window, cx);
+        let password = TextField::plain(true, window, cx);
         // A recovery code is typed here too.
         let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx)
             .sensitive(window, cx);

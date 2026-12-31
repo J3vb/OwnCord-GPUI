@@ -130,11 +130,7 @@ impl ThreadPanel {
             today,
             overlay,
         } = shared;
-        let composer = ComposerEditor::new(
-            Text::new(Key::ThreadPlaceholder).arg("name", ""),
-            window,
-            cx,
-        );
+        let composer = ComposerEditor::new(Text::new(Key::ThreadPlaceholder), window, cx);
         let message_box = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             let (names, composer) = (Rc::clone(&names), composer.clone());
@@ -192,7 +188,6 @@ impl ThreadPanel {
                 this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
-            streamer::observe(window, cx, Self::update_placeholder),
         ];
         let tray = {
             let (models, message_box) = (models.clone(), message_box.clone());
@@ -398,7 +393,7 @@ impl ThreadPanel {
         });
     }
 
-    /// `Message <thread>`.
+    /// "Reply in thread", or why nobody can write here now.
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.open.as_ref().map(|o| (o.session, o.thread));
         let was_locked = self.posting.locked();
@@ -423,13 +418,13 @@ impl ThreadPanel {
                 .update(cx, |t, cx| t.set_placeholder(reason, window, cx));
             return;
         }
-        let Some(row) = self.row(cx) else {
+        if self.row(cx).is_none() {
             return;
-        };
+        }
         let text = if super::offline::is_offline(&self.models, cx) {
             Text::new(Key::ComposerOffline)
         } else {
-            Text::new(Key::ThreadPlaceholder).arg("name", streamer::line(&row.name, cx).0)
+            Text::new(Key::ThreadPlaceholder)
         };
         self.tray
             .update(cx, |t, cx| t.set_placeholder(text, window, cx));

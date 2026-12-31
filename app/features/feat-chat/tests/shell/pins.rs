@@ -44,11 +44,11 @@ fn a_pinned_channel_moves_to_the_pinned_group(cx: &mut TestAppContext) {
         labels(&items),
         [
             "#music",
-            "Mark as read",
+            "Mark as Read",
             "Pin to Top",
             "Mute Channel",
             "Notification Settings",
-            "Copy link"
+            "Copy Link"
         ]
     );
     assert_eq!(

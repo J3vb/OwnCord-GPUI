@@ -227,13 +227,13 @@ keys! {
     /// The message menu's Report Message.
     MenuReportMessage = "Report Message";
     /// The menu entry that copies the link under the pointer.
-    MenuCopyWebLink = "Copy link";
+    MenuCopyWebLink = "Copy Link";
     /// The menu entry that opens the link under the pointer.
     MenuOpenLink = "Open Link";
     /// The Delete key's name on a menu entry.
     MenuKeyDelete = "Del";
     /// The channel menu's entry that copies a link to it.
-    MenuCopyLink = "Copy link";
+    MenuCopyLink = "Copy Link";
     /// The delete dialog's title (UI-28).
     DeleteTitle = "Delete message?";
     /// The delete dialog's text.

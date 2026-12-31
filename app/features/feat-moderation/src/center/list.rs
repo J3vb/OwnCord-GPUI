@@ -145,7 +145,7 @@ impl ModerationCenter {
         let mut out = Vec::new();
         match q.detail() {
             None => {}
-            Some(Load::Loading) => out.push(hint_key(Key::ModLoading, cx)),
+            Some(Load::Loading) => out.push(hint_key(S::DETAIL_LOADING, cx)),
             Some(Load::Failed) => {
                 let queue = queue.clone();
                 out.push(hint_key(S::DETAIL_FAILED, cx));
@@ -207,8 +207,10 @@ pub(crate) struct Line {
 /// What the screen needs of a tab beside its [`Source`].
 pub(crate) trait Drafts: Source {
     const FILTERS: &'static [(Self::Filter, Key)];
+    const LIST_LOADING: Key;
     const LIST_FAILED: Key;
     const INTRO: Key;
+    const DETAIL_LOADING: Key;
     const DETAIL_FAILED: Key;
     const OUTSIDE_LIST: Key;
 
