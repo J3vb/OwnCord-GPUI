@@ -96,6 +96,8 @@ pub(super) struct Index {
     /// How many boxes were read, and how many bytes of them may still be.
     pub(super) boxes: usize,
     pub(super) left: u64,
+    /// How many of the boxes were fragments.
+    pub(super) fragments: usize,
 }
 
 impl Index {

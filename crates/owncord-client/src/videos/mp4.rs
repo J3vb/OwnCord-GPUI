@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use self::boxes::{Boxes, Fields, full};
 use self::index::{Index, Part, Sample};
-use super::file::VideoFile;
+use super::file::{RUN, VideoFile};
 use super::{Codec, REORDER, Shape, SoundFormat, Turn, Unit, VideoError};
 
 /// The most bytes the boxes about the tracks may take together: some twenty
@@ -33,6 +33,10 @@ const MAX_BOXES: usize = 200_000;
 /// How many fragments may go by before one has sound, and how many of the last
 /// ones are asked how long the file plays.
 const MAX_LOOK: usize = 8;
+
+/// A box of more bytes is stepped over from its front: looking back over it
+/// from the end of the file takes too long to fetch.
+const LARGE: u64 = 4 * RUN;
 
 /// An MP4 or MOV file whose tracks are known. One written in fragments says
 /// along the way where its samples are: those boxes are read as they are
@@ -91,10 +95,9 @@ impl Mp4 {
             let sound = index.sound.as_ref();
             sound.is_some_and(|part| part.samples.is_empty())
         };
-        for _ in 0..MAX_LOOK {
-            if !sounds || !is_quiet(&self.index()) || !self.more()? {
-                break;
-            }
+        if sounds {
+            let until = self.index().fragments + MAX_LOOK;
+            drop(self.until(|index| !is_quiet(index) || index.fragments >= until)?);
         }
         // A track that stays empty is none: it would be looked for up to the
         // end of the file.
@@ -148,11 +151,13 @@ impl Mp4 {
             Err(VideoError::Corrupt | VideoError::Unsupported) => None,
             next => next?,
         };
+        let (next, moof) = next.unzip();
+        let moof = moof.unwrap_or_default();
         let mut index = self.index();
         if index.more == Some(at) {
             index.boxes += 1;
-            index.more = (next.as_ref().map(|(end, _)| *end)).filter(|_| index.boxes < MAX_BOXES);
-            let moof = next.map(|(_, moof)| moof).unwrap_or_default();
+            index.fragments += usize::from(!moof.is_empty());
+            index.more = next.filter(|_| index.boxes < MAX_BOXES);
             index.left -= moof.len() as u64;
             fragments::add(&moof, at, &self.file, &mut index);
         }
@@ -177,9 +182,26 @@ impl Mp4 {
         index.more.is_none().then(|| index.length())
     }
 
+    /// Reads on over the large boxes that come next, and the fragments
+    /// between them.
+    fn step_over_large(&self) -> Result<(), VideoError> {
+        for _ in 0..2 * MAX_LOOK {
+            let Some(at) = self.index().more else {
+                break;
+            };
+            let next = boxes::outer(&self.file, at)?;
+            if next.is_some_and(|b| b.name != *b"moof" && b.end - at <= LARGE) {
+                break;
+            }
+            self.more()?;
+        }
+        Ok(())
+    }
+
     /// When the last picture or sound ends, in nanoseconds. The last fragments
     /// say so; where they do not, all are read.
     pub(super) fn length(&self) -> Result<i64, VideoError> {
+        self.step_over_large()?;
         let (from, mut last) = {
             let index = self.index();
             let Some(from) = index.more else {
@@ -361,6 +383,7 @@ impl Movie {
                 defaults: self.defaults,
                 more: self.fragmented.then_some(after),
                 boxes: 0,
+                fragments: 0,
                 left: MAX_INDEX,
             }),
         })
