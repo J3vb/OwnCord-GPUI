@@ -110,7 +110,12 @@ impl PeerVolumeStore {
     /// Drops how the people of `server` play: the user removed it.
     pub fn forget_server(&self, server: &str) {
         let mut file = self.lock();
-        if file.servers.remove(server).is_some()
+        let forgotten = [
+            file.servers.remove(server).is_some(),
+            file.music.remove(server).is_some(),
+            file.muted_streams.remove(server).is_some(),
+        ];
+        if forgotten.contains(&true)
             && let Some(sink) = &self.sink
         {
             sink.volumes_changed(&file);
@@ -501,6 +506,37 @@ mod tests {
         a.set_music(uid(8), PeerSound::DEFAULT);
         a.set_music(uid(7), PeerSound::DEFAULT);
         assert!(store.lock().music.is_empty(), "nothing left behind");
+    }
+
+    #[test]
+    fn a_removed_server_leaves_nothing_behind() {
+        struct Saved(Mutex<Vec<PeerVolumeFile>>);
+        impl PeerVolumeSink for Saved {
+            fn volumes_changed(&self, file: &PeerVolumeFile) {
+                self.0.lock().unwrap().push(file.clone());
+            }
+        }
+        let kinds: [fn(&ServerVolumes); 3] = [
+            |v| v.set(uid(7), at(40)),
+            |v| v.set_music(uid(7), at(15)),
+            |v| v.set_stream_muted(uid(7), true),
+        ];
+        for set in kinds {
+            let sink = Arc::new(Saved(Mutex::default()));
+            let store = Arc::new(PeerVolumeStore::new(
+                PeerVolumeFile::default(),
+                Some(sink.clone()),
+            ));
+            set(&store.server("b"));
+            let others = store.lock().clone();
+            set(&store.server("a"));
+            store.forget_server("a");
+            assert_eq!(*store.lock(), others);
+            assert_eq!(sink.0.lock().unwrap().last(), Some(&others), "saved too");
+            let writes = sink.0.lock().unwrap().len();
+            store.forget_server("a");
+            assert_eq!(sink.0.lock().unwrap().len(), writes, "nothing to forget");
+        }
     }
 
     #[test]
