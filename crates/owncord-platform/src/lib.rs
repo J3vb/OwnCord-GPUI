@@ -39,7 +39,7 @@ pub use shell::{display_on, global_keys, notify, player, taskbar, tray, window};
 #[cfg(target_os = "linux")]
 use self::linux::{desktop_file, gst};
 #[cfg(windows)]
-use self::windows::{com, media_foundation};
+use self::windows::{com, media_foundation, user};
 
 pub use keychain::{
     AccountKind, KEYCHAIN_TIMEOUT, Keychain, KeychainAccount, KeyringBackend, MAX_CONCURRENT_CALLS,
