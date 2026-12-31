@@ -224,8 +224,8 @@ impl DomainState {
                     }
                 }
                 if !page.has_more && !revalidate {
-                    let last = win.rows.keys().next_back().copied();
-                    let (read, me) = (&mut self.read, self.me.as_ref());
+                    let me = (self.me.as_ref()).filter(|_| !win.dm && !self.dms.contains(w.0));
+                    let (read, last) = (&mut self.read, win.newest());
                     deltas.extend(Self::end_was_read(read, me, w, win, ticket.heard, last));
                 }
                 let gone = win.evict_oldest();

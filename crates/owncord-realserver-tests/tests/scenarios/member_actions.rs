@@ -7,6 +7,7 @@ use owncord_client::moderation::{ActionKind, ModerationError};
 use owncord_client::standing::StandingApi;
 use owncord_client::{RegisterStep, Registration, register, sign_in};
 use owncord_core::TerminalReason;
+use owncord_proto::payloads::UserStatus;
 use owncord_proto::{RestErrorCode, RoleId, UserId};
 use owncord_transport::TransportError;
 use serde_json::Value;
@@ -18,6 +19,20 @@ use crate::harness::{Device, PASSWORD, password_sign_in};
 /// The nickname of `user` as `device` sees it.
 fn nickname(device: &Device, user: UserId) -> Option<&str> {
     device.view.members.get(&user)?.display_name.as_deref()
+}
+
+/// Until the others see dave online: a server before 3.1.1 tells them of who
+/// connected up to 300 ms later, also when a ban came in between, and then
+/// they have the banned member back (G-1061).
+async fn dave_signs_in_again(cast: &mut Cast) {
+    let again = cast.world.device("dave").await.0;
+    std::mem::replace(&mut cast.dave, again).shutdown().await;
+    let id = cast.dave_id;
+    let online = |d: &Device| {
+        let presence = d.view.presence.get(&id);
+        presence.is_some_and(|p| p.status == UserStatus::Online)
+    };
+    seen(&mut cast.alice, "dave online", online).await;
 }
 
 /// A nickname set and taken away, messages cleared out, and a sign-out.
@@ -55,8 +70,7 @@ async fn renamed_cleared_and_signed_out(cast: &mut Cast) {
     assert_eq!(refused, Err(ModerationError::Invalid), "not oneself");
     bob.members().sign_out(dave_id).await.unwrap();
     assert_eq!(ended(dave).await, TerminalReason::AuthFailed);
-    let again = cast.world.device("dave").await.0;
-    std::mem::replace(&mut cast.dave, again).shutdown().await;
+    dave_signs_in_again(cast).await;
 }
 
 /// A ban for a day that takes the messages along, its end, and one for good
@@ -105,8 +119,7 @@ async fn banned_and_back(cast: &mut Cast) {
     bob.members().unban(dave_id).await.unwrap();
     assert!(bob.members().banned().await.unwrap().is_empty());
     seen(alice, "dave a member again", shown).await;
-    let again = cast.world.device("dave").await.0;
-    std::mem::replace(&mut cast.dave, again).shutdown().await;
+    dave_signs_in_again(cast).await;
     let Cast {
         bob, alice, dave, ..
     } = cast;

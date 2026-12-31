@@ -212,7 +212,9 @@ impl DomainState {
         });
         let mut out = Vec::new();
         if live && !pages.is_empty() {
-            let (read, me, w) = (&mut self.read, self.me.as_ref(), ticket.window);
+            let w = ticket.window;
+            let me = (self.me.as_ref()).filter(|_| !win.dm && !self.dms.contains(w.0));
+            let read = &mut self.read;
             out.extend(Self::end_was_read(
                 read,
                 me,

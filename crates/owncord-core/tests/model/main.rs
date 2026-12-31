@@ -677,6 +677,50 @@ fn rare_orders_end_right() {
             ],
         ),
         (
+            "a read finds a poll before a delete and the counters of an older message",
+            Parts {
+                channels: true,
+                threads: true,
+                ..drops
+            },
+            1,
+            vec![
+                wait(100),
+                Step::Net(Net::Answer(0)),
+                delete(0, 0, 1),
+                Step::View(View::Main(133)),
+                post(0, 80),
+                Step::View(View::Main(44)),
+                Step::Net(Net::Dispatch(1)),
+                Step::Net(Net::Read(1)),
+                Step::Net(Net::Answer(156)),
+                Step::Change(Change::Ask { at: 150 }),
+                Step::Net(Net::Answer(0)),
+            ],
+        ),
+        (
+            "a read finds an answer before the counters of two marks",
+            Parts {
+                sends: true,
+                ..Parts {
+                    reading: true,
+                    threads: true,
+                    ..paging
+                }
+            },
+            3,
+            vec![
+                send,
+                Step::Act(Act::Unread { w: 0, which: 0 }),
+                Step::Net(Net::Read(1)),
+                Step::Change(Change::Edit { at: 0, which: 0 }),
+                Step::Change(Change::ReadElsewhere { at: 0 }),
+                reply(15, 0),
+                Step::Net(Net::Serve(0)),
+                Step::Net(Net::Answer(0)),
+            ],
+        ),
+        (
             "deletes in a DM that its counters left out already",
             Parts {
                 channels: true,

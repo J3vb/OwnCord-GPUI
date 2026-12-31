@@ -6,7 +6,15 @@ impl ReadTracker {
     /// `id` no longer exists. Kept when it is the newest message the
     /// counter of `channel` heard of.
     pub fn gone(&mut self, channel: ChannelId, id: MessageId) {
-        self.settle_found(channel, None);
+        // The frames up to this message were sent before its delete. Those of
+        // newer ones may still come.
+        self.settle_found(channel, MessageId::new(id.get().saturating_add(1)));
+        self.missing(channel, id);
+    }
+
+    /// As [`Self::gone`], told by a read that no longer has `id`: that says
+    /// nothing about the frames that are still to come.
+    pub fn missing(&mut self, channel: ChannelId, id: MessageId) {
         if self.last_message(channel) == Some(id) {
             self.gone.insert(channel, id);
         }

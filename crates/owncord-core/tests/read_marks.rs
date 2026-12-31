@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::session::WRITER_QUEUE;
-use owncord_core::{ForwardAction, SessionCommand, WindowKey};
+use owncord_core::{ForwardAction, RequestDecision, SessionCommand, WindowKey};
 use owncord_proto::{ClientMessageId, MessageId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_testserver::FakeServer;
 use serde_json::json;
@@ -280,5 +280,33 @@ async fn a_message_just_before_its_channel_opens_in_the_background_is_unread() {
             count(d) == Some((0, Some(msg(new)))) && marks(&server).contains(&new)
         })
         .await;
+    device.finish().await;
+}
+
+/// Edge case: a DM opens on a server that keeps its first message out of the
+/// frame, that message is marked unread on another device, and the read of
+/// the main pane lands after that. Every message of a DM is told, so the read
+/// brings none the counters lack.
+#[tokio::test(start_paused = true)]
+async fn a_dm_in_the_main_pane_counts_a_message_marked_unread_elsewhere_once() {
+    let (server, mut device) = reader().await;
+    server.add_account("elsewhere", ME, "me");
+    let elsewhere = server.virtual_device("elsewhere");
+    let request = server.add_dm_request(ME, OTHER, "first");
+    server.decide_request_elsewhere(ME, request, RequestDecision::Accept);
+    let dm = server.dm_request_channel(request).unwrap();
+    let first = server.message_ids(dm)[0];
+    elsewhere.send(
+        "mark_unread",
+        json!({"channel_id": dm, "message_id": first}),
+    );
+    // Not at its end, so nothing is read.
+    (device.panes).send_modify(|p| (p.main_channel, p.main_at_bottom) = (Some(ch(dm)), false));
+    sleep(Duration::from_secs(20)).await;
+    let mut unread = || device.shown().unread.get(&ch(dm)).map(|u| u.unread);
+    assert_eq!(unread(), Some(1));
+    server.post(dm, OTHER, "second");
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(unread(), Some(2));
     device.finish().await;
 }
