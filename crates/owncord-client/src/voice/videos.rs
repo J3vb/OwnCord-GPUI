@@ -133,6 +133,8 @@ impl VoiceOrchestrator {
         let mut st = self.lock();
         if let Some(owner) = st.held {
             self.submit(&mut st, VoiceDirective::SetCamera { owner, on });
+            // A call with video that is being joined starts without it too.
+            st.videos.camera_back &= on;
         } else if st.videos.back || st.videos.camera_back {
             st.videos.camera_back = on;
         }
