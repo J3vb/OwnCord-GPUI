@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Starts OwnCord.app in an iPhone simulator and fails unless it draws its
-# window and still runs half a minute later:
+# Starts OwnCord.app in an iPhone simulator and fails unless it shows the
+# sign-in screen and still runs half a minute later:
 #
 #   try.sh <OwnCord.app> <folder for the picture and the logs>
 set -euo pipefail
 
 app=$1
 id=com.owncord.native
+here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 
-# The newest iPhone this Mac has.
-phone=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.*(\([0-9A-F-]\{36\}\)).*/\1/p' | tail -1)
+# The newest iPhone with a notch this Mac has.
+phone=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* Pro (\([0-9A-F-]\{36\}\)).*/\1/p' | tail -1)
 [ -n "$phone" ] || { echo "no iPhone simulator on this Mac" >&2; exit 1; }
 xcrun simctl boot "$phone"
 trap 'xcrun simctl shutdown "$phone" || true' EXIT
@@ -37,3 +38,6 @@ if ! kill -0 "$pid" 2>/dev/null; then
     find ~/Library/Logs/DiagnosticReports -name 'owncord-native*' -exec head -c 20000 {} \; >&2
     exit 1
 fi
+texts=$(swift "$here/read-text.swift" "$out/screen.png")
+echo "$texts"
+grep -qi 'server address' <<<"$texts" || { echo "no sign-in screen" >&2; exit 1; }
