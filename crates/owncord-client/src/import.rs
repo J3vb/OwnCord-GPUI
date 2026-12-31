@@ -974,6 +974,8 @@ fn peer_map(map: &Map<String, Value>) -> (BTreeMap<String, String>, usize) {
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 mod tests {
+    use owncord_persist::DocFile;
+
     use super::*;
     use crate::persistence::PersistRoot;
     use owncord_transport::fingerprint_hex;
@@ -1386,7 +1388,10 @@ mod tests {
         assert_eq!(apply(&found, &p).settings, 1);
         p.stop().await;
         let file = owncord_persist::AppPaths::from_root(ours.path()).peer_volumes_file();
-        assert_eq!(PeerVolumeFile::load(&file).unwrap().value, found.volumes);
+        assert_eq!(
+            DocFile::<PeerVolumeFile>::load(&file).unwrap().value,
+            found.volumes
+        );
 
         let newer = r#"{"version":99,"servers":{}}"#;
         std::fs::write(&file, newer).unwrap();

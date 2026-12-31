@@ -140,7 +140,7 @@ impl ProfileStore {
     }
 
     /// The list loaded from `file` (already checked by
-    /// [`ProfileFile::load`]).
+    /// [`DocFile::load`]).
     #[must_use]
     pub fn from_file(file: ProfileFile, sink: Option<Arc<dyn ProfileSink>>) -> Self {
         // The marks a version before the list of leftovers kept.

@@ -277,7 +277,7 @@ async fn one_changed_byte_makes_the_manifest_worthless() {
             .put(&format!("{MANIFEST_URL}.minisig"), signature);
         assert_eq!(pc.check().await, Err(UpdateError::NotSigned), "{what}");
     }
-    let state = UpdateStateFile::load(&pc.dir.join("update_state.json")).unwrap();
+    let state = DocFile::<UpdateStateFile>::load(&pc.dir.join("update_state.json")).unwrap();
     assert!(state.value.channels.is_empty(), "nothing was remembered");
 }
 

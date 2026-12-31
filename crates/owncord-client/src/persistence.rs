@@ -587,7 +587,7 @@ fn load_pins(path: PathBuf, outbox: &Arc<Outbox>, problems: &mut Vec<LoadProblem
         problems.push(problem(SavedDoc::Pins, LoadIssue::Unreadable, path));
         PinStore::new(None)
     };
-    let doc = match PinFile::load(&path) {
+    let doc = match DocFile::<PinFile>::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
             tracing::error!(error = %e, "certificate pins not loaded; the file is left as it is");
@@ -649,7 +649,7 @@ fn load_profiles(
     outbox: &Arc<Outbox>,
     problems: &mut Vec<LoadProblem>,
 ) -> ProfileStore {
-    let doc = match ProfileFile::load(&path) {
+    let doc = match DocFile::<ProfileFile>::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
             tracing::error!(error = %e, "saved servers not loaded; the file is left as it is");
@@ -697,7 +697,7 @@ fn load_settings(
     Map<String, Value>,
     Option<Arc<DebouncedSaver<SettingsFile>>>,
 ) {
-    let doc = match SettingsFile::load(&path) {
+    let doc = match DocFile::<SettingsFile>::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
             tracing::error!(error = %e, "settings not loaded; muted and on defaults this run, the file is left as it is");
@@ -813,7 +813,7 @@ mod tests {
     /// `host`.
     fn peer_pin(dir: &std::path::Path, host: &str, user: i64) -> Option<String> {
         let file = AppPaths::from_root(dir).identity_pins_file();
-        let doc = owncord_persist::IdentityPinFile::load(&file).unwrap();
+        let doc = DocFile::<owncord_persist::IdentityPinFile>::load(&file).unwrap();
         let key = owncord_parse::pins::identity_pin_key(host, &user.to_string());
         doc.value.peers.get(&key).cloned()
     }

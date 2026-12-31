@@ -372,6 +372,8 @@ impl ServerVolumes {
 
 #[cfg(test)]
 mod tests {
+    use owncord_persist::Document;
+
     use super::*;
 
     fn uid(n: i64) -> UserId {

@@ -456,7 +456,7 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owncord_persist::SettingsFile;
+    use owncord_persist::{Document, SettingsFile};
 
     #[derive(Default)]
     struct Recorder(Mutex<Vec<Map<String, Value>>>);

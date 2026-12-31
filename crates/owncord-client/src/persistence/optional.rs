@@ -1,7 +1,7 @@
 //! The saved files the app runs without: levels, layout, volumes, sites,
 //! themes and games.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use owncord_persist::{
@@ -25,10 +25,9 @@ use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 fn load_or_go_without<T: Document>(
     doc: SavedDoc,
     path: PathBuf,
-    load: impl FnOnce(&Path) -> Result<DocFile<T>, PersistError>,
     problems: &mut Vec<LoadProblem>,
 ) -> Option<DocFile<T>> {
-    match load(&path) {
+    match DocFile::<T>::load(&path) {
         Ok(file) => {
             if file.access() != Access::ReadWrite {
                 tracing::warn!(
@@ -58,7 +57,7 @@ pub(super) fn load_notify_choices(
     problems: &mut Vec<LoadProblem>,
 ) -> NotifyChoices {
     let kind = SavedDoc::NotifyChoices;
-    let Some(doc) = load_or_go_without(kind, path, NotifyChoicesFile::load, problems) else {
+    let Some(doc) = load_or_go_without::<NotifyChoicesFile>(kind, path, problems) else {
         return NotifyChoices::default();
     };
     let file = doc.value.clone();
@@ -77,7 +76,7 @@ pub(super) fn load_layout(
     outbox: &Arc<Outbox>,
     problems: &mut Vec<LoadProblem>,
 ) -> (LayoutFile, Option<Arc<DebouncedSaver<LayoutFile>>>) {
-    let Some(doc) = load_or_go_without(SavedDoc::Layout, path, LayoutFile::load, problems) else {
+    let Some(doc) = load_or_go_without::<LayoutFile>(SavedDoc::Layout, path, problems) else {
         return (LayoutFile::default(), None);
     };
     let file = doc.value.clone();
@@ -91,8 +90,7 @@ pub(super) fn load_peer_volumes(
     outbox: &Arc<Outbox>,
     problems: &mut Vec<LoadProblem>,
 ) -> (PeerVolumeStore, Option<Arc<DebouncedSaver<PeerVolumeFile>>>) {
-    let Some(doc) = load_or_go_without(SavedDoc::Volumes, path, PeerVolumeFile::load, problems)
-    else {
+    let Some(doc) = load_or_go_without::<PeerVolumeFile>(SavedDoc::Volumes, path, problems) else {
         return (PeerVolumeStore::default(), None);
     };
     let file = doc.value.clone();
@@ -110,7 +108,7 @@ pub(super) fn load_trusted_sites(
     problems: &mut Vec<LoadProblem>,
 ) -> (TrustedSites, Option<Arc<DebouncedSaver<TrustedSitesFile>>>) {
     let kind = SavedDoc::TrustedSites;
-    let Some(doc) = load_or_go_without(kind, path, TrustedSitesFile::load, problems) else {
+    let Some(doc) = load_or_go_without::<TrustedSitesFile>(kind, path, problems) else {
         return (TrustedSites::default(), None);
     };
     let file = doc.value.clone();
@@ -128,7 +126,7 @@ pub(super) fn load_themes(
     problems: &mut Vec<LoadProblem>,
 ) -> ThemeStore {
     let path = paths.themes_file();
-    let Some(doc) = load_or_go_without(SavedDoc::Themes, path, ThemesFile::load, problems) else {
+    let Some(doc) = load_or_go_without::<ThemesFile>(SavedDoc::Themes, path, problems) else {
         return ThemeStore::default();
     };
     let file = doc.value.clone();
@@ -151,7 +149,7 @@ pub(super) fn load_games(
     problems: &mut Vec<LoadProblem>,
 ) -> GameStore {
     let path = paths.games_file();
-    load_or_go_without(SavedDoc::Games, path, GamesFile::load, problems)
+    load_or_go_without::<GamesFile>(SavedDoc::Games, path, problems)
         .map(|doc| choices(doc, outbox))
         .map_or_else(GameStore::unread, |(file, sink)| GameStore::new(file, sink))
 }
@@ -164,7 +162,7 @@ pub(super) fn load_players(
     problems: &mut Vec<LoadProblem>,
 ) -> PlayerStore {
     let path = paths.players_file();
-    load_or_go_without(SavedDoc::Players, path, PlayersFile::load, problems)
+    load_or_go_without::<PlayersFile>(SavedDoc::Players, path, problems)
         .map(|doc| choices(doc, outbox))
         .map_or_else(PlayerStore::unread, |(file, sink)| {
             PlayerStore::new(file, sink)

@@ -88,6 +88,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::super::{PeerSound, PeerVolumeStore};
+    use owncord_persist::Document;
+
     use super::*;
 
     #[test]

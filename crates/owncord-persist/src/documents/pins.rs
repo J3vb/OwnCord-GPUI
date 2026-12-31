@@ -1,15 +1,14 @@
 //! The TLS pin file document, `<data>/pins.json` (TLS-12, section 11.1).
 //!
 //! Persistence only: `owncord-transport` decides what a valid pin is and
-//! checks each entry when it loads them.
+//! checks each entry when it loads them. A corrupt file is an error for the
+//! user, never an empty store.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 
 /// Most entries in each map.
 pub const MAX_PIN_ENTRIES: usize = 4096;
@@ -36,12 +35,9 @@ impl Document for PinFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl PinFile {
     /// Whether every map is within the entry and length caps.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         [&self.certs, &self.web_pki].into_iter().all(|map| {
             map.len() <= MAX_PIN_ENTRIES
                 && map
@@ -49,33 +45,24 @@ impl PinFile {
                     .all(|(k, v)| k.len() <= MAX_PIN_KEY_BYTES && v.len() <= MAX_PIN_VALUE_BYTES)
         })
     }
-
-    /// Loads the pin file, treating an out-of-bounds file as corrupt. A
-    /// corrupt file is an error for the user, never an empty store (TLS-12).
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     #[test]
     fn round_trips_and_stays_owner_only() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("pins.json");
-        let mut doc = PinFile::load(&file).unwrap();
+        let mut doc = DocFile::<PinFile>::load(&file).unwrap();
         doc.value
             .certs
             .insert("chat.example.org".into(), "ab:cd".into());
         doc.save().unwrap();
-        let again = PinFile::load(&file).unwrap();
+        let again = DocFile::<PinFile>::load(&file).unwrap();
         assert_eq!(again.value.certs.get("chat.example.org").unwrap(), "ab:cd");
         assert!(owncord_platform::is_owner_only(&file).unwrap());
     }
@@ -88,7 +75,7 @@ mod tests {
         let body = format!(r#"{{"version":1,"certs":{{"{long}":"x"}}}}"#);
         std::fs::write(&file, body).unwrap();
         assert!(matches!(
-            PinFile::load(&file),
+            DocFile::<PinFile>::load(&file),
             Err(PersistError::Corrupt { .. })
         ));
     }
