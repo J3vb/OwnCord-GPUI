@@ -264,7 +264,7 @@ impl ServerShell {
     pub(super) fn shown(&self, channel: ChannelId, cx: &App) -> Option<Shown> {
         if let Some(open) = self.open.as_ref().filter(|o| o.channel == channel) {
             return Some(Shown {
-                message_box: self.message_box.clone(),
+                message_box: self.input.message_box.clone(),
                 list: open.list.clone(),
             });
         }
@@ -274,7 +274,7 @@ impl ServerShell {
     /// Every message box.
     fn boxes(&self, cx: &App) -> [Entity<MessageBox>; 3] {
         [
-            self.message_box.clone(),
+            self.input.message_box.clone(),
             self.thread_panel.read(cx).message_box().clone(),
             self.dock.read(cx).message_box().clone(),
         ]
@@ -299,12 +299,12 @@ impl ServerShell {
 
     /// The reply being written in the main message box, if any.
     pub fn replying(&self, cx: &App) -> Option<Replying> {
-        self.message_box.read(cx).replying().cloned()
+        self.input.message_box.read(cx).replying().cloned()
     }
 
     /// The main pane's message box (its list and reply).
     pub fn message_box(&self) -> &Entity<MessageBox> {
-        &self.message_box
+        &self.input.message_box
     }
 
     /// Whether the reply being written is to `row`.

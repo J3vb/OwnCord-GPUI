@@ -4,11 +4,10 @@ use std::rc::Rc;
 
 use gpui::{AppContext as _, Context, Window};
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
-use owncord_viewmodel::{DraftKey, ShownAgain};
+use owncord_viewmodel::ShownAgain;
 
 use super::super::cached;
 use super::super::conversation::{Conversation, ConversationEvent, ConversationParts};
-use super::super::opened_focus::focus_opened;
 use super::super::upload_tray::Pane;
 use super::{OpenThread, Starter, StarterOpen, ThreadPanel};
 
@@ -19,8 +18,9 @@ impl ThreadPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let had_focus = self.composer.is_focused(window, cx);
-        self.park_draft(window, cx);
+        let had_focus = self.input.composer.is_focused(window, cx);
+        let old = self.open.take();
+        self.input.leave(old.as_ref().map(|o| &o.pane), window, cx);
         self.drag = None;
         self.starter = Starter::Unread;
         let Some((session, thread)) = target else {
@@ -50,7 +50,7 @@ impl ThreadPanel {
         });
         self.set_at_bottom(pane.read(cx).reading(), cx);
         let list = pane.read(cx).list().clone();
-        let reply = cached::follow_reply(&self.message_box, list.entity_id(), cx);
+        let reply = cached::follow_reply(&self.input.message_box, list.entity_id(), cx);
         // The parent's rows can let go of the starter while it is shown here.
         let m = self.models.read(cx);
         let row = m.threads.read(cx).get(session, thread);
@@ -67,15 +67,8 @@ impl ThreadPanel {
             _reply: reply,
             _starter: starter,
         });
-        let key = DraftKey {
-            session,
-            channel: thread,
-        };
-        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
-        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, thread, window, cx));
-        self.own_typing.put(&draft);
+        self.input.enter(session, thread, window, cx);
         self.update_placeholder(window, cx);
-        focus_opened(&self.tray, &self.models, &self.overlay, window, cx);
         self.read_starter(cx);
     }
 }

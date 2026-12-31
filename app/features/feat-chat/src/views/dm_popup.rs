@@ -11,14 +11,11 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, MessageList, Text, Theme};
-use owncord_viewmodel::DraftKey;
 
 use super::call_panel::{HeaderCall, call_header_button};
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::direct::DirectDock;
 use super::dm_heading::DmHeading;
-use super::message_box::MessageBox;
-use super::opened_focus::focus_opened;
 use super::upload_tray::Pane;
 
 /// The open conversation of the popup.
@@ -71,36 +68,8 @@ impl DirectDock {
         // where no listener sees it any more.
         self.drag = None;
         self.live_size = None;
-        if let Some(open) = &self.popup {
-            open.pane.clone().update(cx, |c, cx| c.leave(cx));
-        }
-        self.message_box.update(cx, |b, cx| b.park(window, cx));
-        self.own_typing.put("");
-        if let Some(open) = self.popup.take() {
-            let shell = self.shell.clone();
-            cx.defer(move |cx| {
-                drop(shell.update(cx, |s, cx| s.drop_edit_in(open.channel, cx)));
-            });
-        }
-        self.tray.update(cx, |t, cx| t.show(None, window, cx));
-    }
-
-    /// The composer's text changed. An edit by the viewer is kept as the
-    /// draft and tells the others the viewer types.
-    pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
-        let text = self.composer.value(cx);
-        if self.message_box.read(cx).restored(&text) {
-            self.own_typing.put(&text);
-        }
-        if self.own_typing.edited(&text)
-            && let Some(open) = &self.popup
-        {
-            let (session, channel) = (open.session, open.channel);
-            if !text.is_empty() {
-                self.chat.typing(session, channel, cx);
-            }
-            self.message_box.update(cx, |b, cx| b.keep_draft(cx));
-        }
+        let old = self.popup.take();
+        self.input.leave(old.as_ref().map(|p| &p.pane), window, cx);
     }
 
     fn show_popup(
@@ -141,12 +110,11 @@ impl DirectDock {
         });
         self.set_dm_at_bottom(pane.read(cx).reading(), cx);
         let list = pane.read(cx).list().clone();
-        let reply = super::cached::follow_reply(&self.message_box, list.entity_id(), cx);
+        let reply = super::cached::follow_reply(&self.input.message_box, list.entity_id(), cx);
         // The server refused a DM, or took one again.
         let rows = list.read(cx).window().clone();
         let refused = cx.observe_in(&rows, window, |this, _, window, cx| {
-            let target = this.popup.as_ref().map(|o| (o.session, o.channel));
-            if this.posting.moved(&this.models, target, cx) {
+            if this.input.lock_moved(cx) {
                 this.update_placeholder(window, cx);
                 cx.notify();
             }
@@ -160,11 +128,7 @@ impl DirectDock {
             _reply: reply,
             _refused: refused,
         });
-        let key = DraftKey { session, channel };
-        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
-        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
-        self.own_typing.put(&draft);
-        focus_opened(&self.tray, &self.models, &self.overlay, window, cx);
+        self.input.enter(session, channel, window, cx);
     }
 
     fn set_dm_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
@@ -197,49 +161,21 @@ impl DirectDock {
 
     /// "Message @name" for the popup's conversation.
     pub(super) fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.popup.as_ref().map(|p| (p.session, p.channel));
-        let was_locked = self.posting.locked();
-        let moved = self.posting.moved(&self.models, target, cx);
-        let reason = self.posting.refresh(
-            &self.models,
-            target,
-            &self.composer,
-            Self::update_placeholder,
-            window,
-            cx,
-        );
-        // What the messages take, such as a reaction, changes with it.
-        if let Some(open) = self.popup.as_ref().filter(|_| moved) {
-            open.list.update(cx, |_, cx| cx.notify());
-        }
-        if let Some(reason) = reason {
-            if !was_locked {
-                self.message_box.update(cx, MessageBox::close_list);
-            }
-            self.tray
-                .update(cx, |t, cx| t.set_placeholder(reason, window, cx));
+        let pane = self.popup.as_ref().map(|p| &p.pane);
+        if (self.input).lock(pane, Self::update_placeholder, window, cx) {
             return;
         }
-        let Some((session, channel)) = target else {
+        let Some((session, channel)) = self.popup.as_ref().map(|p| (p.session, p.channel)) else {
             return;
         };
         let text = super::dm_data::dm_placeholder(&self.models, session, channel, cx);
-        self.tray
-            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
+        self.input.set_placeholder(text, window, cx);
     }
 
     /// Sends the composer's text (Enter), as the main pane does.
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.posting.locked() {
-            return;
-        }
-        let tray = self.tray.clone();
-        if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
-            if let Some(p) = &self.popup {
-                p.pane.clone().update(cx, Conversation::show_sent);
-            }
-            self.own_typing.put("");
-        }
+        let pane = self.popup.as_ref().map(|p| &p.pane);
+        self.input.send(pane, window, cx);
     }
 
     /// The popup's top row: who it is with and its buttons.
@@ -363,12 +299,12 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
-                        .child(self.message_box.clone())
-                        .children(self.posting.line(&self.composer, cx))
-                        .child(self.tray.clone())
-                        .children(super::message_pick::hint(&self.message_box, cx)),
+                        .child(self.input.message_box.clone())
+                        .children(self.input.posting.line(&self.input.composer, cx))
+                        .child(self.input.tray.clone())
+                        .children(super::message_pick::hint(&self.input.message_box, cx)),
                 )
-                .child(self.tray.read(cx).zone())
+                .child(self.input.tray.read(cx).zone())
                 .children(self.resize_handles(window, cx))
                 .into_any_element(),
         )

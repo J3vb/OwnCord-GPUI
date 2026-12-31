@@ -47,7 +47,7 @@ impl ServerShell {
         // among those a part shows, or among those none does.
         #[rustfmt::skip]
         let Self {
-            chat, open, today, waved, all_threads, message_box, thread_panel, dock,
+            chat, open, today, waved, all_threads, input, thread_panel, dock,
             editing, picked, member_rows, rooms, in_air, contents,
             // Asked beside them.
             call: _, models: _,
@@ -60,7 +60,7 @@ impl ServerShell {
             channel_rows: _, focus: _,
             age_gate: _,
             // The bars, the panes beside the parts, and what lies over them.
-            composer: _, tray: _, posting: _, tabs_width: _, tab_over: _,
+            tabs_width: _, tab_over: _,
             switcher: _, search: _, search_window: _, search_suggest: _, search_top: _,
             search_header: _, members_overlay: _, sidebar_overlay: _,
             status_menu: _, own_status: _, overlay: _, group: _, pins: _, thread_pins_of: _,
@@ -71,7 +71,7 @@ impl ServerShell {
             voice_password: _, volume_menu: _, server_tabs: _, halted: _, own_face: _,
             identity_ask: _,
             // Not drawn.
-            shows: _, own_typing: _, pinning: _, sent_edit: _, edits_sent: _,
+            shows: _, pinning: _, sent_edit: _, edits_sent: _,
             escape_ends_composition: _,
             pins_ticket: _, reactors: _, flash_seq: _, pending_thread: _, pending_hit: _,
             clock: _, unread_rev: _, sidebar_pane: _, member_pane: _, _subscriptions: _,
@@ -83,7 +83,7 @@ impl ServerShell {
             today: *today,
             waved,
             all_threads,
-            boxes: (message_box, thread_panel, dock),
+            boxes: (&input.message_box, thread_panel, dock),
             editing: editing.as_ref(),
             picked: picked.as_ref(),
             member_rows,

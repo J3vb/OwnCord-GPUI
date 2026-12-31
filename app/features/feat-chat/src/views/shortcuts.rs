@@ -127,7 +127,7 @@ impl ServerShell {
     /// Shift+Escape reads the whole server, from the chat or its message
     /// box: another field or panel may have its own use for the key.
     fn mark_server_read_key(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let here = self.has_keyboard(window, cx) || self.composer.is_focused(window, cx);
+        let here = self.has_keyboard(window, cx) || self.input.composer.is_focused(window, cx);
         let session = self.models.read(cx).navigator.read(cx).session();
         if let Some(session) = session.filter(|_| here && !self.composing(cx)) {
             self.chat.mark_server_read(session, cx);
@@ -143,14 +143,16 @@ impl ServerShell {
     ) -> Option<&'a Entity<UploadTray>> {
         let thread = self.thread_panel.read(cx).tray();
         let dm = self.dock.read(cx).tray();
-        [&self.tray, thread, dm]
+        [&self.input.tray, thread, dm]
             .into_iter()
             .find(|t| t.read(cx).has_focus(window, cx))
     }
 
     /// The message box the keyboard is in, else the main one.
     pub(super) fn key_tray(&self, window: &Window, cx: &gpui::App) -> Entity<UploadTray> {
-        self.focused_tray(window, cx).unwrap_or(&self.tray).clone()
+        self.focused_tray(window, cx)
+            .unwrap_or(&self.input.tray)
+            .clone()
     }
 
     /// Opens the emoji picker for the message box the keyboard is in, or

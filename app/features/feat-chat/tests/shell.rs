@@ -1306,6 +1306,8 @@ mod new_names;
 mod opened_focus;
 #[path = "shell/own_status.rs"]
 mod own_status;
+#[path = "shell/pane_box.rs"]
+mod pane_box;
 #[path = "shell/panels.rs"]
 mod panels;
 #[path = "shell/people.rs"]
