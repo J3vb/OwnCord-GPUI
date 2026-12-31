@@ -60,8 +60,10 @@ libc.workspace = true
 [target.'cfg(target_os = "ios")'.dependencies]
 # The keychain items of the app itself (secrets/keychain/ios.rs).
 apple-native-keyring-store = { version = "=1.0.3", features = ["protected"] }
-# The app's sound session (machine/sound_session.rs), at the version cpal brings.
-objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
+# The app's sound session (machine/sound_session.rs), at the versions cpal brings.
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes", "block2"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }

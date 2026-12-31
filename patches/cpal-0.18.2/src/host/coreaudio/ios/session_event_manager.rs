@@ -1,3 +1,5 @@
+// Modified for OwnCord-GPUI: a stream ends on a route change only when the rate of the
+// hardware changed, and ends after an interruption it could not come back from.
 //! Monitors AVAudioSession lifecycle events, recovering the stream from an interruption and
 //! reporting the rest as stream errors.
 
@@ -26,12 +28,13 @@ use crate::{
 };
 
 /// Runs `f` against the stream, if it is still alive and its lock is intact.
-fn with_stream(stream: &Weak<Mutex<StreamInner>>, f: impl FnOnce(&mut StreamInner)) {
-    if let Some(inner) = stream.upgrade() {
-        if let Ok(mut inner) = inner.lock() {
-            f(&mut inner);
-        }
-    }
+fn with_stream<T>(
+    stream: &Weak<Mutex<StreamInner>>,
+    f: impl FnOnce(&mut StreamInner) -> T,
+) -> Option<T> {
+    let inner = stream.upgrade()?;
+    let mut inner = inner.lock().ok()?;
+    Some(f(&mut inner))
 }
 
 /// Reads the number stored under `key` in a notification's `userInfo`.
@@ -45,29 +48,32 @@ fn user_info_number(notification: &NSNotification, key: Option<&NSString>) -> Op
 /// input or output latency. `true` means an input stream.
 type LatencyRefresh = (Arc<AtomicUsize>, bool);
 
-fn route_change_error(notification: &NSNotification) -> Option<Error> {
+/// The rate the hardware runs at now, which the streams share.
+fn hardware_rate() -> f64 {
+    unsafe { AVAudioSession::sharedInstance().sampleRate() }
+}
+
+/// OWNCORD-PATCH: not in upstream. Upstream ends every stream when the category, an override or
+/// the configuration of the route changes. The unit goes on by itself through all of those, and
+/// opening a stream causes some of them, so a stream that is opened again would end again.
+/// `built_at` is the rate of the hardware when the stream was built.
+fn route_change_error(notification: &NSNotification, built_at: f64) -> Option<Error> {
     let key = unsafe { AVAudioSessionRouteChangeReasonKey };
     let reason = AVAudioSessionRouteChangeReason(user_info_number(notification, key)?);
-    match reason {
-        AVAudioSessionRouteChangeReason::OldDeviceUnavailable => Some(Error::with_message(
-            ErrorKind::DeviceChanged,
-            "Audio route changed",
-        )),
-
-        AVAudioSessionRouteChangeReason::CategoryChange
-        | AVAudioSessionRouteChangeReason::Override
-        | AVAudioSessionRouteChangeReason::RouteConfigurationChange => Some(Error::with_message(
-            ErrorKind::StreamInvalidated,
-            "Audio route changed",
-        )),
-
-        AVAudioSessionRouteChangeReason::NoSuitableRouteForCategory => Some(Error::with_message(
+    if reason == AVAudioSessionRouteChangeReason::NoSuitableRouteForCategory {
+        return Some(Error::with_message(
             ErrorKind::DeviceNotAvailable,
             "No suitable audio route for the session category",
-        )),
-
-        _ => None,
+        ));
     }
+    if hardware_rate() != built_at {
+        return Some(Error::with_message(
+            ErrorKind::StreamInvalidated,
+            "Audio route changed to another rate",
+        ));
+    }
+    (reason == AVAudioSessionRouteChangeReason::OldDeviceUnavailable)
+        .then(|| Error::with_message(ErrorKind::DeviceChanged, "Audio route changed"))
 }
 
 pub(super) struct SessionEventManager {
@@ -92,10 +98,12 @@ impl SessionEventManager {
         let nc = NSNotificationCenter::defaultCenter();
         let mut observers = Vec::new();
         let waiter = latch.waiter();
+        let built_at = hardware_rate();
 
         // The OS stops the unit itself, and the session it stops is inactive on the way back.
         {
             let w = waiter.clone();
+            let cb = error_callback.clone();
             let stream = stream.clone();
             let block = RcBlock::new(move |notif: NonNull<NSNotification>| {
                 if !w.is_released() {
@@ -114,12 +122,19 @@ impl SessionEventManager {
                 let options = AVAudioSessionInterruptionOptions(
                     user_info_number(notif, interruption_option_key).unwrap_or(0),
                 );
-                if !options.contains(AVAudioSessionInterruptionOptions::ShouldResume) {
-                    return;
-                }
-                let session = unsafe { AVAudioSession::sharedInstance() };
-                if unsafe { session.setActive_error(true) }.is_ok() {
-                    with_stream(&stream, StreamInner::resume_after_interruption);
+                // OWNCORD-PATCH: not in upstream, which leaves the stream silent for good when the
+                // system does not say to resume, or when resuming fails.
+                let resumed = options.contains(AVAudioSessionInterruptionOptions::ShouldResume)
+                    && unsafe { AVAudioSession::sharedInstance().setActive_error(true) }.is_ok()
+                    && with_stream(&stream, StreamInner::resume_after_interruption) == Some(true);
+                if !resumed {
+                    emit_error(
+                        &cb,
+                        Error::with_message(
+                            ErrorKind::StreamInvalidated,
+                            "Audio session was interrupted",
+                        ),
+                    );
                 }
             });
             if let Some(name) = unsafe { AVAudioSessionInterruptionNotification } {
@@ -146,7 +161,7 @@ impl SessionEventManager {
                         frames.store(depth, Ordering::Relaxed);
                     }
                     let notif = unsafe { notif.as_ref() };
-                    if let Some(err) = route_change_error(notif) {
+                    if let Some(err) = route_change_error(notif, built_at) {
                         emit_error(&cb, err);
                     }
                 }

@@ -1,3 +1,219 @@
+diff -ruN a/cpal-0.18.2/src/host/coreaudio/ios/mod.rs b/cpal-0.18.2/src/host/coreaudio/ios/mod.rs
+--- a/cpal-0.18.2/src/host/coreaudio/ios/mod.rs
++++ b/cpal-0.18.2/src/host/coreaudio/ios/mod.rs
+@@ -1,3 +1,5 @@
++// Modified for OwnCord-GPUI: an output takes 48 kHz whatever the hardware runs at, and a unit
++// takes the largest slices the system hands out.
+ //! CoreAudio implementation for iOS using AVAudioSession and RemoteIO Audio Units.
+ 
+ use std::{
+@@ -14,7 +16,10 @@
+     render_callback::{self, data},
+     AudioUnit, Element, Scope,
+ };
+-use objc2_audio_toolbox::{kAudioOutputUnitProperty_EnableIO, kAudioUnitProperty_StreamFormat};
++use objc2_audio_toolbox::{
++    kAudioOutputUnitProperty_EnableIO, kAudioUnitProperty_MaximumFramesPerSlice,
++    kAudioUnitProperty_StreamFormat,
++};
+ use objc2_avf_audio::AVAudioSession;
+ use objc2_core_audio_types::AudioBuffer;
+ 
+@@ -162,13 +167,16 @@
+         self.state = PlaybackState::Interrupted;
+     }
+ 
+-    fn resume_after_interruption(&mut self) {
++    /// Whether the stream is as it was before the interruption.
++    fn resume_after_interruption(&mut self) -> bool {
+         if self.state != PlaybackState::Interrupted {
+-            return;
++            return true;
+         }
+-        if self.audio_unit.start().is_ok() {
++        let started = self.audio_unit.start().is_ok();
++        if started {
+             self.state = PlaybackState::Playing;
+         }
++        started
+     }
+ }
+ 
+@@ -468,6 +476,7 @@
+ // Typical iOS hardware buffer frame limits according to Apple Technical Q&A QA1631.
+ const BUFFER_SIZE_MIN: FrameCount = 256;
+ const BUFFER_SIZE_MAX: FrameCount = 4096;
++const VOICE_RATE: SampleRate = 48_000;
+ 
+ /// Get supported stream config ranges for input (is_input=true) or output (is_input=false).
+ fn get_supported_stream_configs(is_input: bool) -> std::vec::IntoIter<SupportedStreamConfigRange> {
+@@ -492,11 +501,19 @@
+     // For output, support flexible channel counts up to the hardware maximum
+     let min_channels = if is_input { max_channels } else { 1 };
+ 
++    // OWNCORD-PATCH: not in upstream. The unit converts what it plays to the rate of the hardware,
++    // which is 16 or 24 kHz with a wireless headset that records too.
++    let (min_sample_rate, max_sample_rate) = if is_input || sample_rate == 0 {
++        (sample_rate, sample_rate)
++    } else {
++        (sample_rate.min(VOICE_RATE), sample_rate.max(VOICE_RATE))
++    };
++
+     let configs: Vec<_> = (min_channels..=max_channels)
+         .map(|channels| SupportedStreamConfigRange {
+             channels,
+-            min_sample_rate: sample_rate,
+-            max_sample_rate: sample_rate,
++            min_sample_rate,
++            max_sample_rate,
+             buffer_size,
+             sample_format: SUPPORTED_SAMPLE_FORMAT,
+         })
+@@ -542,6 +559,16 @@
+     let asbd = asbd_from_config(config, sample_format);
+     audio_unit.set_property(kAudioUnitProperty_StreamFormat, scope, element, Some(&asbd))?;
+ 
++    // OWNCORD-PATCH: not in upstream. The system asks for up to 4096 frames at once while the
++    // screen is locked, and a unit that takes fewer goes silent then.
++    let slice: u32 = BUFFER_SIZE_MAX;
++    audio_unit.set_property(
++        kAudioUnitProperty_MaximumFramesPerSlice,
++        Scope::Global,
++        Element::Output,
++        Some(&slice),
++    )?;
++
+     audio_unit.initialize()?;
+ 
+     Ok(audio_unit)
+diff -ruN a/cpal-0.18.2/src/host/coreaudio/ios/session_event_manager.rs b/cpal-0.18.2/src/host/coreaudio/ios/session_event_manager.rs
+--- a/cpal-0.18.2/src/host/coreaudio/ios/session_event_manager.rs
++++ b/cpal-0.18.2/src/host/coreaudio/ios/session_event_manager.rs
+@@ -1,3 +1,5 @@
++// Modified for OwnCord-GPUI: a stream ends on a route change only when the rate of the
++// hardware changed, and ends after an interruption it could not come back from.
+ //! Monitors AVAudioSession lifecycle events, recovering the stream from an interruption and
+ //! reporting the rest as stream errors.
+ 
+@@ -26,12 +28,13 @@
+ };
+ 
+ /// Runs `f` against the stream, if it is still alive and its lock is intact.
+-fn with_stream(stream: &Weak<Mutex<StreamInner>>, f: impl FnOnce(&mut StreamInner)) {
+-    if let Some(inner) = stream.upgrade() {
+-        if let Ok(mut inner) = inner.lock() {
+-            f(&mut inner);
+-        }
+-    }
++fn with_stream<T>(
++    stream: &Weak<Mutex<StreamInner>>,
++    f: impl FnOnce(&mut StreamInner) -> T,
++) -> Option<T> {
++    let inner = stream.upgrade()?;
++    let mut inner = inner.lock().ok()?;
++    Some(f(&mut inner))
+ }
+ 
+ /// Reads the number stored under `key` in a notification's `userInfo`.
+@@ -45,29 +48,32 @@
+ /// input or output latency. `true` means an input stream.
+ type LatencyRefresh = (Arc<AtomicUsize>, bool);
+ 
+-fn route_change_error(notification: &NSNotification) -> Option<Error> {
++/// The rate the hardware runs at now, which the streams share.
++fn hardware_rate() -> f64 {
++    unsafe { AVAudioSession::sharedInstance().sampleRate() }
++}
++
++/// OWNCORD-PATCH: not in upstream. Upstream ends every stream when the category, an override or
++/// the configuration of the route changes. The unit goes on by itself through all of those, and
++/// opening a stream causes some of them, so a stream that is opened again would end again.
++/// `built_at` is the rate of the hardware when the stream was built.
++fn route_change_error(notification: &NSNotification, built_at: f64) -> Option<Error> {
+     let key = unsafe { AVAudioSessionRouteChangeReasonKey };
+     let reason = AVAudioSessionRouteChangeReason(user_info_number(notification, key)?);
+-    match reason {
+-        AVAudioSessionRouteChangeReason::OldDeviceUnavailable => Some(Error::with_message(
+-            ErrorKind::DeviceChanged,
+-            "Audio route changed",
+-        )),
+-
+-        AVAudioSessionRouteChangeReason::CategoryChange
+-        | AVAudioSessionRouteChangeReason::Override
+-        | AVAudioSessionRouteChangeReason::RouteConfigurationChange => Some(Error::with_message(
+-            ErrorKind::StreamInvalidated,
+-            "Audio route changed",
+-        )),
+-
+-        AVAudioSessionRouteChangeReason::NoSuitableRouteForCategory => Some(Error::with_message(
++    if reason == AVAudioSessionRouteChangeReason::NoSuitableRouteForCategory {
++        return Some(Error::with_message(
+             ErrorKind::DeviceNotAvailable,
+             "No suitable audio route for the session category",
+-        )),
+-
+-        _ => None,
++        ));
++    }
++    if hardware_rate() != built_at {
++        return Some(Error::with_message(
++            ErrorKind::StreamInvalidated,
++            "Audio route changed to another rate",
++        ));
+     }
++    (reason == AVAudioSessionRouteChangeReason::OldDeviceUnavailable)
++        .then(|| Error::with_message(ErrorKind::DeviceChanged, "Audio route changed"))
+ }
+ 
+ pub(super) struct SessionEventManager {
+@@ -92,10 +98,12 @@
+         let nc = NSNotificationCenter::defaultCenter();
+         let mut observers = Vec::new();
+         let waiter = latch.waiter();
++        let built_at = hardware_rate();
+ 
+         // The OS stops the unit itself, and the session it stops is inactive on the way back.
+         {
+             let w = waiter.clone();
++            let cb = error_callback.clone();
+             let stream = stream.clone();
+             let block = RcBlock::new(move |notif: NonNull<NSNotification>| {
+                 if !w.is_released() {
+@@ -114,12 +122,19 @@
+                 let options = AVAudioSessionInterruptionOptions(
+                     user_info_number(notif, interruption_option_key).unwrap_or(0),
+                 );
+-                if !options.contains(AVAudioSessionInterruptionOptions::ShouldResume) {
+-                    return;
+-                }
+-                let session = unsafe { AVAudioSession::sharedInstance() };
+-                if unsafe { session.setActive_error(true) }.is_ok() {
+-                    with_stream(&stream, StreamInner::resume_after_interruption);
++                // OWNCORD-PATCH: not in upstream, which leaves the stream silent for good when the
++                // system does not say to resume, or when resuming fails.
++                let resumed = options.contains(AVAudioSessionInterruptionOptions::ShouldResume)
++                    && unsafe { AVAudioSession::sharedInstance().setActive_error(true) }.is_ok()
++                    && with_stream(&stream, StreamInner::resume_after_interruption) == Some(true);
++                if !resumed {
++                    emit_error(
++                        &cb,
++                        Error::with_message(
++                            ErrorKind::StreamInvalidated,
++                            "Audio session was interrupted",
++                        ),
++                    );
+                 }
+             });
+             if let Some(name) = unsafe { AVAudioSessionInterruptionNotification } {
+@@ -146,7 +161,7 @@
+                         frames.store(depth, Ordering::Relaxed);
+                     }
+                     let notif = unsafe { notif.as_ref() };
+-                    if let Some(err) = route_change_error(notif) {
++                    if let Some(err) = route_change_error(notif, built_at) {
+                         emit_error(&cb, err);
+                     }
+                 }
 diff -ruN a/cpal-0.18.2/src/host/pulseaudio/mod.rs b/cpal-0.18.2/src/host/pulseaudio/mod.rs
 --- a/cpal-0.18.2/src/host/pulseaudio/mod.rs
 +++ b/cpal-0.18.2/src/host/pulseaudio/mod.rs

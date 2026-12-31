@@ -81,5 +81,5 @@ name = "cpal"
 version = "0.18.2"
 sha256 = "6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1"
 licence = "Apache-2.0"
-reason = "PulseAudio: output streams of one connection play beside each other, and a microphone that sends its sound in pieces of more than 10 ms is heard"
+reason = "PulseAudio: output streams of one connection play beside each other, and a microphone that sends its sound in pieces of more than 10 ms is heard. iOS: an output may be opened at 48 kHz on hardware of another rate, plays on with a locked screen, and is only reported as broken when it is"
 omit = [".github", ".gitignore", "Cross.toml", "Dockerfile"]
