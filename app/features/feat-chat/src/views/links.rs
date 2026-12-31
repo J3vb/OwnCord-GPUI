@@ -18,7 +18,9 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity,
     Window, div, img, px,
 };
-use owncord_client::images::{ExternalFailure, ImageFailure, ImageState, PreviewState};
+use owncord_client::images::{
+    ExternalFailure, ImageFailure, ImageSource, ImageState, PreviewState,
+};
 use owncord_client::types::{ImageHash, LinkPreview, LinkPreviewImage, MessageRow, SessionId};
 use owncord_ui::RichText;
 use owncord_ui::kit::{IconName, icon, spinner_of};
@@ -245,9 +247,9 @@ fn site_page(
         CardImage::Side(p) => CardImage::Side(pic(p)),
         CardImage::Wide(p) => CardImage::Wide(pic(p)),
     };
-    if let Some((w, h)) = decode_box(&image, scale)
+    if let Some(size) = decode_box(&image, scale)
         && matches!(
-            Pictures::preview_image(session, url, w, h, cx),
+            Pictures::get(session, ImageSource::preview_image(url), size, cx),
             ImageState::Failed(f) if f != ImageFailure::Unavailable
         )
     {
@@ -396,43 +398,36 @@ fn decode_box(image: &CardImage<Pic>, scale: f32) -> Option<(u32, u32)> {
 fn thumbnail(
     session: SessionId,
     pic: &Pic,
-    (w, h): (u32, u32),
+    size: (u32, u32),
     id: ElementId,
     cx: &mut App,
 ) -> AnyElement {
     let c = Theme::of(cx).colors;
-    let state = match &pic.source {
-        Source::Server(hash) => Pictures::link_card(session, hash, w, h, cx),
-        Source::Page(url) => Pictures::preview_image(session, url, w, h, cx),
-        Source::Url(url) => Pictures::external(session, url, w, h, cx),
+    let source = match &pic.source {
+        Source::Server(hash) => Some(ImageSource::LinkCard(hash.clone())),
+        Source::Page(url) => ImageSource::preview_image(url),
+        Source::Url(url) => ImageSource::external(url),
     };
-    match state {
+    match Pictures::get(session, source.clone(), size, cx) {
         ImageState::Ready(pic) => img(pic)
             .size_full()
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
         ImageState::Loading => div().size_full().bg(c.bg_tertiary).into_any_element(),
-        ImageState::Failed(_) => {
-            let source = pic.source.clone();
-            pressable(div().id(id), cx)
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(c.bg_tertiary)
-                .text_color(c.text_muted)
-                .cursor_pointer()
-                .tooltip(owncord_ui::kit::tooltip(
-                    Text::new(Key::RetryImage).resolve(),
-                ))
-                .on_click(move |_, _, cx| match &source {
-                    Source::Server(hash) => Pictures::retry_link_card(session, hash, w, h, cx),
-                    Source::Page(url) => Pictures::retry_preview_image(session, url, w, h, cx),
-                    Source::Url(url) => Pictures::retry_external(session, url, w, h, cx),
-                })
-                .child(icon(IconName::ImageOff).size(px(20.)))
-                .into_any_element()
-        }
+        ImageState::Failed(_) => pressable(div().id(id), cx)
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(c.bg_tertiary)
+            .text_color(c.text_muted)
+            .cursor_pointer()
+            .tooltip(owncord_ui::kit::tooltip(
+                Text::new(Key::RetryImage).resolve(),
+            ))
+            .on_click(move |_, _, cx| Pictures::retry(session, source.clone(), size, cx))
+            .child(icon(IconName::ImageOff).size(px(20.)))
+            .into_any_element(),
     }
 }
 
