@@ -26,6 +26,8 @@ pub(in crate::videos) struct Decoder {
     size: usize,
     sequences: Vec<Sps>,
     pictures: Vec<Pps>,
+    /// What the parameter set of the last picture says about its colors.
+    colors: Option<Colors>,
 }
 
 fn size(setup: &[u8]) -> Option<usize> {
@@ -50,6 +52,7 @@ impl Decoder {
             size: size(setup).ok_or(VideoError::Corrupt)?,
             sequences: Vec::new(),
             pictures: Vec::new(),
+            colors: None,
         };
         let mut rest = setup.get(23..).unwrap_or_default();
         for _ in 0..setup.get(22).copied().unwrap_or(0) {
@@ -87,7 +90,7 @@ impl Decoder {
         if self.inner.stats.pictures > before
             && let Some(last) = self.inner.dpb().last().filter(|last| last.output_flag)
         {
-            show(&last.pic, self.colors(), take);
+            show(&last.pic, self.colors, take);
         }
         Ok(())
     }
@@ -121,7 +124,7 @@ impl Decoder {
         self.inner.push_nal(piece, None).map_err(failed)
     }
 
-    fn refers(&self, head: &NalHeader, body: &[u8]) -> Result<(), VideoError> {
+    fn refers(&mut self, head: &NalHeader, body: &[u8]) -> Result<(), VideoError> {
         let body = unescape(body);
         let sets = |id| {
             let picture = self.pictures.iter().find(|set| set.id == id)?;
@@ -132,23 +135,24 @@ impl Decoder {
         let slice = parse_slice_header(&mut at, head, &sets, None).map_err(failed)?;
         let (sequence, _) = sets(slice.pps_id).ok_or(VideoError::Corrupt)?;
         let others = slice.st_rps.neg.len() + slice.st_rps.pos.len() + slice.long_term.len();
-        fits(sequence, others as u64)
+        fits(sequence, others as u64)?;
+        self.colors = colors(sequence);
+        Ok(())
     }
+}
 
-    /// What the pictures say about their colors.
-    fn colors(&self) -> Option<Colors> {
-        let vui = self.sequences.last()?.vui.as_ref()?;
-        let known = |number: u8| if number == 0 { 2 } else { number };
-        let (matrix, transfer) = (
-            known(vui.matrix_coeffs),
-            known(vui.transfer_characteristics),
-        );
-        (matrix != 2 || vui.video_full_range_flag).then_some(Colors {
-            matrix,
-            transfer,
-            full: vui.video_full_range_flag,
-        })
-    }
+fn colors(set: &Sps) -> Option<Colors> {
+    let vui = set.vui.as_ref()?;
+    let known = |number: u8| if number == 0 { 2 } else { number };
+    let (matrix, transfer) = (
+        known(vui.matrix_coeffs),
+        known(vui.transfer_characteristics),
+    );
+    (matrix != 2 || vui.video_full_range_flag).then_some(Colors {
+        matrix,
+        transfer,
+        full: vui.video_full_range_flag,
+    })
 }
 
 fn buffers(set: &Sps) -> u64 {
@@ -215,6 +219,11 @@ mod tests {
     /// A sequence parameter set for pictures of this size, that keeps so many
     /// of them.
     fn sequence(width: u32, height: u32, kept: u32) -> Vec<u8> {
+        colored(0, (width, height), kept, None)
+    }
+
+    /// One with this id, and with this transfer in the colors of BT.2020.
+    fn colored(id: u32, (width, height): (u32, u32), kept: u32, transfer: Option<u32>) -> Vec<u8> {
         let mut bits = BitWriter::new();
         // The Main profile, at level 5.1.
         bits.write_bits(1, 8);
@@ -223,7 +232,7 @@ mod tests {
             bits.write_bits(part, 16);
         }
         bits.write_bits(153, 8);
-        for value in [0, 1, width, height] {
+        for value in [id, 1, width, height] {
             bits.write_ue(value);
         }
         bits.write_bit(false);
@@ -236,7 +245,16 @@ mod tests {
         }
         bits.write_bits(0, 4);
         bits.write_ue(0);
-        bits.write_bits(0, 5);
+        bits.write_bits(0, 3);
+        bits.write_bit(transfer.is_some());
+        if let Some(transfer) = transfer {
+            // Only what the signal is: its format, its range, its colors.
+            for (value, len) in [(0b001, 3), (5, 3), (0b01, 2), (9, 8), (transfer, 8), (9, 8)] {
+                bits.write_bits(value, len);
+            }
+            bits.write_bits(0, 7);
+        }
+        bits.write_bit(false);
         bits.rbsp_trailing_bits();
         piece(33, bits)
     }
@@ -315,5 +333,22 @@ mod tests {
             let more = decoder.push(&slice(most + 1));
             assert!(more.is_err(), "{width}");
         }
+    }
+
+    /// Edge case: a file has parameter sets that its pictures do not use.
+    #[test]
+    fn the_colors_are_those_of_the_set_a_picture_uses() {
+        let size = (1920, 1080);
+        let sets = [
+            colored(0, size, 6, Some(18)),
+            colored(1, size, 6, Some(1)),
+            picture(),
+        ];
+        let mut decoder = Decoder::open(&setup(&sets)).unwrap();
+        assert_eq!(decoder.push(&slice(1)), Ok(()));
+        let used = decoder
+            .colors
+            .map(|colors| (colors.matrix, colors.transfer));
+        assert_eq!(used, Some((9, 18)));
     }
 }
