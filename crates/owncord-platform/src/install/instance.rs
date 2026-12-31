@@ -13,14 +13,18 @@
 //! instance start. A third lock is on the data folder (`data.rs`), for
 //! launches that look for the instance in different places.
 
+#[cfg(target_os = "ios")]
+mod alone;
 mod data;
 mod frame;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "ios")))]
 mod unix;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(unix)]
+#[cfg(target_os = "ios")]
+use alone as os;
+#[cfg(all(unix, not(target_os = "ios")))]
 use unix as os;
 #[cfg(windows)]
 use windows as os;

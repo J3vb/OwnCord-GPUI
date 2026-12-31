@@ -1,0 +1,76 @@
+name: iPhone build
+
+# A trial build for the iPhone (D-715): an unsigned .ipa to sideload, and the
+# same code started once in a simulator. Not a release.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ios.yml
+      - packaging/ios/**
+      - scripts/webrtc-toolchain.sh
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+
+jobs:
+  build:
+    name: iPhone build (${{ matrix.kind }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: device
+            target: aarch64-apple-ios
+          - kind: simulator
+            target: aarch64-apple-ios-sim
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      OWNCORD_IOS: ${{ matrix.kind }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: what someone installs by hand holds only what this run compiled.
+      - uses: ./.github/actions/setup
+        with:
+          webrtc: "true"
+      - name: Release build
+        run: |
+          rustup target add "$TARGET"
+          cargo build --locked --release -p owncord-app --bin owncord-native --target "$TARGET"
+      - name: Package
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          packaging/ios/package.sh "$OWNCORD_IOS" "$version" "target/$TARGET/release/owncord-native" "$RUNNER_TEMP/out"
+      - name: Start it in a simulator
+        if: matrix.kind == 'simulator'
+        timeout-minutes: 15
+        run: packaging/ios/try.sh "$RUNNER_TEMP/out/OwnCord.app" "$RUNNER_TEMP/try"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.kind == 'device'
+        with:
+          path: ${{ runner.temp }}/out/*.ipa
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && matrix.kind == 'simulator' }}
+        with:
+          name: iphone-simulator
+          path: ${{ runner.temp }}/try
+          retention-days: 14

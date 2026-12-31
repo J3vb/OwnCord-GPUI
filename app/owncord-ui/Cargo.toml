@@ -15,6 +15,12 @@ gpui-kit.workspace = true
 qrcode.workspace = true
 tracing.workspace = true
 
+# GPUI's own platform for iOS, which gpui-kit does not bring. The version GPUI
+# is built with. The shaders are compiled at the start, so a build needs no
+# Metal compiler.
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_platform_ios = { version = "=0.3.0", features = ["runtime_shaders"] }
+
 [features]
 # GPUI and gpui-kit test helpers for feature crates' interaction tests.
 test-support = ["gpui/test-support", "gpui-kit/test-support"]

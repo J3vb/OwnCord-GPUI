@@ -1,4 +1,4 @@
-// Modified for OwnCord-GPUI (see patches/README.md): the window buttons are 46 px wide.
+// Modified for OwnCord-GPUI (see patches/README.md): the window buttons are 46 px wide, and iOS has none.
 use std::rc::Rc;
 
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
@@ -366,7 +366,7 @@ struct WindowControls {
 
 impl RenderOnce for WindowControls {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if cfg!(target_os = "macos") || cfg!(target_family = "wasm") {
+        if cfg!(any(target_os = "macos", target_os = "ios")) || cfg!(target_family = "wasm") {
             return div().id(self.id).test_support();
         }
 

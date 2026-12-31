@@ -9,6 +9,8 @@ mod calling;
 mod menu_entries;
 mod menu_head;
 mod menu_mark;
+#[cfg(target_os = "ios")]
+mod phone;
 mod short_placeholder;
 mod slider_line;
 mod switch;
@@ -37,6 +39,8 @@ mod paste;
 mod popover;
 
 pub use calling::calling;
+#[cfg(not(target_os = "ios"))]
+use gpui_kit::application as platform_application;
 use menu_entries::{browser_entry, detailed_row, keyed_entry, red_entry, server_entry};
 pub use menu_head::{MenuTile, TileInk};
 pub use menu_mark::MenuMark;
@@ -48,6 +52,8 @@ pub use gpui_kit::base::{FocusTrapElement, Root};
 pub use menu_wrap::MenuWrap;
 pub use over_picture::{on_dark_fill, scrim, scrim_strong};
 pub use paste::Pasting;
+#[cfg(target_os = "ios")]
+use phone::application as platform_application;
 pub use switch::Toggle;
 
 mod menu_slider;
@@ -214,7 +220,7 @@ impl AssetSource for AppAssets {
 
 /// The application with the platform and bundled icons.
 pub fn application() -> gpui::Application {
-    gpui_kit::application().with_assets(AppAssets)
+    platform_application().with_assets(AppAssets)
 }
 
 /// Initialises the kit and installs the default theme (Gunmetal).

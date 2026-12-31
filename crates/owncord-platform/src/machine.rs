@@ -12,6 +12,7 @@ pub mod process;
 pub mod programs;
 pub mod realtime;
 pub mod region;
+pub mod sound_session;
 pub mod stack;
 pub mod system;
 pub mod system_record;

@@ -7,6 +7,10 @@ use std::path::PathBuf;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as os;
+#[cfg(not(any(windows, target_os = "linux")))]
+mod other;
+#[cfg(not(any(windows, target_os = "linux")))]
+use other as os;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

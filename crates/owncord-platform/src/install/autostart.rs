@@ -13,6 +13,10 @@ use linux as os;
 mod windows;
 #[cfg(windows)]
 use windows as os;
+#[cfg(not(any(windows, target_os = "linux")))]
+mod other;
+#[cfg(not(any(windows, target_os = "linux")))]
+use other as os;
 
 /// What the login entry passes along: this start came from the system, not
 /// from the user.

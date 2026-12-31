@@ -246,6 +246,7 @@ impl CpalHost {
         &self,
         direction: Direction,
     ) -> Result<Vec<(DeviceInfo, cpal::Device)>, cpal::Error> {
+        owncord_platform::sound_session::open();
         let (kind, default, all) = match direction {
             Direction::Input => (
                 DeviceKind::AudioInput,

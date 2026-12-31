@@ -141,7 +141,9 @@ pub(crate) fn in_use(window: AnyWindowHandle, cx: &mut App) -> bool {
 /// The window as the OS knows it; `None` under Wayland, which has no ids for
 /// windows.
 pub(crate) fn native(window: &gpui::Window) -> Option<NativeWindow> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::HasWindowHandle;
+    #[cfg(any(windows, target_os = "linux"))]
+    use raw_window_handle::RawWindowHandle;
     // The trait's method: `Window` has an inherent `window_handle` too.
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         #[cfg(windows)]
