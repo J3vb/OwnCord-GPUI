@@ -40,9 +40,9 @@ impl PartFetch for Files {
                     api_code: None,
                 });
             }
-            let file: &[u8] = if id.starts_with("iphone") {
+            let file: &[u8] = if id.starts_with("old") {
                 include_bytes!(
-                    "../../../../../crates/owncord-client/tests/fixtures/videos/hevc.mov"
+                    "../../../../../crates/owncord-client/tests/fixtures/videos/mpeg4.mp4"
                 )
             } else {
                 include_bytes!(
@@ -266,7 +266,7 @@ fn a_video_left_for_another_keeps_its_place(cx: &mut TestAppContext) {
 /// player.
 #[gpui::test]
 fn a_video_of_another_format_offers_the_other_player(cx: &mut TestAppContext) {
-    let (_, mut vcx) = with_videos(cx, &["iphone.mp4"]);
+    let (_, mut vcx) = with_videos(cx, &["old.mp4"]);
     assert!(drawn_soon(&mut vcx, "video-poster-12-0"));
     assert!(vcx.debug_bounds("video-player-12-0").is_none());
 }

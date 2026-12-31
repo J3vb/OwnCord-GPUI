@@ -7,7 +7,7 @@ use rusty_h264_common::bit_reader::{BitReader, OutOfData};
 use rusty_h264_common::nal::{emulation_unprevent, split_annex_b};
 use rusty_h264_decoder::{DecodeError, Decoder as Plain, Decoder16 as Deep};
 
-use super::Decoder;
+use super::{Decoder, pieces};
 use crate::videos::{MAX_PIXELS, VideoError};
 
 const START: [u8; 4] = [0, 0, 0, 1];
@@ -70,14 +70,11 @@ pub(super) fn open(setup: &Arc<[u8]>) -> Result<Decoder, VideoError> {
 
 impl Lengths {
     /// A packet as the decoder takes it.
-    pub(super) fn unit(&mut self, mut data: &[u8]) -> Result<&[u8], VideoError> {
+    pub(super) fn unit(&mut self, data: &[u8]) -> Result<&[u8], VideoError> {
         self.unit.clear();
-        while let Some((len, rest)) = data.split_at_checked(self.size) {
-            let len = len.iter().fold(0, |n, b| n << 8 | usize::from(*b));
-            let (piece, rest) = rest.split_at_checked(len).ok_or(VideoError::Corrupt)?;
+        for piece in pieces(data, self.size) {
             self.unit.extend(START);
-            self.unit.extend(piece);
-            data = rest;
+            self.unit.extend(piece?);
         }
         fits(&self.unit)?;
         Ok(&self.unit)
@@ -86,16 +83,9 @@ impl Lengths {
 
 /// Whether decoding can start with a packet.
 pub(super) fn is_key(setup: &[u8], data: &[u8]) -> bool {
-    let size = size(setup).unwrap_or(4);
-    let mut rest = data;
-    while let Some((len, after)) = rest.split_at_checked(size) {
-        let len = len.iter().fold(0, |n, b| n << 8 | usize::from(*b));
-        if after.first().is_some_and(|first| first & 31 == KEY) {
-            return true;
-        }
-        rest = after.get(len..).unwrap_or_default();
-    }
-    false
+    pieces(data, size(setup).unwrap_or(4))
+        .map_while(Result::ok)
+        .any(|piece| piece.first().is_some_and(|first| first & 31 == KEY))
 }
 
 /// Refuses pictures larger than this client decodes: the decoder itself takes

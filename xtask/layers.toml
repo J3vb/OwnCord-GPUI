@@ -103,6 +103,7 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "symphonia*" = ["owncord-client"]
 "opus-pure" = ["owncord-client"]
 "rusty_h264-decoder" = ["owncord-client"]
+"rusty_h265*" = ["owncord-client"]
 "rusty_vp9" = ["owncord-client"]
 "vp8-decoder" = ["owncord-client"]
 "rav1d-safe" = ["owncord-client"]

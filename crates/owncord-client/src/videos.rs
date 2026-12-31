@@ -3,7 +3,7 @@
 //! [`Poster`] is the first picture and what the file says about itself; a
 //! [`Showing`] plays it.
 //!
-//! H.264, VP8, VP9 and AV1 are decoded in Rust, on threads of their own.
+//! H.264, H.265, VP8, VP9 and AV1 are decoded in Rust, on threads of their own.
 //! Anything else is [`VideoError::Unsupported`]: the app offers the system's
 //! player for it.
 
@@ -14,6 +14,7 @@ mod mp4;
 mod picture;
 mod play;
 mod sound;
+mod tone;
 mod webm;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -44,7 +45,7 @@ const MAX_BLIND: usize = 240;
 const MAX_LEAD: usize = 600;
 
 /// How many pictures may be decoded before one that is shown first: as many
-/// as H.264 lets one wait.
+/// as H.264 and H.265 let one wait.
 const REORDER: usize = 16;
 
 /// Why a video does not play.
@@ -64,6 +65,7 @@ pub enum VideoError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Codec {
     H264(Arc<[u8]>),
+    H265(Arc<[u8]>),
     Vp8,
     Vp9,
     Av1,
@@ -85,11 +87,12 @@ struct SoundFormat {
     channels: u16,
 }
 
-/// How numbers stand for colors: the matrix by its number in ITU-T H.273, and
-/// whether black is 0 (`full`) or 16.
+/// How numbers stand for colors: the matrix and the transfer by their numbers
+/// in ITU-T H.273, and whether black is 0 (`full`) or 16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Colors {
     matrix: u8,
+    transfer: u8,
     full: bool,
 }
 
