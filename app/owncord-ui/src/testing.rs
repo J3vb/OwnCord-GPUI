@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Entity, Pixels, Render, Size, TestAppContext, VisualTestContext, Window, WindowHandle,
+    App, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Pixels, Render, Size, TestAppContext,
+    VisualTestContext, Window, WindowHandle,
 };
 
 use crate::kit::Root;
@@ -36,6 +37,36 @@ pub fn open_window<V: Render>(
     (view, handle, vcx)
 }
 
+/// `key` goes down: again and again while it is held.
+pub fn key_down(vcx: &mut VisualTestContext, key: &'static str) {
+    vcx.simulate_event(KeyDownEvent {
+        keystroke: keystroke(key),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    vcx.run_until_parked();
+}
+
+/// `key` goes up, which is when a button is clicked with it.
+pub fn key_up(vcx: &mut VisualTestContext, key: &'static str) {
+    vcx.simulate_event(KeyUpEvent {
+        keystroke: keystroke(key),
+    });
+    vcx.run_until_parked();
+}
+
+/// `key` is pressed and let go, as on a keyboard. `simulate_keystrokes` only
+/// presses, and types a line break for Enter (G-601).
+pub fn press(vcx: &mut VisualTestContext, key: &'static str) {
+    key_down(vcx, key);
+    key_up(vcx, key);
+}
+
+#[expect(clippy::expect_used, reason = "a test names a key that exists")]
+fn keystroke(key: &'static str) -> Keystroke {
+    Keystroke::parse(key).expect("the name of a key")
+}
+
 /// Runs `turn`, which opens something and closes it again, and fails when the
 /// second and third time leave more views than there were. The first time makes
 /// what stays on purpose. It counts only in a build with `GPUI_LEAK_DETECTION`
@@ -60,9 +91,53 @@ pub fn leaves_nothing_behind(cx: &mut TestAppContext, mut turn: impl FnMut(&mut 
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    use gpui::AppContext as _;
+    use gpui::{AppContext as _, Context, IntoElement, Subscription, px, size};
 
     use super::*;
+    use crate::{FieldEvent, TextField};
+
+    struct Form {
+        field: TextField,
+        heard: Vec<&'static str>,
+        _heard: Subscription,
+    }
+
+    impl Render for Form {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.field.render("field".into())
+        }
+    }
+
+    /// The line break is the test helper's, not the keyboard's (G-601).
+    #[gpui::test]
+    fn enter_as_on_a_keyboard_changes_no_field(cx: &mut TestAppContext) {
+        init(cx);
+        let (form, _, mut vcx) = open_window(cx, size(px(400.), px(200.)), |window, cx| {
+            cx.new(|cx| {
+                let field = TextField::plain(false, window, cx);
+                field.focus(window, cx);
+                let heard = field.subscribe(window, cx, |form: &mut Form, ev, _, _| {
+                    form.heard.push(match ev {
+                        FieldEvent::Changed => "changed",
+                        FieldEvent::Submit => "submit",
+                    });
+                });
+                Form {
+                    field,
+                    heard: Vec::new(),
+                    _heard: heard,
+                }
+            })
+        });
+        vcx.run_until_parked();
+        press(&mut vcx, "enter");
+        form.update(&mut vcx, |f, _| assert_eq!(f.heard, ["submit"]));
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        form.update(&mut vcx, |f, _| {
+            assert_eq!(f.heard, ["submit", "submit", "changed"]);
+        });
+    }
 
     struct Held(Option<Entity<Held>>);
 

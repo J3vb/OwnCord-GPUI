@@ -9,7 +9,7 @@ mod view;
 
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{App, AppContext as _, Context, SharedString, Subscription, Task, WeakEntity, Window};
 pub(super) use owncord_client::device_codes::add_phone::AddPhoneApi;
@@ -17,7 +17,7 @@ use owncord_client::device_codes::add_phone::{
     AddPhoneError, PhoneCode, PhoneNews, PhoneRequestId, PhoneSeen, is_device_number,
 };
 use owncord_client::types::SecretString;
-use owncord_ui::qr::QrCode;
+use owncord_ui::qr::{self, QrCode};
 use owncord_ui::{FieldEvent, Key, Text, TextField};
 
 use super::{AccountPage, Form, Part, Row};
@@ -169,7 +169,7 @@ impl AddPhoneForm {
 
     /// Shows `step`, all of it in sight.
     fn show(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        self.tick = matches!(step, Step::Code { .. }).then(|| Self::count_down(cx));
+        self.tick = matches!(step, Step::Code { .. }).then(|| qr::count_down(cx));
         self.step = step;
         self.problem = None;
         self.number.set_value("", window, cx);
@@ -187,17 +187,6 @@ impl AddPhoneForm {
             .ok();
         });
         cx.notify();
-    }
-
-    fn count_down(cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
-                }
-            }
-        })
     }
 
     fn refuse(&mut self, why: Key, cx: &mut Context<Self>) {

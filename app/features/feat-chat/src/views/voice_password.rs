@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _,
 };
 use owncord_client::types::SecretString;
@@ -16,7 +16,7 @@ use owncord_viewmodel::{PasswordProblem, VoiceCall};
 
 use super::shell::ServerShell;
 use crate::ChatActions;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, field_label, frame, help, present};
 
 /// The server's longest channel password; a longer one is wrong for sure.
 const MAX_PASSWORD_CHARS: usize = 64;
@@ -131,15 +131,7 @@ impl Render for VoicePasswordDialog {
                 &t,
                 Text::new(Key::VoicePasswordHelp).arg("channel", name),
             ))
-            .child(
-                div()
-                    .mt(t.space.s2)
-                    .mb(t.space.s2)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::VoicePasswordField).resolve().to_uppercase()),
-            )
+            .child(field_label(&t, Key::VoicePasswordField, None).mt(t.space.s2))
             .child(
                 div()
                     .debug_selector(|| "voice-password-field".into())

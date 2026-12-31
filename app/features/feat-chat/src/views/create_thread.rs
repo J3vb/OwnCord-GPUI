@@ -8,8 +8,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
@@ -27,7 +27,9 @@ use super::messages::author_names;
 use super::plain::{lines, named};
 use super::shell::ServerShell;
 use crate::ChatActions;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present, window_closed};
+use owncord_ui::dialog::{
+    buttons, close_later, error_line, field_label, frame, help, present, window_closed,
+};
 
 /// The default name for a thread started on `content`: the first line of its
 /// text with words in it, cut to fit. A name is read by everyone, so it has
@@ -264,14 +266,7 @@ impl Render for CreateThreadDialog {
         let window = self.window;
         frame(&t, Text::new(Key::ThreadCreateTitle))
             .debug_selector(|| "create-thread".into())
-            .child(
-                div()
-                    .mb(t.space.s2)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::ThreadNameLabel).resolve().to_uppercase()),
-            )
+            .child(field_label(&t, Key::ThreadNameLabel, None))
             .child(
                 div()
                     .debug_selector(|| "create-thread-field".into())

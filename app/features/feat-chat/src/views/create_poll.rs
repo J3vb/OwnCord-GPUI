@@ -10,16 +10,16 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
-    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
     ActionOutcome, ClientMessageId, MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS,
     MAX_POLL_QUESTION_CHARS, MIN_POLL_ANSWERS, PollAction, PollDraft,
 };
 use owncord_ui::components::{emoji_or_text, label_text};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, field_label, frame, present};
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
@@ -435,15 +435,7 @@ impl Render for CreatePollDialog {
             || (self.answers.iter()).any(|a| !a.field.value(cx).trim().is_empty());
         let shown = problem.filter(|_| typed).map(problem_text);
         let error = self.error.or(shown);
-        let heading = |key: Key| {
-            div()
-                .mt(t.space.s4)
-                .mb(t.space.s2)
-                .text_size(t.text.xs)
-                .font_weight(FontWeight::BOLD)
-                .text_color(t.colors.text_muted)
-                .child(Text::new(key).resolve().to_uppercase())
-        };
+        let heading = |key: Key| field_label(&t, key, None).mt(t.space.s4);
         let rows: Vec<_> = (self.answers.iter().enumerate())
             .map(|(n, a)| self.answer_row(n, a, window, cx))
             .collect();

@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{FakeKeys, click, open, open_now, open_tab};
+use common::{FakeKeys, click, open, open_now, open_tab, press};
 use std::rc::Rc;
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
@@ -276,14 +276,7 @@ fn change_works_from_the_keyboard(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(!keys.picking.get());
-    let enter = gpui::Keystroke::parse("enter").unwrap();
-    vcx.simulate_event(gpui::KeyDownEvent {
-        keystroke: enter.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    vcx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
-    vcx.run_until_parked();
+    press(&mut vcx, "enter");
     assert!(keys.picking.get());
 }
 

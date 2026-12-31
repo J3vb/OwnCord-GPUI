@@ -123,6 +123,7 @@ mod tests {
     use gpui::{AppContext as _, Context, Render, TestAppContext, size};
 
     use super::*;
+    use crate::testing::press;
 
     struct Page {
         said: Rc<RefCell<Vec<bool>>>,
@@ -158,14 +159,7 @@ mod tests {
         said.borrow_mut().clear();
         vcx.update(|window, cx| window.focus_next(cx));
         vcx.run_until_parked();
-        let keystroke = gpui::Keystroke::parse("space").unwrap();
-        vcx.simulate_event(gpui::KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        vcx.simulate_event(gpui::KeyUpEvent { keystroke });
-        vcx.run_until_parked();
+        press(&mut vcx, "space");
         vcx.simulate_keystrokes("left right");
         let pressed = said.borrow().clone();
         (clicked, pressed)

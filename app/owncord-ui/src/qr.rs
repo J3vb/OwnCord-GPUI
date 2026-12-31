@@ -5,9 +5,9 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, Styled as _, StyledText, canvas, div, fill, point,
-    px, relative, size, white,
+    App, Bounds, Context, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, Styled as _, StyledText, Task, canvas, div, fill,
+    point, px, relative, size, white,
 };
 use qrcode::{Color, QrCode as Encoded};
 
@@ -93,6 +93,19 @@ impl QrCode {
         .size(side)
         .line_height(relative(1.))
     }
+}
+
+/// Draws the view again each second, for the time left of a code, as long as
+/// the task is held.
+pub fn count_down<V: 'static>(cx: &mut Context<V>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                return;
+            }
+        }
+    })
 }
 
 /// The white card of a sign-in code, `side` wide: the code, or nothing yet.

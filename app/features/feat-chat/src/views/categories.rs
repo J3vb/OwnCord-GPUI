@@ -9,12 +9,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, FontWeight, IntoElement, ParentElement as _,
-    Render, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AnyWindowHandle, App, AppContext as _, Context, IntoElement, ParentElement as _, Render,
+    WeakEntity, Window, prelude::FluentBuilder as _,
 };
 use owncord_client::ChannelError;
 use owncord_client::types::{CategoryId, ChannelOp, SessionId};
-use owncord_ui::dialog::{buttons, card, closable_title, close_later, error_line, tell_if_closed};
+use owncord_ui::dialog::{
+    buttons, card, closable_title, close_later, error_line, field_label, tell_if_closed,
+};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ConfirmDialog, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
@@ -282,14 +284,7 @@ impl Render for CategoryDialog {
         });
         card(&t)
             .child(head)
-            .child(
-                div()
-                    .mb(t.space.s2)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::CategoryName).resolve().to_uppercase()),
-            )
+            .child(field_label(&t, Key::CategoryName, None))
             .child(self.field.render("category-name-input".into()))
             .when_some(self.error.clone(), |d, (e, _)| {
                 d.child(error_line(&t, "category-name-error", e))

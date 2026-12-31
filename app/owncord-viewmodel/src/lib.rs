@@ -115,8 +115,8 @@ pub use time::formats::{ClockCycle, DateOrder, TimeFormats};
 pub use time::server::{parse_server_time, server_date, server_time_label};
 pub use time::told::told_times;
 pub use time::{
-    DayLabel, RelUnit, TimeLabel, local_time, log_time, now_unix, now_unix_ms, parse_rfc3339,
-    relative, today, until_tomorrow,
+    DayLabel, RelUnit, TimeLabel, clock, local_time, log_time, now_unix, now_unix_ms,
+    parse_rfc3339, relative, today, until_tomorrow,
 };
 
 pub use call::channel::{
