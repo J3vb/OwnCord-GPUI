@@ -2,26 +2,24 @@
 //! user can resize it, `super::dm_resize`) above the bottom bar with the conversation's header, the same message list and composer
 //! the main pane uses, and the typing line. One popup at a time.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Styled as _, Subscription, Window, div, px,
 };
-use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::IconName;
-use owncord_ui::message_row::RowLook;
-use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
+use owncord_ui::{Button, Key, MessageList, Text, Theme};
 use owncord_viewmodel::DraftKey;
 
 use super::call_panel::{HeaderCall, call_header_button};
-use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
+use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::direct::DirectDock;
 use super::dm_heading::DmHeading;
 use super::message_box::MessageBox;
-use super::messages::{Revealed, RowContext, row_renderer, start_view};
 use super::opened_focus::focus_opened;
+use super::upload_tray::Pane;
 
 /// The open conversation of the popup.
 pub(crate) struct PopupWindow {
@@ -30,8 +28,8 @@ pub(crate) struct PopupWindow {
     pub(crate) list: Entity<MessageList>,
     pub(crate) pane: Entity<Conversation>,
     _reading: Subscription,
-    _events: Subscription,
-    _media: Vec<Subscription>,
+    _reply: Subscription,
+    _refused: Subscription,
 }
 
 /// A button of the popup's header.
@@ -124,74 +122,13 @@ impl DirectDock {
             }
             return;
         };
-        let entity = self
-            .models
-            .update(cx, |m, cx| m.window(WindowKey(channel), cx));
-        let line = NewLine::default();
-        let look: Rc<Cell<RowLook>> = Rc::default();
-        let render_row = row_renderer(RowContext {
-            today: Rc::clone(&self.today),
-            models: self.models.clone(),
-            shell: self.shell.clone(),
-            revealed: Revealed::default(),
-            names: Rc::clone(&self.names),
-            line: Rc::clone(&line),
-            clock: super::rich::RelativeClock::default(),
-            session,
-            look: Rc::clone(&look),
-            quotes: Default::default(),
-            plans: Default::default(),
-            window: entity.clone(),
-            pressed_link: Rc::default(),
-        });
-        let padding = Theme::of(cx).space.s3;
-        let models = self.models.clone();
-        let list = cx.new(|cx| {
-            let mut l = MessageList::new(entity.clone(), render_row, cx);
-            l.follow_density(look, false, cx);
-            l.set_bottom_padding(padding, cx);
-            l.set_start_view(Rc::new(start_view(models, channel)), cx);
-            l
-        });
-        let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
-            this.on_list(session, channel, *ev, cx);
-        });
-        // A picture that finished loading, a download's progress or a
-        // playing clip redraws the rows on screen.
-        let redraw = list.downgrade();
-        // The server refused a DM, or took one again.
-        let mut media = vec![cx.observe_in(&entity, window, |this, _, window, cx| {
-            let target = this.popup.as_ref().map(|o| (o.session, o.channel));
-            if this.posting.moved(&this.models, target, cx) {
-                this.update_placeholder(window, cx);
-                cx.notify();
-            }
-        })];
-        if let Some(tick) = owncord_services::Pictures::tick(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&tick, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&jobs, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        media.extend(owncord_services::Clips::follow_rows(
-            &list,
-            (session, channel),
-            cx,
-        ));
         let pane = {
             let parts = ConversationParts {
                 models: self.models.clone(),
                 chat: Rc::clone(&self.chat),
                 session,
                 channel,
-                list: list.clone(),
-                line,
+                pane: Pane::Dm,
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today),
                 shell: self.shell.clone(),
@@ -203,48 +140,31 @@ impl DirectDock {
             this.set_dm_at_bottom(*on, cx);
         });
         self.set_dm_at_bottom(pane.read(cx).reading(), cx);
-        media.extend(owncord_services::uploads::follow_rows(&list, cx));
+        let list = pane.read(cx).list().clone();
         let reply = super::cached::follow_reply(&self.message_box, list.entity_id(), cx);
-        media.push(reply);
+        // The server refused a DM, or took one again.
+        let rows = list.read(cx).window().clone();
+        let refused = cx.observe_in(&rows, window, |this, _, window, cx| {
+            let target = this.popup.as_ref().map(|o| (o.session, o.channel));
+            if this.posting.moved(&this.models, target, cx) {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }
+        });
         self.popup = Some(PopupWindow {
             session,
             channel,
             list,
             pane,
             _reading: reading,
-            _events: events,
-            _media: media,
+            _reply: reply,
+            _refused: refused,
         });
         let key = DraftKey { session, channel };
         self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
         self.own_typing.put(&draft);
         focus_opened(&self.tray, &self.models, &self.overlay, window, cx);
-    }
-
-    /// Turns the list's paging asks into client commands, and keeps the
-    /// navigator's read-state flag.
-    fn on_list(
-        &mut self,
-        session: SessionId,
-        channel: ChannelId,
-        ev: MessageListEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let w = WindowKey(channel);
-        match ev {
-            MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
-            MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
-            MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            MessageListEvent::Jumped { message, landing } => {
-                let done = self
-                    .shell
-                    .update(cx, |s, cx| s.jumped(channel, message, landing, cx));
-                drop(done);
-            }
-            // The conversation's own view follows the rest.
-            _ => {}
-        }
     }
 
     fn set_dm_at_bottom(&self, at: bool, cx: &mut Context<Self>) {

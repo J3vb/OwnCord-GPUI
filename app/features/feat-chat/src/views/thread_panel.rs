@@ -59,8 +59,8 @@ struct OpenThread {
     /// Whether the starter of somebody blocked shows all the same.
     shown_again: ShownAgain,
     _reading: Subscription,
-    _events: Subscription,
-    _media: Vec<Subscription>,
+    _reply: Subscription,
+    _starter: Option<Subscription>,
 }
 
 type StarterOpen = Rc<RefCell<Opened>>;

@@ -20,10 +20,9 @@ use owncord_client::types::{
 
 /// How long a jumped-to message stays highlighted.
 const JUMP_FLASH: Duration = Duration::from_millis(1500);
-use owncord_ui::message_row::RowLook;
 use owncord_ui::{
-    ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
-    RowFocus, Text, TextField, Theme, Toast, ToastKind,
+    ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, OverlayHost, RowFocus, Text,
+    TextField, Theme, Toast, ToastKind,
 };
 use owncord_viewmodel::{
     Date, DraftKey, GonePlace, Route, Side, TabItem, ViewModels, today, until_tomorrow,
@@ -33,7 +32,7 @@ use super::cached::CachedColumn;
 use super::call_card::may_join;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::message_box::MessageBox;
-use super::messages::{Names, Revealed};
+use super::messages::Names;
 use super::opened_focus::{focus_opened, focus_shell};
 use super::own_status::OwnStatus;
 use super::own_typing::OwnTyping;
@@ -55,8 +54,7 @@ pub(crate) struct OpenWindow {
     /// The list with its NEW line, bar and buttons.
     pub(crate) pane: Entity<Conversation>,
     _reading: Subscription,
-    _events: Subscription,
-    _media: Vec<Subscription>,
+    _refused: Subscription,
 }
 
 /// How much of the layout a window width keeps (`docs/design/UI-10.md`).
@@ -868,74 +866,16 @@ impl ServerShell {
             }
             return;
         };
-        let entity = self
-            .models
-            .update(cx, |m, cx| m.window(WindowKey(channel), cx));
         self.today = today(self.models.read(cx).tz());
         self.today_cell.set(self.today);
         NameIndex::renew(&self.names, self.models.read(cx), cx);
-        let line = super::conversation::NewLine::default();
-        let look: Rc<Cell<RowLook>> = Rc::default();
-        let render_row = super::messages::row_renderer(super::messages::RowContext {
-            today: Rc::clone(&self.today_cell),
-            window: entity.clone(),
-            models: self.models.clone(),
-            shell: cx.entity().downgrade(),
-            revealed: Revealed::default(),
-            names: Rc::clone(&self.names),
-            line: Rc::clone(&line),
-            clock: super::rich::RelativeClock::default(),
-            session,
-            pressed_link: Rc::default(),
-            look: Rc::clone(&look),
-            quotes: Default::default(),
-            plans: Default::default(),
-        });
-        let padding = Theme::of(cx).space.s4;
-        let models = self.models.clone();
-        let list = cx.new(|cx| {
-            let mut l = MessageList::new(entity.clone(), render_row, cx);
-            l.follow_density(look, true, cx);
-            l.set_bottom_padding(padding, cx);
-            l.set_start_view(Rc::new(super::messages::start_view(models, channel)), cx);
-            l
-        });
-        let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
-            this.on_list(channel, *ev, cx);
-        });
-        // A picture that finished loading, a download's progress or a
-        // playing clip redraws the rows on screen.
-        let redraw = list.downgrade();
-        // The server refused a DM, or took one again.
-        let mut media = vec![cx.observe_in(&entity, window, |this, _, window, cx| {
-            let target = this.open.as_ref().map(|o| (o.session, o.channel));
-            if this.posting.moved(&this.models, target, cx) {
-                this.update_placeholder(window, cx);
-                cx.notify();
-            }
-        })];
-        if let Some(tick) = owncord_services::Pictures::tick(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&tick, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&jobs, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        let clips = owncord_services::Clips::follow_rows(&list, (session, channel), cx);
-        media.extend(clips);
         let pane = {
             let parts = ConversationParts {
                 models: self.models.clone(),
                 chat: Rc::clone(&self.chat),
                 session,
                 channel,
-                list: list.clone(),
-                line,
+                pane: Pane::Main,
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today_cell),
                 shell: cx.weak_entity(),
@@ -947,15 +887,23 @@ impl ServerShell {
             this.set_main_at_bottom(*on, cx);
         });
         self.set_main_at_bottom(pane.read(cx).reading(), cx);
-        media.extend(owncord_services::uploads::follow_rows(&list, cx));
+        let list = pane.read(cx).list().clone();
+        // The server refused a DM, or took one again.
+        let rows = list.read(cx).window().clone();
+        let refused = cx.observe_in(&rows, window, |this, _, window, cx| {
+            let target = this.open.as_ref().map(|o| (o.session, o.channel));
+            if this.posting.moved(&this.models, target, cx) {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }
+        });
         self.open = Some(OpenWindow {
             session,
             channel,
             list,
             pane,
             _reading: reading,
-            _events: events,
-            _media: media,
+            _refused: refused,
         });
         let key = DraftKey { session, channel };
         self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
@@ -970,26 +918,6 @@ impl ServerShell {
     /// what happens here by itself leaves the focus there.
     pub(crate) fn under_settings(&self, cx: &App) -> bool {
         self.models.read(cx).navigator.read(cx).settings().is_some()
-    }
-
-    /// Turns the list's paging asks into client commands, and ends the
-    /// flash of a jump.
-    fn on_list(&mut self, channel: ChannelId, ev: MessageListEvent, cx: &mut Context<Self>) {
-        if let MessageListEvent::Jumped { message, landing } = ev {
-            self.jumped(channel, message, landing, cx);
-            return;
-        }
-        let Some(session) = self.session(cx) else {
-            return;
-        };
-        let w = WindowKey(channel);
-        match ev {
-            MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
-            MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
-            MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            // The conversation's own view follows the rest.
-            _ => {}
-        }
     }
 
     /// A list answered a jump. A message it does not show is not marked, so
