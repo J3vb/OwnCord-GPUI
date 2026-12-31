@@ -8,7 +8,7 @@ use owncord_client::types::{ChannelRow, DeltaKind};
 use super::stickers::{open_stickers, set};
 use super::*;
 
-const NOT_ALLOWED: &str = "You don't have permission to send messages here.";
+const NOT_ALLOWED: &str = "You don't have permission to send messages here";
 
 fn placeholder(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
     vcx.read_entity(shell, |s, cx| s.composer().placeholder(cx).to_string())
@@ -97,7 +97,7 @@ fn a_sticker_in_slow_mode_says_how_long_to_wait(cx: &mut TestAppContext) {
     open_stickers(&mut vcx);
     click(&mut vcx, "pick-sticker-0");
     let said = line(&shell, &mut vcx).expect("said");
-    assert!(said.starts_with("Slow mode: wait "), "{said}");
+    assert_eq!(said, "Slow mode — wait before sending again");
     assert!(sent.stickers.borrow().is_empty());
     assert_eq!(composer_text(&shell, &mut vcx), "typed");
 
@@ -117,11 +117,11 @@ fn a_refused_sticker_does_not_speak_of_a_text(cx: &mut TestAppContext) {
     open_stickers(&mut vcx);
     click(&mut vcx, "pick-sticker-0");
     let sticker = line(&shell, &mut vcx).expect("said");
-    assert!(!sticker.contains("text"), "{sticker}");
+    assert_eq!(sticker, "Failed to send");
     vcx.simulate_input("hi");
     vcx.simulate_keystrokes("enter");
     let text = line(&shell, &mut vcx).expect("said");
-    assert!(text.contains("Your text"), "{text}");
+    assert_eq!(text, "Failed to send");
 }
 
 /// A message with files that is not taken comes back whole: the mention, the

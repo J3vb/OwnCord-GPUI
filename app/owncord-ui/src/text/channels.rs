@@ -24,7 +24,7 @@ keys! {
     /// A page is on its way.
     ThreadsLoading = "Loading…";
     /// A page did not come.
-    ThreadsFailed = "Couldn't load threads.";
+    ThreadsFailed = "Couldn't load threads";
     /// Asks for that page again.
     ThreadsRetry = "Retry";
     /// The next page of the same group.
@@ -48,7 +48,7 @@ keys! {
     /// Over the choice of the order.
     MediaSort = "Sort";
     /// Over the months.
-    MediaMonth = "Month";
+    MediaMonth = "Jump to a month";
     /// Files from everyone.
     MediaAnyone = "Anyone";
     /// The search over the people who may have posted them.
@@ -94,7 +94,7 @@ keys! {
     /// A hide time: a week.
     ThreadHideWeek = "1 week";
     /// The thread menu's Unfollow in the sidebar.
-    ThreadUnfollow = "Unfollow thread";
+    ThreadUnfollow = "Unfollow Thread";
     /// The rest of a channel's followed threads: `{n}` more.
     ThreadMoreFollowed = "{n} more";
     /// Folds that rest again.
@@ -117,7 +117,7 @@ keys! {
     ThreadDeleteBody =
         "\u{201c}{name}\u{201d} and all of its messages will be deleted. This can't be undone.";
     /// Its button.
-    ThreadDeleteConfirm = "Delete thread";
+    ThreadDeleteConfirm = "Delete Thread";
     /// In place of the composer of a locked thread.
     ThreadComposerLocked = "Thread locked";
     /// Above the composer of an archived thread.
@@ -129,21 +129,25 @@ keys! {
     /// "Resize thread panel" (the handle on its left edge).
     ThreadResize = "Resize thread panel";
     /// Why a thread change did not go through.
-    ThreadEditForbidden = "You can't change this thread.";
+    ThreadEditForbidden = "You can't change this thread's settings";
     /// The thread is gone.
-    ThreadEditGone = "This thread no longer exists.";
+    ThreadEditGone = "This thread no longer exists";
     /// Anything else.
-    ThreadEditFailed = "Couldn't change the thread. It is as it was. Try again.";
+    ThreadEditFailed = "Couldn't save the thread settings";
     /// The thread is locked.
-    ThreadEditLocked = "This thread is locked, so its settings can't be changed.";
+    ThreadEditLocked = "This thread is locked, so its settings can't be changed";
     /// A change of tags the server does not take.
-    ThreadEditBadTags = "Check the tags, then try again.";
+    ThreadEditBadTags = "Check the tags, then try again";
     /// A pin card's Unpin.
     PinsUnpin = "Unpin message";
     /// A pinned message's Jump button.
     PinsJump = "Jump to message";
     /// The thread panel's Follow button (UI-31).
     ThreadFollow = "Follow";
+    /// On the button of a thread the user does not follow.
+    ThreadFollowHint = "Follow this thread to see it in the sidebar";
+    /// On the button of a thread the user follows.
+    ThreadUnfollowHint = "Unfollow this thread";
     /// The same button while the viewer follows the thread.
     ThreadFollowing = "Following";
     /// The thread panel's close button.
@@ -169,37 +173,37 @@ keys! {
     /// A thread's last message: "{n} d ago".
     ThreadAgoDays = "{n} d ago";
     /// The thread composer's placeholder.
-    ThreadPlaceholder = "Message {name}";
+    ThreadPlaceholder = "Reply in thread";
     /// The message menu's Create thread (UI-31).
     MenuCreateThread = "Create Thread";
     /// The Create Thread dialog's title.
-    ThreadCreateTitle = "Create thread";
+    ThreadCreateTitle = "Create Thread";
     /// The dialog's name field label.
     ThreadNameLabel = "Thread name";
     /// The dialog's help line: whose message the thread starts from.
     ThreadCreateHint = "Starts from {name}'s message. {max} characters max.";
     /// The dialog's main button.
-    ThreadCreateSubmit = "Create thread";
+    ThreadCreateSubmit = "Create Thread";
     /// The dialog with no usable name.
-    ThreadNameRequired = "Give the thread a name (up to {max} characters).";
+    ThreadNameRequired = "Give the thread a name (up to {max} characters)";
     /// Create refused: no right to start one here.
-    ThreadCreateForbidden = "You can't start a thread here.";
+    ThreadCreateForbidden = "You can't start a thread here";
     /// Create refused: the message is gone.
-    ThreadCreateGone = "That message is no longer available.";
+    ThreadCreateGone = "That message is no longer available";
     /// Create refused: too many.
-    ThreadCreateRateLimited = "You're creating threads too fast. Try again in a few minutes.";
+    ThreadCreateRateLimited = "You're creating threads too fast. Try again in a few minutes";
     /// Create refused: the name.
-    ThreadCreateBadRequest = "Check the thread name, then try again.";
+    ThreadCreateBadRequest = "Check the thread name, then try again";
     /// Create refused: the viewer is timed out.
-    ThreadCreateTimedOut = "You're timed out.";
+    ThreadCreateTimedOut = "You're timed out";
     /// No answer came.
-    ThreadCreateUnconfirmed = "No answer from the server. Check your connection and try again.";
+    ThreadCreateUnconfirmed = "No answer from the server. Check your connection and try again";
     /// Any other refusal.
-    ThreadCreateFailed = "Couldn't create the thread. Try again.";
+    ThreadCreateFailed = "Couldn't create the thread";
     /// The pins panel with no pins.
     PinsEmpty = "This channel doesn't have any pinned messages… yet!";
     /// The pins panel when the read failed.
-    PinsLoadFailed = "Couldn't load the pinned messages.";
+    PinsLoadFailed = "Failed to load pinned messages";
     /// A channel row's type: "Text".
     KindText = "Text";
     /// A channel row's type: "Voice".
@@ -216,9 +220,9 @@ keys! {
     /// The channel menu's last entry in developer mode.
     MenuCopyChannelId = "Copy Channel ID";
     /// The channel menu's entry that reads the channel.
-    MenuMarkRead = "Mark as read";
+    MenuMarkRead = "Mark as Read";
     /// The channel menu's entry that pins the channel in the sidebar.
-    MenuPinToTop = "Pin to top";
+    MenuPinToTop = "Pin to Top";
     /// The channel menu's entry that takes it out of the pinned group.
     MenuUnpinFromTop = "Unpin";
     /// A channel pin the server did not take.
@@ -230,31 +234,35 @@ keys! {
     /// The sidebar's heading over the pinned channels.
     PinnedGroup = "Pinned";
     /// The channel menu's entry that opens the mute lengths.
-    MenuMute = "Mute channel";
+    MenuMute = "Mute Channel";
     /// The channel menu's entry that ends a mute.
-    MenuUnmute = "Unmute channel";
+    MenuUnmute = "Unmute Channel";
     /// Opens the window that deletes the channel's newest messages.
-    MenuPurge = "Purge messages…";
+    MenuPurge = "Purge Messages…";
     /// A mute length: `{count}` minutes.
-    MenuMuteMinutes = "For {count} minutes";
+    MenuMuteMinutes = "For {count} Minutes";
     /// A mute length: one hour.
-    MenuMuteHour = "For 1 hour";
+    MenuMuteHour = "For 1 Hour";
     /// A mute length: `{count}` hours.
-    MenuMuteHours = "For {count} hours";
+    MenuMuteHours = "For {count} Hours";
     /// A mute without an end.
-    MenuMuteForever = "Until I turn it off";
+    MenuMuteForever = "Until I turn it back on";
+    /// Beside Unmute, today.
+    MenuMutedUntil = "Muted until {time}";
+    /// Beside Unmute, another day.
+    MenuMutedUntilDate = "Muted until {date}, {time}";
     /// The channel menu's entry that opens its notification levels.
-    MenuNotifySettings = "Notification settings";
+    MenuNotifySettings = "Notification Settings";
     /// The channel follows the server; `{level}` is what that gives.
-    MenuNotifyDefault = "Use server default ({level})";
+    MenuNotifyDefault = "Use Server Default ({level})";
     /// The category menu's entry that reads its channels.
-    MenuMarkCategoryRead = "Mark category as read";
+    MenuMarkCategoryRead = "Mark Category as Read";
     /// The category menu's entry that unfolds it.
-    MenuExpandCategory = "Expand category";
+    MenuExpandCategory = "Expand Category";
     /// The category menu's entry that folds it.
-    MenuCollapseCategory = "Collapse category";
+    MenuCollapseCategory = "Collapse Category";
     /// The category menu's entry that folds every category.
-    MenuCollapseAll = "Collapse all categories";
+    MenuCollapseAll = "Collapse All Categories";
     /// The category menu's entry that unfolds every category.
     MenuExpandAll = "Expand all categories";
     /// The message menu's Pin message.

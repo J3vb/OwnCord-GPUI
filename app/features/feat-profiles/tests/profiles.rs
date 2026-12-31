@@ -667,11 +667,7 @@ fn a_note_lost_at_closing_is_told(cx: &mut TestAppContext) {
     b.vcx.run_until_parked();
     let told = b.vcx.update(|_, cx| owncord_ui::toast::shown(cx));
     assert_eq!(told.len(), 1);
-    assert!(
-        told[0]
-            .message
-            .starts_with("Couldn't save your note about ")
-    );
+    assert_eq!(told[0].message, "Note not saved");
 }
 
 /// "for 23 min" goes on while the card stands there.
@@ -757,7 +753,7 @@ fn a_person_in_voice_is_moderated_there_too(cx: &mut TestAppContext) {
     b.vcx.update(|_, cx| set_people_chat(chat, cx));
     b.vcx.update(|window, cx| {
         let menu = person_menu(person(2), cx);
-        let mute = menu.iter().find(|i| i.label() == "Server mute").unwrap();
+        let mute = menu.iter().find(|i| i.label() == "Server Mute").unwrap();
         mute.activate(window, cx);
     });
     assert_eq!(b.asked(), [Asked::Mute(person(2))]);
@@ -765,7 +761,7 @@ fn a_person_in_voice_is_moderated_there_too(cx: &mut TestAppContext) {
     b.fake.moderator.set(true);
     b.vcx.update(|_, cx| {
         let menu = person_menu(person(2), cx);
-        let at = menu.iter().position(|i| i.label() == "Server mute");
+        let at = menu.iter().position(|i| i.label() == "Server Mute");
         let at = at.unwrap();
         assert!(menu[at - 1].is_separator() && menu[at + 1].is_separator());
     });

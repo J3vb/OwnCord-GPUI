@@ -16,7 +16,7 @@ use crate::channel_icon::ChannelIcon;
 use crate::kit::{IconName, icon, mention_pill};
 use crate::row_focus::RowHandle;
 use crate::server_marks::Ground;
-use crate::text::{Text, UserText};
+use crate::text::{Key, Text, UserText};
 use crate::theme::{Colors, Theme};
 
 /// A category header in the channel tree.
@@ -303,6 +303,21 @@ fn unread_dot(left: f32, c: &Colors) -> Div {
         .child(dot)
 }
 
+/// How often the user was mentioned, which the pointer spells out.
+fn mentions(count: u32, cx: &App) -> impl IntoElement + use<> {
+    let says = if count == 1 {
+        Key::CountMentionOne
+    } else {
+        Key::CountMentions
+    };
+    let says = Text::new(says).arg("n", count.to_string());
+    div()
+        .id("channel-mentions")
+        .flex_none()
+        .tooltip(crate::kit::tooltip(says.resolve()))
+        .child(mention_pill(count, cx))
+}
+
 impl RenderOnce for ChannelRowView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
@@ -386,9 +401,7 @@ impl RenderOnce for ChannelRowView {
             )
             .child(name)
             .children(self.trailing)
-            .when(self.mentions > 0, |d| {
-                d.child(mention_pill(self.mentions, cx))
-            })
+            .children((self.mentions > 0).then(|| mentions(self.mentions, cx)))
             .when_some(self.hint, |d, text| d.tooltip(crate::kit::tooltip(text)))
             .when_some(self.focus, |d, focus| focus.on(d, cx))
             .when_some(self.on_click, |d, f| d.on_click(move |_, w, cx| f(w, cx)));

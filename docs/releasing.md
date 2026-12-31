@@ -35,7 +35,8 @@ is started for the first time. Updates are not affected.
 ## Each release
 
 1. A PR to `main` with the new `version` in `Cargo.toml` and a section
-   `## v1.2.0` in `CHANGELOG.md`.
+   `## v1.2.0` in `CHANGELOG.md`. The draft shows that section, and so does the
+   app once the version is offered (D-712).
 2. On that commit of `main`, run the workflows Perf, Voice interop, Nightly and
    Fuzz by hand, without changing their inputs, and wait until all pass. CI ran there by
    itself; when a later commit cancelled that run, use "Re-run all jobs" on it.

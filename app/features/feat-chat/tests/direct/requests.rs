@@ -430,7 +430,9 @@ fn the_tab_says_where_its_list_stands(cx: &mut TestAppContext) {
     r.set_inbox(InboxState::Failed);
     assert_eq!(
         r.lines().0.as_deref(),
-        Some("Couldn't load message requests. They load again when you reconnect.")
+        Some(
+            "Message requests couldn't be loaded. Try again, or they load again when you reconnect."
+        )
     );
     assert!(!r.drawn("requests-empty"));
     r.click("requests-retry");

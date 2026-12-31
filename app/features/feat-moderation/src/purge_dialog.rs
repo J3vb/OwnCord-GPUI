@@ -126,7 +126,10 @@ impl PurgeDialog {
                         _ => (ToastKind::Success, Key::ModPurged),
                     };
                     let said = Text::new(key).arg("count", gone.to_string());
-                    (kind, said.arg("channel", name))
+                    (
+                        kind,
+                        said.arg("channel", name.trim_start_matches('#').to_owned()),
+                    )
                 }
                 Err(e) => (ToastKind::Error, Text::new(refused(e))),
             };

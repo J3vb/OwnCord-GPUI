@@ -409,7 +409,7 @@ fn status_entry(
                 Button::icon(
                     SharedString::from(format!("status-times-{name}")),
                     glyph,
-                    Text::new(Key::StatusTimes),
+                    Text::new(Key::StatusTimes).arg("status", status_name(status)),
                 )
                 .small()
                 .on_click(move |_, cx| {

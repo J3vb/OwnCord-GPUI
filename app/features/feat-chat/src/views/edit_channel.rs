@@ -56,7 +56,7 @@ enum Password {
 }
 
 impl MenuSource {
-    /// "Edit channel" for `channel`; none without the right to manage
+    /// "Edit Channel" for `channel`; none without the right to manage
     /// channels.
     pub(super) fn edit_channel_item(&self, channel: ChannelId, cx: &App) -> Option<MenuItem> {
         let m = self.models.read(cx);

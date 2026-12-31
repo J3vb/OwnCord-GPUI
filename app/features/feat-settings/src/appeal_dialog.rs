@@ -13,7 +13,9 @@ use owncord_ui::dialog::{
     buttons, close_later, error_line, frame, help, present_form, tell_if_closed,
 };
 use owncord_ui::moderation_words::{appeal_refused, plain_line};
-use owncord_ui::{ComposerEditor, ComposerEvent, KeptAs, Key, OverlayHost, Text, Theme};
+use owncord_ui::{
+    ComposerEditor, ComposerEvent, KeptAs, Key, OverlayHost, Text, Theme, Toast, ToastKind,
+};
 
 /// Sends the appeal's text.
 pub(crate) type Send = Box<dyn Fn(String, &mut App) -> Task<Result<(), ModerationError>>>;
@@ -112,6 +114,8 @@ impl AppealDialog {
             cx.update(|cx| {
                 if why.is_none() {
                     kept.take(cx);
+                    let sent = Text::new(Key::StandAppealSent);
+                    Toast::new(ToastKind::Success, sent).show(cx);
                 }
                 tell_if_closed(&told, why.map(Text::new), cx);
             });
@@ -145,6 +149,7 @@ impl Render for AppealDialog {
                     .debug_selector(|| "appeal-body".into())
                     .child(self.body.render_area("appeal-body-field".into())),
             )
+            .child(help(&t, Text::new(Key::StandAppealBodyHint)))
             .children(
                 self.error
                     .map(|key| error_line(&t, "appeal-error", Text::new(key))),

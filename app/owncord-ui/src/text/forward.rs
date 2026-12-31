@@ -28,31 +28,33 @@ keys! {
     /// A target whose turn is still to come.
     ForwardWaiting = "Waiting";
     /// A target being sent to.
-    ForwardSending = "Sending\u{2026}";
+    ForwardSending = "Sending…";
     /// A target that has it.
     ForwardSent = "Sent";
     /// A target that has the message but not the user's own text.
-    ForwardNoteFailed = "Forwarded, but your message wasn't sent. {reason}";
+    ForwardNoteFailed = "Forwarded, but your message wasn't sent: {reason}";
+    /// It did not arrive at one place.
+    ForwardFailed = "Failed: {reason}";
+    /// Not every place got it; the first that failed.
+    ForwardPartial = "Forwarded to {sent} of {total} — {name} failed: {reason}";
     /// After all of them have it.
-    ForwardToastOne = "Message forwarded";
-    /// After all of them have it.
-    ForwardToast = "Message forwarded to {n} places";
+    ForwardToast = "Forwarded to {n}";
     /// Why: no permission.
-    ForwardForbidden = "You can't post there.";
+    ForwardForbidden = "You can't post there";
     /// Why: the message is gone.
-    ForwardGone = "The message is no longer available.";
+    ForwardGone = "The message is no longer available";
     /// Why: too many at once.
-    ForwardRateLimited = "Too many forwards. Wait a moment.";
+    ForwardRateLimited = "Too many forwards, wait a moment";
     /// Why: slow mode.
-    ForwardSlowMode = "Slow mode is on there.";
+    ForwardSlowMode = "Slow mode is on. Try again in a moment";
     /// Why: the user is timed out.
-    ForwardTimedOut = "You're timed out.";
+    ForwardTimedOut = "You're timed out";
     /// Why: its files are gone.
-    ForwardFilesGone = "Its files are no longer available.";
+    ForwardFilesGone = "Its files are no longer available";
     /// Why: no answer came; the same message is never posted twice.
-    ForwardUnconfirmed = "No answer from the server. You can safely try again.";
+    ForwardUnconfirmed = "Delivery not confirmed, retrying is safe";
     /// Why: anything else.
-    ForwardOther = "That did not work. Try again.";
+    ForwardOther = "Couldn't forward";
     /// Over a forwarded message.
     Forwarded = "Forwarded";
     /// Beside where it comes from: shows the original.

@@ -23,7 +23,7 @@ impl ModerationCenter {
         self.keys.begin_in(self.rows.list());
         let q = queue.read(cx);
         let rows = match q.rows() {
-            Load::Loading => return said(Key::ModLoading, None, cx),
+            Load::Loading => return said(S::LIST_LOADING, None, cx),
             Load::Failed => return list_failed(queue, cx),
             Load::Ready(rows) => rows,
         };

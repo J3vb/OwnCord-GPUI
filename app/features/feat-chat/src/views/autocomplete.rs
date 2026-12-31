@@ -33,6 +33,10 @@ use super::message_box::MessageBox;
 use super::messages::EMOJI_DECODE;
 use super::role_color::role_color;
 
+mod words;
+
+use self::words::{command_hint, user_detail};
+
 /// Most loaded messages whose authors rank first in the mention list.
 const RECENT_AUTHORS: usize = 50;
 
@@ -355,17 +359,6 @@ pub(crate) fn kind_label(kind: ChannelKind) -> (IconName, Key) {
     }
 }
 
-/// What a command does, in one line.
-fn command_hint(command: SlashCommand) -> Key {
-    match command {
-        SlashCommand::Shrug => Key::SlashShrug,
-        SlashCommand::Tableflip => Key::SlashTableflip,
-        SlashCommand::Unflip => Key::SlashUnflip,
-        SlashCommand::Spoiler => Key::SlashSpoiler,
-        SlashCommand::Me => Key::SlashMe,
-    }
-}
-
 /// The list above the composer, `None` while closed. `rows` is the most
 /// height its rows take, and `room` the most it has with its hint line.
 pub(super) fn autocomplete_list(
@@ -421,7 +414,7 @@ pub(super) fn autocomplete_list(
                         avatar.into_any_element(),
                         label.to_string().into(),
                         c.text_normal,
-                        Some(format!("@{token}").into()),
+                        user_detail(label, token, member, members.roles()),
                     )
                 }
                 Item::Mention(MentionSuggestion::Role { id, name }) => {
@@ -506,7 +499,7 @@ pub(super) fn autocomplete_list(
                         .into_any_element(),
                     format!(":{code}:").into(),
                     c.text_normal,
-                    None,
+                    Some(Text::new(Key::AcServerEmoji).resolve()),
                 ),
             };
         let picked = ix == list.pick;

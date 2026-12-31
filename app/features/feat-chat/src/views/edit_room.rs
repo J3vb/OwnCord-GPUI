@@ -1,4 +1,4 @@
-//! "Edit room" (UI-114): the owner of a temporary voice room changes its
+//! "Edit Room" (UI-114): the owner of a temporary voice room changes its
 //! name and its user limit. Everything else about the room follows the
 //! channel it was made from. Ported from J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/channels/editRoomDialog.ts`.
@@ -17,7 +17,7 @@ use super::channel_menu::MenuSource;
 use super::refused::{channel_change, keep_changed};
 
 impl MenuSource {
-    /// "Edit room" for the user's own temporary room `channel`.
+    /// "Edit Room" for the user's own temporary room `channel`.
     pub(super) fn edit_room_item(&self, channel: ChannelId, cx: &App) -> Option<MenuItem> {
         let m = self.models.read(cx);
         let row = m.channel(self.session, channel)?;
@@ -197,7 +197,7 @@ impl Render for EditRoom {
             .child(buttons(
                 &t,
                 "edit-room",
-                Text::new(Key::ChannelSave),
+                Text::new(Key::ChannelSave.or_busy(self.busy, Key::BusySaving)),
                 true,
                 self.busy,
                 move |_, cx| {

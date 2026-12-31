@@ -265,7 +265,7 @@ pub(super) fn search_button(
         .text_color(c.text_muted)
         .cursor_pointer()
         .on_click(cx.listener(|this, _, window, cx| this.open_search(Anchor::Top, window, cx)))
-        .child(super::dm_bar::probe(shell.search_top.clone()))
+        .child(super::probes::probe(shell.search_top.clone()))
         .child(icon(IconName::Search).size(px(14.)).flex_none())
         .when(!folded, |d| {
             d.child(div().min_w_0().truncate().child(label))

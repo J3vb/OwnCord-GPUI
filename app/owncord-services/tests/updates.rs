@@ -76,6 +76,7 @@ fn offer(version: &str) -> Offer {
     Offer {
         version: Version::parse(version).unwrap(),
         notes_url: String::new(),
+        notes: String::new(),
         required: false,
         package: Some(Package {
             url: String::new(),

@@ -14,7 +14,7 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use switch::SoundSwitch;
+pub use switch::{SoundGroup, SoundSwitch};
 
 /// The rate of the samples [`Playback::render`] makes.
 pub const SAMPLE_RATE: u32 = 48_000;

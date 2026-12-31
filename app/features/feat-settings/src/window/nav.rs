@@ -71,7 +71,7 @@ impl SettingsWindow {
                                         this.profile.update(cx, |p, cx| p.open_editor(window, cx));
                                     }
                                 }))
-                                .child(Text::new(Key::EditProfile).resolve()),
+                                .child(Text::new(Key::SettingsEditProfile).resolve()),
                         )
                     }),
             )

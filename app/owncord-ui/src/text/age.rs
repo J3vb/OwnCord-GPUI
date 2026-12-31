@@ -14,18 +14,17 @@ keys! {
     /// The button that agrees.
     AgeView = "View channel";
     /// The same button while the server is being asked.
-    AgeSaving = "Saving your choice\u{2026}";
+    AgeSaving = "Saving your choice…";
     /// The button that declines.
     AgeBack = "Go back";
     /// The server did not take the choice.
-    AgeFailed =
-        "Couldn't save your choice, so the channel stays hidden. Check your connection and try again.";
+    AgeFailed = "Your choice could not be saved, so the channel stays hidden. Check your connection and try again.";
     /// The line above the messages of a channel the viewer agreed to.
     AgeAgreed = "Age-restricted channel. You agreed to view its content.";
     /// Its button.
     AgeWithdraw = "Withdraw consent";
     /// The server did not take the withdrawal.
-    AgeWithdrawFailed = "Couldn't withdraw your consent, so the channel stays open. Try again.";
+    AgeWithdrawFailed = "Consent could not be withdrawn. Try again.";
     /// The mark on such a channel's row in the sidebar.
     AgeMark = "Age-restricted channel";
 }

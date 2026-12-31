@@ -44,11 +44,18 @@ fn music_of(user: UserId) -> SoundSource {
     }
 }
 
+/// What this system lacks to give one app's sound.
+pub(crate) const UNSUPPORTED: Key = if cfg!(windows) {
+    Key::MusicWindowsOld
+} else {
+    Key::MusicNoServer
+};
+
 /// The words for why no music is shared.
 pub fn problem_text(problem: SoundShareProblem) -> Text {
     Text::new(match problem {
         SoundShareProblem::AppGone => Key::MusicGone,
-        SoundShareProblem::Unsupported => Key::MusicUnsupported,
+        SoundShareProblem::Unsupported => UNSUPPORTED,
         SoundShareProblem::NotAllowed => Key::MusicNotAllowed,
         _ => Key::MusicFailed,
     })

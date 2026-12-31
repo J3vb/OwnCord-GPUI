@@ -14,7 +14,7 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::voice::call_name;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
-use super::{NARROW, SharePicker, TABS, Tab, name};
+use super::{LOW, NARROW, SharePicker, TABS, Tab, name};
 use crate::share::{
     RATES, Segment, ShareChoice, modes, problem_text, qualities, rate_text, segments, words,
 };
@@ -249,7 +249,7 @@ impl SharePicker {
             })
     }
 
-    fn choices(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn choices(&self, low: bool, cx: &mut Context<Self>) -> gpui::Div {
         let t = *Theme::of(cx);
         let c = t.colors;
         let choice = self.choice;
@@ -318,11 +318,7 @@ impl SharePicker {
                             .text_size(t.text.sm)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(c.text_normal)
-                            .child(words(if self.asks.is_some() {
-                                Key::ShareAllSound
-                            } else {
-                                Key::ShareItsSound
-                            }))
+                            .child(words(Key::ShareAllSound))
                             .child(
                                 div().debug_selector(|| "share-sound".into()).child(
                                     Toggle::new("share-sound", choice.sound)
@@ -331,9 +327,22 @@ impl SharePicker {
                             ),
                     ),
             )
+            .when(!low, |d| {
+                let hint = if self.asks.is_some() {
+                    Key::ShareAllSoundHint
+                } else {
+                    Key::ShareListedSoundHint
+                };
+                d.child(
+                    div()
+                        .text_size(t.text.xs)
+                        .text_color(c.text_muted)
+                        .child(words(hint)),
+                )
+            })
     }
 
-    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn footer(&self, low: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let changing = self.instead.is_some();
@@ -357,7 +366,7 @@ impl SharePicker {
                     .min_w_0()
                     .text_size(t.text.sm)
                     .text_color(c.text_muted)
-                    .when(!changing, |d| d.child(words(Key::ShareDefaults))),
+                    .when(!changing && !low, |d| d.child(words(Key::ShareDefaults))),
             )
             .child(
                 div().debug_selector(|| "share-cancel".into()).child(
@@ -387,7 +396,7 @@ impl Render for SharePicker {
         let c = t.colors;
         let room = window.viewport_size() - size(px(32.), px(32.));
         let changing = self.instead.is_some();
-        let choices = (!changing).then(|| self.choices(cx));
+        let choices = (!changing).then(|| self.choices(room.height < px(LOW), cx));
         let narrow = room.width < px(NARROW);
         let asks = self.asks.is_some();
         let body = if asks {
@@ -450,6 +459,6 @@ impl Render for SharePicker {
             .shadow_lg()
             .child(self.header(cx))
             .child(body.flex_1().min_h_0().flex())
-            .child(self.footer(cx))
+            .child(self.footer(room.height < px(LOW), cx))
     }
 }

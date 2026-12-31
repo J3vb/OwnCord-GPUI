@@ -32,25 +32,23 @@ keys! {
     /// A key that waits for the user's trust.
     ShieldBlocked = "Blocked: this key is new and not trusted yet. Click to review.";
     /// No key, or one that does not check out.
-    ShieldUnverified = "Blocked: this person's key is missing or damaged.";
+    ShieldUnverified = "Blocked — unverified: this participant's key is missing or its signature is invalid. Click to review";
     /// The saved keys are not readable.
-    ShieldUnknown =
-        "Couldn't check who this is, because the saved keys can't be read or added to. They are blocked until that works again.";
+    ShieldUnknown = "Could not check this participant's identity — key storage is unavailable, so they are blocked for E2EE until it recovers";
     /// The dialog with a person's keys (UI-67): `{name}`.
     TrustedKeysTitle = "Keys you trust for {name}";
     /// Its explanation: `{name}`.
-    TrustedKeysHelp =
-        "Compare the number with what {name} sees for themselves, in person or by phone.";
+    TrustedKeysHelp = "One key per device. Compare the safety number with {name}, in person or over another app, to confirm it is them.";
     /// The key used in the call.
     TrustedKeysInCall = "In this call";
     /// The key used in the call, not confirmed.
-    TrustedKeysInCallChanged = "In this call · changed, not confirmed";
+    TrustedKeysInCallChanged = "In this call \u{b7} key changed, not yet confirmed";
     /// A key not used in the call.
     TrustedKeysOlder = "Older key";
     /// Confirms a key.
-    TrustedKeysConfirm = "Confirm";
+    TrustedKeysConfirm = "Confirm this key";
     /// Forgets a key.
-    TrustedKeysForget = "Forget";
+    TrustedKeysForget = "Forget this key";
     /// No keys: `{name}`.
     TrustedKeysNone = "No saved keys for {name} yet.";
     /// The keys could not be read.
@@ -64,8 +62,10 @@ keys! {
         "Couldn't save your change to the keys. It works now, but you are asked again after a restart.";
     /// Closes the dialog.
     TrustedKeysDone = "Done";
+    /// Under the list.
+    TrustedKeysFootnote = "A device that comes back with a forgotten key shows as \u{201c}Key changed, not yet confirmed\u{201d} again. The key in this call can't be forgotten.";
     /// The warning about a blocked person.
-    IdentityTitle = "Identity not verified";
+    IdentityTitle = "Identity Not Verified";
     /// What it means.
     IdentityHelp =
         "This person is blocked from the encrypted call: they use a key you haven't seen before, and there is no room for another. This can be a new device, but it can also mean that someone changed their key. Compare the number with them, in person or by phone, before you trust it.";
@@ -73,14 +73,13 @@ keys! {
     IdentityNote =
         "Trusting adds this key and forgets an old one, an unconfirmed one first. You can forget other keys from their shield.";
     /// The person's row.
-    IdentityPerson = "Person";
+    IdentityPerson = "Participant";
     /// The new key's row.
     IdentityNewKey = "New key";
     /// Trusts the key.
-    IdentityTrust = "Trust this key";
+    IdentityTrust = "Trust this key as well";
     /// Trusting failed.
-    IdentityTrustFailed =
-        "Couldn't save the new security key, so this person stays blocked. Try again.";
+    IdentityTrustFailed = "Couldn't save the new security key — the participant stays blocked. Try again.";
     /// Somebody in the call has a key that is not trusted: `{name}`.
     VoicePeerBlocked =
         "{name} uses a new key you haven't trusted yet. They may still hear you in this call, so review the key before you say anything private.";

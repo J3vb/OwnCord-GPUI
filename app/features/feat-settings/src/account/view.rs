@@ -264,7 +264,11 @@ impl AccountPage {
         }
         let kit = match &self.kit {
             Load::Unavailable => None,
-            Load::Failed => Some((unknown(true), Key::PrivacyRetry, false)),
+            Load::Failed => Some((
+                (State::Warn, text(Key::AccountKitLoadFailed)),
+                Key::PrivacyRetry,
+                false,
+            )),
             Load::Ready(kit) if kit.enrolled => Some((
                 (State::Ok, text(Key::AccountKitReady)),
                 Key::AccountKitReplace,
@@ -298,6 +302,13 @@ impl AccountPage {
             action: Key::AccountPasswordChange,
             next: false,
         });
+        lines.push(self.devices_line(cx));
+        lines.extend(self.phones.as_ref().map(|_| Line::add_phone()));
+        lines
+    }
+
+    /// How many devices are signed in, and whether one of them is new.
+    fn devices_line(&self, cx: &Cx) -> Line {
         let (state, result) = match &self.devices {
             Load::Ready(list) if list.len() == 1 => (State::Ok, text(Key::AccountSignedInOne)),
             Load::Ready(list) => (
@@ -307,7 +318,7 @@ impl AccountPage {
                     .resolve(),
             ),
             Load::Failed | Load::Unavailable => (State::Warn, text(Key::AccountSignedInFailed)),
-            _ => unknown(false),
+            _ => (State::Unknown, text(Key::AccountSecurityLoading)),
         };
         let new = self.new_devices(cx).len();
         let (state, result) = match new {
@@ -320,16 +331,14 @@ impl AccountPage {
                     .resolve(),
             ),
         };
-        lines.push(Line {
+        Line {
             row: Row::Devices,
             title: Key::AccountSignedInTitle,
             state,
             result,
             action: Key::AccountTwoFactorManage,
             next: false,
-        });
-        lines.extend(self.phones.as_ref().map(|_| Line::add_phone()));
-        lines
+        }
     }
 
     /// "2 recommended steps" or "All set", once it is known.
@@ -502,7 +511,7 @@ impl AccountPage {
     /// a step to go back to.
     fn send_row(&self, label: Key, kind: ButtonKind, cancel: bool, cx: &mut Cx) -> AnyElement {
         let me = cx.entity().downgrade();
-        let send = Button::new("account-send", kind, Text::new(label))
+        let send = Button::new("account-send", kind, Text::new(self.send_label(label)))
             .loading(self.busy)
             .disabled(self.busy)
             .on_click(move |window, cx| {
@@ -742,10 +751,10 @@ impl AccountPage {
             Copy::Codes => "account-copy",
         };
         let copied = self.copied == Some(what);
-        let label = if copied {
-            Key::AccountSecurityCopied
-        } else {
-            label
+        let label = match what {
+            _ if !copied => label,
+            Copy::Key => Key::AccountSecurityCopied,
+            Copy::Codes => Key::AccountSecretCopied,
         };
         self.plain_button(
             name.into(),

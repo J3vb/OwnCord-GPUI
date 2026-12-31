@@ -107,7 +107,7 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     let label = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| view.read(cx).device_label(DeviceKind::AudioInput))
     };
-    assert_eq!(label(&mut vcx), "System default");
+    assert_eq!(label(&mut vcx), "Default");
 
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| {
@@ -124,12 +124,12 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     // nothing to the user, so it never shows.
     let kind = DeviceKind::AudioInput;
     fake.store.pick_device(kind, "gone", "").unwrap();
-    assert_eq!(label(&mut vcx), "Your device (not connected)");
+    assert_eq!(label(&mut vcx), "Your device (disconnected)");
 
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| v.pick_device(DeviceKind::AudioInput, "", cx));
     });
-    assert_eq!(label(&mut vcx), "System default");
+    assert_eq!(label(&mut vcx), "Default");
 }
 
 #[gpui::test]
@@ -506,10 +506,10 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
 fn the_permission_row_follows_what_the_system_says(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::Notifications);
-    assert!(
-        vcx.debug_bounds("settings-permission").is_none(),
-        "a system without the switch has no row"
-    );
+    // Windows answers after a moment; the other systems never say it.
+    let row = vcx.debug_bounds("settings-permission");
+    assert_eq!(row.is_none(), cfg!(windows));
+    assert!(vcx.debug_bounds("settings-permission-allow").is_none());
 
     // Blocked in the system's settings while the window stood behind them.
     fake.allowed.set(Some(false));
@@ -573,6 +573,29 @@ fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppC
     press(&mut vcx, "space");
     assert_eq!(fake.played.borrow().len(), 4);
     assert_eq!(fake.stopped.borrow().len(), 3);
+}
+
+/// A main switch leaves the choices under it as they are, and the arrows
+/// play either way.
+#[gpui::test]
+fn the_main_switch_of_a_group_of_sounds_leaves_its_tiles_alone(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    for (switch, key) in [
+        ("settings-sounds_messages-off", registry::SOUNDS_MESSAGES),
+        ("settings-sounds_calls-off", registry::SOUNDS_CALLS),
+        ("settings-sounds_voice-off", registry::SOUNDS_VOICE),
+    ] {
+        click(&mut vcx, switch);
+        assert_eq!(fake.store.get(key), Some(SettingValue::Bool(false)));
+    }
+    assert!(!fake.store.is_set(registry::SOUND_RING));
+
+    click(&mut vcx, "settings-sound_ring-play");
+    assert_eq!(*fake.played.borrow(), vec![AppSound::Ring]);
+    click(&mut vcx, "settings-sound_ring");
+    let ring = fake.store.get(registry::SOUND_RING);
+    assert_eq!(ring, Some(SettingValue::Bool(false)), "still to be picked");
 }
 
 #[gpui::test]
@@ -1152,7 +1175,7 @@ fn the_level_bar_follows_the_microphone_while_its_page_shows(cx: &mut TestAppCon
     fake.level.set(level(-55., false));
     tick(&mut vcx, 1_000);
     assert!(vcx.debug_bounds("mic-level-sent").is_none());
-    assert!(vcx.debug_bounds("mic-hint").is_none());
+    bounds(&mut vcx, "mic-hint");
     fake.level.set(None);
     tick(&mut vcx, 1_500);
     assert!(vcx.debug_bounds("mic-level-held").is_none());

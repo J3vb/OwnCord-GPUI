@@ -1,16 +1,22 @@
-//! Checks every text against the rules for words (D-548).
+//! Checks our own texts against the rules for words (D-548), and that a text
+//! writes a name as it stands on screen. Every other text is the current
+//! client's, which `cargo xtask check-words` compares letter by letter
+//! (D-713).
+
+use std::collections::BTreeSet;
 
 use super::{
-    Key, age, calls, channels, composer, connect, device_sign_in, diagnostics, dms, forums,
+    Key, age, busy, calls, channels, composer, connect, device_sign_in, diagnostics, dms, forums,
     forward, games, invites, keybinds, manage, media, members, messages, moderation, music, people,
-    polls, profile, report, search, servers, settings, share, shell, songs, standing, streamer,
-    themes, updates, video, voice, voice_keys_trust, voice_messages, watching,
+    polls, profile, report, search, servers, settings, share, shell, songs, sounds, standing,
+    streamer, themes, updates, video, voice, voice_keys_trust, voice_messages, watching,
 };
 
 /// Every text, by area. An area that is missing here is unused code to
 /// clippy, so it does not go unnoticed.
 const AREAS: &[&[Key]] = &[
     age::ALL,
+    busy::ALL,
     calls::ALL,
     channels::ALL,
     composer::ALL,
@@ -39,6 +45,7 @@ const AREAS: &[&[Key]] = &[
     share::ALL,
     shell::ALL,
     songs::ALL,
+    sounds::ALL,
     standing::ALL,
     streamer::ALL,
     themes::ALL,
@@ -91,7 +98,6 @@ const LONG_NAMES: &[&str] = &[
 /// button, a switch) and what they name. The name is written as it stands
 /// there, so a new name there has to come here too.
 const SAYS: &[(Key, &[Key])] = &[
-    (Key::AddPhoneNotYours, &[Key::AddPhoneRefuse]),
     (Key::QrSignInSteps, &[Key::Settings, Key::TabAccount]),
     (Key::AccountSecurityOthersStay, &[Key::AccountSignedInTitle]),
     (Key::CallStageHint, &[Key::CallStage]),
@@ -100,17 +106,9 @@ const SAYS: &[(Key, &[Key])] = &[
         &[Key::CertCurrent, Key::CertReject],
     ),
     (Key::DeleteShiftTip, &[Key::ActionDelete]),
-    (
-        Key::DiagMicrophoneFailed,
-        &[Key::Settings, Key::TabVoiceVideo],
-    ),
-    (
-        Key::DiagMicrophoneSilent,
-        &[Key::Settings, Key::TabVoiceVideo],
-    ),
-    (Key::EventLogDesc, &[Key::HelpCopy]),
+    (Key::DiagMicrophoneFailed, &[Key::TabVoiceVideo]),
+    (Key::DiagMicrophoneSilent, &[Key::TabVoiceVideo]),
     (Key::ForumEmptyHint, &[Key::ForumNewPost]),
-    (Key::GraphicsCardFailed, &[Key::GraphicsCardAuto]),
     (Key::GraphicsCardMissing, &[Key::GraphicsCardAuto]),
     (Key::HelpFolderFailed, &[Key::HelpSave]),
     (
@@ -130,12 +128,11 @@ const SAYS: &[(Key, &[Key])] = &[
         Key::ReportUnconfirmed,
         &[Key::StandReports, Key::Settings, Key::TabPrivacySafety],
     ),
-    (Key::ServersAutoLoginOff, &[Key::ServersAutoLogin]),
-    (Key::ServersAutoLoginOn, &[Key::ServersAutoLogin]),
+    (Key::StandAppealSent, &[Key::StandHistory]),
     (Key::ShareDefaults, &[Key::Settings]),
     (
         Key::ShareSetQualityDesc,
-        &[Key::ShareMedium, Key::ShareHigh, Key::ShareSource],
+        &[Key::ShareMedium, Key::ShareHigh],
     ),
     (Key::StickerNoneHint, &[Key::PickerStickers]),
     (Key::TalkNotWorking, &[Key::Settings, Key::TabKeybinds]),
@@ -144,154 +141,6 @@ const SAYS: &[(Key, &[Key])] = &[
     (Key::YourPlayersDesc, &[Key::GameShow]),
     (Key::VoiceInputFailed, &[Key::Settings, Key::TabVoiceVideo]),
     (Key::VoiceOutputFailed, &[Key::Settings, Key::TabVoiceVideo]),
-];
-
-/// Texts that are, letter by letter, those of the current client, which has
-/// other habits than these rules (D-597).
-const AS_THERE: &[Key] = &[
-    Key::ForumFailed,
-    Key::ForumNewPost,
-    Key::ModRetry,
-    Key::ModEnforceHint,
-    Key::ChannelSlowLater,
-    Key::CopyUserId,
-    Key::DmShowMembers,
-    Key::DmShowProfile,
-    Key::EditProfile,
-    Key::QrSignInNumberHint,
-    Key::CertFirstUseDescription,
-    Key::CertFirstUseAccept,
-    Key::CertMismatchHeading,
-    Key::CertMismatchDescription,
-    Key::CertFirstUseTitle,
-    Key::CertMismatchTitle,
-    Key::CertMismatchAccept,
-    Key::BrandTagline,
-    Key::ServersAddRow,
-    Key::DeckChecking,
-    Key::ProfileBannerColour,
-    Key::AppearanceAccent,
-    Key::AppearanceAccentDesc,
-    Key::AppearanceDensityDesc,
-    Key::GameLooking,
-    Key::GameNoPrograms,
-    Key::GamePickDesc,
-    Key::AccessTextSizeDesc,
-    Key::SettingsSuppressEveryoneDesc,
-    Key::ImagesLinkPreviewDesc,
-    Key::ImagesResetDesc,
-    Key::ThemeSystem,
-    Key::LaunchAtLoginDesc,
-    Key::StreamerOnObsDesc,
-    Key::ImagesAnimateDesc,
-    Key::ImagesAnimateEmojiDesc,
-    Key::ImagesSendGifsDesc,
-    Key::ImagesEmojiButtonDesc,
-    Key::ImagesStickerButtonDesc,
-    Key::ImagesGifButtonDesc,
-    Key::AccessSaturationDesc,
-    Key::ImagesStickerButton,
-    Key::ImagesPollButton,
-    Key::ImagesPollButtonDesc,
-    Key::DeveloperModeDesc,
-    Key::LaunchAtLoginFailed,
-    Key::AccessColours,
-    Key::AccessRoleColours,
-    Key::AccessRoleColoursDesc,
-    Key::StartMinimized,
-    Key::EmojiSearch,
-    Key::PinsTitle,
-    Key::CallCardAcceptWord,
-    Key::CallCardDeclineWord,
-    Key::CallCardDirect,
-    Key::CallTileYou,
-    Key::CallTileScreen,
-    Key::CallCardGroup,
-    Key::CallNoAnswerNow,
-    Key::CallViewPeople,
-    Key::CallViewStrip,
-    Key::HeaderSearch,
-    Key::SearchLoadingMore,
-    Key::SearchMessagesPlaceholder,
-    Key::SearchSearching,
-    Key::MemberForceLogout,
-    Key::KeybindsGlobalHint,
-    Key::KeybindsGlobalUnsupported,
-    Key::KeybindsNeedsModifier,
-    Key::KeybindsPortalFailed,
-    Key::KeybindsPortalUnnamed,
-    Key::KeybindsPortalWaiting,
-    Key::KeybindsPressFunctionKey,
-    Key::KeybindsPressKey,
-    Key::KeybindsTalkHint,
-    Key::KeybindsTalkPortalHint,
-    Key::KeybindsTalkUnsupported,
-    Key::KeybindsUsedByTalk,
-    Key::MenuCopyChannelId,
-    Key::MenuAddReaction,
-    Key::MenuCopyId,
-    Key::MenuCopyMessageLink,
-    Key::MenuCopyText,
-    Key::MenuCreateThread,
-    Key::MenuDelete,
-    Key::MenuEdit,
-    Key::MenuMarkUnread,
-    Key::MenuPin,
-    Key::MenuReportMessage,
-    Key::MenuUnpin,
-    Key::PersonCopyId,
-    Key::MemberListToggle,
-    Key::MemberRemoveTimeout,
-    Key::MemberTimeout10m,
-    Key::MemberTimeout1d,
-    Key::MemberTimeout1h,
-    Key::MemberTimeout1w,
-    Key::MemberTimeout5m,
-    Key::MemberTimeout60s,
-    Key::MenuAddReaction,
-    Key::MenuCopyChannelId,
-    Key::MenuCopyId,
-    Key::MenuCopyMessageLink,
-    Key::MenuCopyText,
-    Key::MenuCreateThread,
-    Key::MenuDelete,
-    Key::MenuEdit,
-    Key::MenuMarkUnread,
-    Key::MenuPin,
-    Key::MenuReportMessage,
-    Key::MenuUnpin,
-    Key::ModNicknameItem,
-    Key::PersonCopyId,
-    Key::PersonMemberSince,
-    Key::PictureCopy,
-    Key::PictureCopyLink,
-    Key::PictureOpenLink,
-    Key::PictureSave,
-    Key::MicBufferDesc,
-    Key::MicSoftSpeechDesc,
-    Key::MicGrant,
-    Key::MicRequesting,
-    Key::MicStillBlocked,
-    Key::VoiceRoomNearLimit,
-    Key::VoiceRoomNoLimit,
-    Key::VoiceRoomUnnamed,
-    Key::MicTestFailed,
-    Key::RoomAfkHint,
-    Key::RoomCreateHint,
-    Key::RoomTempHint,
-    Key::ServerModeration,
-    Key::ShareCrisp,
-    Key::ShareGameDesc,
-    Key::ShareMusicDesc,
-    Key::ShareSetWindowsPicker,
-    Key::ShareSetWindowsPickerDesc,
-    Key::ShareSmooth,
-    Key::StatusDnd,
-    Key::VideoFormatUnknown,
-    Key::VoiceConnected,
-    Key::VoicePanelNoise,
-    Key::YourGamesDesc,
-    Key::YourPlayersDesc,
 ];
 
 /// Short marks, date patterns and formats that are capitals only.
@@ -335,10 +184,21 @@ const AMERICAN: &[&str] = &[
     "behavior", "canceled", "anymore",
 ];
 
-/// The texts that break a rule, each with its key.
+/// The keys whose text the current client has nothing for: the groups `own`
+/// of the list, which stand at its end with a key on each line.
+fn own() -> BTreeSet<&'static str> {
+    let list = include_str!("../../../../xtask/words/list.toml");
+    let (_, groups) = list.split_once("[[own]]").unwrap();
+    let key = |line: &'static str| line.trim().strip_prefix('"')?.strip_suffix("\",");
+    groups.lines().filter_map(key).collect()
+}
+
+/// Our own texts that break a rule, each with its key.
 fn breaking(rule: impl Fn(Key, &str) -> bool) -> Vec<String> {
-    (AREAS.iter().flat_map(|area| area.iter()))
-        .filter(|key| !AS_THERE.contains(key) && rule(**key, key.english))
+    let own = own();
+    let all = AREAS.iter().flat_map(|area| area.iter());
+    assert!(own.len() > 100, "the list was not read");
+    all.filter(|key| own.contains(&*format!("{key:?}")) && rule(**key, key.english))
         .map(|key| format!("{key:?}: {}", key.english))
         .collect()
 }
@@ -380,20 +240,24 @@ fn capital_inside(text: &str) -> bool {
     false
 }
 
+/// Every text, not only our own.
+#[test]
+fn a_name_in_a_sentence_is_the_one_on_screen() {
+    let pairs = SAYS
+        .iter()
+        .flat_map(|(key, names)| names.iter().map(move |name| (key, name)));
+    let wrong: Vec<_> = pairs
+        .filter(|(key, name)| !key.english.contains(name.english))
+        .map(|(key, name)| format!("{key:?} does not say {:?}", name.english))
+        .collect();
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
 #[test]
 fn only_the_first_word_has_a_capital() {
     let wrong = breaking(|key, text| capital_inside(&plain(key, text)));
     assert_eq!(wrong, Vec::<String>::new());
 
-    for (key, names) in SAYS {
-        for name in *names {
-            assert!(
-                key.english.contains(name.english),
-                "{key:?} does not say {:?}",
-                name.english
-            );
-        }
-    }
     for wrong in ["Copy Link", "Do Not Disturb", "Saved. Try It again"] {
         assert!(capital_inside(wrong), "{wrong}");
     }

@@ -164,17 +164,21 @@ impl TimeFormats {
         Some((self.clock(local), shown))
     }
 
-    /// The divider label of `date` seen on `today`.
+    /// The date written out ("14 December 2026"), as a day divider shows it.
     #[must_use]
-    pub fn day_label(&self, date: Date, today: Date) -> DayLabel {
-        if date == today {
-            return DayLabel::Today;
-        }
-        if today.yesterday().is_ok_and(|y| y == date) {
-            return DayLabel::Yesterday;
-        }
+    pub fn long_date(&self, date: Date) -> String {
         let at = date.to_datetime(jiff::civil::Time::midnight());
-        DayLabel::Other(self.write(at, "%A %F", |f, at| f.full.format(at).to_string()))
+        self.styled(at, TimestampStyle::LongDate)
+    }
+
+    /// The word for the day of `date` seen on `today`, if it has one.
+    #[must_use]
+    pub fn day_label(&self, date: Date, today: Date) -> Option<DayLabel> {
+        if date == today {
+            return Some(DayLabel::Today);
+        }
+        let yesterday = today.yesterday().is_ok_and(|y| y == date);
+        yesterday.then_some(DayLabel::Yesterday)
     }
 
     /// The weekday, day and month of `date`, with the year when it is not
@@ -430,12 +434,11 @@ mod tests {
         let sample = |days| f.sample(days, 18, 2, today);
         assert_eq!(sample(0), TimeLabel::Today("18:02".into()));
         assert_eq!(sample(8), TimeLabel::Other("21/02/2026 18:02".into()));
-        assert_eq!(f.day_label(today, today), DayLabel::Today);
-        assert_eq!(f.day_label(date(2026, 2, 28), today), DayLabel::Yesterday);
-        assert_eq!(
-            f.day_label(date(2026, 2, 27), today),
-            DayLabel::Other("vrijdag 27 februari 2026".into())
-        );
+        let word = |day| f.day_label(day, today);
+        assert_eq!(word(today), Some(DayLabel::Today));
+        assert_eq!(word(date(2026, 2, 28)), Some(DayLabel::Yesterday));
+        assert_eq!(word(date(2026, 2, 27)), None);
+        assert_eq!(f.long_date(today), "1 maart 2026");
     }
 
     #[test]

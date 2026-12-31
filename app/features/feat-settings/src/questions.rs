@@ -23,10 +23,12 @@ pub(crate) fn remove_upload(name: SharedString, size: String) -> Question {
     )
 }
 
-/// Whether to take an appeal back.
-pub(crate) fn withdraw_appeal() -> Question {
+/// Whether to take back the appeal against the `kind` of `date`.
+pub(crate) fn withdraw_appeal(kind: SharedString, date: SharedString) -> Question {
     Question::new(
-        Text::new(Key::StandWithdrawTitle),
+        Text::new(Key::StandWithdrawTitle)
+            .arg("kind", kind)
+            .arg("date", date),
         Text::new(Key::StandWithdrawBody),
         Key::StandWithdrawSend,
     )
@@ -78,8 +80,10 @@ mod tests {
                 Key::UploadsRemove,
             ),
             (
-                withdraw_appeal(),
-                t(Key::StandWithdrawTitle),
+                withdraw_appeal("Timeout".into(), "today".into()),
+                t(Key::StandWithdrawTitle)
+                    .arg("kind", "Timeout")
+                    .arg("date", "today"),
                 t(Key::StandWithdrawBody),
                 Key::StandWithdrawSend,
             ),

@@ -76,7 +76,7 @@ fn the_menu_of_a_chat_has_its_partner(cx: &mut TestAppContext) {
     let menu = r.dm_menu(DM);
     assert_eq!(
         labels(&menu),
-        ["Mute conversation", "Profile", "Call", "Block", "Close DM"]
+        ["Mute Conversation", "Profile", "Call", "Block", "Close DM"]
     );
     let call = menu.iter().find(|i| i.label() == "Call").unwrap();
     assert!(!call.is_enabled());
@@ -94,7 +94,7 @@ fn a_partner_who_left_has_no_entries(cx: &mut TestAppContext) {
     let mut r = open_rows(cx, size(px(1280.), px(720.)), vec![gone]);
     watch(&mut r);
     let menu = r.dm_menu(DM);
-    assert_eq!(labels(&menu), ["Mute conversation", "Close DM"]);
+    assert_eq!(labels(&menu), ["Mute Conversation", "Close DM"]);
 }
 
 /// A press on somebody in a group opens their profile, the "…" button only

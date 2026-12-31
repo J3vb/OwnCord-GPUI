@@ -9,26 +9,24 @@ fn day_text(label: DayLabel) -> SharedString {
     match label {
         DayLabel::Today => Text::new(Key::DayToday).resolve(),
         DayLabel::Yesterday => Text::new(Key::DayYesterday).resolve(),
-        DayLabel::Other(s) => s.into(),
     }
 }
 
-/// The label of the day divider of `date`; the Log looks write the short
-/// date after the word for today and yesterday.
+/// The label of the day divider of `date`: the date in full. The Log looks
+/// write it short, after the word for today and yesterday.
 pub(super) fn day_line(
     times: &TimeFormats,
     date: Date,
     today: Date,
     look: RowLook,
 ) -> SharedString {
-    let day = times.day_label(date, today);
     if !look.is_log() {
-        return day_text(day);
+        return times.long_date(date).into();
     }
     let short = times.short_day(date, today);
-    match day {
-        DayLabel::Other(_) => short.into(),
-        word => [day_text(word).as_ref(), DAY_SEPARATOR, &short]
+    match times.day_label(date, today) {
+        None => short.into(),
+        Some(word) => [day_text(word).as_ref(), DAY_SEPARATOR, &short]
             .concat()
             .into(),
     }
@@ -47,7 +45,7 @@ mod tests {
         let date = |day| Date::new(2026, 1, day).unwrap();
         let today = date(4);
         let line = |day, look| day_line(&times, day, today, look);
-        assert_eq!(line(today, RowLook::Cosy), "Today");
+        assert_eq!(line(today, RowLook::Cosy), "4 January 2026");
         assert_eq!(line(today, RowLook::Log), "Today \u{b7} Sun 4 Jan");
         assert_eq!(line(date(2), RowLook::LogTight), "Fri 2 Jan");
     }

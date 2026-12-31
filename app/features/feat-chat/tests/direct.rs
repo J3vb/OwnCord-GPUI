@@ -1139,7 +1139,7 @@ fn the_plus_n_dot_leaves_out_a_muted_conversation(cx: &mut TestAppContext) {
     assert!(r.drawn("dm-tabs-more") && !news(&mut r, 0, 0));
     assert!(news(&mut r, 2, 0));
     let menu = r.dm_menu(DM);
-    let mute = menu.iter().find(|i| i.label() == "Mute conversation");
+    let mute = menu.iter().find(|i| i.label() == "Mute Conversation");
     let forever = mute.unwrap().items().last().unwrap().clone();
     r.vcx.update(|window, cx| forever.activate(window, cx));
     r.vcx.run_until_parked();
@@ -1285,7 +1285,7 @@ fn the_direct_button_counts_what_is_unread(cx: &mut TestAppContext) {
     assert!(r.drawn("direct-badge"));
 }
 
-/// A tab's second line is "typing…" while someone types, else the last
+/// A tab's second line is "typing..." while someone types, else the last
 /// line; its badge counts the mentions, else the unread messages.
 #[gpui::test]
 fn a_tab_shows_typing_the_last_line_and_its_count(cx: &mut TestAppContext) {
@@ -1303,7 +1303,7 @@ fn a_tab_shows_typing_the_last_line_and_its_count(cx: &mut TestAppContext) {
         fixtures::set_typing(&m, session(), DM, &[2], cx);
     });
     r.vcx.run_until_parked();
-    assert_eq!(text(&mut r), Some(("typing…".to_owned(), 1)));
+    assert_eq!(text(&mut r), Some(("typing...".to_owned(), 1)));
     r.vcx.update(|_, cx| {
         let m = r.models.clone();
         fixtures::set_typing(&m, session(), DM, &[], cx);

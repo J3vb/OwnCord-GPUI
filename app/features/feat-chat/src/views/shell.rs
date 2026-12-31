@@ -15,8 +15,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, ChannelKind, JumpLanding, MessageAction, MessageId, ReactionAction, ReplyTo,
-    SessionId, WindowKey,
+    ChannelId, JumpLanding, MessageAction, MessageId, ReactionAction, ReplyTo, SessionId, WindowKey,
 };
 
 /// How long a jumped-to message stays highlighted.
@@ -1094,14 +1093,11 @@ impl ServerShell {
         let tree = self.models.read(cx).shown_tree().clone();
         let dm = self.open_dm_title(cx);
         let row = tree.read(cx).channel(channel);
-        let voice = row.is_some_and(|c| c.kind == ChannelKind::Voice);
         let name = row.map(|c| c.name.to_string()).unwrap_or_default();
         let text = if super::offline::is_offline(&self.models, cx) {
             Text::new(Key::ComposerOffline)
         } else if let (Some(_), Some(open)) = (dm, &self.open) {
             super::dm_data::dm_placeholder(&self.models, open.session, channel, cx)
-        } else if voice {
-            Text::new(Key::ComposerPlaceholderVoice).arg("channel", name)
         } else {
             Text::new(Key::ComposerPlaceholder).arg("channel", name)
         };
@@ -1432,10 +1428,11 @@ impl Render for ServerShell {
             .children(self.mini_player())
             .children(self.picker_view())
             .children(self.volume_menu.clone())
-            .children(self.share_picker())
             .children(super::search_window::search_window(self, window, cx))
             .children(super::switcher::switcher(self, window, cx))
             .child(self.overlay.clone())
+            // Over a dialog: a notice opens it too (UI-157).
+            .children(self.share_picker())
     }
 }
 

@@ -351,6 +351,10 @@ impl Render for ReportDialog {
                     .debug_selector(|| "report-detail".into())
                     .child(self.detail.render_area("report-detail-field".into())),
             )
+            .child(help(
+                &t,
+                Text::new(Key::ReportDetailHint).arg("max", MAX_REPORT_CHARS.to_string()),
+            ))
             .children(room_line(&t, "report-room", left))
             .children(
                 self.error
@@ -360,7 +364,7 @@ impl Render for ReportDialog {
             .child(buttons(
                 &t,
                 "report",
-                Text::new(Key::ReportSend),
+                Text::new(Key::ReportSend.or_busy(self.busy, Key::BusyReport)),
                 true,
                 self.busy,
                 move |_, cx| {

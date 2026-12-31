@@ -11,9 +11,11 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use owncord_client::settings::{SettingValue, registry};
+use owncord_client::updater::Offer;
 use owncord_services::updates::{Answer, Progress, Updates};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
+use owncord_ui::{Button, ButtonKind, Key, RichText, Text, Theme};
 
 use crate::SettingsActions;
 use crate::controls::{SetSwitch, on_off};
@@ -28,6 +30,10 @@ const CHECKS: Setting = Setting::noted(
     Key::UpdateChecks,
     Key::UpdateChecksDesc,
 );
+
+/// How much of the page the notes of the version on offer take; the rest of
+/// them scrolls.
+const COMING_HEIGHT: gpui::Pixels = px(260.);
 
 /// The page's rows, for the search.
 pub const SETTINGS: &[Setting] = &[CHECKS];
@@ -56,6 +62,8 @@ pub struct AboutPage {
     current: Option<Release>,
     /// Every other version, and whether its notes are unfolded.
     others: Vec<(Release, bool, FocusHandle)>,
+    /// The notes of the version on offer, as they came and to draw.
+    coming: Option<(String, Rc<RichText>)>,
     _changes: Vec<Subscription>,
 }
 
@@ -68,18 +76,39 @@ impl AboutPage {
             .partition(|r| r.version == *version);
         let mut changes = Vec::new();
         if let Some(updates) = Updates::global(cx) {
-            changes.push(cx.observe(&updates, |_, _, cx| cx.notify()));
+            changes.push(cx.observe(&updates, |this: &mut Self, updates, cx| {
+                this.follow_offer(&updates, cx);
+                cx.notify();
+            }));
             changes.push(cx.on_release(move |_, cx| {
                 updates.update(cx, |u, _| u.forget_answer());
             }));
         }
         let stop = |cx: &mut Context<Self>| cx.focus_handle().tab_stop(true);
-        Self {
+        let mut page = Self {
             version,
             current: current.into_iter().next(),
+            coming: None,
             others: others.into_iter().map(|r| (r, false, stop(cx))).collect(),
             _changes: changes,
             actions,
+        };
+        if let Some(updates) = Updates::global(cx) {
+            page.follow_offer(&updates, cx);
+        }
+        page
+    }
+
+    /// Reads the notes of the offer, unless these are the ones it has: a
+    /// download reports its progress many times.
+    fn follow_offer(&mut self, updates: &gpui::Entity<Updates>, cx: &App) {
+        let notes = updates.read(cx).offer().map(|o| o.notes.trim());
+        let Some(notes) = notes.filter(|n| !n.is_empty()) else {
+            self.coming = None;
+            return;
+        };
+        if self.coming.as_ref().is_none_or(|(had, _)| had != notes) {
+            self.coming = Some((notes.to_owned(), release_notes::section_notes(notes)));
         }
     }
 
@@ -100,7 +129,8 @@ impl AboutPage {
         section(Key::AboutAppSection, [body.into_any_element()], cx)
     }
 
-    /// The offer, then asking for one.
+    /// The offer in the card of the current client's `.about-update`
+    /// (`Client/src/styles/app/settings.css`), then asking for one.
     fn update_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(updates) = Updates::global(cx) else {
             let none = lines().child(muted(Key::UpdatesNone, cx));
@@ -159,10 +189,10 @@ impl AboutPage {
             (_, None) => (current(Key::AboutUpdateByHand), false),
         };
         let by_itself = offer.package.is_some();
-        let label = if by_itself {
-            take_label(&offer)
-        } else {
-            Key::UpdateDownload
+        let label = match take_label(&offer) {
+            _ if !by_itself => Key::UpdateDownload,
+            Key::UpdateNow => Key::AboutUpdateNow,
+            other => other,
         };
         let (act, page) = (updates.downgrade(), offer.clone());
         let button = Button::new("about-update-now", ButtonKind::Primary, Text::new(label))
@@ -174,9 +204,13 @@ impl AboutPage {
                     open_page(&page, cx);
                 }
             });
-        let row = div()
-            .debug_selector(|| "about-update".into())
-            .py(px(10.))
+        let mut ground = c.accent;
+        ground.a = 0.12;
+        let head = div()
+            .px(px(16.))
+            .py(px(12.))
+            .rounded_t(t.radius.md)
+            .bg(ground)
             .flex()
             .items_center()
             .gap(px(12.))
@@ -198,12 +232,6 @@ impl AboutPage {
                             .child(version.resolve()),
                     )
                     .child(detail)
-                    .child(link(
-                        "about-see-new",
-                        Key::UpdateSeeNew,
-                        &offer.notes_url,
-                        cx,
-                    ))
                     .children((!progress.busy()).then(|| strangers(&offer, cx)).flatten()),
             )
             .child(
@@ -212,7 +240,51 @@ impl AboutPage {
                     .debug_selector(|| "about-update-now".into())
                     .child(button),
             );
-        Some(row.into_any_element())
+        let card = div()
+            .debug_selector(|| "about-update".into())
+            .my(px(12.))
+            .border_1()
+            .border_color(c.accent)
+            .rounded(t.radius.md)
+            .child(head)
+            .child(self.coming_notes(&offer, cx));
+        Some(card.into_any_element())
+    }
+
+    /// What the version on offer brings, or the way to its page.
+    fn coming_notes(&self, offer: &Offer, cx: &App) -> AnyElement {
+        let t = *Theme::of(cx);
+        let title = Text::new(Key::AboutUpdateNotesFor).arg("version", offer.version.to_string());
+        let notes = match &self.coming {
+            Some((_, notes)) => div()
+                .text_size(t.text.sm)
+                .child(release_notes::view("about-coming", notes))
+                .into_any_element(),
+            None => link(
+                "about-coming-missing",
+                Key::AboutUpdateNotesMissing,
+                &offer.notes_url,
+                cx,
+            ),
+        };
+        div()
+            .id("about-coming-notes")
+            .debug_selector(|| "about-coming-notes".into())
+            .max_h(COMING_HEIGHT)
+            .overflow_y_scroll()
+            .px(px(16.))
+            .py(px(12.))
+            .child(
+                div()
+                    .mb(px(8.))
+                    .text_size(t.text.xs)
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(t.colors.header_secondary)
+                    .child(title.resolve().to_uppercase()),
+            )
+            .child(notes)
+            .with_bar(Bar::Page)
+            .into_any_element()
     }
 
     fn notes_section(&self, cx: &App) -> AnyElement {
@@ -236,7 +308,8 @@ impl AboutPage {
                 cx,
             )),
         };
-        section(Key::AboutNotesFor, [body.into_any_element()], cx)
+        let title = Text::new(Key::AboutNotesFor).arg("version", self.version.clone());
+        section(title, [body.into_any_element()], cx)
     }
 
     fn history_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

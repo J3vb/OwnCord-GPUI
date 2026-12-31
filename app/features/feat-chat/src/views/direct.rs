@@ -25,7 +25,6 @@ use owncord_viewmodel::{Date, Navigator, OnScreen, ViewModels, now_unix};
 
 use super::call_panel::CallPanel;
 use super::conversation::PaneShared;
-use super::dm_bar::width_probe;
 use super::dm_data::{
     ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, chat_line, direct_width, tab_right, tabs_fit,
 };
@@ -36,6 +35,7 @@ use super::keys::pane_has_keyboard;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::{Names, TypingLine};
+use super::probes::width_probe;
 use super::rich::SeenNames;
 use super::shell::ServerShell;
 use super::upload_tray::UploadTray;
@@ -325,7 +325,7 @@ impl DirectDock {
     }
 
     /// What `channel`'s tab shows besides its title: the second line
-    /// ("typing…" or the last line) and the badge count (tests).
+    /// ("typing..." or the last line) and the badge count (tests).
     pub fn tab_text(&self, channel: ChannelId, cx: &App) -> Option<(String, u32)> {
         let session = self.models.read(cx).navigator.read(cx).session()?;
         let line = self.line(session, channel, now_unix(), cx)?;

@@ -10,6 +10,7 @@ use gpui::{
 };
 use owncord_client::{SavedServer, ServerHealth};
 use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::kit::tooltip;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, ServerIcon, Text, Theme, UserText, pressable, streamer, time_text};
 use owncord_viewmodel::{local_time, today};
@@ -275,6 +276,12 @@ impl ConnectView {
             ),
             _ => (line, color),
         };
+        let took = health.and_then(|h| match h {
+            ServerHealth::Up { latency, .. } => {
+                Some(Text::new(Key::ServerLatencyIs).arg("ms", latency.as_millis().to_string()))
+            }
+            _ => None,
+        });
         let key = server.key.clone();
         div()
             .flex_none()
@@ -284,12 +291,15 @@ impl ConnectView {
             .gap(px(6.))
             .children(mark.map(dot))
             .children(ping.map(|p| {
+                let took = took.map(|t| tooltip(t.resolve()));
                 div()
+                    .id("health")
                     .debug_selector(move || format!("health-{key}"))
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color)
+                    .when_some(took, |d, t| d.tooltip(t))
                     .child(p)
             }))
     }

@@ -15,6 +15,7 @@ use owncord_viewmodel::{ViewModels, files, local_time, parse_server_time};
 
 use crate::center::appeals::AppealWrite;
 use crate::center::reports::ReportWrite;
+use crate::member::timed_out;
 use crate::parts::both_names;
 
 /// "3 reports open or in review", for the filter in use.
@@ -66,6 +67,17 @@ pub fn overturn_key(kind: ActionKind) -> Option<Key> {
     }
 }
 
+/// What an overturn did to an action.
+pub fn overturned_key(kind: ActionKind) -> Option<Key> {
+    match kind {
+        ActionKind::Warning => Some(Key::ModOverturnedWarning),
+        ActionKind::Timeout => Some(Key::ModOverturnedTimeout),
+        ActionKind::Removal => Some(Key::ModOverturnedRemoval),
+        ActionKind::Ban => Some(Key::ModOverturnedBan),
+        ActionKind::Kick | ActionKind::Unknown => None,
+    }
+}
+
 /// The filters of the reports, in the order of the menu.
 pub const REPORT_FILTERS: [(ReportFilter, Key); 4] = [
     (ReportFilter::Active, Key::ModFilterActive),
@@ -83,22 +95,21 @@ pub const APPEAL_FILTERS: [(AppealFilter, Key); 4] = [
 ];
 
 /// A change to a report worked; `None` when the screen shows it already.
-pub fn report_done(write: &ReportWrite, voice: Option<VoiceHalf>) -> Option<Key> {
-    Some(match write {
+pub fn report_done(write: &ReportWrite, voice: Option<VoiceHalf>) -> Option<Text> {
+    Some(Text::new(match write {
         ReportWrite::Take => Key::ModDoneTake,
         ReportWrite::Note(_) => Key::ModDoneNote,
         ReportWrite::Close(_) => Key::ModDoneClose,
         ReportWrite::Act(Act::Warn, _) => Key::ModDoneWarn,
-        ReportWrite::Act(Act::TimeOut(_), _) if voice == Some(VoiceHalf::Muted) => {
-            Key::ModDoneTimeoutVoice
+        ReportWrite::Act(Act::TimeOut(seconds), _) => {
+            return Some(timed_out(*seconds, voice.unwrap_or(VoiceHalf::NotMuted)));
         }
-        ReportWrite::Act(Act::TimeOut(_), _) => Key::ModDoneTimeout,
         ReportWrite::Act(Act::Remove, _) => Key::ModDoneRemove,
         ReportWrite::Act(Act::Kick, _) => Key::ModDoneKick,
         ReportWrite::Act(Act::Ban, _) => Key::ModDoneBan,
         ReportWrite::LiftTimeout(_) => Key::ModDoneLift,
         ReportWrite::Agree(_) => return None,
-    })
+    }))
 }
 
 /// A change to a report did not work.
@@ -116,7 +127,7 @@ pub fn report_refused(write: &ReportWrite, e: ModerationError) -> Key {
 /// A change to an appeal worked.
 pub fn appeal_done(write: &AppealWrite) -> Key {
     match write {
-        AppealWrite::Take => Key::ModDoneTake,
+        AppealWrite::Take => Key::ModAppealDoneTake,
         AppealWrite::Decide(..) => Key::ModDoneDecide,
     }
 }
@@ -124,7 +135,7 @@ pub fn appeal_done(write: &AppealWrite) -> Key {
 /// A change to an appeal did not work.
 pub fn appeal_refused(write: &AppealWrite, e: ModerationError) -> Key {
     match (write, e) {
-        (AppealWrite::Take, ModerationError::Changed) => Key::ModRefusedTaken,
+        (AppealWrite::Take, ModerationError::Changed) => Key::ModAppealRefusedTaken,
         (AppealWrite::Decide(..), ModerationError::Changed) => Key::ModRefusedDecide,
         _ => refused(e),
     }

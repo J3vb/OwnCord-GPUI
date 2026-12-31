@@ -145,7 +145,7 @@ impl ModerationCenter {
         let mut out = Vec::new();
         match q.detail() {
             None => {}
-            Some(Load::Loading) => out.push(hint_key(Key::ModLoading, cx)),
+            Some(Load::Loading) => out.push(hint_key(S::DETAIL_LOADING, cx)),
             Some(Load::Failed) => {
                 let queue = queue.clone();
                 out.push(hint_key(S::DETAIL_FAILED, cx));
@@ -161,7 +161,7 @@ impl ModerationCenter {
             }
             Some(Load::Ready(_)) => {
                 if q.outside_list() {
-                    out.push(hint_key(Key::ModOutsideList, cx));
+                    out.push(hint_key(S::OUTSIDE_LIST, cx));
                 }
                 out.extend(S::draw(self, window, cx));
             }
@@ -179,7 +179,7 @@ fn row_name(id: &str) -> String {
 /// scroll: the button that was pressed may be far down.
 fn said<S: Drafts>(queue: &Entity<Queue<S>>, cx: &App) -> Option<AnyElement> {
     let t = *Theme::of(cx);
-    let (key, good) = queue.read(cx).said().and_then(S::say)?;
+    let (text, good) = queue.read(cx).said().and_then(S::say)?;
     let line = div()
         .debug_selector(|| "mod-said".into())
         .px(t.space.s3)
@@ -190,7 +190,7 @@ fn said<S: Drafts>(queue: &Entity<Queue<S>>, cx: &App) -> Option<AnyElement> {
         .border_color(if good { t.colors.green } else { t.colors.red })
         .text_size(t.text.sm)
         .text_color(t.colors.text_normal)
-        .child(Text::new(key).resolve());
+        .child(text.resolve());
     let around = div().flex_none().px(t.space.s4).pt(t.space.s4);
     Some(around.child(line).into_any_element())
 }
@@ -207,15 +207,18 @@ pub(crate) struct Line {
 /// What the screen needs of a tab beside its [`Source`].
 pub(crate) trait Drafts: Source {
     const FILTERS: &'static [(Self::Filter, Key)];
+    const LIST_LOADING: Key;
     const LIST_FAILED: Key;
     const INTRO: Key;
+    const DETAIL_LOADING: Key;
     const DETAIL_FAILED: Key;
+    const OUTSIDE_LIST: Key;
 
     /// "3 reports open or in review".
     fn count(filter: Self::Filter, count: usize) -> Text;
     fn line(center: &ModerationCenter, row: &Self::Row, cx: &App) -> Line;
     /// The words for the last answer, and whether it is good news.
-    fn say(said: &Said<Self>) -> Option<(Key, bool)>;
+    fn say(said: &Said<Self>) -> Option<(Text, bool)>;
     /// The open item.
     fn draw(
         center: &ModerationCenter,

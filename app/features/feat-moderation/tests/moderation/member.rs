@@ -305,8 +305,8 @@ fn a_click_beside_a_window_keeps_what_was_typed(cx: &mut TestAppContext) {
 fn a_ban_says_for_how_long(cx: &mut TestAppContext) {
     let mut s = screen(cx);
     for (length, said) in [
-        ("mod-ban-length-0", "Banned alex."),
-        ("mod-ban-length-3", "Banned alex for 7 days."),
+        ("mod-ban-length-0", "Banned alex"),
+        ("mod-ban-length-3", "Banned alex for 168h"),
     ] {
         s.ban(false);
         s.click(length);

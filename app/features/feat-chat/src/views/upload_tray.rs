@@ -25,8 +25,8 @@ use gpui::{
 };
 use owncord_client::types::{PostingLock, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
-    MAX_ATTACHMENTS, SendRefusal, UploadFailure, UploadFile, UploadId, UploadItem, UploadState,
-    is_spoiler_name, plain_name,
+    SendRefusal, UploadFailure, UploadFile, UploadId, UploadItem, UploadState, is_spoiler_name,
+    plain_name,
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
@@ -41,7 +41,7 @@ use super::shell::ServerShell;
 use super::voice_bar::VoiceBar;
 use crate::{SendAnswer, SendRejected};
 use owncord_services::GifDesk;
-use owncord_services::attach::{add_files, failure_text, megabytes, too_many};
+use owncord_services::attach::{add_files, failure_text, too_many};
 use owncord_services::uploads::{UploadBoard, UploadDesk, files_at};
 
 /// A tile's side, and its picture's.
@@ -922,7 +922,7 @@ impl DropZone {
         }
     }
 
-    /// "Drop to upload to #general" and the limits, when files can be
+    /// "Drop to upload to #general" and that a message can go with them, when files can be
     /// dropped now.
     fn label(&self, cx: &App) -> Option<(Text, Text)> {
         let tray = self.tray.upgrade()?;
@@ -932,9 +932,7 @@ impl DropZone {
         (gate.refused.is_none() && !tray.locked()).then(|| {
             (
                 Text::new(Key::DropToUpload).arg("target", tray.target(at, cx)),
-                Text::new(Key::DropLimits)
-                    .arg("max", MAX_ATTACHMENTS.to_string())
-                    .arg("limit", megabytes(gate.policy.max_upload_bytes)),
+                Text::new(Key::DropHint),
             )
         })
     }
@@ -977,7 +975,7 @@ impl Render for DropZone {
             .absolute()
             .size_full(),
         )
-        .children(label.map(|(title, limits)| {
+        .children(label.map(|(title, hint)| {
             div()
                 .absolute()
                 .size_full()
@@ -1012,7 +1010,7 @@ impl Render for DropZone {
                             div()
                                 .text_size(t.text.sm)
                                 .text_color(c.text_muted)
-                                .child(limits.resolve()),
+                                .child(hint.resolve()),
                         ),
                 )
         }))

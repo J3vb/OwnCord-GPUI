@@ -92,7 +92,7 @@ fn unseen_answer(
     }
 }
 
-/// "Create thread" over the shell.
+/// "Create Thread" over the shell.
 pub(crate) struct CreateThreadDialog {
     shell: WeakEntity<ServerShell>,
     chat: Rc<dyn ChatActions>,

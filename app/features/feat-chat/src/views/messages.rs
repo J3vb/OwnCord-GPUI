@@ -1226,7 +1226,9 @@ pub(crate) fn start_view(
                     .child(if is_dm {
                         Text::new(Key::DmStart).arg("name", name).resolve()
                     } else {
-                        Text::new(Key::ChannelWelcomeHint).resolve()
+                        Text::new(Key::ChannelWelcomeHint)
+                            .arg("channel", name)
+                            .resolve()
                     }),
             )
             .into_any_element()
@@ -1582,17 +1584,20 @@ mod tests {
         let l = list(&["ada", "bo", "cy", "di"]);
         let t = |users: &[UserId]| typing_text(users, &l).map(|s| s.to_string());
         assert_eq!(t(&[]), None);
-        assert_eq!(t(&[u(1)]).as_deref(), Some("ada is typing…"));
-        assert_eq!(t(&[u(1), u(2)]).as_deref(), Some("ada and bo are typing…"));
+        assert_eq!(t(&[u(1)]).as_deref(), Some("ada is typing..."));
+        assert_eq!(
+            t(&[u(1), u(2)]).as_deref(),
+            Some("ada and bo are typing...")
+        );
         assert_eq!(
             t(&[u(1), u(2), u(3)]).as_deref(),
-            Some("ada, bo, and cy are typing…")
+            Some("ada, bo, and cy are typing...")
         );
         assert_eq!(
             t(&[u(1), u(2), u(3), u(4)]).as_deref(),
-            Some("Several people are typing…")
+            Some("Several people are typing...")
         );
         // A typist the member list does not hold yet.
-        assert_eq!(t(&[u(9)]).as_deref(), Some("Someone is typing…"));
+        assert_eq!(t(&[u(9)]).as_deref(), Some("Someone is typing..."));
     }
 }

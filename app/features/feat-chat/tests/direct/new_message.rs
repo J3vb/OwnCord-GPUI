@@ -161,7 +161,7 @@ fn two_picks_create_a_group_with_the_collapsed_name(cx: &mut TestAppContext) {
     let v = r.picker().unwrap();
     assert_eq!(v.picked, [u(4), u(2)]);
     assert!(v.name_shown && r.drawn("new-message-name"));
-    assert_eq!(v.confirm, "Create group DM (3)");
+    assert_eq!(v.confirm, "Create Group DM (3)");
     r.click("new-message-name");
     r.vcx.simulate_input("  Road \u{3000}  trip  ");
     r.click("new-message-confirm");
@@ -230,7 +230,7 @@ fn the_picker_stops_at_nine_picks(cx: &mut TestAppContext) {
     }
     let v = r.picker().unwrap();
     assert_eq!(v.picked.len(), 9);
-    assert_eq!(v.confirm, "Create group DM (10)", "nine and the viewer");
+    assert_eq!(v.confirm, "Create Group DM (10)", "nine and the viewer");
     // The tenth person is not taken.
     toggle(&mut r, 12);
     assert!(!r.picker().unwrap().picked.contains(&u(13)));
@@ -343,7 +343,7 @@ fn a_refusal_keeps_the_picks_and_shows_the_words(cx: &mut TestAppContext) {
     r.answer_create(Err(DmError::Failed));
     assert_eq!(
         r.picker().unwrap().error.as_deref(),
-        Some("Couldn't create the group DM. Try again.")
+        Some("Failed to create group DM")
     );
     r.click("new-message-pick-2");
     assert_eq!(r.picker().unwrap().error, None);

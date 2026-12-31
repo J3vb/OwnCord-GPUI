@@ -22,6 +22,7 @@ mod rules;
 mod source;
 mod unsafe_check;
 mod unused;
+mod words;
 mod workspace;
 
 use std::process::ExitCode;
@@ -44,6 +45,7 @@ const CHECKS: &[(&str, Check)] = &[
     ("check-rules", rules::run),
     ("check-docs", docs::run),
     ("check-unused", unused::run),
+    ("check-words", words::run),
 ];
 
 /// `compare-lists` ends with this when a list got looser, so that CI can tell
@@ -54,6 +56,7 @@ const USAGE: &str = "\
 usage: cargo xtask [all | <check>]           run every check, or one
        cargo xtask update-lists              write the shrink-only lists again
        cargo xtask compare-lists <revision>  end with 3 if a list got looser since
+       cargo xtask copy-words <folder> <to>  write the texts of a checkout of OwnCord
        cargo xtask notices <file.json>       print the licences of the libraries as HTML";
 
 fn main() -> ExitCode {
@@ -68,11 +71,15 @@ fn main() -> ExitCode {
     };
     let passed = match args.as_slice() {
         [] | ["all"] => run_all(&ws),
-        ["update-lists"] => report("update-lists", limits::update(&ws)),
+        ["update-lists"] => {
+            let limits = report("update-lists", limits::update(&ws));
+            report("update-lists", words::update(&ws)) && limits
+        }
         ["compare-lists", revision] => {
             let found = limits::compare(&ws, revision).and_then(|mut rows| {
                 rows.extend(ratchet::compare(&ws, revision)?);
                 rows.extend(rules::compare(&ws, revision)?);
+                rows.extend(words::compare(&ws, revision)?);
                 Ok(rows)
             });
             let looser = found.as_ref().is_ok_and(|rows| !rows.is_empty());
@@ -82,6 +89,7 @@ fn main() -> ExitCode {
             }
             passed
         }
+        ["copy-words", folder, to] => report("copy-words", words::copy(folder, to)),
         ["notices", found] => match notices::run(&ws, found) {
             Ok(page) => {
                 print!("{page}");

@@ -148,10 +148,8 @@ impl ProfileCard {
     }
 
     pub(crate) fn closed(&mut self, cx: &mut Context<Self>) {
-        let name = (member(self.models.read(cx), self.person, cx))
-            .map_or_else(SharedString::default, |m| m.name.to_string().into());
         if let Some(note) = &self.note {
-            note.update(cx, |n, cx| n.closed(name, cx));
+            note.update(cx, |n, cx| n.closed(cx));
         }
     }
 

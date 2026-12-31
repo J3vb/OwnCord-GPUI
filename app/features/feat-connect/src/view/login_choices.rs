@@ -5,7 +5,7 @@
 use gpui::{App, Context};
 use owncord_client::SavedServer;
 use owncord_client::platform::server_key_of;
-use owncord_ui::{Key, Text, Toast, ToastKind, streamer};
+use owncord_ui::{Key, Text, Toast, ToastKind};
 
 use super::ConnectView;
 use crate::backend::KeepChoice;
@@ -129,13 +129,8 @@ impl ConnectView {
 
     fn auto_login_set(&mut self, key: &str, wanted: bool, now: bool, cx: &mut Context<Self>) {
         self.servers = self.backend.saved_servers();
-        let server = self.servers.iter().find(|s| s.key == key).cloned();
-        if let Some(server) = &server
-            && wanted
-            && !now
-        {
-            let name = streamer::server_text(key, server.shown_name(), cx);
-            let text = Text::new(Key::SessionNotKept).arg("server", name);
+        if self.servers.iter().any(|s| s.key == key) && wanted && !now {
+            let text = Text::new(Key::SessionNotKept);
             Toast::new(ToastKind::Warning, text).sticky().show(cx);
         }
         if self.selected.as_deref() == Some(key) {

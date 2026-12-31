@@ -196,7 +196,7 @@ impl Render for KeptSecret {
             ),
         };
         let copy = if self.copied {
-            Key::AccountSecurityCopied
+            Key::AccountSecretCopied
         } else {
             copy
         };

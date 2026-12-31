@@ -78,6 +78,7 @@ fn catalog() -> Vec<String> {
 
 /// Notes that read so only in some state: the search may miss them.
 const SOMETIMES: &[&str] = &[
+    "Ready to test.",
     "Follow your system setting. It is not asking for less motion right now.",
     "Medium is 720p",
     "This build has no release notes. See the releases on GitHub.",
@@ -175,7 +176,9 @@ fn every_text_is_marked(tab: SettingsTab, cx: &mut TestAppContext) {
     vcx.simulate_resize(size(px(1400.), px(2400.)));
     open_tab(&mut vcx, &models, tab);
     for key in pages::page_texts(tab) {
-        let text = Text::new(key).resolve();
+        let text = Text::new(key)
+            .arg("version", fake.version.borrow().clone())
+            .resolve();
         paste(&mut vcx, &text);
         open_tab(&mut vcx, &models, tab);
         assert!(

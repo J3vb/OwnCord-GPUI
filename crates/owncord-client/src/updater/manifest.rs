@@ -45,6 +45,10 @@ pub(super) struct Manifest {
     pub rollout: Rollout,
     /// The release's page.
     pub notes_url: String,
+    /// The release's section of `CHANGELOG.md`; empty in a manifest from
+    /// before this field.
+    #[serde(default)]
+    pub notes: String,
     /// The packages, by target (`windows-x86_64-nsis`, ...).
     pub platforms: BTreeMap<String, Package>,
 }

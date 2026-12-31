@@ -1,0 +1,953 @@
+# The texts of `app/owncord-ui/src/text/` that the current client does not
+# have letter by letter (D-713). `cargo xtask update-lists` takes out what is
+# no longer needed. After a merge conflict keep the rows of both sides and run
+# it.
+#
+# kept  the current client has another text for it, and this one stays. A new
+#       row needs a decision.
+# own   the current client has nothing that says this.
+
+[[kept]]
+why = "What this client leaves out of its report, and what may still be in it."
+keys = [
+    "HelpNote",
+]
+
+[[kept]]
+why = "The server refused, so the connection is not the reason."
+keys = [
+    "VoiceJoinRefused",
+]
+
+[[kept]]
+why = "The appeals stand in the moderation history here, without a heading of their own (UI-117)."
+keys = [
+    "StandAppealSent",
+]
+
+[[kept]]
+why = "A title or note of its own; the current client's text with these words is a line of progress or a phone's notification."
+keys = [
+    "UpdateChecksTitle",
+]
+
+[[kept]]
+why = "Several servers are open at once here, so the text names the server or what happens to its tab."
+keys = [
+    "AlarmTitleOn",
+    "LogOutBody",
+    "NoticeTimedOutOn",
+    "NoticeTitleOn",
+    "RecoveryCodesLeft",
+    "RecoveryCodesNone",
+    "SettingsServerLevel",
+    "TotpDescription",
+]
+
+[[kept]]
+why = "The waving hand is part of the text here and a picture beside it in the current client."
+keys = [
+    "Wave",
+    "Waved",
+]
+
+[[kept]]
+why = "The current client has one text for any number, which is wrong for one."
+keys = [
+    "ComposerRoomOne",
+    "ComposerTooLongOne",
+    "DmHeadingMember",
+]
+
+[[kept]]
+why = "What it is dropped on brings its own sign: # for a channel, @ for a person."
+keys = [
+    "DropToUpload",
+]
+
+[[kept]]
+why = "The current client ends with the address of the server owner, which is not known here."
+keys = [
+    "EndedAppealLabel",
+]
+
+[[kept]]
+why = "The app tries again at its next start, not on a page."
+keys = [
+    "LogOutNotRemoved",
+]
+
+[[kept]]
+why = "This check takes six seconds here."
+keys = [
+    "DiagListening",
+]
+
+[[kept]]
+why = "No question of the system comes first here."
+keys = [
+    "DiagMicrophoneTimeout",
+]
+
+[[kept]]
+why = "The event log here goes by its size, not by 30 minutes, and also follows devices."
+keys = [
+    "EventLogDesc",
+]
+
+[[kept]]
+why = "The reason is not known here, so the text says what helps."
+keys = [
+    "DownloadFailed",
+    "DownloadNoConnection",
+    "HelpFolderFailed",
+    "HelpSaveFailed",
+]
+
+[[kept]]
+why = "There is no macOS build."
+keys = [
+    "KeybindsGlobalUnsupported",
+    "KeybindsTalkUnsupported",
+]
+
+[[kept]]
+why = "The desktop knows this app by another name."
+keys = [
+    "KeybindsPortalUnnamed",
+]
+
+[[kept]]
+why = "The text names the file or place it has here."
+keys = [
+    "DownloadSaved",
+    "Downloading",
+]
+
+[[kept]]
+why = "The current client draws the two parts of this apart; together they read the same."
+keys = [
+    "AccountKitMissing",
+    "AccountKitUsed",
+    "AccountTwoFactorOff",
+    "MessageLinkJump",
+    "ShareLimitServer",
+]
+
+[[kept]]
+why = "The address stands above this text, not behind it."
+keys = [
+    "LeavingOtherSite",
+]
+
+[[kept]]
+why = "The server did not say how many."
+keys = [
+    "ModBanPartSome",
+    "ModBanStoppedSome",
+    "ModBannedDeletedAll",
+]
+
+[[kept]]
+why = "It is about a nickname, not a note."
+keys = [
+    "ModNicknameInvalid",
+]
+
+[[kept]]
+why = "These windows are shown away from the history."
+keys = [
+    "ModRefusedUnsure",
+]
+
+[[kept]]
+why = "Here it is the title of a window about one member or channel."
+keys = [
+    "ModPurgeTitle",
+    "ModTimeOutTitle",
+]
+
+[[kept]]
+why = "It also covers the reported member."
+keys = [
+    "ModRefusedOwn",
+]
+
+[[kept]]
+why = "The picture can also be of a group or a banner."
+keys = [
+    "PictureFailed",
+    "PictureMovingTooLarge",
+    "PictureNotImage",
+    "PictureOff",
+    "PictureRemoveFailed",
+]
+
+[[kept]]
+why = "The switch does not ask the system in these cases."
+keys = [
+    "AccessSyncMotionOff",
+]
+
+[[kept]]
+why = "The system does not let an app ask again."
+keys = [
+    "SettingsPermissionBlockedDesc",
+]
+
+[[kept]]
+why = "The size and the speed are chosen apart here."
+keys = [
+    "ShareCrispFor",
+    "ShareSmoothFor",
+]
+
+[[kept]]
+why = "Every screen has its number."
+keys = [
+    "ShareScreen",
+]
+
+[[kept]]
+why = "The banner has room for one line."
+keys = [
+    "LostFiltered",
+]
+
+[[kept]]
+why = "Streamer mode hides who called."
+keys = [
+    "NoticeStreamerMissedCall",
+]
+
+[[kept]]
+why = "It is about the status of a room."
+keys = [
+    "StatusTooLong",
+]
+
+[[kept]]
+why = "A theme here is colours, not CSS."
+keys = [
+    "OwnThemesDesc",
+    "ThemePictureDesc",
+]
+
+[[kept]]
+why = "This names what is on this PC, which is not the same as there."
+keys = [
+    "ClearAllDesc",
+    "ClearImagesDesc",
+    "ClearLogsDesc",
+]
+
+[[kept]]
+why = "The button in the top bar is small."
+keys = [
+    "UpdateButton",
+]
+
+[[kept]]
+why = "Here it stands beside the choice and follows it."
+keys = [
+    "CameraHighDesc",
+    "CameraLowDesc",
+    "CameraMediumDesc",
+    "CameraSourceDesc",
+]
+
+[[kept]]
+why = "The plugins that this app needs."
+keys = [
+    "CameraUnsupportedLinux",
+]
+
+[[kept]]
+why = "A row of buttons with short names, and Automatic among them."
+keys = [
+    "SettingAutomatic",
+    "VideoFormatDesc",
+    "VideoFormatH264",
+    "VideoFormatVp8",
+    "VideoFormatVp9",
+]
+
+[[kept]]
+why = "Noise suppression is one choice of three here."
+keys = [
+    "MicNoiseDesc",
+    "MicNoiseNormal",
+    "MicNoiseStrong",
+]
+
+[[kept]]
+why = "This is said when it does not open at all, not only at a change."
+keys = [
+    "VoiceInputFailed",
+    "VoiceOutputFailed",
+]
+
+[[kept]]
+why = "The app blocks a new key when there is no room for it, and forgets an old one."
+keys = [
+    "IdentityHelp",
+    "IdentityNote",
+    "ShieldBlocked",
+]
+
+[[kept]]
+why = "The number stands beside it."
+keys = [
+    "VolumeMusic",
+]
+
+[[kept]]
+why = "The current client puts the count behind it apart; together they read the same."
+keys = [
+    "MembersInGame",
+]
+
+[[kept]]
+why = "It is also said about a reason or a name, not only about a note."
+keys = [
+    "ModRefusedInvalid",
+]
+
+[[kept]]
+why = "It stands there before the server is asked, so nothing is refused yet."
+keys = [
+    "ModAsHigh",
+]
+
+[[kept]]
+why = "The button to add one stands beside it, not below it."
+keys = [
+    "ServersNone",
+]
+
+[[kept]]
+why = "The server says the same for too many wrong codes and for a sign-in that took too long."
+keys = [
+    "ErrorTotpExpired",
+]
+
+[[kept]]
+why = "It is also said when the file could not be fetched."
+keys = [
+    "ClipFailed",
+]
+
+[[kept]]
+why = "It is about a note, not a reason."
+keys = [
+    "ModNoteTooLong",
+]
+
+[[kept]]
+why = "It is about an appeal, not a report."
+keys = [
+    "ModOutsideAppeals",
+]
+
+[[own]]
+why = "Several servers are open at once here, so the text names the server or what happens to its tab."
+keys = [
+    "EndedAppTooOldTitle",
+    "EndedAppealBody",
+    "EndedBannedBody",
+    "EndedBannedTitle",
+    "EndedCallServer",
+    "EndedCloseTab",
+    "EndedElsewhereBody",
+    "EndedFailedBody",
+    "EndedFailedTitle",
+    "EndedIncompatibleTitle",
+    "EndedNoAnswerBody",
+    "EndedNoAnswerTitle",
+    "EndedServerTooOldTitle",
+    "EndedSignInAgain",
+    "EndedSignedOutBody",
+    "EndedSignedOutTitle",
+    "ErrorOpenAsAnother",
+    "LaunchNeedsUser",
+    "ServersRemoveOpen",
+    "SignedOut",
+    "TabCertificate",
+    "TabOffline",
+    "TabSignedOut",
+]
+
+[[own]]
+why = "The compare of a certificate's fingerprint at sign-in."
+keys = [
+    "CertCheckedWithOwner",
+    "CertCompareLabel",
+    "CertCompareMatch",
+    "CertCompareMismatch",
+    "CertComparePlaceholder",
+]
+
+[[own]]
+why = "The live preview of Appearance."
+keys = [
+    "AppearancePreview",
+    "AppearanceSampleOne",
+    "AppearanceSampleThree",
+    "AppearanceSampleTwo",
+    "ThemeSampleBox",
+    "ThemeSampleChannel",
+    "ThemeSampleGames",
+    "ThemeSampleLink",
+    "ThemeSamplePhotos",
+    "ThemeSampleReply",
+    "ThemeSampleServer",
+]
+
+[[own]]
+why = "The same words in another cut: the current client puts them together from parts, or this one does."
+keys = [
+    "DmPeopleAll",
+    "DmPeopleOnline",
+    "GameForHours",
+    "GameForHoursMinutes",
+    "GameForMinutes",
+    "GameJustStarted",
+    "NoticeWebhookTagged",
+    "Reacted",
+    "ReactedOthers",
+    "ReactedOthersOne",
+    "RoomInfoBlocked",
+    "RoomInfoNewKey",
+]
+
+[[own]]
+why = "Unsent messages and drafts are kept over a restart here."
+keys = [
+    "ModUnsentDecision",
+    "ModUnsentNote",
+    "UnsentNotRead",
+    "UnsentSetAside",
+]
+
+[[own]]
+why = "`calls.rs`: the current client has no text for this."
+keys = [
+    "CallCameraConfirm",
+    "CallCameraStarting",
+    "CallKeepAbove",
+    "CallKeepAboveOff",
+    "CallNotRung",
+    "CallRefused",
+    "CallShowsPictures",
+]
+
+[[own]]
+why = "`channels.rs`: the current client has no text for this."
+keys = [
+    "ChannelPinFailed",
+    "ChannelPinFull",
+    "ChannelUnpinFailed",
+    "MediaFindPerson",
+    "MenuExpandAll",
+    "ThreadCreateHint",
+    "ThreadFewerFollowed",
+]
+
+[[own]]
+why = "`composer.rs`: the current client has no text for this."
+keys = [
+    "AcChannelsMatching",
+    "AcEmojiMatching",
+    "AcHint",
+    "AcMembers",
+    "AcMembersMatching",
+    "AcRoleMembersOne",
+    "ComposerNoSession",
+    "ComposerOffline",
+    "ComposerOutboxFull",
+    "ComposerWithFiles",
+    "ListAnd",
+    "UploadNoConnection",
+    "UploadUnreadable",
+]
+
+[[own]]
+why = "`connect.rs`: the current client has no text for this."
+keys = [
+    "ErrorRecoverUnconfirmed",
+    "ErrorRecoveredSignInFailed",
+    "ErrorRegisterUnconfirmed",
+    "ErrorSavedPasswordGone",
+    "LogOutNotTold",
+    "NoKeychain",
+    "NoStoreFailed",
+    "NoStoreFile",
+    "NoStoreForget",
+    "NoStoreHint",
+    "NoStoreTitle",
+    "PasswordSaved",
+    "RecoverSecretPlaceholder",
+    "ServerUntrusted",
+    "StoredInFile",
+    "TotpBack",
+    "TotpHint",
+]
+
+[[own]]
+why = "`device_sign_in.rs`: the current client has no text for this."
+keys = [
+    "AddPhoneNumberHint",
+    "AddPhoneScan",
+]
+
+[[own]]
+why = "`diagnostics.rs`: the current client has no text for this."
+keys = [
+    "DiagMicrophoneMissing",
+    "LastRunCrashed",
+    "LastRunFroze",
+    "LastRunMemory",
+    "LastRunNotice",
+    "LogsEmpty",
+    "LogsError",
+    "LogsInfo",
+    "LogsWarn",
+]
+
+[[own]]
+why = "`dms.rs`: the current client has no text for this."
+keys = [
+    "DmCreateGroupUnconfirmed",
+    "DmFindNone",
+    "DmPinFailed",
+    "DmPinFull",
+    "DmUnpinFailed",
+    "RequestAcceptedNotOpen",
+]
+
+[[own]]
+why = "`forums.rs`: the current client has no text for this."
+keys = [
+    "ForumPostFailedFile",
+    "ForumPostTitleTooLong",
+    "ForumSettingsUnconfirmed",
+    "PostEditTags",
+]
+
+[[own]]
+why = "`forward.rs`: the current client has no text for this."
+keys = [
+    "ForwardNoteLong",
+]
+
+[[own]]
+why = "`games.rs`: the current client has no text for this."
+keys = [
+    "GameListFull",
+]
+
+[[own]]
+why = "`keybinds.rs`: the current client has no text for this."
+keys = [
+    "KeybindsAcceptCall",
+    "KeybindsCallNote",
+    "KeybindsDeclineCall",
+    "KeybindsPickMessage",
+    "KeybindsPickMessageNote",
+    "KeybindsZoom",
+]
+
+[[own]]
+why = "`manage.rs`: the current client has no text for this."
+keys = [
+    "CategoryNameTooLong",
+    "ChannelLimitRange",
+    "ChannelNameTaken",
+    "ChannelPasswordHint",
+    "ChannelPasswordSet",
+]
+
+[[own]]
+why = "`media.rs`: the current client has no text for this."
+keys = [
+    "ClipMute",
+    "ClipPause",
+    "ClipPlay",
+    "ClipUnmute",
+    "DownloadNotWritten",
+    "DownloadShowInFolder",
+    "DownloadStop",
+    "DownloadTooLarge",
+    "ImageTooLarge",
+    "LeavingGoesTo",
+    "LeavingLookAlike",
+    "LeavingTextSays",
+    "LeavingUserName",
+    "VideoFailed",
+    "VideoOpen",
+    "VideoOpening",
+    "ViewerDimensions",
+    "ViewerFit",
+    "ViewerZoomIn",
+    "ViewerZoomOut",
+    "YouTubeNote",
+    "YouTubeOpenBrowser",
+    "YouTubePlayHere",
+]
+
+[[own]]
+why = "`members.rs`: the current client has no text for this."
+keys = [
+    "MembersNotLoaded",
+]
+
+[[own]]
+why = "`messages.rs`: the current client has no text for this."
+keys = [
+    "EditUnconfirmed",
+    "LeftOutFiles",
+    "LeftOutMessage",
+    "LeftOutMessages",
+    "LeftOutPost",
+    "LeftOutPosts",
+    "PickBack",
+    "PickEdit",
+    "PickMenu",
+    "PickMove",
+    "PickReply",
+    "PickShow",
+    "ReactionFailed",
+    "RelAgo",
+    "RelMonth",
+    "RelMonths",
+    "RelSecond",
+    "RelYear",
+    "RelYears",
+    "SaveUnavailable",
+    "SendNotSent",
+    "ToastActionUnconfirmed",
+    "ToastEditDeleted",
+    "ToastEditRowGone",
+    "ToastEditUnconfirmed",
+]
+
+[[own]]
+why = "`moderation.rs`: the current client has no text for this."
+keys = [
+    "ModBothNames",
+    "ModLengthNumber",
+    "ModLengthOther",
+    "ModNicknameNone",
+    "ModPurgeCount",
+    "ModPurgeGone",
+    "ModPurgeInvalid",
+    "ModPurgeRefused",
+    "ModPurgeUnconfirmed",
+    "ModRefusedLimit",
+    "ModRefusedMember",
+]
+
+[[own]]
+why = "`music.rs`: the current client has no text for this."
+keys = [
+    "MusicNotAllowed",
+    "MusicUnmute",
+]
+
+[[own]]
+why = "`people.rs`: the current client has no text for this."
+keys = [
+    "PersonNoteNotRead",
+    "PersonNoteTooLong",
+]
+
+[[own]]
+why = "`profile.rs`: the current client has no text for this."
+keys = [
+    "AccountCodesTitle",
+    "AccountCodesUnconfirmed",
+    "AccountDeleteLastAdmin",
+    "AccountKitUnconfirmed",
+    "AccountNameChanged",
+    "AccountNameTaken",
+    "AccountPasswordUnconfirmed",
+    "AccountSecretWait",
+    "AccountSecurityLoadFailed",
+    "AccountSecurityOthersStay",
+    "AccountSecurityWrongPassword",
+    "AccountSetupBody",
+    "AccountSetupTitle",
+    "AccountSignedInNew",
+    "AccountSignedInNewCount",
+    "AccountSignedInNewOne",
+    "AccountTwoFactorChanged",
+    "AccountTwoFactorCodeWrong",
+    "AccountTwoFactorOffUnconfirmed",
+    "AccountTwoFactorOnUnconfirmed",
+    "CropHelp",
+    "GroupIconGone",
+    "GroupIconSet",
+    "LogOutForgets",
+    "PictureChoose",
+    "PictureTooLarge",
+    "PictureUse",
+    "PrivacyRateLimited",
+    "ProfileAboutTooLong",
+    "ProfileNameBadChars",
+    "ProfileRateLimited",
+    "ProfileRejected",
+    "ProfileTimedOut",
+    "ProfileUnavailable",
+]
+
+[[own]]
+why = "`report.rs`: the current client has no text for this."
+keys = [
+    "ModEvidenceAgree",
+    "ModEvidenceUnread",
+    "ModNotSent",
+]
+
+[[own]]
+why = "`search.rs`: the current client has no text for this."
+keys = [
+    "SearchClosedDirect",
+    "SuggestAddFilter",
+    "SuggestChannels",
+    "SuggestChannelsMatching",
+    "SuggestDate",
+    "SuggestHintChannel",
+    "SuggestHintDate",
+    "SuggestHintHas",
+    "SuggestHintMember",
+    "SuggestHintPinned",
+    "SuggestKeys",
+    "SuggestMembers",
+    "SuggestMembersMatching",
+    "SuggestValues",
+]
+
+[[own]]
+why = "`servers.rs`: the current client has no text for this."
+keys = [
+    "ImportButton",
+    "ImportButtonOne",
+    "ImportDesc",
+    "ImportDoneAlready",
+    "ImportDoneImported",
+    "ImportDoneImportedOne",
+    "ImportDoneLeft",
+    "ImportDoneNone",
+    "ImportDoneNote",
+    "ImportDonePinsMissed",
+    "ImportDoneSettings",
+    "ImportFound",
+    "ImportFoundOne",
+    "ImportHeading",
+    "ImportLink",
+    "ImportNoPasswords",
+    "ImportNotNow",
+    "ImportOpen",
+    "ImportPinsCome",
+    "ImportRowAlready",
+    "ImportRowSkipped",
+    "ImportTitle",
+    "SaveFailing",
+    "SavedFileNewer",
+    "SavedFilesUnused",
+    "SavedFolderUnusable",
+    "SavedPinsUnreadable",
+    "SavedServersUnreadable",
+    "SavedSettingsUnreadable",
+    "SavedVoicePinsUnreadable",
+    "ServerCopyAddress",
+    "ServerDegraded",
+    "ServerNotCleared",
+    "ServersAddFull",
+    "ServersAddLongName",
+    "ServersEdit",
+    "ServersEditGone",
+    "ServersEditMoved",
+    "ServersMore",
+    "ServersMoreOne",
+    "ServersSaved",
+    "StartBusy",
+    "StartFailedLog",
+    "StartNoDisplay",
+    "StartNoWindow",
+    "TabPlaceMenu",
+    "WelcomeClose",
+    "WelcomeTo",
+]
+
+[[own]]
+why = "`settings.rs`: the current client has no text for this."
+keys = [
+    "AppearanceAccentHex",
+    "AppearanceAccentTheme",
+    "AppearanceZoomDesc",
+    "ColorHue",
+    "ColorLightness",
+    "ColorMix",
+    "ColorWrong",
+    "SettingsDevicePicked",
+    "TrustedServerBody",
+    "TrustedServerForget",
+    "TrustedServerGone",
+    "TrustedServerTitle",
+    "TrustedServers",
+    "TrustedSites",
+    "TrustedSitesDesc",
+    "TrustedSitesEmpty",
+]
+
+[[own]]
+why = "`share.rs`: the current client has no text for this."
+keys = [
+    "ShareGone",
+    "ShareLooking",
+    "ShareNoPipeWirePart",
+    "ShareNotSent",
+    "ShareOpenWindow",
+    "ShareRefused",
+    "ShareSending",
+    "ShareSendingLess",
+    "ShareSoundStarting",
+    "ShareStarting",
+    "ShareStopped",
+    "ShareSwitch",
+    "ShareUnsupported",
+    "ShareUnwatched",
+]
+
+[[own]]
+why = "`shell.rs`: the current client has no text for this."
+keys = [
+    "CountOver99",
+    "CustomStatusRefused",
+    "CustomStatusTimedOut",
+    "StatusRefused",
+    "TryAgainIn",
+]
+
+[[own]]
+why = "`standing.rs`: the current client has no text for this."
+keys = [
+    "AlarmLockUnconfirmed",
+    "ReportUnconfirmed",
+    "StandAppealUnconfirmed",
+    "StandAppealUnknown",
+]
+
+[[own]]
+why = "`themes.rs`: the current client has no text for this."
+keys = [
+    "KeybindsThemeOff",
+    "ThemeColorAccent",
+    "ThemeColorFields",
+    "ThemeColorFrame",
+    "ThemeColorLinks",
+    "ThemeColorOfBase",
+    "ThemeColorQuiet",
+    "ThemeColorSide",
+    "ThemeColors",
+    "ThemeNoColors",
+    "ThemeOwnAccent",
+    "ThemeStartFrom",
+]
+
+[[own]]
+why = "`updates.rs`: the current client has no text for this."
+keys = [
+    "AboutUpdateByHand",
+    "AboutUpdateOverdue",
+    "UpdateAnyway",
+    "UpdateChecks",
+    "UpdateChecksDesc",
+    "UpdateChecksFirst",
+    "UpdateChecksOff",
+    "UpdateChecksOk",
+    "UpdateFailedDamaged",
+    "UpdateFailedDisk",
+    "UpdateFailedInstall",
+    "UpdateFailedNetwork",
+    "UpdateFailedOld",
+    "UpdateLeaves",
+    "UpdateLeavesMany",
+    "UpdatesNone",
+]
+
+[[own]]
+why = "`video.rs`: the current client has no text for this."
+keys = [
+    "CameraBusy",
+    "CameraNotSent",
+    "CameraOpening",
+    "CameraPreview",
+    "CameraRefused",
+    "CameraStopPreview",
+    "CameraStopped",
+    "CameraUnsupported",
+    "KeybindsFullScreenNote",
+]
+
+[[own]]
+why = "`voice.rs`: the current client has no text for this."
+keys = [
+    "CallKeyFailed",
+    "CallKeyFile",
+    "CallKeyKeep",
+    "CallKeyTitle",
+    "CallKeyWhy",
+    "MicDecibelsUnknown",
+    "MicLevelMuted",
+    "MicModeNoKey",
+    "MicModeUnseen",
+    "TalkNotWorking",
+    "VoiceActionFailed",
+    "VoiceChannelGone",
+    "VoiceElsewhere",
+    "VoiceEndedAway",
+    "VoiceIdentityDamaged",
+    "VoiceIdentityUnavailable",
+    "VoiceLostFull",
+    "VoiceLostPassword",
+    "VoiceMicNotSent",
+    "VoiceNoLongerAllowed",
+    "VoiceNoOutput",
+    "VoiceUnavailable",
+    "VoiceWaiting",
+]
+
+[[own]]
+why = "`voice_keys_trust.rs`: the current client has no text for this."
+keys = [
+    "PersonNotDecrypted",
+    "ShieldFirstSight",
+    "TrustedKeysNotSaved",
+    "VoiceHolderBlocked",
+    "VoiceHolderUnknown",
+    "VoiceHolderUnverified",
+    "VoiceNotDecrypted",
+    "VoiceNotDecryptedTooltip",
+    "VoicePeerBlocked",
+    "VoiceReviewKey",
+]
+
+[[own]]
+why = "`voice_messages.rs`: the current client has no text for this."
+keys = [
+    "VoiceRecordSilent",
+]
+
+[[own]]
+why = "`watching.rs`: the current client has no text for this."
+keys = [
+    "TileMuteForMe",
+]
+
+[[own]]
+why = "These name parts of screens that only this client has."
+keys = [
+    "SearchInServer",
+]

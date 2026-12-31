@@ -460,6 +460,11 @@ fn focus_do_not_disturb_and_the_switches_are_heeded(cx: &mut TestAppContext) {
     assert!(rig.heard().is_empty());
     rig.set(registry::SOUND_RING, true, cx);
     assert_eq!(rig.heard(), [AppSound::Ring]);
+    // So does the main switch over it.
+    rig.set(registry::SOUNDS_CALLS, false, cx);
+    assert_eq!(rig.cut(), [AppSound::Ring]);
+    rig.set(registry::SOUNDS_CALLS, true, cx);
+    assert_eq!(rig.heard(), [AppSound::Ring]);
     rig.status(UserStatus::Dnd, cx);
     assert_eq!(rig.cut(), [AppSound::Ring]);
     rig.turn(CallsView::default(), vec![], cx);

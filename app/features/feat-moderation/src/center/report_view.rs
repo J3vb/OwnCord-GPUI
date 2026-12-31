@@ -74,6 +74,7 @@ impl ModerationCenter {
             Holder::Me => {}
         }
         if mine == Holder::Me {
+            out.push(hint_key(Key::ModReportMine, cx));
             out.push(self.note_field(busy, cx));
             out.push(heading(Key::ModClose, cx));
             out.push(self.close_form(busy, window, cx));
@@ -161,8 +162,8 @@ impl ModerationCenter {
         let t = *Theme::of(cx);
         let add = Self::on_use(cx, |this, _, cx| this.add_note(cx));
         let missing = match self.missing {
-            Some(Missing::Note(Key::ModTooLong)) => {
-                Some(Text::new(Key::ModTooLong).arg("max", MAX_NOTE_CHARS.to_string()))
+            Some(Missing::Note(Key::ModNoteTooLong)) => {
+                Some(Text::new(Key::ModNoteTooLong).arg("max", MAX_NOTE_CHARS.to_string()))
             }
             Some(Missing::Note(key)) => Some(Text::new(key)),
             _ => None,
@@ -191,7 +192,7 @@ impl ModerationCenter {
         self.missing = if text.is_empty() {
             Some(Missing::Note(Key::ModNoteEmpty))
         } else if text.chars().count() > MAX_NOTE_CHARS {
-            Some(Missing::Note(Key::ModTooLong))
+            Some(Missing::Note(Key::ModNoteTooLong))
         } else {
             self.send_report(ReportWrite::Note(text), cx);
             None

@@ -4,7 +4,7 @@ keys! {
     /// "Sign in" (title and button).
     SignInTitle = "Sign in";
     /// "Server address".
-    HostLabel = "Server address";
+    HostLabel = "Server Address";
     /// "e.g. chat.example.com:8443".
     HostPlaceholder = "e.g. chat.example.com:8443";
     /// "Username".
@@ -14,12 +14,11 @@ keys! {
     /// "Signing in…".
     SigningIn = "Signing in…";
     /// "Logging out…": `connect` waits for a sign-out of the same profile.
-    SigningOut = "Logging out…";
-    /// "Two-factor authentication".
-    TotpTitle = "Two-factor authentication";
+    SigningOut = "Logging out...";
+    /// "Two-Factor Authentication".
+    TotpTitle = "Two-Factor Authentication";
     /// The TOTP explanation; `{server}` asks for the code.
-    TotpDescription =
-        "Enter the 6-digit code for {server} from your authenticator app, or a recovery code.";
+    TotpDescription = "Enter the 6-digit code for {server} from your authenticator app, or a recovery code.";
     /// Under the code field.
     TotpHint = "Signs in by itself after the sixth digit.";
     /// "Authentication or recovery code".
@@ -31,14 +30,14 @@ keys! {
     /// "Verifying…".
     TotpVerifying = "Verifying…";
     /// "Couldn't check the code. Try again.".
-    TotpFailed = "Couldn't check the code. Try again.";
+    TotpFailed = "Could not check the code. Try again.";
     /// "Cancel".
     Cancel = "Cancel";
     /// "Confirm the certificate fingerprint".
     CertFirstUseHeading = "Confirm the certificate fingerprint";
     /// First-use explanation.
     CertFirstUseDescription =
-        "This is the first connection to this server, so its certificate is not yet trusted. Verify the fingerprint below out-of-band (e.g. with the server operator) before trusting it \u{2014} on an untrusted network an attacker could present a fake certificate.";
+        "This is the first connection to this server, so its certificate is not yet trusted. Verify the fingerprint below out-of-band (e.g. with the server operator) before trusting it — on an untrusted network an attacker could present a fake certificate.";
     /// "Fingerprint".
     CertFingerprint = "Fingerprint";
     /// "Trust This Certificate".
@@ -67,38 +66,34 @@ keys! {
     /// "Incorrect username or password.".
     ErrorInvalidCredentials = "Incorrect username or password.";
     /// Nothing answers at the address.
-    ErrorUnreachable = "Can't reach this server. It may be down or blocked on this network.";
+    ErrorUnreachable = "Can't reach this server right now. It may be down or blocked on this network.";
     /// The server took too long.
-    ErrorNoAnswer = "The server did not answer in time. Try again in a moment.";
+    ErrorNoAnswer = "Couldn't reach this server — it may be offline. Check your connection and try again.";
     /// This computer has no network.
-    ErrorOffline = "This PC looks offline. Check its network connection.";
+    ErrorOffline = "Your device reports no network connection. If your server is on a local network, try again.";
     /// A security filter in front of the server answers instead of it.
-    FilterBlocks =
-        "The server's security filter is blocking the app. It wants a check that the app can't show, like a captcha. This usually clears on its own. If it keeps happening, the server owner can allow OwnCord in the filter.";
+    FilterBlocks = "Your server's security filter is blocking the app. It wants a check the app can't show, like a captcha. This usually clears on its own. If it keeps happening, the server owner can allow OwnCord in the filter (see the hosting guide).";
     /// "The server had a problem. Try again in a moment.".
-    ErrorServer = "The server had a problem. Try again in a moment.";
+    ErrorServer = "The server could not complete that right now. Try again shortly.";
     /// The server answers that it cannot do this now.
-    ErrorUnavailable = "The server is temporarily unavailable. Try again in a moment.";
+    ErrorUnavailable = "The server is temporarily unavailable. Try again.";
     /// Something else than an OwnCord server answers.
-    ErrorNotOwnCord =
-        "Something answers at this address, but it isn't an OwnCord server. Check the address and the port. If they are right, ask the server owner.";
+    ErrorNotOwnCord = "The server answered with a web page instead of the API. A proxy or network gateway in front of it may be intercepting requests.";
     /// The server's answer is not one this version knows.
-    ErrorUnreadable =
-        "OwnCord can't read this server's answer. Check for updates, or ask the server owner to update the server.";
+    ErrorUnreadable = "The server sent a reply this version of OwnCord cannot read. Update OwnCord or ask the server owner to update the server.";
     /// "Couldn't start your session. Sign in again.".
-    ErrorSessionFailed = "Couldn't start your session. Sign in again.";
+    ErrorSessionFailed = "Could not start your session. Try signing in again.";
     /// The remembered password is gone or was refused.
     ErrorSavedPasswordGone = "The saved password no longer works. Type your password.";
     /// The system keyring did not answer.
-    ErrorKeychain =
-        "Your system's password store did not answer. Unlock it and try again, or type your password.";
+    ErrorKeychain = "Your saved sign-in could not be read on this device. Sign in again.";
     /// A session to come back to is over and no password is saved.
-    ErrorSignInAgain = "Your sign-in here has ended. Type your password to sign in again.";
+    ErrorSignInAgain = "Your session expired — sign in again.";
     /// The form names a server that is open with another account.
     ErrorOpenAsAnother =
         "{server} is open as {user}. Log out there first to sign in with another account.";
     /// A saved server that speaks a newer protocol.
-    ServerNeedsAppUpdate = "App update needed";
+    ServerNeedsAppUpdate = "Client update needed";
     /// A saved server whose certificate is new or changed: picking it asks.
     ServerUntrusted = "Check its certificate";
     /// A saved server that speaks an older protocol.
@@ -110,7 +105,7 @@ keys! {
     /// What a ban did.
     EndedBannedBody = "The server closed your session. Your other servers are not affected.";
     /// Before the way to appeal a ban.
-    EndedAppealLabel = "To appeal:";
+    EndedAppealLabel = "To appeal,";
     /// How to appeal a ban when the server named no contact.
     EndedAppealBody = "contact the person who runs this server.";
     /// The same sign-in is in use somewhere else.
@@ -124,7 +119,7 @@ keys! {
     /// The server needs a newer app.
     EndedAppTooOldTitle = "Update this app to connect";
     /// Its explanation; `{server}`.
-    EndedAppTooOldBody = "{server} runs a newer version of OwnCord than this app.";
+    EndedAppTooOldBody = "{server} runs a newer version of OwnCord than this app. Update this app to connect.";
     /// The app needs a newer server.
     EndedServerTooOldTitle = "This server is too old";
     /// Its explanation; `{server}`.
@@ -160,11 +155,11 @@ keys! {
     /// Refused: the server's wait for new members runs.
     ErrorNewMember = "New members wait a few minutes before they can do this.";
     /// Refused: a moderator's timeout runs.
-    ErrorTimedOut = "You can't do this while you are timed out.";
+    ErrorTimedOut = "You're timed out";
     /// Refused: too many mentions.
-    ErrorMentions = "Too many mentions: wait a moment.";
+    ErrorMentions = "Too many mentions, wait a moment.";
     /// The server gave up on the request; nothing happened.
-    ErrorTookTooLong = "The server took too long. Try again.";
+    ErrorTookTooLong = "The server took too long";
     /// The server address is empty.
     HostRequired = "Server address is required.";
     /// The server address does not parse.
@@ -177,13 +172,13 @@ keys! {
     /// "Need an account? Register".
     RegisterLink = "Need an account? Register";
     /// "Create an account".
-    RegisterTitle = "Create an account";
+    RegisterTitle = "Register";
     /// "Register".
     RegisterSubmit = "Register";
     /// "Registering…".
     Registering = "Registering…";
     /// "Invite code".
-    InviteCodeLabel = "Invite code";
+    InviteCodeLabel = "Invite Code";
     /// "Invite code is required for registration.".
     InviteRequired = "Invite code is required for registration.";
     /// The rules of a new username (`{min}`, `{max}`).
@@ -206,7 +201,7 @@ keys! {
     /// The new password is too short (`{min}`).
     PasswordTooShort = "Password must be at least {min} characters.";
     /// "At least {min} characters.".
-    PasswordHint = "At least {min} characters.";
+    PasswordHint = "Password must be at least {min} characters.";
     /// "Registration closed" (the button).
     RegistrationClosed = "Registration closed";
     /// The server takes no registrations.
@@ -218,25 +213,26 @@ keys! {
     RegistrationReceived =
         "Registration received. An admin has to approve your account before you can sign in.";
     /// How long the server keeps messages: for good.
-    RetentionKept =
-        "By default this server keeps messages until they are deleted. Attachments are removed with their messages.";
+    RetentionKept = "keeps messages until they are deleted";
+    /// What the server does with old messages; `{window}` is one of the
+    /// three.
+    RetentionNotice =
+        "By default this server {window}; attachments are removed with their messages.";
     /// The heading over it on the Account page.
     RetentionHeading = "Message retention";
     /// How long the server keeps messages: one day.
-    RetentionDay =
-        "By default this server deletes messages after 1 day. Attachments are removed with their messages.";
+    RetentionDay = "deletes messages after 1 day";
     /// How long the server keeps messages (`{days}`).
-    RetentionDays =
-        "By default this server deletes messages after {days} days. Attachments are removed with their messages.";
+    RetentionDays = "deletes messages after {days} days";
     /// The link to account recovery.
     RecoverLink = "Lost your password or 2FA device? Recover your account";
     /// "Account recovery".
-    RecoverTitle = "Account recovery";
+    RecoverTitle = "Account Recovery";
     /// What a recovery does.
     RecoverDescription =
         "Sign back in without your password or two-factor device. This sets a new password and signs out every other device.";
     /// The kit secret or credential field.
-    RecoverSecretLabel = "Recovery kit secret, or a recovery credential from your server owner";
+    RecoverSecretLabel = "Recovery kit secret or a recovery credential from your server owner";
     /// Placeholder of the recovery secret field.
     RecoverSecretPlaceholder = "Secret or credential";
     /// "New password".
@@ -248,7 +244,7 @@ keys! {
     /// The secret field is empty.
     RecoverSecretRequired = "Enter your recovery kit secret or recovery credential.";
     /// "Couldn't recover your account. Check what you typed and try again.".
-    RecoverFailed = "Couldn't recover your account. Check what you typed and try again.";
+    RecoverFailed = "Account recovery failed. Please try again.";
     /// "Server busy, retrying…".
     ServerBusyRetrying = "Server busy, retrying…";
     /// The server has no room for another sign-in now.
@@ -272,7 +268,7 @@ keys! {
     ErrorRegistrationRateLimited =
         "Too many accounts have been created from this network. Try again later.";
     /// "Couldn't create your account. Try again.".
-    ErrorRegistrationFailed = "Couldn't create your account. Try again.";
+    ErrorRegistrationFailed = "Registration failed. Please try again.";
     /// The server takes no new members now.
     ErrorRegistrationPaused = "This server isn't taking new members right now. Try again later.";
     /// The account exists; signing in failed.
@@ -327,11 +323,9 @@ keys! {
     /// Under the tick boxes once the file was chosen.
     StoredInFile = "Kept in a file on this PC: there is no password store.";
     /// Remember password was ticked and nothing could be saved.
-    PasswordNotSaved =
-        "Couldn't save your password for {server} on this PC. You will need it at the next sign-in.";
+    PasswordNotSaved = "Could not save credentials — auto-login won't work";
     /// Auto connect was ticked and the session could not be kept.
-    SessionNotKept =
-        "Couldn't keep you signed in to {server} on this PC. You will need your password at the next start.";
+    SessionNotKept = "Could not save credentials — auto-login won't work";
     /// The system keychain did not open.
     NoKeychain =
         "Your system's password store is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. If it is locked, unlock it and sign in again.";

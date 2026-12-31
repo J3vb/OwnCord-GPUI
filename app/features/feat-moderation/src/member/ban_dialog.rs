@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
-    div, prelude::FluentBuilder as _,
+    ParentElement as _, Render, Styled as _, Subscription, Task, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::member_actions::{BAN_RETRY, Ban, MAX_BAN_REASON_CHARS, Purge};
 use owncord_client::moderation::ModerationError;
@@ -88,7 +88,7 @@ impl BanDialog {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let reason = TextField::new(Text::new(Key::ModReasonOptional), false, window, cx);
+        let reason = TextField::bare(window, cx);
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
             let _subscriptions = [
@@ -192,7 +192,7 @@ impl BanDialog {
                     self.deleted = None;
                     self.hold(ban, cx);
                 }
-                let why = Text::new(refused(e));
+                let why = Text::new(refused(e, Key::ModBanFailed));
                 let gone = self.host.read_with(cx, |h, _| h.depth() == 0);
                 if gone.unwrap_or(true) && self.pending.is_none() {
                     Toast::new(ToastKind::Error, why.clone()).show(cx);
@@ -202,7 +202,7 @@ impl BanDialog {
             }
         };
         self.banned = true;
-        let name = self.banned_name(&ban);
+        let name = self.member.name.clone();
         let (kind, said) = match purge {
             // This server cannot delete along with a ban.
             None if deletes => (ToastKind::Warning, Text::new(Key::ModBannedKept)),
@@ -224,7 +224,13 @@ impl BanDialog {
                 ]);
                 (ToastKind::Success, said)
             }
-            _ => (ToastKind::Success, Text::new(Key::ModBanned)),
+            _ => (
+                ToastKind::Success,
+                match ban.hours {
+                    Some(hours) => Text::new(Key::ModBannedFor).arg("hours", hours.to_string()),
+                    None => Text::new(Key::ModBanned),
+                },
+            ),
         };
         self.pending = None;
         Toast::new(kind, said.arg("name", name)).show(cx);
@@ -241,19 +247,6 @@ impl BanDialog {
     fn cancel(&self, cx: &mut Context<Self>) {
         if !self.busy {
             close_later(&self.host, cx.entity_id(), self.window, cx);
-        }
-    }
-
-    /// Who is banned and, unless it is forever, for how long.
-    fn banned_name(&self, ban: &Ban) -> SharedString {
-        let name = self.member.name.clone();
-        let length = LENGTHS.iter().find(|(_, hours)| *hours == ban.hours);
-        match length.filter(|(_, hours)| hours.is_some()) {
-            Some((length, _)) => Text::new(Key::ModBannedFor)
-                .arg("name", name)
-                .arg("length", Text::new(*length).resolve())
-                .resolve(),
-            None => name,
         }
     }
 
@@ -358,6 +351,11 @@ impl Render for BanDialog {
         let lengths = chips("mod-ban-length", &labels, self.length, &pick, cx);
         let deleting = self.delete.map(|at| self.deleting(at, cx));
         let asked = questions::ban(self.member.name.clone(), self.pending.is_some());
+        let confirm = match (self.busy, self.pending.is_some()) {
+            (true, true) => Text::new(Key::BusyRetrying),
+            (true, false) => Text::new(Key::BusyBanning),
+            _ => asked.confirm,
+        };
         let locked = self.locked();
         (self.act.guard(frame(&t, asked.title)))
             .debug_selector(|| "mod-ban".into())
@@ -385,7 +383,7 @@ impl Render for BanDialog {
             .child(buttons_of_act(
                 &t,
                 "mod-ban",
-                (ButtonKind::Danger, asked.confirm),
+                (ButtonKind::Danger, confirm),
                 (self.busy, true),
                 &self.act,
                 move |_, cx| {

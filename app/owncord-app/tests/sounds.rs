@@ -189,6 +189,15 @@ fn a_message_chimes_as_the_settings_say_on_the_chosen_device(cx: &mut TestAppCon
     rig.message(12, true, cx);
     assert_eq!(rig.heard(), [AppSound::Mention], "its own switch");
 
+    // The main switch silences those that are on, and no other group.
+    rig.set(registry::SOUNDS_MESSAGES, SettingValue::Bool(false));
+    rig.message(14, true, cx);
+    assert!(rig.heard().is_empty());
+    rig.set(registry::SOUNDS_MESSAGES, SettingValue::Bool(true));
+    rig.set(registry::SOUNDS_VOICE, SettingValue::Bool(false));
+    rig.message(15, true, cx);
+    assert_eq!(rig.heard(), [AppSound::Mention]);
+
     // At no volume nothing is started at all, a preview included.
     rig.set(registry::SOUND_VOLUME, SettingValue::Int(0));
     rig.message(13, true, cx);

@@ -308,7 +308,7 @@ impl Render for EditChannel {
                 buttons(
                     &t,
                     "edit-channel",
-                    Text::new(Key::ChannelSave),
+                    Text::new(Key::ChannelSave.or_busy(self.busy, Key::BusySaving)),
                     true,
                     self.busy,
                     move |_, cx| {

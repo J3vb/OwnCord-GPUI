@@ -67,7 +67,7 @@ const TYPES: [(ChannelKind, ChannelGlyph, Key, Key, &str); 4] = [
 ];
 
 impl MenuSource {
-    /// "Create channel": opens the dialog for the group `key` (none:
+    /// "Create Channel": opens the dialog for the group `key` (none:
     /// without a category).
     pub(super) fn create_channel_item(&self, key: Option<&GroupKey>) -> MenuItem {
         let (source, key) = (self.clone(), key.cloned());
@@ -509,7 +509,7 @@ impl Render for CreateChannel {
                     buttons(
                         &t,
                         "create-channel",
-                        Text::new(Key::ChannelCreate),
+                        Text::new(Key::ChannelCreate.or_busy(self.busy, Key::BusyCreating)),
                         fits,
                         self.busy,
                         move |_, cx| {

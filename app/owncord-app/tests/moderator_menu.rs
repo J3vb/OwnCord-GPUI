@@ -105,7 +105,7 @@ fn a_person_in_voice_is_moderated_from_their_menu(cx: &mut TestAppContext) {
     let (muted, deafened) = (true, true);
     let acts = [
         (
-            "Server mute",
+            "Server Mute",
             CallAction::Mute {
                 channel,
                 user,
@@ -113,7 +113,7 @@ fn a_person_in_voice_is_moderated_from_their_menu(cx: &mut TestAppContext) {
             },
         ),
         (
-            "Server deafen",
+            "Server Deafen",
             CallAction::Deafen {
                 channel,
                 user,
@@ -158,7 +158,7 @@ fn an_open_menu_does_nothing_to_who_left(cx: &mut TestAppContext) {
     rig.in_lounge(&[1, FOX]);
     let items = rig.items(FOX);
     rig.cut_off();
-    rig.pick(&items, "Server mute");
+    rig.pick(&items, "Server Mute");
     assert!(rig.chat.voice.borrow().is_empty(), "no connection");
     let grey = rig.items(FOX);
     assert_eq!(grey.len(), 3);

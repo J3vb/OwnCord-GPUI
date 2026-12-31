@@ -8,6 +8,7 @@ use owncord_client::sounds::SoundSwitch;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 
+use super::sounds::tile_look;
 use super::{NotificationsPage, short};
 
 impl NotificationsPage {
@@ -49,6 +50,7 @@ impl NotificationsPage {
                 } else {
                     Key::SettingsSoundPlay
                 })
+                .arg("sound", Text::new(tile_look(switch).1).resolve())
                 .resolve(),
             ))
             // The tile under it must not take the press.

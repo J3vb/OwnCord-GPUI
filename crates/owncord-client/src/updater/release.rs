@@ -27,6 +27,9 @@ const DEB: (&str, &str) = ("linux-x86_64-deb", "_amd64.deb");
 
 const RELEASES: &str = "https://github.com/J3vb/OwnCord-GPUI/releases";
 const MANIFEST: &str = "update-manifest.json";
+/// The longest notes: the manifest around them stays far below what the app
+/// reads.
+const MAX_NOTES_BYTES: usize = 64 * 1024;
 
 /// What went wrong, for the person at the terminal.
 pub type Problem = Box<dyn std::error::Error + Send + Sync>;
@@ -42,6 +45,8 @@ pub struct Announcement {
     pub days: u32,
     /// Versions older than this one must update.
     pub min_supported: Option<Version>,
+    /// The text of `CHANGELOG.md`: its section of this version goes along.
+    pub changelog: String,
 }
 
 /// Writes the manifest of the packages in `folder` there.
@@ -58,6 +63,12 @@ pub fn announce(folder: &Path, what: &Announcement) -> Result<(), Problem> {
     }
     if !(1..=366).contains(&what.days) {
         return Err("an offer holds 1 to 366 days".into());
+    }
+    let notes = notes(&what.changelog, version);
+    if notes.is_empty() || notes.len() > MAX_NOTES_BYTES {
+        return Err(
+            format!("the notes of v{version} have to be 1 to {MAX_NOTES_BYTES} bytes").into(),
+        );
     }
     let mut platforms = std::collections::BTreeMap::new();
     for (target, end) in PACKAGES {
@@ -81,6 +92,7 @@ pub fn announce(folder: &Path, what: &Announcement) -> Result<(), Problem> {
             salt: version.to_string(),
         },
         notes_url: format!("{RELEASES}/tag/v{version}"),
+        notes,
         platforms,
     };
     let mut json = serde_json::to_value(&manifest)?;
@@ -89,6 +101,17 @@ pub fn announce(folder: &Path, what: &Announcement) -> Result<(), Problem> {
     }
     std::fs::write(folder.join(MANIFEST), serde_json::to_vec_pretty(&json)?)?;
     Ok(())
+}
+
+/// The section of `version` in `changelog`, without its heading.
+fn notes(changelog: &str, version: &Version) -> String {
+    let title = format!("## v{version}");
+    let section: Vec<_> = (changelog.lines())
+        .skip_while(|line| *line != title)
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .collect();
+    section.join("\n").trim().to_owned()
 }
 
 /// The keys of the app, or the one given for a rehearsal.
@@ -244,5 +267,19 @@ fn measure(path: &Path) -> Result<(u64, String), Problem> {
         }
         hash.update(piece.get(..read).unwrap_or_default());
         size += u64::try_from(read)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_notes_are_the_section_of_that_version() {
+        let file = "# Changelog\n\n## v1.1.0\n\nNew.\n\n### Added\n- One\n\n## v1.0.0\n\nFirst.\n";
+        let of = |version: &str| notes(file, &Version::parse(version).unwrap());
+        assert_eq!(of("1.1.0"), "New.\n\n### Added\n- One");
+        assert_eq!(of("1.0.0"), "First.");
+        assert_eq!(of("1.0.1"), "");
     }
 }

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{Action as _, App, Entity, KeyBinding, actions};
+use gpui::{Action as _, App, Context, Entity, KeyBinding, Window, actions};
 use owncord_client::SettingsStore;
 use owncord_client::keybinds::{KeyAction, KeyCombo, Keys};
 use owncord_client::platform::global_keys::KeyCode;
@@ -28,6 +28,9 @@ actions!(
         /// The screen share key where the picker would open under
         /// something: it only stops.
         ScreenShareOff,
+        /// Opens the picker, unless a screen is shared: for the notice of a
+        /// share that was lost with the connection.
+        ShareAgain,
         /// Shows the tile under the pointer, or the one on the stage, over
         /// the whole screen, or ends that.
         ToggleFullScreen,
@@ -133,7 +136,13 @@ pub(crate) fn handle(
     cx.on_action(move |_: &ToggleScreenShare, cx| {
         let shares = toggled.clone();
         // The window is busy with the key press.
-        cx.defer(move |cx| toggle_in_active_window(&shares, cx));
+        cx.defer(move |cx| in_active_window(&shares, ScreenShares::toggle, cx));
+    });
+    let again = shares.clone();
+    cx.on_action(move |_: &ShareAgain, cx| {
+        let shares = again.clone();
+        // The window is busy with the click.
+        cx.defer(move |cx| in_active_window(&shares, ScreenShares::pick_again, cx));
     });
     let stopped = shares.clone();
     cx.on_action(move |_: &ScreenShareOff, cx| {
@@ -141,13 +150,17 @@ pub(crate) fn handle(
     });
 }
 
-fn toggle_in_active_window(shares: &Entity<ScreenShares>, cx: &mut App) {
+fn in_active_window(
+    shares: &Entity<ScreenShares>,
+    run: fn(&mut ScreenShares, &mut Window, &mut Context<ScreenShares>),
+    cx: &mut App,
+) {
     let Some(window) = cx.active_window() else {
         return;
     };
     window
         .update(cx, |_, window, cx| {
-            shares.update(cx, |s, cx| s.toggle(window, cx));
+            shares.update(cx, |s, cx| run(s, window, cx));
         })
         .ok();
 }

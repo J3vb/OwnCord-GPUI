@@ -14,7 +14,7 @@ keys! {
     /// A picture over the size the client draws.
     ImageTooLarge = "Too large to show here";
     /// A picture whose file the client cannot draw.
-    ImageNotShown = "Couldn't show this image.";
+    ImageNotShown = "Couldn't load this image";
     /// "Retry image": loads a failed picture again.
     RetryImage = "Retry image";
     /// "Download" (a file card's button and name, UI-19).
@@ -40,11 +40,11 @@ keys! {
     /// The preview holds only the first `{count}` lines.
     FileCutLines = "Showing the first {count} lines. Download the file to see the rest.";
     /// "Couldn't download the file. Try again.".
-    DownloadFailed = "Couldn't download the file. Try again.";
+    DownloadFailed = "Download failed. Try again.";
     /// "Couldn't download the file. The server answered {status}. Try again.".
-    DownloadFailedStatus = "Couldn't download the file. The server answered {status}. Try again.";
+    DownloadFailedStatus = "Download failed: server returned {status}";
     /// "Couldn't download the file. Check your connection and try again.".
-    DownloadNoConnection = "Couldn't download the file. Check your connection and try again.";
+    DownloadNoConnection = "Download failed. Check your connection and try again.";
     /// "Couldn't download the file. It is too large.".
     DownloadTooLarge = "Couldn't download the file. It is too large.";
     /// "Couldn't save the file. Try another folder, or free up disk space.".
@@ -60,7 +60,7 @@ keys! {
     /// Notice after Copy Image.
     PictureCopied = "Image copied";
     /// Notice when Copy Image did not work.
-    PictureCopyFailed = "Couldn't copy the image. Try again.";
+    PictureCopyFailed = "Couldn't copy the image";
     /// Notice after Copy Link.
     PictureLinkCopied = "Link copied";
     /// "Spoiler": the cover of a picture or video marked as one, and the
@@ -69,21 +69,21 @@ keys! {
     /// "GIF": the mark on an animated picture.
     GifMark = "GIF";
     /// "Play GIF".
-    GifPlay = "Play GIF";
+    GifPlay = "Play/pause GIF";
     /// "Pause GIF".
-    GifPause = "Pause GIF";
+    GifPause = "Play/pause GIF";
     /// "Trending": the GIFs that are popular now, or a search.
     GifTrending = "Trending";
     /// "Favourites": the GIFs the user saved.
-    GifFavorites = "Favourites";
+    GifFavorites = "Favorites";
     /// The Favorites tab without any.
-    GifFavoritesEmpty = "No favourites yet. Star a GIF to save it here.";
+    GifFavoritesEmpty = "No favorites yet. Star a GIF to save it here.";
     /// The star of a GIF that is not saved.
-    GifFavorite = "Add to favourites";
+    GifFavorite = "Add to favorites";
     /// The star of a saved GIF.
-    GifUnfavorite = "Remove from favourites";
+    GifUnfavorite = "Remove from favorites";
     /// Notice: the star did not reach the server.
-    GifSaveFailed = "Couldn't update favourites. Try again.";
+    GifSaveFailed = "Couldn't update favorites";
     /// Notice: the server keeps no more saved GIFs.
     GifSavedFull = "You've reached the limit of saved GIFs. Remove one to add another.";
     /// "Search Klipy" (the GIF search field).
@@ -92,14 +92,14 @@ keys! {
     GifAttribution = "Powered by Klipy";
     /// Lets the GIF picker load from the provider's site.
     GifLoad = "Load GIFs from Klipy";
-    /// "Loading…" (the GIF picker).
-    GifLoading = "Loading…";
+    /// "Loading..." (the GIF picker).
+    GifLoading = "Loading...";
     /// A GIF search without a result.
     GifNone = "No GIFs found";
     /// The GIF search did not work.
-    GifFailed = "Couldn't load GIFs.";
+    GifFailed = "Couldn't load GIFs";
     /// The server offers no GIFs.
-    GifDisabled = "GIFs are turned off on this server.";
+    GifDisabled = "GIFs are not enabled on this server";
     /// "Deleted sticker: Wave": a sticker the server no longer has.
     StickerDeleted = "Deleted sticker: {name}";
     /// "Sticker: Wave": a quote of a sticker message.
@@ -113,7 +113,7 @@ keys! {
     /// "Unmute clips".
     ClipUnmute = "Unmute clips";
     /// "Can't play this file.".
-    ClipFailed = "Can't play this file.";
+    ClipFailed = "Can't play this file";
     /// "Open in your video player".
     VideoOpen = "Open in your video player";
     /// "Opening {percent}%".
@@ -130,8 +130,8 @@ keys! {
     YouTubePlayHere = "Play here";
     /// "Open in your browser" (under a video that plays in its message).
     YouTubeOpenBrowser = "Open in your browser";
-    /// "YouTube video" (a video card without a title).
-    YouTubeFallbackTitle = "YouTube video";
+    /// "YouTube Video" (a video card without a title).
+    YouTubeFallbackTitle = "YouTube Video";
     /// "Preview unavailable" (a page preview from another site failed).
     PreviewFailed = "Preview unavailable";
     /// "Retry preview".
@@ -148,11 +148,11 @@ keys! {
     /// "Fit to window".
     ViewerFit = "Fit to window";
     /// "Copy image".
-    ViewerCopy = "Copy image";
+    ViewerCopy = "Copy Image";
     /// "Save".
     ViewerSave = "Save";
     /// "Open original in browser".
-    ViewerOpen = "Open original in browser";
+    ViewerOpen = "Open original";
     /// "Previous image".
     ViewerPrevious = "Previous image";
     /// "Next image".
@@ -162,7 +162,7 @@ keys! {
     /// "{width} × {height}": a picture's size in pixels.
     ViewerDimensions = "{width} \u{d7} {height}";
     /// "Couldn't load the full-size image.".
-    ViewerFullFailed = "Couldn't load the full-size image.";
+    ViewerFullFailed = "Couldn't open the image";
     /// "Leaving OwnCord": the question before a link opens.
     LeavingTitle = "Leaving OwnCord";
     /// Beside the link's text.
@@ -176,14 +176,13 @@ keys! {
     /// The address starts with a name and an @.
     LeavingUserName = "The part before the @ is a name, not the site this link goes to.";
     /// "Always open links to {host}": the tick box.
-    LeavingTrust = "Always open links to {host}";
+    LeavingTrust = "Trust {host} links from now on";
     /// Opens the link.
     LeavingGo = "Go to site";
     /// "Load external content on this server?"
     ExternalConsentTitle = "Load external content on this server?";
     /// The consent dialog's line about the IP address.
-    ExternalConsentBody =
-        "This content is fetched from your PC, so the site it comes from can see your IP address. Link previews built by your server never need this.";
+    ExternalConsentBody = "This content is fetched from your computer, so the site it comes from can see your IP address. Link previews built by your server never need this.";
     /// "Load automatically on this server".
     ExternalConsentAuto = "Load automatically on this server";
     /// "Ask each time".

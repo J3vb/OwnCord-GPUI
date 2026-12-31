@@ -45,19 +45,17 @@ impl DmHeading {
         let below = group_view(m, session, channel, cx).map_or_else(
             || status_name(line.status),
             |group| {
-                let you = Text::new(Key::GroupYou).resolve();
-                let people: Vec<&str> = group
-                    .members
-                    .iter()
-                    .map(|p| if p.me { &*you } else { &*p.name })
+                let others: Vec<&str> = (group.members.iter())
+                    .filter(|p| !p.me)
+                    .map(|p| &*p.name)
                     .collect();
-                let words = match people.len() {
+                let words = match group.members.len() {
                     1 => Key::DmHeadingMember,
                     _ => Key::DmHeadingMembers,
                 };
                 Text::new(words)
-                    .arg("n", people.len().to_string())
-                    .arg("names", people.join(", "))
+                    .arg("n", group.members.len().to_string())
+                    .arg("names", others.join(", "))
                     .resolve()
             },
         );
