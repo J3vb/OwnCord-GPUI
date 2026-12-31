@@ -77,7 +77,7 @@ keys! {
     /// Appearance settings.
     AccessTextSizeDesc = "Set in Appearance";
     /// Appearance settings.
-    SettingPixels = "{value} px";
+    SettingPixels = "{value}px";
     /// Accessibility settings.
     AccessMotion = "Motion";
     /// Accessibility settings.

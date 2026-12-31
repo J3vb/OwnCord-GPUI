@@ -179,6 +179,22 @@ impl From<Key> for Text {
     }
 }
 
+/// A whole number of four digits or more with a comma between its thousands.
+fn grouped(number: &str) -> Option<String> {
+    let all = number.bytes().all(|b| b.is_ascii_digit());
+    if !all || number.len() < 4 {
+        return None;
+    }
+    let mut out = String::new();
+    for (i, digit) in number.chars().enumerate() {
+        if i > 0 && (number.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    Some(out)
+}
+
 impl Text {
     /// Text for `key` without arguments.
     pub fn new(key: Key) -> Self {
@@ -188,10 +204,16 @@ impl Text {
         }
     }
 
-    /// Adds the argument `{name}`.
+    /// Adds the argument `{name}`. A `count` or a `max` of a thousand or more
+    /// gets its commas: "4,000".
     #[must_use]
     pub fn arg(mut self, name: &'static str, value: impl Into<SharedString>) -> Self {
-        self.args.push((name, value.into()));
+        let value = value.into();
+        let value = match name {
+            "count" | "max" => grouped(&value).map_or(value, Into::into),
+            _ => value,
+        };
+        self.args.push((name, value));
         self
     }
 
@@ -275,6 +297,18 @@ mod tests {
             Text::new(Key::ComposerPlaceholder).template(),
             "Message #{channel}"
         );
+    }
+
+    // Edge case: words in place of a number, and a name that is a number.
+    #[test]
+    fn a_large_count_gets_commas() {
+        let count = |n: &'static str| Text::new(Key::ServerOnline).arg("count", n).resolve();
+        assert_eq!(count("999").as_ref(), "999 online");
+        assert_eq!(count("1000").as_ref(), "1,000 online");
+        assert_eq!(count("1234567").as_ref(), "1,234,567 online");
+        assert_eq!(count("10K+").as_ref(), "10K+ online");
+        let name = Text::new(Key::ComposerPlaceholder).arg("channel", "2026");
+        assert_eq!(name.resolve().as_ref(), "Message #2026");
     }
 
     // Edge case: an argument under another name than the text's.
