@@ -2,6 +2,7 @@
 //! the size it is shown at, its colors turned into BGRA, and turned the way
 //! the camera was held.
 
+use super::tone::Tone;
 use super::{Colors, Shape, Turn, VideoError};
 
 /// The samples of one plane.
@@ -252,23 +253,80 @@ pub(super) fn paint(
     ) else {
         return Err(VideoError::Corrupt);
     };
-    let mix = Mix::of(planes.colors.or(shape.colors), planes.height);
-    let gray = matches!(planes.data, [_, Plane::Bytes([]) | Plane::Words([]), _]);
+    let colors = planes.colors.or(shape.colors);
+    let brush = Brush {
+        light,
+        colors: [u, v],
+        gray: matches!(planes.data, [_, Plane::Bytes([]) | Plane::Words([]), _]),
+        mix: Mix::of(colors, planes.height),
+        tone: colors.and_then(|colors| Tone::of(colors.transfer)),
+        step,
+        half: planes.half,
+        width,
+    };
     let mut bgra = vec![0; width * height * 4];
-    let mut row = vec![0; width];
-    let mut colors = [vec![128; width], vec![128; width]];
-    let mut sums = Vec::new();
-    let mut lines = ColorRows::new(step, planes.half, planes.width);
-    for (y, out) in bgra.chunks_exact_mut(width * 4).enumerate() {
-        light.row(y, &mut sums, &mut row);
-        if !gray {
-            let [a, b] = &mut colors;
-            lines.row([&u, &v], y, &mut sums, [a, b]);
+    let bands = if width * height < LARGE {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_BANDS))
+    };
+    let rows = height.div_ceil(bands);
+    let mut parts = (0..height)
+        .step_by(rows)
+        .zip(bgra.chunks_mut(rows * width * 4));
+    let own = parts.next();
+    std::thread::scope(|scope| {
+        for (from, out) in parts {
+            let brush = &brush;
+            scope.spawn(move || brush.rows(from, out));
         }
-        let [a, b] = &colors;
-        mix.row([&row, a, b], out);
-    }
+        if let Some((from, out)) = own {
+            brush.rows(from, out);
+        }
+    });
     Ok(turned(bgra, (width, height), shape.turn))
+}
+
+/// From this many pixels on several threads paint a picture, each a part of
+/// its rows.
+const LARGE: usize = 500_000;
+const MAX_BANDS: usize = 4;
+
+/// All that is needed to paint any row of a picture.
+struct Brush<'a> {
+    light: Shrunk<'a>,
+    colors: [Shrunk<'a>; 2],
+    /// It has no colors.
+    gray: bool,
+    mix: Mix,
+    tone: Option<&'static Tone>,
+    step: usize,
+    half: (bool, bool),
+    /// Of a painted row, in pixels.
+    width: usize,
+}
+
+impl Brush<'_> {
+    /// Paints the rows from `from` on that `out` has room for.
+    fn rows(&self, from: usize, out: &mut [u8]) {
+        let mut row = vec![0; self.width];
+        let mut colors = [vec![128; self.width], vec![128; self.width]];
+        let mut sums = Vec::new();
+        let mut lines = ColorRows::new(self.step, self.half, self.light.width);
+        for (y, out) in (from..).zip(out.chunks_exact_mut(self.width * 4)) {
+            self.light.row(y, &mut sums, &mut row);
+            if !self.gray {
+                let [u, v] = &self.colors;
+                let [a, b] = &mut colors;
+                lines.row([u, v], y, &mut sums, [a, b]);
+            }
+            let [a, b] = &colors;
+            self.mix.row([&row, a, b], out);
+            if let Some(tone) = self.tone {
+                tone.row(out);
+            }
+        }
+    }
 }
 
 /// The rows of colors that go with the rows of light.
@@ -398,5 +456,35 @@ mod tests {
         let picture = paint(&planes, &Shape::new(4096, 2304, None), (1, 1)).unwrap();
         assert_eq!((picture.width, picture.height), (8, 5));
         assert_eq!(picture.bgra, [255; 8 * 5 * 4]);
+    }
+
+    /// Edge case: a large picture is painted by several threads, and its last
+    /// part has fewer rows. Each row is where it belongs.
+    #[test]
+    fn the_rows_of_a_large_picture_are_in_their_order() {
+        let (width, height) = (1024_usize, 1001_usize);
+        let light: Vec<u8> = (0..width * height)
+            .map(|at| (at / width / 4) as u8)
+            .collect();
+        let half = vec![128; width / 2 * height.div_ceil(2)];
+        let data = [&light, &half, &half].map(|plane| Plane::Bytes(plane));
+        let mut planes = Planes::packed((width, height), data);
+        planes.colors = Some(Colors {
+            matrix: 1,
+            transfer: 1,
+            full: true,
+        });
+        let picture = paint(&planes, &Shape::new(1024, 1001, None), (1024, 1001)).unwrap();
+        for (y, row) in picture.bgra.chunks_exact(width * 4).enumerate() {
+            let gray = (y / 4) as u8;
+            assert!(
+                row.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| *p == [gray, gray, gray, 255]),
+                "{y}"
+            );
+        }
+        assert_eq!(picture.bgra.len(), width * height * 4);
     }
 }

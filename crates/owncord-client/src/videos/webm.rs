@@ -203,6 +203,7 @@ impl Webm {
         let setup = pictures.extra_data.first().map(|extra| &*extra.data);
         self.codec = match pictures.codec {
             video::CODEC_ID_H264 => Codec::H264(setup.ok_or(VideoError::Corrupt)?.into()),
+            video::CODEC_ID_HEVC => Codec::H265(setup.ok_or(VideoError::Corrupt)?.into()),
             video::CODEC_ID_VP8 => Codec::Vp8,
             video::CODEC_ID_VP9 => Codec::Vp9,
             video::CODEC_ID_AV1 => Codec::Av1,

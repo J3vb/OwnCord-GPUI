@@ -108,9 +108,10 @@ impl Packets {
     }
 
     pub(in crate::videos) fn next(&mut self) -> Result<Option<Unit>, VideoError> {
-        // Only H.264 shows pictures in another order than they are decoded:
-        // what was read ahead says that none is still to come before one.
-        let ahead = if matches!(self.codec, Some(Codec::H264(_))) {
+        // Only H.264 and H.265 show pictures in another order than they are
+        // decoded: what was read ahead says that none is still to come before
+        // one.
+        let ahead = if matches!(self.codec, Some(Codec::H264(_) | Codec::H265(_))) {
             REORDER
         } else {
             1

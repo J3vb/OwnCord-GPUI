@@ -17,8 +17,9 @@ OwnCord servers 3.0.0 and 3.1.1.
 ### Added
 - **Chat:** messages with formatting, replies, reactions, pins, polls, threads,
   forums, voice messages, GIFs, stickers and search.
-- **Files in the chat:** videos play in their message, code has colours, and a
-  text or code file shows its first lines. A download can be stopped halfway.
+- **Files in the chat:** videos play in their message, those of an iPhone too, code
+  has colours, and a text or code file shows its first lines. A download can be
+  stopped halfway.
 - **Calls:** voice channels and direct calls with cameras, shared screens and
   shared music, encrypted from end to end and working together with the regular
   client. You can answer a direct call with video.
@@ -48,5 +49,7 @@ OwnCord servers 3.0.0 and 3.1.1.
   certificate yet. Choose "More info" and then "Run anyway".
 - Sharing a screen uses the processor, not the graphics card, so a game beside it
   can run slower.
+- Large phone videos, in 4K or with 60 pictures a second, can stutter on a slower
+  processor. The sound goes on.
 - Not here yet: spell check while you type.
 - On Linux, YouTube videos open in your browser.

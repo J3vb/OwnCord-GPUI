@@ -31,6 +31,16 @@ make -i vp9.webm -c copy -f webm -live 1 - > live.webm
 make "${from[@]}" -c:v libaom-av1 -crf 12 -cpu-used 8 -pix_fmt yuv420p -c:a libopus -b:a 32k av1.mp4
 make "${from[@]}" -c:v libaom-av1 -crf 12 -cpu-used 8 -pix_fmt yuv420p10le -an av1-deep.webm
 make "${from[@]}" -c:v libx265 -x265-params log-level=error -tag:v hvc1 -pix_fmt yuv420p "${aac[@]}" hevc.mov
+make -i hevc.mov -c copy hevc.mkv
+# As a phone records HDR: 10 bits, HLG in the colors of BT.2020, and a height
+# that is no multiple of 8. Its colors are not turned into those: they show as
+# others.
+make "${from[@]}" -vf "crop=96:60,scale=out_color_matrix=bt2020" -c:v libx265 \
+    -x265-params log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc \
+    -tag:v hvc1 -pix_fmt yuv420p10le -crf 10 -color_primaries bt2020 -color_trc arib-std-b67 \
+    -colorspace bt2020nc -an hevc-hdr.mov
+# A format this client does not read.
+make "${from[@]}" -c:v mpeg4 -q:v 5 -an mpeg4.mp4
 # Every third picture, all from one place to start at, and a longer sound.
 make -i all.mkv -vf "select=not(mod(n\,3))" -r 5 -g 100 "${x264[@]}" -bf 0 -af apad=pad_dur=1 "${aac[@]}" slow.mp4
 # Cut without encoding it again: it starts at the seventh picture, and the file

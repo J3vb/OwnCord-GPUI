@@ -2,6 +2,7 @@
 //! pictures as [`Planes`], at once and in the order they are decoded.
 
 mod h264;
+mod h265;
 
 use rav1d_safe::Planes as Av1Planes;
 use rusty_h264_decoder::{Decoder as H264, Decoder16 as H264Deep};
@@ -15,6 +16,7 @@ use super::{Codec, Colors, MAX_PIXELS, VideoError};
 pub(super) enum Decoder {
     H264(Box<H264>, Lengths),
     H264Deep(Box<H264Deep>, Lengths),
+    H265(Box<h265::Decoder>),
     Vp8(Box<vp8_decoder::Decoder>),
     Vp9(Box<Vp9Decoder>),
     Av1(Box<rav1d_safe::Decoder>),
@@ -24,6 +26,7 @@ impl Decoder {
     pub(super) fn new(codec: &Codec) -> Result<Self, VideoError> {
         Ok(match codec {
             Codec::H264(setup) => return h264::open(setup),
+            Codec::H265(setup) => Self::H265(Box::new(h265::Decoder::open(setup)?)),
             Codec::Vp8 => {
                 let mut decoder = vp8_decoder::Decoder::new();
                 decoder.set_max_pixels(MAX_PIXELS);
@@ -73,6 +76,7 @@ impl Decoder {
                     take(planes.deep(frame.bit_depth));
                 }
             }
+            Self::H265(decoder) => decoder.decode(data, take)?,
             Self::Vp8(decoder) => {
                 if let Some(p) = decoder.decode(data).map_err(damaged)? {
                     let size = (p.width as usize, p.height as usize);
@@ -81,6 +85,7 @@ impl Decoder {
                     // The format has one kind of colors.
                     planes.colors = Some(Colors {
                         matrix: 6,
+                        transfer: 2,
                         full: false,
                     });
                     take(planes);
@@ -97,6 +102,18 @@ impl Decoder {
         }
         Ok(())
     }
+}
+
+/// The pieces of a packet of H.264 or H.265: each has its length in front, in
+/// `size` bytes. One that is cut off is the last.
+fn pieces(mut data: &[u8], size: usize) -> impl Iterator<Item = Result<&[u8], VideoError>> {
+    std::iter::from_fn(move || {
+        let (len, rest) = data.split_at_checked(size)?;
+        let len = len.iter().fold(0, |n, b| n << 8 | usize::from(*b));
+        let piece = rest.split_at_checked(len);
+        data = piece.map_or(&[][..], |(_, rest)| rest);
+        Some(piece.map(|(piece, _)| piece).ok_or(VideoError::Corrupt))
+    })
 }
 
 fn damaged<E>(_: E) -> VideoError {
@@ -190,6 +207,7 @@ fn av1(frame: &rav1d_safe::Frame, take: &mut dyn FnMut(Planes<'_>)) {
         planes.half = half;
         planes.colors = (raw.matrix_coefficients != 2 || raw.full_range).then_some(Colors {
             matrix: raw.matrix_coefficients,
+            transfer: raw.transfer_characteristics,
             full: raw.full_range,
         });
         take(planes.deep(frame.bit_depth()));
@@ -223,6 +241,7 @@ fn av1(frame: &rav1d_safe::Frame, take: &mut dyn FnMut(Planes<'_>)) {
 pub(super) fn is_key(codec: &Codec, data: &[u8]) -> bool {
     match codec {
         Codec::H264(setup) => h264::is_key(setup, data),
+        Codec::H265(setup) => h265::is_key(setup, data),
         Codec::Vp8 => data.first().is_some_and(|first| first & 1 == 0),
         Codec::Vp9 => vp9_frames(data).first().is_some_and(|frame| {
             let head = parse_uncompressed_header(&mut BitReader::new(frame), &[(0, 0); 8]);

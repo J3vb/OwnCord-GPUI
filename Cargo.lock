@@ -7086,6 +7086,7 @@ dependencies = [
  "rtrb",
  "rusty_h264-common",
  "rusty_h264-decoder",
+ "rusty_h265",
  "rusty_vp9",
  "secrecy",
  "semver",
@@ -9106,6 +9107,21 @@ checksum = "06cbe74e470565903843c02b80c414b659ce6cf2cf780a9f17989756d695684d"
 dependencies = [
  "rusty_h264-common",
 ]
+
+[[package]]
+name = "rusty_h265"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f93a33b6d968f1e54c2ff333ce6566a6805f3220253e2e1b7218cf244340d38e"
+dependencies = [
+ "rusty_h265-accel",
+]
+
+[[package]]
+name = "rusty_h265-accel"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "679f76f8d37b64e49d9820245aea31d83d76ddf5e58487b026174066c105ff3b"
 
 [[package]]
 name = "rusty_vp9"

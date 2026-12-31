@@ -17,12 +17,14 @@ use owncord_client::videos::{Picture, Poster, Showing, Video, VideoError, VideoF
 const FIT: (u32, u32) = (96, 64);
 
 /// Every clip this client plays, and whether it has sound.
-const CLIPS: [(&str, bool); 11] = [
+const CLIPS: [(&str, bool); 13] = [
     ("h264.mp4", true),
     ("h264-b.mp4", true),
     ("h264-b.mkv", true),
     ("h264-deep.mp4", false),
     ("fragments.mp4", true),
+    ("hevc.mov", true),
+    ("hevc.mkv", true),
     ("vp8.webm", true),
     ("vp9.webm", true),
     ("vp9.mp4", true),
@@ -100,6 +102,27 @@ fn a_video_is_shown_the_way_the_camera_was_held() {
     near("below right", color(picture, 0.75, 0.5), [0, 255, 0]);
 }
 
+/// HDR, as phones record it, has other colors and more light than a screen
+/// without it shows; and what is below the picture is not part of it.
+#[test]
+fn hdr_is_shown_in_the_colors_of_the_screen() {
+    let poster = poster("hevc-hdr.mov").unwrap();
+    assert_eq!(poster.size, (96, 60));
+    let picture = &poster.picture;
+    assert_eq!((picture.width, picture.height), (96, 60));
+    near("red", color(picture, 1. / 6., 0.25), [255, 0, 0]);
+    near("green", color(picture, 0.5, 0.25), [0, 255, 0]);
+    near("blue", color(picture, 1. / 6., 0.75), [0, 0, 240]);
+    near("white", color(picture, 0.5, 0.75), [255, 255, 255]);
+    let mut player = Player::new("hevc-hdr.mov");
+    player.showing.seek_to(0.92);
+    // Of 209, a little above the middle of the light there is.
+    player.until("a lighter gray", |player| {
+        let picture = player.picture.as_ref();
+        picture.is_some_and(|p| color(p, 5. / 6., 0.5)[0].abs_diff(211) < 12)
+    });
+}
+
 /// Edge case: a video that was cut has pictures from before its start in the
 /// file. Neither its first picture nor what plays is one of those.
 #[test]
@@ -136,7 +159,7 @@ fn a_picture_shrinks_in_whole_steps() {
 
 #[test]
 fn another_format_is_not_supported() {
-    assert_eq!(poster("hevc.mov").unwrap_err(), VideoError::Unsupported);
+    assert_eq!(poster("mpeg4.mp4").unwrap_err(), VideoError::Unsupported);
     let text = Arc::new(VideoFile::whole(b"not a video, but long enough to look at"));
     let error = Video::poster(text, FIT).unwrap_err();
     assert_eq!(error, VideoError::Unsupported);

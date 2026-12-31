@@ -117,6 +117,7 @@ opus-pure = "=0.2.6"
 # The pictures of a video in a message, one decoder per format (D-700).
 rusty_h264-decoder = "=1.0.0"
 rusty_h264-common = { version = "=1.0.0", default-features = false, features = ["std"] }
+rusty_h265 = "=1.0.0"
 rusty_vp9 = "=0.4.0"
 vp8-decoder = "=0.1.3"
 rav1d-safe = "=0.8.1"
@@ -228,6 +229,10 @@ opt-level = 3
 [profile.dev.package.rusty_h264-decoder]
 opt-level = 3
 [profile.dev.package.rusty_h264-common]
+opt-level = 3
+[profile.dev.package.rusty_h265]
+opt-level = 3
+[profile.dev.package.rusty_h265-accel]
 opt-level = 3
 [profile.dev.package.rusty_vp9]
 opt-level = 3
