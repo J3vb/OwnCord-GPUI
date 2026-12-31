@@ -128,9 +128,10 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         rule(
             "secret_pair",
             // Also as Rust's Debug writes it, `Some("...")`, and in JSON
-            // that is itself a string, with `\"` around it.
+            // that is itself a string, with `\"` around it. A value cut off
+            // runs to the end of its line.
             &format!(
-                r#"(?i)([a-z0-9_.-]*(?:{NAMES}))(\\?["']?\s*[:=]\s*(?:(?:some|secret\w*)\()*)(?:\\"((?:[^"\\\r\n]|\\\\(?:\\\\|\\"|[^"\\\r\n]))*)\\"|b?"((?:[^"\\\r\n]|\\.)*)"|'([^'\r\n]*)'|([^\s"'&,;{{}}\[\]<>]+))"#
+                r#"(?i)([a-z0-9_.-]*(?:{NAMES}))(\\?["']?\s*[:=]\s*(?:(?:some|secret\w*)\()*)(?:\\"((?:[^"\\\r\n]|\\\\(?:\\\\|\\"|[^"\\\r\n])|\\[^"\\\r\n])*)(?:\\")?|b?"((?:[^"\\\r\n]|\\.)*)"?|'([^'\r\n]*)'|([^\s"'&,;{{}}\[\]<>]+))"#
             ),
             pair,
         ),
@@ -235,6 +236,18 @@ mod tests {
             (
                 r#"body="{\"token\":\"ab \\\"c\",\"n\":1}""#,
                 r#"body="{\"token\":\"[redacted]\",\"n\":1}""#,
+            ),
+            (
+                r#"body="{\"token\":\"ab\u{200b}cd\",\"n\":1}""#,
+                r#"body="{\"token\":\"[redacted]\",\"n\":1}""#,
+            ),
+            (
+                r#"body="{\"token\":\"abcdef"#,
+                r#"body="{\"token\":\"[redacted]\""#,
+            ),
+            (
+                "{\"token\":\"abcdef\nnext line",
+                "{\"token\":\"[redacted]\"\nnext line",
             ),
             ("code ABCDE-FGH23 used", "code [redacted] used"),
             (hex.as_str(), "[hex]"),
