@@ -130,7 +130,7 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
         ),
         (
             Some(WsErrorCode::Internal),
-            "Failed to join voice — connection error",
+            "Couldn't join voice. Try again.",
         ),
         (
             None,

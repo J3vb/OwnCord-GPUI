@@ -103,7 +103,7 @@ fn what_a_page_shows_is_what_the_search_finds_it_by(cx: &mut TestAppContext) {
             }
             for text in &texts {
                 let upper = text.to_uppercase();
-                if hit(&mut vcx, &text).is_some() || hit(&mut vcx, &upper).is_some() {
+                if hit(&mut vcx, text).is_some() || hit(&mut vcx, &upper).is_some() {
                     assert!(
                         pages::matches(tab, text) || SOMETIMES.contains(&text.as_str()),
                         "{tab:?} shows {text:?}, which the search does not know"
