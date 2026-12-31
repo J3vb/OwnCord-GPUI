@@ -1,17 +1,13 @@
 //! How loud this device plays each person in a call, and the music they
 //! share, per server, saved in `<config>/peer_volumes.json` (D-252).
 //!
-//! The store's one lock is a leaf: nothing is locked, awaited or called back
-//! under it except the sink, which only leaves the newest file for the
-//! writer. The voice orchestrator uses it with its state lock held.
-//!
 //! [`from_current_client`] reads what J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/lib/voice/audioVolumePrefs.ts` saves.
 
 mod streams;
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use owncord_persist::{
     MAX_VOLUME_SERVER_KEY_BYTES, MAX_VOLUME_SERVERS, MAX_VOLUMES_PER_SERVER, PeerVolumeFile,
@@ -19,6 +15,8 @@ use owncord_persist::{
 };
 use owncord_proto::UserId;
 use owncord_voice_api::PeerVolume;
+
+use crate::saved_choices::{ChoicesSink, SavedChoices};
 
 /// How this device plays one person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,66 +72,40 @@ impl From<PeerVolume> for PeerSound {
     }
 }
 
-/// Told the whole file after each change; must not wait.
-pub trait PeerVolumeSink: Send + Sync {
-    /// The volumes as they are now.
-    fn volumes_changed(&self, file: &PeerVolumeFile);
-}
-
 /// The saved volumes of every server.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct PeerVolumeStore {
-    file: Mutex<PeerVolumeFile>,
-    sink: Option<Arc<dyn PeerVolumeSink>>,
-}
-
-impl std::fmt::Debug for PeerVolumeStore {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PeerVolumeStore").finish_non_exhaustive()
-    }
+    saved: SavedChoices<PeerVolumeFile>,
 }
 
 impl PeerVolumeStore {
     /// A store of `file`; without a sink it lasts for this run only.
     #[must_use]
-    pub fn new(file: PeerVolumeFile, sink: Option<Arc<dyn PeerVolumeSink>>) -> Self {
+    pub fn new(file: PeerVolumeFile, sink: Option<Arc<dyn ChoicesSink<PeerVolumeFile>>>) -> Self {
         Self {
-            file: Mutex::new(file),
-            sink,
+            saved: SavedChoices::new(file, sink),
         }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, PeerVolumeFile> {
-        self.file.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Drops how the people of `server` play: the user removed it.
     pub fn forget_server(&self, server: &str) {
-        let mut file = self.lock();
-        let forgotten = [
-            file.servers.remove(server).is_some(),
-            file.music.remove(server).is_some(),
-            file.muted_streams.remove(server).is_some(),
-        ];
-        if forgotten.contains(&true)
-            && let Some(sink) = &self.sink
-        {
-            sink.volumes_changed(&file);
-        }
+        self.saved.change(true, |f| {
+            f.servers.remove(server);
+            f.music.remove(server);
+            f.muted_streams.remove(server);
+        });
     }
 
     /// Takes over how people play whom the user changed nothing for here;
     /// they count as set before everyone who is here. Returns how many were
     /// taken.
     pub fn import(&self, from: &PeerVolumeFile) -> usize {
-        let mut file = self.lock();
-        let taken = add(&mut file.servers, &from.servers)
-            + add(&mut file.music, &from.music)
-            + streams::add(&mut file.muted_streams, &from.muted_streams);
-        if let (Some(sink), true) = (&self.sink, taken > 0) {
-            sink.volumes_changed(&file);
-        }
-        taken
+        let taken = self.saved.change(true, |f| {
+            add(&mut f.servers, &from.servers)
+                + add(&mut f.music, &from.music)
+                + streams::add(&mut f.muted_streams, &from.muted_streams)
+        });
+        taken.unwrap_or_default()
     }
 
     /// The volumes of the server with this key.
@@ -327,20 +299,21 @@ impl ServerVolumes {
     /// How `user` plays.
     #[must_use]
     pub fn get(&self, user: UserId) -> PeerSound {
-        find(&self.store.lock().servers, &self.server, user)
+        find(&self.store.saved.read().servers, &self.server, user)
     }
 
     /// How the music `user` shares plays.
     #[must_use]
     pub fn music(&self, user: UserId) -> PeerSound {
-        find(&self.store.lock().music, &self.server, user)
+        find(&self.store.saved.read().music, &self.server, user)
     }
 
     /// The volume everyone plays at who is not at the default.
     #[must_use]
     pub fn all(&self) -> Arc<[(UserId, PeerVolume)]> {
         self.store
-            .lock()
+            .saved
+            .read()
             .servers
             .get(&*self.server)
             .into_iter()
@@ -352,26 +325,23 @@ impl ServerVolumes {
     /// Sets how `user` plays; the default is not kept. Past the cap the one
     /// set longest ago goes.
     pub fn set(&self, user: UserId, sound: PeerSound) {
-        self.change(|file| put(&mut file.servers, &self.server, user, sound));
+        self.store
+            .saved
+            .change(true, |f| put(&mut f.servers, &self.server, user, sound));
     }
 
     /// Sets how the music `user` shares plays, as [`Self::set`].
     pub fn set_music(&self, user: UserId, sound: PeerSound) {
-        self.change(|file| put(&mut file.music, &self.server, user, sound));
-    }
-
-    fn change(&self, change: impl FnOnce(&mut PeerVolumeFile) -> bool) {
-        let mut file = self.store.lock();
-        if change(&mut file)
-            && let Some(sink) = &self.store.sink
-        {
-            sink.volumes_changed(&file);
-        }
+        self.store
+            .saved
+            .change(true, |f| put(&mut f.music, &self.server, user, sound));
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use owncord_persist::Document;
 
     use super::*;
@@ -405,7 +375,7 @@ mod tests {
         assert_eq!(b.get(uid(7)), PeerSound::DEFAULT);
         a.set(uid(7), PeerSound::DEFAULT);
         assert!(a.all().is_empty());
-        assert!(store.lock().servers.is_empty(), "nothing left behind");
+        assert!(store.saved.read().servers.is_empty(), "nothing left behind");
     }
 
     #[test]
@@ -488,7 +458,7 @@ mod tests {
             MAX_VOLUMES_PER_SERVER - 3
         );
         assert_eq!(heard(2), 60);
-        assert!(store.lock().within_bounds());
+        assert!(store.saved.read().within_bounds());
     }
 
     #[test]
@@ -507,14 +477,14 @@ mod tests {
         assert_eq!((a.music(uid(7)), a.music(uid(8))), (at(15), at(30)));
         a.set_music(uid(8), PeerSound::DEFAULT);
         a.set_music(uid(7), PeerSound::DEFAULT);
-        assert!(store.lock().music.is_empty(), "nothing left behind");
+        assert!(store.saved.read().music.is_empty(), "nothing left behind");
     }
 
     #[test]
     fn a_removed_server_leaves_nothing_behind() {
         struct Saved(Mutex<Vec<PeerVolumeFile>>);
-        impl PeerVolumeSink for Saved {
-            fn volumes_changed(&self, file: &PeerVolumeFile) {
+        impl ChoicesSink<PeerVolumeFile> for Saved {
+            fn choices_changed(&self, file: &PeerVolumeFile) {
                 self.0.lock().unwrap().push(file.clone());
             }
         }
@@ -530,10 +500,10 @@ mod tests {
                 Some(sink.clone()),
             ));
             set(&store.server("b"));
-            let others = store.lock().clone();
+            let others = store.saved.read().clone();
             set(&store.server("a"));
             store.forget_server("a");
-            assert_eq!(*store.lock(), others);
+            assert_eq!(*store.saved.read(), others);
             assert_eq!(sink.0.lock().unwrap().last(), Some(&others), "saved too");
             let writes = sink.0.lock().unwrap().len();
             store.forget_server("a");
