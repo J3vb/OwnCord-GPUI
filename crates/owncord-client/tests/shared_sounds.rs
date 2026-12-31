@@ -21,7 +21,7 @@ use std::sync::Arc;
 use owncord_client::settings::registry;
 use owncord_client::{
     CallStatus, Client, ClientHandle, ClientTimings, PeerSound, PeerVolumeStore, SettingValue,
-    VoiceNotice,
+    TeardownKind, VoiceNotice,
 };
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::FakeServer;
@@ -32,7 +32,10 @@ use owncord_voice_api::{
 };
 use serde_json::{Value, json};
 
-use common::{A, emit, held_call, held_with, owner, params, server, settle, start, until};
+use common::{
+    A, ack_ended, connected, emit, held_call, held_with, owner, params, server, settle, start,
+    until,
+};
 
 fn user(id: i64) -> UserId {
     UserId::new(id).unwrap()
@@ -101,6 +104,42 @@ async fn restart_with(
     .await;
     settle().await;
     owner(h, sid).unwrap()
+}
+
+/// A server that is removed and added again plays its screens as at first;
+/// those of another server stay as they were.
+#[tokio::test(start_paused = true)]
+async fn a_removed_server_forgets_how_loud_its_screens_were() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let connect = async |host: &str| {
+        let mut params = params(&server, A);
+        let policy = owncord_transport::AddrPolicy::default();
+        params.server = Some(owncord_transport::ServerAddr::parse(host, policy).unwrap());
+        let sid = h.connect(params).await.unwrap();
+        connected(&h, sid).await;
+        sid
+    };
+    let screen = source(5, SharedSound::Stream);
+    for host in ["https://a.example.org", "https://b.example.org"] {
+        let sid = connect(host).await;
+        h.set_shared_sound_muted(sid, screen, true);
+        assert!(h.shared_sound(sid, screen).muted);
+        let _ = h.teardown(sid, TeardownKind::SignOut).await;
+        ack_ended(&h);
+    }
+    h.forget_peer_volumes("a.example.org");
+    for (host, muted) in [
+        ("https://a.example.org", false),
+        ("https://b.example.org", true),
+    ] {
+        let sid = connect(host).await;
+        assert_eq!(h.shared_sound(sid, screen).muted, muted, "{host}");
+        let _ = h.teardown(sid, TeardownKind::SignOut).await;
+        ack_ended(&h);
+    }
+    h.shutdown().await;
 }
 
 /// A muted screen is muted again after a restart of the app where the user
