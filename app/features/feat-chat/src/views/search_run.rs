@@ -12,12 +12,13 @@ use gpui::{App, Context, FocusHandle, ScrollHandle, SharedString, Task, Window};
 use owncord_client::types::{
     ChannelId, MessageId, SearchFailure, SearchPage, SearchSort, SessionId,
 };
-use owncord_ui::streamer;
-use owncord_viewmodel::{HitGroup, SearchResults, SearchStatus, SearchTicket, is_searchable};
+use owncord_ui::{CappedRows, streamer};
+use owncord_viewmodel::{SearchResults, SearchStatus, SearchTicket, is_searchable};
 
 use super::plain::say_time;
 use super::rich::RelativeClock;
 use super::search_hits::{HitWords, group_header};
+use super::search_rows::{HitLine, Line, lines};
 use super::shell::ServerShell;
 
 /// How long typing pauses before the words are searched for, and the least
@@ -49,6 +50,7 @@ pub(crate) struct SearchWindow {
     pub(super) pick: usize,
     pub(super) focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
+    pub(super) drawn: CappedRows<HitLine>,
     pub(super) words: HitWords,
     pub(super) clock: RelativeClock,
     /// The request on its way; replacing it gives the old one up.
@@ -65,20 +67,6 @@ impl SearchWindow {
         let hits = self.results.hits().iter();
         hits.map(|h| h.thread_parent_id.unwrap_or(h.channel_id))
     }
-}
-
-/// The index, among the list's children, of hit `hit`: the notice above the
-/// groups takes `lead` places, each group a header and its rows.
-fn child_index(groups: &[HitGroup], hit: usize, lead: usize) -> usize {
-    let mut at = lead;
-    for g in groups {
-        at += 1;
-        if hit < g.hits.end {
-            return at + hit.saturating_sub(g.hits.start);
-        }
-        at += g.hits.len();
-    }
-    at
 }
 
 impl ServerShell {
@@ -168,6 +156,7 @@ impl ServerShell {
                 pick: 0,
                 focus: cx.focus_handle(),
                 scroll: ScrollHandle::new(),
+                drawn: CappedRows::default(),
                 words: HitWords::default(),
                 clock: RelativeClock::default(),
                 task: None,
@@ -288,7 +277,7 @@ impl ServerShell {
         p.pick = 0;
         p.wait = None;
         p.sent = Some(now);
-        p.scroll.scroll_to_item(0);
+        p.drawn.to_start(&p.scroll);
         self.keep_unfinished_filter();
         self.dispatch_search(ticket, cx);
         cx.notify();
@@ -391,35 +380,10 @@ impl ServerShell {
         }
         let next = p.pick.saturating_add_signed(step).min(count - 1);
         p.pick = next;
-        let lead = usize::from(p.results.too_broad());
-        p.scroll
-            .scroll_to_item(child_index(&p.results.groups(), next, lead));
-        cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use owncord_client::types::ChannelId;
-
-    use super::*;
-
-    fn group(channel: i64, hits: std::ops::Range<usize>) -> HitGroup {
-        HitGroup {
-            channel: ChannelId::new(channel).unwrap(),
-            parent: None,
-            name: format!("c{channel}"),
-            hits,
+        let line = lines(&p.results).iter().position(|l| *l == Line::Hit(next));
+        if let Some(line) = line {
+            p.drawn.reveal(line, &p.scroll);
         }
-    }
-
-    /// Each group is a header and its rows; a notice above shifts all.
-    #[test]
-    fn a_hit_sits_after_its_group_header() {
-        let groups = [group(1, 0..2), group(2, 2..3)];
-        assert_eq!(child_index(&groups, 0, 0), 1);
-        assert_eq!(child_index(&groups, 1, 0), 2);
-        assert_eq!(child_index(&groups, 2, 0), 4);
-        assert_eq!(child_index(&groups, 2, 1), 5);
+        cx.notify();
     }
 }
