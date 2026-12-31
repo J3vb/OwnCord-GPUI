@@ -47,6 +47,7 @@ mod handle;
 mod history;
 mod own_status;
 mod panes;
+mod retry;
 mod role_frames;
 mod sends;
 mod server_frames;

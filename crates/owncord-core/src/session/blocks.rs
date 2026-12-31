@@ -6,7 +6,7 @@ use std::sync::Arc;
 use owncord_proto::UserId;
 use tokio::sync::oneshot;
 
-use super::server_frames::with_retries;
+use super::retry::with_retries;
 use super::{DmDone, Task};
 use crate::error::ApiError;
 use crate::privacy_api::{PrivacyCall, PrivacyReply};
