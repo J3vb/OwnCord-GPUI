@@ -1,3 +1,6 @@
+// Modified for OwnCord-GPUI: an emoji is drawn in the emoji font of Windows,
+// also when the font of the text has a sign for it (D-583).
+
 use std::{
     borrow::Cow,
     ffi::{c_uint, c_void},
@@ -653,6 +656,18 @@ impl DirectWriteState {
                 text_layout.SetTypography(&font_info.features, text_range)?;
 
                 break_ligatures = !break_ligatures;
+            }
+
+            // The signs of the emoji font need no weight or slant of the text.
+            for emoji in crate::emoji::emoji_ranges(text) {
+                let range = DWRITE_TEXT_RANGE {
+                    startPosition: emoji.start,
+                    length: emoji.end - emoji.start,
+                };
+                text_layout.SetFontCollection(&self.system_font_collection, range)?;
+                text_layout.SetFontFamilyName(w!("Segoe UI Emoji"), range)?;
+                text_layout.SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, range)?;
+                text_layout.SetFontStyle(DWRITE_FONT_STYLE_NORMAL, range)?;
             }
 
             self.index_converter.reset(text);

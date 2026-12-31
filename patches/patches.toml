@@ -44,7 +44,7 @@ name = "gpui_platform_windows"
 version = "0.3.0"
 sha256 = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 licence = "Apache-2.0"
-reason = "Native views: a WebView2 composition controller shows beneath the window's content. Explorer opens links and files. A link or path that does not open is not logged. The clipboard gives a picture only without a text. A short timer is not late by a whole step of the clock. The frame clock slows down while no window is on screen"
+reason = "Native views: a WebView2 composition controller shows beneath the window's content. Explorer opens links and files. A link or path that does not open is not logged. The clipboard gives a picture only without a text. A short timer is not late by a whole step of the clock. The frame clock slows down while no window is on screen. An emoji is drawn in the emoji font"
 
 [[crate]]
 name = "livekit"
