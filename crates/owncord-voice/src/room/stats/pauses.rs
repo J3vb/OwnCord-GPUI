@@ -1,16 +1,19 @@
-//! When the jitter of a stream this client sends counts again after a pause.
+//! When the jitter of a stream this client sends counts: not at its start and
+//! not after a pause.
 //!
 //! Nothing is sent while the microphone is muted or opened again, and the
 //! media server takes the whole pause for one late packet: its estimate jumps
 //! by a sixteenth of it (1563 ms after 25 s, measured with livekit-server) and
-//! then loses a sixteenth with each packet. What this client receives does not do that.
+//! then loses a sixteenth with each packet. The first packets of a call are
+//! further apart too (955 ms after 15 packets, measured with livekit-server).
+//! What this client receives does not do that.
 
 use std::collections::HashMap;
 
 use super::Streams;
 
-/// Packets after which nothing of a pause is left in the estimate, with the
-/// second that the media server's report can be behind.
+/// Packets after which nothing of a pause or of the start is left in the
+/// estimate, with the second that the media server's report can be behind.
 const SETTLED: u64 = 200;
 
 /// The pauses of the streams this client sends.
@@ -41,7 +44,8 @@ impl Pauses {
         }
         now.iter()
             .filter(|(id, packets)| {
-                (self.at.get(*id)).is_none_or(|at| packets.total() >= at + SETTLED)
+                let from = self.at.get(*id).copied().unwrap_or_default();
+                packets.total() >= from + SETTLED
             })
             .map(|(id, packets)| (id.clone(), *packets))
             .collect()
@@ -80,6 +84,15 @@ mod tests {
         assert_eq!(look(&mut meter, 424, 62), 0);
         // From here on it is the connection's own.
         assert_eq!(look(&mut meter, 524, 30), 30);
+    }
+
+    #[test]
+    fn the_start_of_a_call_is_no_jitter() {
+        let mut meter = StatsMeter::new(Instant::now());
+        assert_eq!(look(&mut meter, 10, 127), 0);
+        assert_eq!(look(&mut meter, 15, 955), 0);
+        assert_eq!(look(&mut meter, 115, 40), 0);
+        assert_eq!(look(&mut meter, 215, 30), 30);
     }
 
     #[test]

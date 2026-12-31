@@ -471,9 +471,9 @@ mod tests {
             };
             m.next(counters, t0).jitter_ms
         };
-        assert_eq!(poll(10, 30), 30);
-        assert_eq!(poll(20, 35), 35);
-        assert_eq!(poll(20, 35), 0);
+        assert_eq!(poll(210, 30), 30);
+        assert_eq!(poll(220, 35), 35);
+        assert_eq!(poll(220, 35), 0);
     }
 
     #[test]
