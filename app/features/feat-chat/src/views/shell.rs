@@ -332,7 +332,7 @@ impl ServerShell {
             cx.observe(&layout, |_, _, cx| cx.notify()),
             cx.observe(&forum_choices, |_, _, cx| cx.notify()),
             cx.observe(&levels, |_, _, cx| cx.notify()),
-            Self::follow_threads(&threads, cx),
+            Self::follow_threads(&threads, window, cx),
             // What had the focus is gone (a closed dialog or panel): the
             // shell takes it, so its keys keep working (D-278).
             cx.on_focus_lost(window, |this, window, cx| {

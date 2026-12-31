@@ -151,6 +151,23 @@ fn the_filter_list_completes_what_is_typed(cx: &mut TestAppContext) {
     assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(1));
 }
 
+/// The pick goes around at both ends of the results, as in the current
+/// client.
+#[gpui::test]
+fn the_pick_goes_around_the_results(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    let mut after = |key: &'static str| {
+        vcx.simulate_keystrokes(key);
+        vcx.read_entity(&shell, |s, _| s.search_pick())
+    };
+    assert_eq!(after("up"), Some(2));
+    assert_eq!(after("up"), Some(1));
+    assert_eq!(after("down"), Some(2));
+    assert_eq!(after("down"), Some(0));
+}
+
 /// A click completes a row at the caret and keeps the words after it; a
 /// caret that moved since the list was drawn types nothing.
 #[gpui::test]
@@ -405,6 +422,10 @@ fn a_hit_in_an_unknown_thread_reads_it_first(cx: &mut TestAppContext) {
         sent.jumps.borrow().as_slice(),
         [(session(), WindowKey(ch(50)), msg(103))]
     );
+    // The search goes on: what is typed is not meant for the thread.
+    vcx.simulate_input("x");
+    vcx.run_until_parked();
+    assert_eq!(field_text(&shell, &mut vcx), "lobbyx");
 }
 
 fn thread_hit() -> SearchPage {

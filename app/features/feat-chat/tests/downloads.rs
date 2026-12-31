@@ -148,11 +148,19 @@ fn a_saved_file_is_said_and_offered(cx: &mut TestAppContext) {
 /// A download that failed shows as failed, and the next click tries again.
 #[gpui::test]
 fn a_failed_download_shows_and_can_be_tried_again(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
     let saver = start(cx);
     saver.fail.store(true, Ordering::SeqCst);
     saver.release();
     assert!(save(cx));
     assert!(matches!(settled(cx), Some(Download::Failed(_))));
+    let said = cx.update(|cx| owncord_ui::toast::shown(cx));
+    let kinds: Vec<_> = said.iter().map(|t| t.kind).collect();
+    assert_eq!(
+        kinds,
+        [owncord_ui::ToastKind::Error],
+        "also far from its card"
+    );
     saver.fail.store(false, Ordering::SeqCst);
     assert!(save(cx), "a failed download can be tried again");
     assert!(settled(cx).is_none());

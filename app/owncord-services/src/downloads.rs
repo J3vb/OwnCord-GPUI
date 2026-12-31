@@ -21,7 +21,6 @@ use owncord_client::types::{Attachment, SessionId};
 use tokio::task::AbortHandle;
 
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
-use owncord_viewmodel::media_layout::is_picture;
 
 use crate::Pictures;
 
@@ -78,10 +77,8 @@ impl Download {
 
 /// What follows the end of a download.
 enum After {
-    /// The card shows how it went; a notice offers the saved file.
-    Card(PathBuf),
-    /// A picture has no card: a notice also says why it failed.
-    Tell(PathBuf),
+    /// A notice offers the saved file.
+    Offer(PathBuf),
     /// Opens the file in the system's player.
     Open(PathBuf),
 }
@@ -124,7 +121,8 @@ fn no_dialog(cx: &mut App) {
     Toast::new(ToastKind::Error, Text::new(Key::SaveUnavailable)).show(cx);
 }
 
-/// The download ran on when the user went to another server: so does this.
+/// Says why a download failed, beside its card: it ran on when the user went
+/// to another channel or server, and a picture has no card.
 fn tell(why: SaveError, cx: &mut App) {
     Toast::new(ToastKind::Error, failure_text(why))
         .sticky()
@@ -186,17 +184,11 @@ impl Downloads {
         let name = shown_file_name(&attachment.filename);
         let chosen = cx.prompt_for_new_path(&downloads_dir(), Some(&name));
         let (id, size) = (attachment.id.clone(), attachment.size);
-        let picture = is_picture(attachment);
         cx.spawn(async move |cx| match chosen.await {
             Ok(Ok(Some(dest))) => {
                 let dest = named(dest, name, cx).await;
                 cx.update(|cx| {
-                    let after = if picture {
-                        After::Tell(dest.clone())
-                    } else {
-                        After::Card(dest.clone())
-                    };
-                    Self::save_then(session, &id, size, dest, after, cx);
+                    Self::save_to(session, &id, size, dest, cx);
                 });
             }
             Ok(Err(_)) => cx.update(no_dialog),
@@ -256,7 +248,7 @@ impl Downloads {
                     cx.update(|cx| {
                         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
                         let progress = Arc::<Progress>::default();
-                        let after = After::Tell(dest.clone());
+                        let after = After::Offer(dest.clone());
                         let job = save_bytes(bytes, dest, Arc::clone(&progress));
                         Self::run(&d, session, &url, size, progress, job, after, cx);
                     });
@@ -301,18 +293,6 @@ impl Downloads {
     /// Returns false when that file is already downloading or downloads do
     /// not run.
     pub fn save_to(session: SessionId, id: &str, size: u64, dest: PathBuf, cx: &mut App) -> bool {
-        let after = After::Card(dest.clone());
-        Self::save_then(session, id, size, dest, after, cx)
-    }
-
-    fn save_then(
-        session: SessionId,
-        id: &str,
-        size: u64,
-        dest: PathBuf,
-        after: After,
-        cx: &mut App,
-    ) -> bool {
         let Some(d) = cx.try_global::<Self>().cloned() else {
             return false;
         };
@@ -320,6 +300,7 @@ impl Downloads {
             return false;
         }
         let progress = Arc::<Progress>::default();
+        let after = After::Offer(dest.clone());
         let job = d
             .saver
             .save(session, id.to_owned(), dest, Arc::clone(&progress));
@@ -433,14 +414,12 @@ impl Downloads {
                         j.jobs.remove(&key);
                         match &after {
                             After::Open(path) => cx.open_with_system(path),
-                            After::Card(path) | After::Tell(path) => saved(path, cx),
+                            After::Offer(path) => saved(path, cx),
                         }
                     }
                     Err(why) => {
                         j.jobs.insert(key, Download::Failed(why));
-                        if matches!(after, After::Tell(_)) {
-                            tell(why, cx);
-                        }
+                        tell(why, cx);
                     }
                 }
                 cx.notify();

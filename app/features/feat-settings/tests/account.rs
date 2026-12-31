@@ -271,6 +271,26 @@ fn a_device_goes_at_once_and_comes_back_when_refused(cx: &mut TestAppContext) {
     assert_eq!(p.calls(), ["end 2", "end 2", "revoke 9", "end all"]);
 }
 
+/// A refusal that comes after another form was opened is told in a notice:
+/// that form had no problem.
+#[gpui::test]
+fn a_device_that_stayed_is_told_beside_another_form(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| {
+        f.account.device(1, "owncord-native/0.1.0", true);
+        f.account.device(2, "OwnCord-Client/3.0.0", false);
+    });
+    p.click("account-devices");
+    p.fake.account.hold();
+    p.fake.account.fail(AccountError::Failed);
+    p.click("account-device-2");
+    p.click("account-password");
+    p.fake.account.release();
+    p.vcx.run_until_parked();
+    assert!(p.drawn("account-field-password") && !p.drawn("account-problem"));
+    let said = p.vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1, "{said:?}");
+}
+
 /// The name changed on the server whatever the window shows by then, so
 /// the app takes it over even after the page was left.
 #[gpui::test]
