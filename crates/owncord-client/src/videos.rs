@@ -96,6 +96,20 @@ struct Colors {
     full: bool,
 }
 
+impl Colors {
+    /// What pictures say about themselves; `None` when that is nothing. 0 is
+    /// not a number an encoder may give and counts as unknown (2).
+    fn said(matrix: u8, transfer: u8, full: bool) -> Option<Self> {
+        let known = |number: u8| if number == 0 { 2 } else { number };
+        let (matrix, transfer) = (known(matrix), known(transfer));
+        (matrix != 2 || full).then_some(Self {
+            matrix,
+            transfer,
+            full,
+        })
+    }
+}
+
 /// How the camera was held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Turn {
@@ -241,10 +255,11 @@ impl Video {
         })
     }
 
-    fn read(file: Arc<VideoFile>, whole: bool) -> Result<Self, VideoError> {
+    /// With `sounds` up to where the file's sound is known.
+    fn read(file: Arc<VideoFile>, sounds: bool) -> Result<Self, VideoError> {
         let head = file.read(0, file.len().min(16))?;
         let source = if mp4::is_mp4(&head) {
-            Source::Mp4(Arc::new(Mp4::open(file, whole)?))
+            Source::Mp4(Arc::new(Mp4::open(file, sounds)?))
         } else if crate::clips::webm::is_webm(&head) {
             Source::Webm(Arc::new(Webm::open(file)?))
         } else {
@@ -265,7 +280,7 @@ impl Video {
     /// can start.
     fn pictures(&self, time: i64) -> Result<Units, VideoError> {
         Ok(match &self.source {
-            Source::Mp4(mp4) => Units::Mp4(mp4.pictures(time)),
+            Source::Mp4(mp4) => Units::Mp4(mp4.pictures(time)?),
             Source::Webm(webm) => Units::Webm(Box::new(webm.pictures(time)?)),
         })
     }
@@ -274,22 +289,23 @@ impl Video {
     /// is known. With `look` it is looked for in the file, which may block.
     fn start_near(&self, time: i64, look: bool) -> Option<i64> {
         match &self.source {
-            Source::Mp4(mp4) => mp4.start_near(time),
+            Source::Mp4(mp4) => mp4.start_near(time, look),
             Source::Webm(webm) => webm.start_near(time, look),
         }
     }
 
     fn sound(&self, time: i64) -> Result<Units, VideoError> {
         Ok(match &self.source {
-            Source::Mp4(mp4) => Units::Mp4(mp4.sound_from(time)),
+            Source::Mp4(mp4) => Units::Mp4(mp4.sound_from(time)?),
             Source::Webm(webm) => Units::Webm(Box::new(webm.sound_from(time)?)),
         })
     }
 
-    /// How long it plays. Blocks when the file does not say so.
+    /// How long it plays. Blocks for the end of the file when its start does not
+    /// say so.
     fn length(&self) -> Result<Duration, VideoError> {
         let length = match &self.source {
-            Source::Mp4(mp4) => mp4.length(),
+            Source::Mp4(mp4) => mp4.length()?,
             Source::Webm(webm) => webm.length()?,
         };
         let length = duration(length);
