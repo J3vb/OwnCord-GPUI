@@ -19,7 +19,7 @@ use owncord_client::text_files::{
 };
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::code::{ColoredCode, code_highlights, colored_code, selectable_code};
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, UserText, pressable, streamer};
 
@@ -189,7 +189,7 @@ fn view(
         .bg(c.bg_tertiary)
         .border_t_1()
         .border_color(c.border)
-        .font_family(MONO_FONT)
+        .font_family(mono_font())
         .text_size(t.text.sm)
         .line_height(relative(LINE))
         .child(

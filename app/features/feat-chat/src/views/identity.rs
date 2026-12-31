@@ -18,7 +18,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{KeyChange, PeerSecurity, SessionId, UserId};
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::voice::person_name;
 use owncord_ui::{
@@ -448,7 +448,7 @@ fn number(safety: &str, t: &ThemeTokens) -> gpui::Div {
     let groups: Vec<&str> = safety.split(' ').collect();
     let half = groups.len().div_ceil(2).max(1);
     div()
-        .font_family(MONO_FONT)
+        .font_family(mono_font())
         .text_size(t.text.sm)
         .text_color(t.colors.text_normal)
         .children(groups.chunks(half).map(|g| div().child(g.join(" "))))

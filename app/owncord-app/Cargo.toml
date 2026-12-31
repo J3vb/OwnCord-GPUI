@@ -83,5 +83,10 @@ owncord-bench.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "test-util"] }
 
+# The text system of Windows itself, for tests/windows_fonts.rs. The version
+# GPUI already brings in.
+[target.'cfg(windows)'.dev-dependencies]
+gpui_platform_windows = "=0.3.0"
+
 [lints]
 workspace = true

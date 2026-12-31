@@ -18,7 +18,7 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
 | UI-02 | Two-factor step | One field takes a code or a recovery code |
 | UI-03 | Certificate prompts | Grouped fingerprint, copy, optional paste-to-compare |
 | UI-04 | Icons | Lucide |
-| UI-05 | Fonts | Inter and JetBrains Mono, bundled |
+| UI-05 | Fonts | Segoe UI on Windows, bundled Inter and JetBrains Mono on Linux |
 | UI-06 | Times and dates | Follow the OS region, as the current client does |
 | UI-07 | Loading, empty, offline | Placeholder rows, welcome line, offline banner |
 | UI-08 | Server tabs | Shrink to icons, then a +N menu |

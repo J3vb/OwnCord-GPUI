@@ -5,7 +5,7 @@ use gpui::{
     Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::invites::Invite;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::kit::IconName;
 use owncord_ui::streamer;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
@@ -65,7 +65,7 @@ impl Invites {
                             .flex()
                             .items_center()
                             .gap(t.space.s2)
-                            .font_family(MONO_FONT)
+                            .font_family(mono_font())
                             .text_size(t.text.sm)
                             .text_color(if state.works() {
                                 c.header_primary

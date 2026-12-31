@@ -14,7 +14,7 @@ use gpui::{
     linear_color_stop, linear_gradient, px, transparent_black,
 };
 
-use crate::fonts::MONO_FONT;
+use crate::fonts::mono_font;
 use crate::kit::{FieldEvent, SliderField, TextField, swatch_popover};
 use crate::text::{Key, Text};
 use crate::theme::{Theme, parse_hex};
@@ -197,7 +197,7 @@ impl ColorField {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .font_family(MONO_FONT)
+                    .font_family(mono_font())
                     .child(self.text.render_plain(format!("{id}-field").into())),
             );
         let problem = wrong.then(|| {

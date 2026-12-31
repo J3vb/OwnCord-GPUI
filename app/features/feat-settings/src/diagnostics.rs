@@ -21,7 +21,7 @@ use owncord_client::logs::{LogLevel, LogLine};
 use owncord_client::settings::registry;
 use owncord_client::types::SessionId;
 use owncord_services::SupportDesk;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::kit::{CheckBox, IconName, icon};
 use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, focus_ring};
@@ -857,7 +857,7 @@ fn code(cx: &App) -> Div {
         .border_1()
         .border_color(t.colors.border)
         .bg(t.colors.bg_tertiary)
-        .font_family(MONO_FONT)
+        .font_family(mono_font())
         .text_size(t.text.xs)
         .text_color(t.colors.text_normal)
 }

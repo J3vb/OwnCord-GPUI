@@ -15,7 +15,7 @@ use gpui::{
 };
 use owncord_client::types::ChannelRow;
 use owncord_ui::Avatar;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::kit::icon;
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::search_suggest::{
@@ -308,7 +308,7 @@ pub(crate) fn filter_list(
                     div()
                         .flex_none()
                         .w(px(78.))
-                        .font_family(MONO_FONT)
+                        .font_family(mono_font())
                         .text_color(c.text_link)
                         .child(format!("{w}:")),
                 )

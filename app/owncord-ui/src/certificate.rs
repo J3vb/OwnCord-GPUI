@@ -16,7 +16,7 @@ use gpui::{
 
 use crate::confirm::OnChoice;
 use crate::dialog::{self, SETTLE};
-use crate::fonts::MONO_FONT;
+use crate::fonts::mono_font;
 use crate::kit::{Button, ButtonKind, CheckBox, IconName, TextField, icon};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
@@ -262,7 +262,7 @@ impl CertificateCard {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .font_family(MONO_FONT)
+                    .font_family(mono_font())
                     .text_color(t.colors.text_normal)
                     .child(crate::streamer::cover(self.prompt.host.clone(), cx)),
             )
@@ -308,7 +308,7 @@ impl CertificateCard {
             )
             .child(
                 div()
-                    .font_family(MONO_FONT)
+                    .font_family(mono_font())
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_warning)
                     .flex()
@@ -334,7 +334,7 @@ impl CertificateCard {
             )
             .child(
                 div()
-                    .font_family(MONO_FONT)
+                    .font_family(mono_font())
                     .child(self.compare.render("cert-compare".into())),
             )
             .when_some(result, move |d, matches| {

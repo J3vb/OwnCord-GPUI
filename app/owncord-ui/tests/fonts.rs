@@ -1,5 +1,6 @@
 //! When the start asks for a font. On Linux the first question waits until
-//! the installed fonts are read (D-581).
+//! the installed fonts are read (D-581). Windows is asked once for the names
+//! of its fonts, to choose among them (D-714).
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -63,7 +64,7 @@ impl PlatformTextSystem for Counting {
 }
 
 #[test]
-fn the_kit_starts_without_looking_for_a_font() {
+fn the_kit_looks_for_a_font_only_on_windows() {
     let asked = Arc::new(AtomicUsize::new(0));
     let fonts = Counting {
         stub: NoopTextSystem::new(),
@@ -72,5 +73,6 @@ fn the_kit_starts_without_looking_for_a_font() {
     let cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, Arc::new(fonts));
     cx.update(owncord_ui::init);
     cx.run_until_parked();
-    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    let expected = usize::from(cfg!(windows));
+    assert_eq!(asked.load(Ordering::SeqCst), expected);
 }

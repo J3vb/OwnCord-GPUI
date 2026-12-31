@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use owncord_services::TrustedServer;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Question, Text, Theme, UserText, streamer,
 };
@@ -132,7 +132,7 @@ impl TrustedServersList {
                     .child(
                         div()
                             .truncate()
-                            .font_family(MONO_FONT)
+                            .font_family(mono_font())
                             .child(ends(&server.fingerprint)),
                     ),
             )

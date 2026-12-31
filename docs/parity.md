@@ -17,7 +17,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Connect page, saved server profiles | done: saved server list with add, edit (name and address), remove and pick (UI-01), online count and response time per server, Remember password and Auto connect. Several servers with Auto connect sign in at launch, each on its own; the certificate question comes before the password (UI-151, D-483). In a narrow window the server list folds into one row (UI-179) |
-| Login form (password) | partial: server address, username and password; saved servers and Remember password (UI-01); Cancel while connecting, an eye that shows the password, and own texts for wrong details, a locked account, no network, no answer and a blocking filter. Not yet: own texts for an address where a website answers and for a server that is temporarily unavailable |
+| Login form (password) | done: server address, username and password; saved servers and Remember password (UI-01); Cancel while connecting, an eye that shows the password, and own texts for wrong details, a locked account, no network, no answer and a blocking filter. An address where a website answers and a server that is temporarily unavailable have own texts too |
 | TOTP second step | done (UI-02): one field for a code or a recovery code, the count of recovery codes left after one is used |
 | Register by invite | done: dialog over the sign-in screen (UI-44), opened by its link, by an invite link from outside or in a message, and by "Join with an invite link" (UI-47) |
 | Account recovery | done (UI-45) |
@@ -33,7 +33,7 @@ Settings rows are the settings tabs of the current client.
 | Server menu / header / banner | done: the header with the server's icon and name (UI-79) and the menu under it (UI-48) with Hide muted channels, Invite People, Create Channel, Create Category and Server Settings; the Invite People, Audit Log and Moderation buttons; the server's welcome message as a bar until it is closed (D-489); banners for a restart, a lost connection and a session used elsewhere (UI-07, UI-46) |
 | Server icon sync | done: kept on disk, shown before connecting, asked again when the server's hash changes (D-246) |
 | Quick switcher (Ctrl+K) | done (UI-09, D-660, D-237): a box in the middle of the window with the channels of the open server, its DMs and the other servers, and people by name; with nothing typed the places shown before come first; unread dot and mention count (a muted one its mentions only, the open one no dot); arrows, Enter and Escape; a voice channel is joined; a last row searches the messages for what is typed |
-| Import from the current client | partial: servers, certificate pins, settings, notification choices, trusted sites, games, own themes, voice keys and own shortcuts (a key with Shift and a digit keeps the first key, G-980), the volume and mute per person for each server, whose shared screens stay muted, the music switch with the hidden and seen players, and the height of the panel of a DM's call, offered on the connect page (UI-34) and in Settings > Advanced. The server tabs and folders, hidden muted channels, folded categories, unsent text and the choice for outside content come along, and the result says what stays behind. Not yet: emoji skin tone, member list open, thread panel width, the chat width beside a call and the graphics card choice |
+| Import from the current client | partial: servers, certificate pins, settings, notification choices, trusted sites, games, own themes, voice keys and own shortcuts (a key with Shift and a digit keeps the first key, G-980), the volume and mute per person for each server, whose shared screens stay muted, the music switch with the hidden and seen players, the height of the panel of a DM's call and the chat width beside a call, offered on the connect page (UI-34) and in Settings > Advanced. The server tabs and folders, hidden muted channels, folded categories, unsent text and the choice for outside content come along, and the result says what stays behind. Not yet: emoji skin tone, member list open, thread panel width, and the graphics card choice |
 | Add a server while signed in | done (UI-47) |
 | Server folders and order | done: by dragging or the tab's menu, folders with a name and colour |
 | Waiting for a server that is down | done: at launch each saved server is tried on its own and waited for (UI-151) |
@@ -128,7 +128,7 @@ Settings rows are the settings tabs of the current client.
 | Moderation menus | done (UI-118): a person's menu has Change Nickname, Warn, Timeout (sent at once), Remove Timeout, Force Logout and Ban, and the voice actions for somebody in a call. Report and roles are on the card |
 | Moderation queue (reports, appeals) | done (UI-116, UI-118, D-662): one column with the list and then the open item with its notes, history, review and actions; both tabs with filters; warn, time out, remove message, log out everywhere and ban from a report |
 | Reports (user side) | done: Report in the message menu opens a window with what (the message or one of its files), why and details; a person can be reported from their menu. My reports in the settings lists each report and how it ended. Typed text is still there after Escape (D-549) |
-| Safety (user side) | done: Account standing, Moderation history with appeals (send, state, answer, withdraw) and My reports in Privacy & safety; a bar under the top bar shows every warning not acknowledged yet, from every signed-in server (UI-119) |
+| Safety (user side) | done: Account standing, Moderation history with appeals (send, state, answer, withdraw) and My reports in Privacy & safety; a bar under the top bar shows every warning not acknowledged yet, from every signed-in server (UI-119). "How appeals work" stands under the history (UI-117) |
 | Channel create/edit/delete | done: create (UI-109) with type, name, topic, category and a preview in the list; edit (UI-110) name, topic, category, slow mode, age-restricted, and for voice also user and video limit, text chat, password, join to create; delete asks first; "No channels yet" (UI-113) |
 | Invites manager | done (UI-108): the button, the entries in the server's and a channel's menu, a link to copy at once, new links with an end and a number of uses, copy and revoke |
 | Profile pictures | done: people's, webhooks' and groups' pictures everywhere a person is drawn, as the server's still, playing while the row is hovered (always on a card), never with reduced motion; a picture on another site follows the consent for such content (D-310). Own picture: upload, crop, remove in Settings > Account |
@@ -160,17 +160,17 @@ Settings rows are the settings tabs of the current client.
 | Taskbar flash / attention | done: the taskbar button (Windows) or the window's urgency hint (X11) for what alerts you while the app is not in front; its own switch, which is not shown on Wayland because a window cannot ask for attention there |
 | Per-channel notification settings | done (D-232): a level per channel, mutes for 15 minutes to 24 hours or until turned off that end by themselves, kept per server and taken over from the current client; set from the channel's menu (UI-36), a muted row is dimmed, and Settings > Notifications lists both and takes them back (UI-37) |
 | Server default notification level | done (D-232): the admin's default for the server or a channel makes the global level quieter, never louder; Settings names it in the server's row; an own level per server or channel goes over it |
-| Sounds | partial (UI-37, D-231): message and mention chimes; your own and others' joins and leaves, a moderator's move, mute and deafen, a call that drops and comes back; Modern and Classic style, one volume, a switch and a play button per sound, on the chosen output device; silent on Do Not Disturb and while deafened. Incoming call, ringback and push-to-talk ticks too. Not yet: stream sounds |
+| Sounds | done (UI-37, D-231): message and mention chimes; your own and others' joins and leaves, a moderator's move, mute and deafen, a call that drops and comes back; Modern and Classic style, one volume, a switch and a play button per sound, on the chosen output device; silent on Do Not Disturb and while deafened. Incoming call, ringback and push-to-talk ticks too. Stream sounds, and a main switch for messages, for calls and for voice (UI-37, D-711) |
 | Web push (phone) | out: Android-only (non-goal) |
 
 ## Voice (text-less audio rooms)
 
 | Feature | Status |
 | --- | --- |
-| Join/leave voice channel | partial: a voice channel's row joins it (another row switches once the server accepts it, a refused one keeps the call; the row of the user's own call opens the call view, UI-68), the voice panel's red button leaves; a join is given up after 15 s without an answer; a channel with a password asks for it in a dialog (UI-59). A channel that can't be joined now is grey, with the reason on hover. Not yet: a click on somebody who shows video in another channel. Cancel or Escape in the password dialog takes the join back and leaves the call before it alone |
+| Join/leave voice channel | done: a voice channel's row joins it (another row switches once the server accepts it, a refused one keeps the call; the row of the user's own call opens the call view, UI-68), the voice panel's red button leaves; a join is given up after 15 s without an answer; a channel with a password asks for it in a dialog (UI-59). A channel that can't be joined now is grey, with the reason on hover. A click on somebody who shows video in another channel joins it and shows them. Cancel or Escape in the password dialog takes the join back and leaves the call before it alone |
 | LiveKit transport | done: microphone, camera, shared screens with their sound, and shared music over the LiveKit Rust SDK with our pinned TLS |
 | Mute / deafen | done: the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), the keyboard shortcuts (D-303), remembered across restarts and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; a microphone the server took away is sent again once allowed. One the server refused is sent again |
-| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; everyone's speaking ring (the media server's detection, or the ring a member reports for itself); one mute or deafen icon per person, red by a moderator (UI-56). The user bar shows that the user is heard. Not yet: the game or song under a person |
+| Roster, speaking rings | done: participants listed under their voice channel in arrival order, per session; everyone's speaking ring (the media server's detection, or the ring a member reports for itself); one mute or deafen icon per person, red by a moderator (UI-56). The user bar shows that the user is heard. The game or song stands under a person (UI-182) |
 | Input processing | done: echo cancellation, noise suppression, enhanced suppression (RNNoise) with the voice buffer (D-641), automatic gain, the input volume and the voice gate with manual or automatic sensitivity run, are saved and imported, and are set in Voice & video over a live level bar (UI-60); a microphone test plays your voice back (UI-220). The current client's two speech models open the gate (D-710). The switch "Let more soft speech through" sets the bar of the second one, saved and imported |
 | Output processing | done: volume per person 0 to 200 %, saved per server on the device, with a volume menu on each person that also mutes them for this user (UI-57); the output volume; the volume of a shared screen and of shared music (UI-158, UI-160). A stream can be muted, and "Remember muted streams" mutes it again the next time that person shares |
 | Device selection | done: input and output pickers in Settings, the default followed, another device taken when the one in use goes away, and a toast for what went wrong. The system default names its device, and devices of the same name are numbered |
@@ -181,10 +181,10 @@ Settings rows are the settings tabs of the current client.
 | Connection stats / diagnostics | done: the connection card with ping, graph, traffic and totals, and Room Info (UI-66). Room Info names who shares a screen, a camera or music |
 | Voice widget / dock | done: voice panel (UI-11) in the look of the current client: status, call timer, channel name, Secured chip, signal bars with the ping and the connection card (UI-66), the switch of strong noise suppression, leave; camera, screen share with its card (UI-157) and music buttons, "Grant Microphone", a warning for admins when the channel is almost full, a bar while listening to music (UI-160); the narrow layout's call strip in the bottom bar (UI-10); tiles in the call view (UI-221). The channel's name leads back to the call |
 | Voice channel moderation | done: mute, deafen, move (also by dragging) and disconnect from the channel list, each with its outcome (D-301, UI-64) |
-| Listen-only / watch subscriptions | partial: a call is joined without a microphone; whose screen is watched and whose music is heard goes to the server, and who watches and listens is shown (UI-158, UI-160). Not yet: a sign that the user only listens |
+| Listen-only / watch subscriptions | done: a call is joined without a microphone; whose screen is watched and whose music is heard goes to the server, and who watches and listens is shown (UI-158, UI-160). The voice panel says that the user only listens |
 | Refused joins, moved and disconnected notices | done: toasts for a refused join (full, no permission, password, no answer), a move, a disconnect and device trouble. A notice says who or what ended the call, and until when a timeout or the wait for new members lasts |
 | Volume and mute per person | done (UI-57): in the channel list. Also in the menu of a tile in the call view, with the sound of a shared screen (UI-180) |
-| Voice channel password | partial: the password prompt on joining (UI-59). Not yet: the lock mark on the channel; it is set in Edit Channel (UI-110) |
+| Voice channel password | done: the password prompt on joining (UI-59), the lock behind the channel's name (UI-182); it is set in Edit Channel (UI-110) |
 | AFK channel | done: marked in the list, the microphone is locked in it |
 | Temporary rooms | done (UI-114): the marks Create and Temp, and Edit Room for who made it |
 | People count and call timer on a channel | done (UI-65, D-305) |
@@ -196,7 +196,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Camera publish | done: on and off with a preview first, device picker, quality up to the camera's own, several sizes sent, mirror, and the reason when it cannot start or stops (UI-72, UI-73). Cameras of the same name are numbered. On Linux with the packages to install. Not listed on Windows: cameras that only DirectShow knows, such as OBS Virtual Camera |
-| Repair data for video | not started: the server's switch is read and not yet applied |
+| Repair data for video | done: on when the server's switch is on (D-680) |
 | Remote video grid | done: Stage and Grid, tile sizes, pin, focus, full screen, View menu, people strip and hiding people without video (UI-68, UI-70, UI-221, UI-222). Over a full screen tile the call's buttons stand at the bottom (UI-181); tiles work with the keyboard |
 | Display stays on while video shows | done: while a visible window shows pictures of the call |
 | Auto-play cameras, camera flip, stall watchdog | done: Automatically play cameras (UI-73); the arrow on the camera button switches cameras; the event log says when a camera stops sending and goes on. The camera flip is for phones (out) |
@@ -206,7 +206,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Start/stop screen share | partial: picker (UI-156), card while sharing (UI-157) and settings (UI-161) on Windows and Linux (X11 with our picker, D-294; on Wayland the desktop's own dialog, and a missing PipeWire part is named with its package); a screen or window goes into the call through the software encoders, in four qualities, two modes and 15 to 60 pictures a second, slowed down while nobody watches. "Also send a small copy" is a setting. Not yet: the graphics card's encoder |
+| Start/stop screen share | partial: picker (UI-156), card while sharing (UI-157) and settings (UI-161) on Windows and Linux (X11 with our picker, D-294; on Wayland the desktop's own dialog, and a missing PipeWire part is named with its package); a screen or window goes into the call through the software encoders, in four qualities, two modes and 15 to 60 pictures a second, slowed down while nobody watches. "Also send a small copy" is a setting. A Share again notice says when a share did not come back with the connection (UI-157). Not yet: the graphics card's encoder |
 | Screen-share audio (app audio) | done: on Windows and X11 the sound of the shared window's app, or of everything but this app with a whole screen; on Wayland a switch shares the sound of the whole computer, off at first (UI-157); the viewer has its volume (UI-158) |
 | Share music (second audio track) | done: app picker (UI-161), a tile and a bar for listeners with a volume (UI-160). The app picker lists the apps on every output, and Listen is in the channel list too |
 | Viewer controls | done: size and rate, who watches, volume, zoom and pan with a map (UI-158), pop-out, mini player (UI-159). A press on the size of a watched screen shows frame rate, bitrate, codec and loss (UI-183); its sound can be muted. A line says that a stream ended |
@@ -224,7 +224,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Accessibility | done: Reduce motion and Sync with OS, High contrast, Large font, Always underline links, Saturation, Role colors; each applies at once (D-220). Text size shows the size in use, set in Appearance |
 | Settings tab: Voice & Video | done: input and output device pickers (a change applies at once, also in a call), input and output volume, input sensitivity and microphone processing (UI-60) with a level bar that follows the key outside a call too and says why a microphone is closed, microphone test and voice buffer (UI-220); input mode and the push-to-talk key; camera (UI-73). Screen share, with "Use the Windows share picker" (UI-161). "Remember muted streams" keeps a stream muted the next time |
 | Settings tab: Text & Images | done: Link preview, Show embeds, Inline attachment preview and Reset external content consent (D-222); Animate GIFs (D-218). Animate emoji, Send GIFs right away, trusted sites, and switches for the GIF, emoji, sticker, poll and microphone buttons |
-| Settings tab: Notifications | done: Desktop notifications, Flash taskbar, Suppress @everyone and @here and Unread badge switches; sound volume, style and tiles (UI-37); the global level (Only @mentions at first), the level of the server on screen, muted channels and channels with their own level; on Windows a System notification permission row says Allowed or Blocked and opens the system's settings (D-235); all apply at once |
+| Settings tab: Notifications | done: Desktop notifications, Flash taskbar, Suppress @everyone and @here and Unread badge switches; sound volume, style and tiles with three main switches over them (UI-37); the global level (Only @mentions at first), the level of the server on screen, muted channels and channels with their own level; on Windows a System notification permission row says Allowed or Blocked and opens the system's settings (D-235); all apply at once |
 | Settings tab: Keybinds | done: push-to-talk, mute and deafen, and camera, screen share, disconnect, streamer mode, search, upload, emoji and GIF keys can be picked; laid out as in the current client (UI-215). Ctrl+/ lists them over the chat |
 | Settings from the sign-in page | done: a gear on the sign-in page opens Settings |
 | Settings tab: Streamer mode | done (UI-127) |
@@ -267,13 +267,13 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Themes | done: the five built-in palettes and Match my PC (D-142); custom themes from a file, a copy or an editor with a colour picker, a preview and a background picture with dimming and blur, with a 15 second trial and Ctrl+Shift+Backspace as the way out (UI-126, D-352). Every theme keeps a contrast of 4.5 for words (D-547) |
 | i18n | partial: typed English text table (D-35); Fluent catalogs not started |
-| Fonts and emoji assets | partial: text uses the system's fonts and the system's emoji (O-09). Not yet: Inter and JetBrains Mono come with the app (UI-05) |
+| Fonts and emoji assets | done: the system's fonts on Windows and bundled Inter and JetBrains Mono on Linux (UI-05, D-714); the system's emoji (O-09) |
 
 ## Updates, diagnostics, crash reporting
 
 | Feature | Status |
 | --- | --- |
-| Self-hosted updater | done: signed check and download, a button in the top bar with a card, About page and first-start card (D-362, D-363, UI-130, UI-134) |
+| Self-hosted updater | done: signed check and download, a button in the top bar with a card, About page and first-start card (D-362, D-363, UI-130, UI-134); the card in About shows the notes of the offered version (UI-131, D-712) |
 | What's new | done: once after an update, with the version history in About (UI-131, UI-132) |
 | Client logs | done: five rolling owner-only files of up to 5 MiB, level set in Settings (D-226) |
 | Diagnostic event log | done: typed events, 2 x 512 KiB, a switch that deletes it (D-226) |
@@ -299,7 +299,7 @@ Settings rows are the settings tabs of the current client.
 | Share into app | out: Android-only (non-goal) |
 | Webview workarounds | out: no web view (non-goal) |
 | Game detection | done (UI-128) |
-| Windows media (SMTC) / Linux MPRIS | not started |
+| Windows media (SMTC) / Linux MPRIS | done: read for the song the user listens to (UI-235) |
 | Mobile-only code | out: Android-only (non-goal) |
 | Close to tray and Start minimized switches | done; Start minimized is imported from the current client too |
 | Window kept on a visible monitor | done (D-236) |
