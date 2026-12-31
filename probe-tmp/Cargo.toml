@@ -1,0 +1,14 @@
+[package]
+name = "probe"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+cpal_old = { package = "cpal", version = "=0.18.2", default-features = false }
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = "0.3"
+objc2-avf-audio = { version = "=0.3.2" }
+objc2-audio-toolbox = { version = "0.3", features = ["AudioServices", "AudioSession"] }
