@@ -2795,6 +2795,8 @@ dependencies = [
  "rand 0.9.5",
  "raw-window-handle",
  "smallvec",
+ "unicode-properties",
+ "unicode-segmentation",
  "uuid",
  "webview2-com",
  "windows 0.62.2",
