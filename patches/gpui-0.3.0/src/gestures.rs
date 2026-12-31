@@ -826,9 +826,7 @@ impl TouchGestureRecognizer {
                 other => self.state = other,
             },
             TouchPhase::Ended => match mem::replace(&mut self.state, TouchGestureState::Idle) {
-                TouchGestureState::Pinching(fingers)
-                    if fingers.iter().any(|f| f.0 == event.id) =>
-                {
+                TouchGestureState::Pinching(fingers) if fingers.iter().any(|f| f.0 == event.id) => {
                     let (middle, _) = between(&fingers);
                     recognized.push(pinch_event(middle, 0., TouchPhase::Ended));
                 }
@@ -954,9 +952,7 @@ impl TouchGestureRecognizer {
                 other => self.state = other,
             },
             TouchPhase::Cancelled => match mem::replace(&mut self.state, TouchGestureState::Idle) {
-                TouchGestureState::Pinching(fingers)
-                    if fingers.iter().any(|f| f.0 == event.id) =>
-                {
+                TouchGestureState::Pinching(fingers) if fingers.iter().any(|f| f.0 == event.id) => {
                     let (middle, _) = between(&fingers);
                     recognized.push(pinch_event(middle, 0., TouchPhase::Cancelled));
                 }
@@ -2003,40 +1999,28 @@ mod tests {
         assert!(recognized.is_empty(), "cancelled tap must not click");
     }
 
+    /// OWNCORD-PATCH: upstream ignores the second touch already; here two pinch.
     #[test]
-    fn concurrent_touches_are_ignored_while_one_is_active() {
+    fn a_third_touch_is_ignored_while_two_pinch() {
         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
         let now = Instant::now();
-
-        recognizer.handle_event_at(
-            &touch_event(TouchId(1), TouchPhase::Started, 100., 100.),
-            now,
-        );
-        let recognized = recognizer.handle_event_at(
-            &touch_event(TouchId(2), TouchPhase::Started, 200., 200.),
-            now + Duration::from_millis(8),
-        );
-        assert!(recognized.is_empty());
-        let recognized = recognizer.handle_event_at(
-            &touch_event(TouchId(2), TouchPhase::Moved, 200., 300.),
-            now + Duration::from_millis(16),
-        );
-        assert!(recognized.is_empty());
-        let recognized = recognizer.handle_event_at(
-            &touch_event(TouchId(2), TouchPhase::Ended, 200., 300.),
-            now + Duration::from_millis(24),
-        );
-        assert!(recognized.is_empty());
-
-        // The first touch still resolves normally.
-        let recognized = recognizer.handle_event_at(
-            &touch_event(TouchId(1), TouchPhase::Moved, 100., 150.),
-            now + Duration::from_millis(32),
-        );
-        let [RecognizedTouchGesture::Scroll(scroll)] = recognized.as_slice() else {
-            panic!("expected scroll, got {recognized:?}");
+        let mut send = |id, phase, x, y| {
+            recognizer.handle_event_at(&touch_event(TouchId(id), phase, x, y), now)
         };
-        assert_eq!(scroll.touch_phase, TouchPhase::Started);
+
+        send(1, TouchPhase::Started, 100., 100.);
+        send(2, TouchPhase::Started, 200., 100.);
+        assert!(send(3, TouchPhase::Started, 300., 300.).is_empty());
+        assert!(send(3, TouchPhase::Moved, 300., 400.).is_empty());
+        assert!(send(3, TouchPhase::Ended, 300., 400.).is_empty());
+
+        // The two still pinch.
+        let recognized = send(2, TouchPhase::Moved, 250., 100.);
+        let [RecognizedTouchGesture::Pinch(pinch)] = recognized.as_slice() else {
+            panic!("expected a pinch, got {recognized:?}");
+        };
+        assert_eq!(pinch.phase, TouchPhase::Moved);
+        assert!((pinch.delta - 0.5).abs() < 1e-6);
     }
 
     #[test]
