@@ -298,7 +298,7 @@ fn its_button_closes_it_runs_and_leaves_the_keyboard_alone(cx: &mut TestAppConte
     let ran = Rc::clone(&runs);
     r.show(
         Toast::new(ToastKind::Warning, message("a"))
-            .detail(message("why"))
+            .detail(message("why").resolve())
             .action(Text::new(Key::Cancel), move |_, _| ran.set(ran.get() + 1)),
     );
     assert!(r.bounds("toast-close").is_none(), "it leaves by itself");

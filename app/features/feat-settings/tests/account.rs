@@ -18,6 +18,7 @@ use feat_settings::account::Hold;
 use feat_settings::{KeptSecret, SettingsWindow};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 use owncord_client::account::AccountError;
+use owncord_ui::toast::{Shown, Toasts};
 use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
 
 struct Page {
@@ -376,6 +377,23 @@ fn beside<V: gpui::Render>(
     owncord_ui::testing::open_window(cx, size, move |_, cx| build(cx)).2
 }
 
+/// Starts the watch over new sign-ins; it speaks in the app's toasts.
+fn sign_in_notice(
+    models: Entity<ViewModels>,
+    actions: Rc<common::Actions>,
+    cx: &mut gpui::App,
+) -> Entity<Toasts> {
+    feat_settings::SignInNotice::start(models, actions, cx);
+    Toasts::global(cx).unwrap()
+}
+
+/// Whether the notice about a new sign-in shows.
+fn told(vcx: &mut VisualTestContext) -> bool {
+    vcx.run_until_parked();
+    let shown = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    (shown.iter()).any(|t| t.message == "Unreviewed sign-in to your account")
+}
+
 fn kept_text(kept: &mut VisualTestContext) -> Option<String> {
     kept.run_until_parked();
     kept.debug_bounds("kept-secret")?;
@@ -491,22 +509,22 @@ fn the_page_tells_about_a_new_sign_in_it_listed_first(cx: &mut TestAppContext) {
         p.models.clone(),
         Rc::new(common::Actions(Rc::clone(&p.fake))),
     );
-    let mut notice = beside(cx, move |cx| feat_settings::SignInNotice::start(m, a, cx));
+    let mut notice = beside(cx, move |cx| sign_in_notice(m, a, cx));
     let account = &p.fake.account;
     account.device(1, "owncord-native/0.1.0", true);
     account.device(2, "OwnCord-Client/3.0.0", false);
     account.unseen(2);
     open_tab(&mut p.vcx, &p.models, SettingsTab::About);
     open_tab(&mut p.vcx, &p.models, SettingsTab::Account);
-    assert!(notice.debug_bounds("sign-in-notice").is_some());
+    assert!(told(&mut notice));
 
-    click(&mut notice, "sign-in-notice-review");
+    click(&mut notice, "toast-action");
     p.vcx.run_until_parked();
     assert!(
         p.drawn("account-device-new-2"),
         "listed again, without the mark"
     );
-    assert!(notice.debug_bounds("sign-in-notice").is_none());
+    assert!(!told(&mut notice));
     p.click("account-devices");
     p.click("account-devices");
     assert!(p.drawn("account-end-all") && !p.drawn("account-device-new-2"));
@@ -552,7 +570,7 @@ fn a_notice_waits_for_its_own_server(cx: &mut TestAppContext) {
         p.models.clone(),
         Rc::new(common::Actions(Rc::clone(&p.fake))),
     );
-    let mut notice = beside(cx, move |cx| feat_settings::SignInNotice::start(m, a, cx));
+    let mut notice = beside(cx, move |cx| sign_in_notice(m, a, cx));
     p.fake.account.unseen(2);
     p.fake.account.hold();
     open_tab(&mut p.vcx, &p.models, SettingsTab::About);
@@ -560,23 +578,23 @@ fn a_notice_waits_for_its_own_server(cx: &mut TestAppContext) {
     front(&mut p.vcx, &p.models, other());
     p.fake.account.release();
     p.vcx.run_until_parked();
-    assert!(notice.debug_bounds("sign-in-notice").is_none());
+    assert!(!told(&mut notice));
     front(&mut p.vcx, &p.models, common::session());
-    assert!(notice.debug_bounds("sign-in-notice").is_some());
+    assert!(told(&mut notice));
 }
 
 /// The notice comes from the listing that still carries the mark, once per
 /// return to the window, and its button opens the devices list.
 #[gpui::test]
 fn an_unreviewed_sign_in_is_told_and_leads_to_the_devices(cx: &mut TestAppContext) {
-    use feat_settings::sign_in_notice::{MIN_INTERVAL, SHOWN, SignInNotice};
+    use feat_settings::sign_in_notice::{MIN_INTERVAL, SHOWN};
 
     let (_, fake, mut vcx, models) = common::open(cx);
     let actions = Rc::new(common::Actions(Rc::clone(&fake)));
     let (m, a) = (models.clone(), Rc::clone(&actions));
     let (_, _, mut notice) =
         owncord_ui::testing::open_window(cx, gpui::size(px(800.), px(600.)), move |_, cx| {
-            SignInNotice::start(m, a, cx)
+            sign_in_notice(m, a, cx)
         });
     let focus = |vcx: &mut VisualTestContext, on: bool| {
         vcx.update(|_, cx| {
@@ -596,27 +614,38 @@ fn an_unreviewed_sign_in_is_told_and_leads_to_the_devices(cx: &mut TestAppContex
 
     focus(&mut vcx, true);
     assert_eq!(fake.account.listings(), 1);
-    assert!(notice.debug_bounds("sign-in-notice").is_some());
+    assert!(told(&mut notice));
     // Alt-tab does not ask again, and the notice waits to be read.
     focus(&mut vcx, false);
     vcx.executor().advance_clock(SHOWN);
     vcx.run_until_parked();
-    assert!(notice.debug_bounds("sign-in-notice").is_some());
+    assert!(told(&mut notice));
     focus(&mut vcx, true);
     assert_eq!(fake.account.listings(), 1);
     vcx.executor().advance_clock(SHOWN);
     vcx.run_until_parked();
-    assert!(notice.debug_bounds("sign-in-notice").is_none());
+    assert!(!told(&mut notice));
 
-    // The next one comes from another device.
+    // The next one comes from another device. On a stream no address shows,
+    // also when that starts while the notice is there.
     fake.account.device(3, "OwnCord-Client/3.0.0", false);
     fake.account.unseen(3);
     focus(&mut vcx, false);
     vcx.executor().advance_clock(MIN_INTERVAL);
     focus(&mut vcx, true);
     assert_eq!(fake.account.listings(), 2);
-    common::click(&mut notice, "sign-in-notice-review");
-    assert!(notice.debug_bounds("sign-in-notice").is_none());
+    let addresses = |vcx: &mut VisualTestContext| {
+        let shown = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+        let named = |t: &&Shown| t.detail.as_ref().unwrap().contains("203.0.113.7");
+        (shown.len(), shown.iter().filter(named).count())
+    };
+    assert_eq!(addresses(&mut notice), (1, 1));
+    vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    vcx.run_until_parked();
+    assert_eq!(addresses(&mut notice), (1, 0));
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    common::click(&mut notice, "toast-action");
+    assert!(!told(&mut notice));
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
     bounds(&mut vcx, "account-end-all");
 }
