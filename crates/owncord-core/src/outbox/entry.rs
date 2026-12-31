@@ -32,6 +32,8 @@ pub(super) struct Entry {
     /// Waits for its uploads: nothing is written.
     pub(super) held: bool,
     pub(super) state: EntryState,
+    /// The server refused its old id, which came from a clock that was wrong.
+    pub(super) reminted: bool,
     /// Envelope id of the latest frame written for it.
     pub(super) request: Option<RequestId>,
     /// When the latest frame was handed to the writer.

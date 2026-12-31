@@ -1360,14 +1360,46 @@ mod tests {
             std::fs::write(file, br#"{"version":99}"#).unwrap();
         }
         let p = Persistence::open(&PersistRoot::At(ours.path().to_owned()));
-        let found = Found {
+        let prefs = BTreeMap::from([
+            (
+                "gameActivityGames".into(),
+                serde_json::json!({"hidden": ["Chess"]}),
+            ),
+            (
+                "musicActivityPlayers".into(),
+                serde_json::json!({"hidden": ["player"]}),
+            ),
+        ]);
+        let theme = r##"[{"id": "one", "name": "Plum", "css": ":root { --accent: #e58fd0; }"}]"##;
+        let themes = Found {
+            themes: themes::from_current_client(Some(theme), None, "slate"),
+            ..Found::default()
+        };
+        let games = Found {
+            games: games::from_current_client(&prefs),
+            ..Found::default()
+        };
+        let players = Found {
+            players: players::from_current_client(&prefs),
+            ..Found::default()
+        };
+        let sites = Found {
             trusted_sites: vec!["example.org".into()],
             ..Found::default()
         };
-        let report = apply(&found, &p);
-        assert_eq!(report.settings, 0);
-        let not_saved = (ImportPart::Settings, ImportIssue::NotSaved);
-        assert_eq!(report.issues, vec![not_saved]);
+        for (what, found) in [
+            ("themes", themes),
+            ("games", games),
+            ("players", players),
+            ("sites", sites),
+        ] {
+            assert!(!found.is_empty(), "{what}");
+            let report = apply(&found, &p);
+            assert_eq!(report.settings, 0, "{what}");
+            let not_saved = (ImportPart::Settings, ImportIssue::NotSaved);
+            assert_eq!(report.issues, vec![not_saved], "{what}");
+        }
+        assert!(p.themes.list().is_empty());
         assert!(!p.trusted_sites.trusts("example.org"));
         p.stop().await;
     }

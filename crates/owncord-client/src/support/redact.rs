@@ -81,17 +81,13 @@ fn ipv6(c: &Captures<'_>) -> Option<String> {
 }
 
 fn pair(c: &Captures<'_>) -> Option<String> {
-    let quoted = c.get(3).or_else(|| c.get(4));
-    let value = quoted.or_else(|| c.get(5))?.as_str();
+    let (value, quote) = [(3, r#"\""#), (4, "\""), (5, "'"), (6, "")]
+        .into_iter()
+        .find_map(|(i, quote)| Some((c.get(i)?.as_str(), quote)))?;
     let plain = ["", "true", "false", "null", "none", MASK, "[jwt]", "[hex]"];
     if plain.contains(&value.to_lowercase().as_str()) {
         return None;
     }
-    let quote = match (c.get(3), c.get(4)) {
-        (Some(_), _) => "\"",
-        (_, Some(_)) => "'",
-        _ => "",
-    };
     Some(format!("{}{}{quote}{MASK}{quote}", part(c, 1), part(c, 2)))
 }
 
@@ -131,9 +127,10 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         rule(
             "secret_pair",
-            // Also as Rust's Debug writes it: `Some("...")`.
+            // Also as Rust's Debug writes it, `Some("...")`, and in JSON
+            // that is itself a string, with `\"` around it.
             &format!(
-                r#"(?i)([a-z0-9_.-]*(?:{NAMES}))(["']?\s*[:=]\s*(?:(?:some|secret\w*)\()*)(?:b?"((?:[^"\\\r\n]|\\.)*)"|'([^'\r\n]*)'|([^\s"'&,;{{}}\[\]<>]+))"#
+                r#"(?i)([a-z0-9_.-]*(?:{NAMES}))(\\?["']?\s*[:=]\s*(?:(?:some|secret\w*)\()*)(?:\\"((?:[^"\\\r\n]|\\\\(?:\\\\|\\"|[^"\\\r\n]))*)\\"|b?"((?:[^"\\\r\n]|\\.)*)"|'([^'\r\n]*)'|([^\s"'&,;{{}}\[\]<>]+))"#
             ),
             pair,
         ),
@@ -234,6 +231,10 @@ mod tests {
             (
                 r#"{"access_token":"a \" b","n":1}"#,
                 r#"{"access_token":"[redacted]","n":1}"#,
+            ),
+            (
+                r#"body="{\"token\":\"ab \\\"c\",\"n\":1}""#,
+                r#"body="{\"token\":\"[redacted]\",\"n\":1}""#,
             ),
             ("code ABCDE-FGH23 used", "code [redacted] used"),
             (hex.as_str(), "[hex]"),
