@@ -873,3 +873,32 @@ fn a_total_of_mentions_or_a_later_read_does_not_hide_what_a_read_found() {
         assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(5)));
     }
 }
+
+/// Edge case: the newest message the counters know is deleted, a read finds
+/// a mention that no frame tells of, and the server says its total.
+#[test]
+fn a_mention_that_only_a_read_shows_counts_once() {
+    let told = |unread_count| ReadState {
+        channel_id: c(1),
+        last_read_message_id: 3,
+        unread_count,
+        mention_count: 0,
+    };
+    let counts = |t: &ReadTracker| (row(t, 1).unread, row(t, 1).mentions);
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 1, 0, 3, 4)]);
+    t.gone(c(1), mid(4).unwrap());
+    t.read_state(&told(0));
+    found(&mut t, 1, &[3, 5], &[]);
+    t.mention_count(c(1), 1);
+    assert_eq!(counts(&t), (1, 1));
+
+    // Counters without a mention do not count the one that is replayed.
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 4, 4)]);
+    found(&mut t, 1, &[4, 5], &[]);
+    t.read_state(&told(1));
+    let replayed = message(5, 1, 2, json!({"mentions": [1]}));
+    t.message(&replayed, Some(me()), true);
+    assert_eq!(counts(&t), (1, 1));
+}

@@ -340,7 +340,7 @@ impl ReadTracker {
         self.held.remove(&channel);
         self.ahead.remove(&channel);
         // The counters start again here: newer ones are not among them.
-        self.found_may_count(channel, false);
+        self.found_may_count(channel, false, false);
         let last_message = Some(id);
         let row = UnreadRow {
             last_message,
@@ -355,7 +355,7 @@ impl ReadTracker {
         let c = r.channel_id;
         // Counters with something unread may count what was found. Without
         // anything they are from before that.
-        self.found_may_count(c, r.unread_count > 0);
+        self.found_may_count(c, r.unread_count > 0, r.mention_count > 0);
         let Some(row) = self.rows.get(&c).copied() else {
             if let Some(row) = self.before_follow.get_mut(&c) {
                 *row = UnreadRow {
@@ -427,7 +427,7 @@ impl ReadTracker {
         };
         // The message came before its thread was followed, and the total
         // after it: nothing else says that it is unread.
-        if row.unread == 0 && row.last_message > row.last_read {
+        if self.with_found(channel, row).unread == 0 && row.last_message > row.last_read {
             next.unread = count.min(UNREAD_CAP);
         }
         self.set(channel, next).into_iter().collect()

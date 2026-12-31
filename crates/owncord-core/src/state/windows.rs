@@ -45,8 +45,7 @@ impl DomainState {
 
     // ----- windows --------------------------------------------------------
 
-    /// Opens `w` if needed and marks it visible now. `dm`: in the popup; an
-    /// open DM is one in the main pane too.
+    /// Opens `w` if needed and marks it visible now.
     pub fn open_window(&mut self, w: WindowKey, dm: bool) {
         self.visible_clock = self.visible_clock.saturating_add(1);
         let clock = self.visible_clock;
@@ -56,7 +55,7 @@ impl DomainState {
             newer: HistoryEdge::End,
             ..Window::default()
         });
-        win.dm = dm || self.dms.contains(w.0);
+        win.dm = dm;
         win.last_visible = clock;
         if let Some((pw, id)) = self.pending_jump
             && pw == w
@@ -281,8 +280,8 @@ impl DomainState {
 
     /// A read of `w` landed. When it reached the end, what the window shows
     /// is what there is: the newest message heard of before it and not in it
-    /// was deleted, and one in it that nobody told of is new. In a DM every
-    /// message is told.
+    /// was deleted, and one in it that nobody told of is new. In a DM, in
+    /// the popup or in the main pane, every message is told: `me` is `None`.
     pub(super) fn end_was_read(
         read: &mut ReadTracker,
         me: Option<&Me>,
@@ -299,7 +298,7 @@ impl DomainState {
         {
             read.missing(w.0, heard);
         }
-        let me = me.filter(|_| !win.dm)?.id;
+        let me = me?.id;
         let rows = win.rows.iter().map(|(id, row)| (*id, row.author == me));
         read.found(w.0, rows)
     }

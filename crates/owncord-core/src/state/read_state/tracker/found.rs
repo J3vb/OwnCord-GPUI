@@ -57,9 +57,9 @@ impl ReadTracker {
 
     /// The server said the counters of `channel`: whether they may count what
     /// was found.
-    pub(super) fn found_may_count(&mut self, channel: ChannelId, counted: bool) {
+    pub(super) fn found_may_count(&mut self, channel: ChannelId, unread: bool, mention: bool) {
         for (_, c) in self.found.get_mut(&channel).into_iter().flatten() {
-            (c.unread, c.mention) = (counted, counted);
+            (c.unread, c.mention) = (unread, mention);
         }
     }
 
