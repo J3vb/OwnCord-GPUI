@@ -12,7 +12,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::VoiceQuality;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::voice::{joined, room_security, room_users};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallQuality, RoomInfo, StreamKind, ViewModels};
@@ -137,7 +137,7 @@ fn row(
             div()
                 .w(px(66.))
                 .flex_none()
-                .font_family(MONO_FONT)
+                .font_family(mono_font())
                 .text_size(t.text.xs)
                 .text_color(c.text_muted)
                 .child(Text::new(label).resolve().to_uppercase()),

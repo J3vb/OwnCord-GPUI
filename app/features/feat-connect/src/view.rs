@@ -23,7 +23,7 @@ use owncord_client::platform::server_key_of;
 use owncord_client::types::{ChannelId, SecretString, SessionId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::import_card::{self, ImportCard};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
@@ -1415,7 +1415,7 @@ impl ConnectView {
             )
             .child(
                 div()
-                    .font_family(MONO_FONT)
+                    .font_family(mono_font())
                     .child(self.code.render("totp".into())),
             )
             .child(

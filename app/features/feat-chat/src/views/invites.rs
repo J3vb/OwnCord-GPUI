@@ -15,7 +15,7 @@ use gpui::{
 use owncord_client::invites::{Invite, InviteCall};
 use owncord_client::moderation::ModerationError;
 use owncord_ui::dialog::{card, close_later, title};
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::kit::{IconName, MenuItem, icon};
 use owncord_ui::streamer;
 use owncord_ui::theme::ThemeTokens;
@@ -358,7 +358,7 @@ impl Invites {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .font_family(MONO_FONT)
+                                    .font_family(mono_font())
                                     .text_size(t.text.sm)
                                     .text_color(c.header_primary)
                                     .child(streamer::cover(SharedString::from(link.clone()), cx)),

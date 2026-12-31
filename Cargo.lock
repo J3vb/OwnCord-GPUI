@@ -7016,6 +7016,7 @@ dependencies = [
  "feat-voice-ui",
  "gpui",
  "gpui_platform_linux",
+ "gpui_platform_windows",
  "gpui_renderer_d3d11",
  "log",
  "owncord-bench",

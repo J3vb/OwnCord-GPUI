@@ -7,7 +7,7 @@ use gpui::{
 };
 use owncord_client::keybinds::{KeyAction, Keys};
 use owncord_client::platform::global_keys::{Backend, KeysStatus};
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
@@ -86,7 +86,7 @@ impl VoiceKeys {
             .border_1()
             .border_color(edge)
             .bg(c.bg_tertiary)
-            .font_family(MONO_FONT)
+            .font_family(mono_font())
             .text_size(t.text.xs)
             .text_color(if usable { c.text_normal } else { c.text_faint })
             .when(usable, |d| {

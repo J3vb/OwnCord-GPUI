@@ -42,7 +42,7 @@ use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
 
-use crate::fonts::MONO_FONT;
+use crate::fonts::mono_font;
 use crate::text::{Key, Text, UserText};
 use crate::theme::Theme;
 
@@ -907,7 +907,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
                 font.style = FontStyle::Italic;
             }
             if s.style.contains(Style::CODE) {
-                font.family = MONO_FONT.into();
+                font.family = mono_font().into();
             }
             if s.chip == Some(Chip::Mention { me: true }) {
                 font.weight = FontWeight::SEMIBOLD;

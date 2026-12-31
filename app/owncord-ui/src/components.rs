@@ -19,7 +19,7 @@ use owncord_client::types::{Byline, UserStatus};
 use owncord_viewmodel::files::FileKind;
 
 pub use crate::clean::{body_text, label_text, line_text};
-use crate::fonts::MONO_FONT;
+use crate::fonts::mono_font;
 use crate::kit::IconName;
 use crate::message_row::ROW_GROUP;
 
@@ -338,7 +338,7 @@ pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
         .flex_none()
         .px(px(8.))
         .py(px(4.))
-        .font_family(MONO_FONT)
+        .font_family(mono_font())
         .rounded(t.radius.sm)
         .border_1()
         .border_color(c.border)

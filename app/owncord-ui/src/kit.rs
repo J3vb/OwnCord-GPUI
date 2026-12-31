@@ -315,8 +315,8 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.window_border = c.bg_tertiary.blend(c.border_strong);
     k.radius = t.radius.sm;
     k.radius_lg = t.radius.lg;
-    k.font_family = crate::fonts::UI_FONT.into();
-    k.mono_font_family = crate::fonts::MONO_FONT.into();
+    k.font_family = crate::fonts::ui_font().into();
+    k.mono_font_family = crate::fonts::mono_font().into();
     k.font_size = t.text.lg;
     k.shadow = false;
     k.cursor_blink = gpui_kit::component::input::CursorBlink::blinking(CARET_BLINK)

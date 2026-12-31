@@ -11,7 +11,7 @@ use owncord_text::highlight::Language;
 
 use super::{Ctx, LaidBlock, invites};
 use crate::code::colored_code;
-use crate::fonts::MONO_FONT;
+use crate::fonts::mono_font;
 use crate::row_focus::{focus_ring, pressable_if};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Colors, Theme};
@@ -81,7 +81,7 @@ pub(super) fn code_block(
                 .rounded(t.radius.md)
                 .p(px(12.))
                 .when(language.is_some(), |d| d.pt(px(20.)))
-                .font_family(MONO_FONT)
+                .font_family(mono_font())
                 .text_size(t.text.sm)
                 .line_height(relative(1.5))
                 .whitespace_nowrap()
@@ -95,7 +95,7 @@ pub(super) fn code_block(
                     .absolute()
                     .top(px(4.))
                     .left(px(10.))
-                    .font_family(MONO_FONT)
+                    .font_family(mono_font())
                     .text_size(t.text.xxs)
                     .text_color(c.text_micro)
                     .child(UserText::new(lang.to_uppercase()).0),

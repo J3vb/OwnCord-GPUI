@@ -9,7 +9,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::{SavedServer, ServerHealth};
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::kit::tooltip;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, ServerIcon, Text, Theme, UserText, pressable, streamer, time_text};
@@ -313,7 +313,7 @@ impl ConnectView {
         let [k1, last_key] = std::array::from_fn(|_| server.key.clone());
         let address = div()
             .truncate()
-            .font_family(MONO_FONT)
+            .font_family(mono_font())
             .text_size(t.text.xs)
             .text_color(c.text_muted)
             .child(streamer::cover(UserText::new(server.address.clone()).0, cx));
