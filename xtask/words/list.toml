@@ -161,10 +161,9 @@ keys = [
 ]
 
 [[kept]]
-why = "Here it is the title of a window about one member or channel."
+why = "Here it is the title of a window about one channel."
 keys = [
     "ModPurgeTitle",
-    "ModTimeOutTitle",
 ]
 
 [[kept]]
@@ -636,7 +635,6 @@ why = "`moderation.rs`: the current client has no text for this."
 keys = [
     "ModBothNames",
     "ModLengthNumber",
-    "ModLengthOther",
     "ModNicknameNone",
     "ModPurgeCount",
     "ModPurgeGone",
