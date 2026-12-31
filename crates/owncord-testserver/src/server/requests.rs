@@ -246,8 +246,7 @@ impl FakeServer {
     /// snapshot, until [`FakeServer::release_request_reads`]. Reads after
     /// those pass at once.
     pub fn hold_next_request_reads(&self, times: u32) {
-        self.lock().request_hold = times;
-        self.inner.request_gate.send_replace(true);
+        self.inner.request_gate.hold(times);
     }
 
     /// Fails the next `times` inbox reads with a 500.
@@ -257,12 +256,12 @@ impl FakeServer {
 
     /// How many inbox reads wait on the hold now.
     pub fn request_reads_waiting(&self) -> u32 {
-        self.lock().request_parked
+        self.inner.request_gate.parked()
     }
 
     /// Lets the parked inbox reads answer (with their old snapshots).
     pub fn release_request_reads(&self) {
-        self.inner.request_gate.send_replace(false);
+        self.inner.request_gate.release();
     }
 }
 
@@ -279,18 +278,9 @@ impl super::FakeDms {
                     st.request_fail -= 1;
                     return Err(refusal(500));
                 }
-                let parked = st.request_hold > 0;
-                if parked {
-                    st.request_hold -= 1;
-                    st.request_parked += 1;
-                }
-                (st.request_inbox(viewer), parked)
+                (st.request_inbox(viewer), server.inner.request_gate.take())
             };
-            if parked {
-                let mut gate = server.inner.request_gate.subscribe();
-                let _ = gate.wait_for(|held| !*held).await;
-                server.lock().request_parked -= 1;
-            }
+            server.inner.request_gate.wait(parked).await;
             server.reply("GET dm-requests", snapshot)
         })
     }

@@ -36,18 +36,17 @@ impl FakeServer {
     /// Parks the next `times` block list reads after the server took their
     /// snapshot, until [`FakeServer::release_block_reads`].
     pub fn hold_next_block_reads(&self, times: u32) {
-        self.lock().block_hold = times;
-        self.inner.block_gate.send_replace(true);
+        self.inner.block_gate.hold(times);
     }
 
     /// How many block list reads wait on the hold now.
     pub fn block_reads_waiting(&self) -> u32 {
-        self.lock().block_parked
+        self.inner.block_gate.parked()
     }
 
     /// Lets the parked block list reads answer (with their old snapshots).
     pub fn release_block_reads(&self) {
-        self.inner.block_gate.send_replace(false);
+        self.inner.block_gate.release();
     }
 
     /// The blocked users, in list order.
@@ -105,22 +104,14 @@ impl PrivacySource for FakePrivacy {
 
     fn list_blocks(&self) -> BoxFuture<'static, Result<Vec<UserId>, ApiError>> {
         let server = self.server.clone();
-        let read = self.call("GET /api/v1/blocks".into(), |st| {
-            let parked = st.block_hold > 0;
-            if parked {
-                st.block_hold -= 1;
-                st.block_parked += 1;
-            }
+        let gate = server.clone();
+        let read = self.call("GET /api/v1/blocks".into(), move |st| {
             let list = st.blocked.iter().filter_map(|&u| UserId::new(u)).collect();
-            (list, parked)
+            (list, gate.inner.block_gate.take())
         });
         Box::pin(async move {
             let (list, parked) = read.await?;
-            if parked {
-                let mut gate = server.inner.block_gate.subscribe();
-                let _ = gate.wait_for(|held| !*held).await;
-                server.lock().block_parked -= 1;
-            }
+            server.inner.block_gate.wait(parked).await;
             Ok(list)
         })
     }
