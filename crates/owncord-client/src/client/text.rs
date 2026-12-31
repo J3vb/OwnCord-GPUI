@@ -22,14 +22,11 @@ impl TextFetch for SessionMedia {
         path: String,
         max: usize,
     ) -> crate::images::BoxFuture<'_, Result<Vec<u8>, TransportError>> {
-        let found = self.inner.upgrade().and_then(|inner| {
-            let reg = lock(&inner.registry);
-            let entry = reg.sessions.get(&session)?;
-            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
-        });
+        let calls = self.calls_of(session);
         Box::pin(async move {
-            let (transport, token) = found.ok_or(TransportError::Closed)?;
-            transport.get_media_head(&path, Some(&token), max).await
+            let calls = calls.ok_or(TransportError::Closed)?;
+            let (transport, token) = (calls.transport(), Some(calls.token()));
+            transport.get_media_head(&path, token, max).await
         })
     }
 }

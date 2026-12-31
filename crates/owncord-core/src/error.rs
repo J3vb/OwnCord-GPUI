@@ -57,7 +57,7 @@ pub struct Busy;
 pub enum ApiError {
     /// Transport or HTTP failure.
     #[error("request failed: {0}")]
-    Transport(#[from] TransportError),
+    Transport(#[source] TransportError),
     /// The reply did not decode.
     #[error("bad reply")]
     BadReply,
@@ -65,6 +65,15 @@ pub enum ApiError {
     /// session without REST).
     #[error("not available")]
     Unavailable,
+}
+
+impl From<TransportError> for ApiError {
+    fn from(e: TransportError) -> Self {
+        match e {
+            TransportError::Decode(_) => Self::BadReply,
+            e => Self::Transport(e),
+        }
+    }
 }
 
 impl ApiError {

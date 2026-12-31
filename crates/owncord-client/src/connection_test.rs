@@ -10,9 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use owncord_proto::SessionId;
-use owncord_transport::{Transport, TransportError};
+use owncord_transport::{RestCalls, TransportError};
 use owncord_voice_api::{DeviceId, EngineState};
-use secrecy::SecretString;
 use serde::Serialize;
 use tokio::sync::watch;
 
@@ -202,8 +201,7 @@ pub trait MicrophoneProbe: Send + Sync + 'static {
 pub(crate) struct SessionServer {
     pub(crate) client: ClientHandle,
     pub(crate) session: SessionId,
-    pub(crate) transport: Arc<Transport>,
-    pub(crate) token: SecretString,
+    pub(crate) calls: RestCalls,
 }
 
 fn failed(e: &TransportError) -> CheckFailed {
@@ -216,7 +214,8 @@ fn failed(e: &TransportError) -> CheckFailed {
 impl ServerChecks for SessionServer {
     fn health(&self) -> BoxFuture<'_, Result<(), CheckFailed>> {
         Box::pin(async {
-            match self.transport.get_alone("/api/v1/health", None, None).await {
+            let transport = self.calls.transport();
+            match transport.get_alone("/api/v1/health", None, None).await {
                 Ok(_) => Ok(()),
                 Err(e) => Err(failed(&e)),
             }
@@ -225,10 +224,8 @@ impl ServerChecks for SessionServer {
 
     fn signed_in(&self) -> BoxFuture<'_, Result<(), CheckFailed>> {
         Box::pin(async {
-            match (self.transport)
-                .get_alone("/api/v1/auth/me", Some(&self.token), None)
-                .await
-            {
+            let (transport, token) = (self.calls.transport(), Some(self.calls.token()));
+            match transport.get_alone("/api/v1/auth/me", token, None).await {
                 Ok(_) => Ok(()),
                 Err(e) => Err(failed(&e)),
             }

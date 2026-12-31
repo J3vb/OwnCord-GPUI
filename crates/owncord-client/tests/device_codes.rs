@@ -25,7 +25,7 @@ use owncord_client::{Client, ClientTimings, ProfileStore, SignInFlow};
 use owncord_platform::{Keychain, KeyringBackend};
 use owncord_proto::UserId;
 use owncord_transport::{
-    AddrPolicy, PinSnapshot, PinStore, ServerAddr, Transport, TransportOptions,
+    AddrPolicy, PinSnapshot, PinStore, RestCalls, ServerAddr, Transport, TransportOptions,
 };
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
 use secrecy::SecretString;
@@ -310,7 +310,10 @@ async fn add_phone(replies: Vec<(u16, &'static str)>) -> (AddPhone, Seen) {
     let addr = ServerAddr::parse(&address, POLICY).unwrap();
     let pins = Arc::new(PinStore::new(None));
     let transport = Transport::new(addr, pins, TransportOptions::default()).unwrap();
-    (AddPhone::new(Arc::new(transport), "t0ken".into()), seen)
+    (
+        AddPhone::new(RestCalls::new(Arc::new(transport), "t0ken".into())),
+        seen,
+    )
 }
 
 const ADDED: (u16, &str) = (201, r#"{"id":"r3q","code":"c0de","expires_in":120}"#);
@@ -369,7 +372,7 @@ async fn the_code_for_a_phone_names_the_trusted_certificate() {
     };
     let pins = Arc::new(PinStore::from_snapshot(trusted, None).unwrap());
     let transport = Transport::new(addr, pins, TransportOptions::default()).unwrap();
-    let api = AddPhone::new(Arc::new(transport), "t0ken".into());
+    let api = AddPhone::new(RestCalls::new(Arc::new(transport), "t0ken".into()));
     let code = api.open(password()).await.unwrap();
     let named = format!("&c=c0de&fp={}", "0a".repeat(32));
     assert!(code.text.as_str().ends_with(&named));
@@ -419,6 +422,6 @@ async fn a_server_on_this_pc_is_no_use_to_a_phone() {
     let addr = ServerAddr::parse("chat.example.com", AddrPolicy::default()).unwrap();
     let pins = Arc::new(PinStore::new(None));
     let transport = Transport::new(addr, pins, TransportOptions::default()).unwrap();
-    let api = AddPhone::new(Arc::new(transport), "t0ken".into());
+    let api = AddPhone::new(RestCalls::new(Arc::new(transport), "t0ken".into()));
     assert_eq!(api.only_here(), None);
 }

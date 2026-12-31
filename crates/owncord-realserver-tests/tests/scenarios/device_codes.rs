@@ -10,7 +10,7 @@ use owncord_client::device_codes::sign_in::PhoneStep;
 use owncord_client::flow::{SignIns, Step};
 use owncord_client::types::FailureKind;
 use owncord_client::{Account, AccountApi, AccountHooks, ProfileStore, SignInFlow};
-use owncord_transport::{AddrPolicy, PinStore, Transport};
+use owncord_transport::{AddrPolicy, PinStore, RestCalls, Transport};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
@@ -37,7 +37,7 @@ async fn a_pc_adds_a_phone() {
     server.seed().await;
     let t = server.transport(server.port).await;
     let token = password_sign_in(&t, "alice").await;
-    let account = Account::new(t.clone(), token, Arc::new(NoHooks));
+    let account = Account::new(RestCalls::new(t.clone(), token), Arc::new(NoHooks));
     let phones = account.phones().unwrap();
     // The phone could not reach this server; the page says so.
     let here = format!("127.0.0.1:{}", server.port);

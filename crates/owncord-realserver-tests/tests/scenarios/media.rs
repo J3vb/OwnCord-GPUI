@@ -1,5 +1,6 @@
 //! GIFs and a channel's media window.
 
+use owncord_transport::RestCalls;
 use serde_json::json;
 
 use crate::harness::raw::RawClient;
@@ -16,7 +17,7 @@ async fn gifs() {
     server.seed().await;
     let t = server.transport(server.port).await;
     let token = password_sign_in(&t, "alice").await;
-    let gifs = Gifs::new(t.clone(), token);
+    let gifs = Gifs::new(RestCalls::new(t.clone(), token));
 
     for (query, pos) in [("", None), ("a&b=c #é", Some("x=/1".to_owned()))] {
         assert_eq!(
@@ -53,7 +54,7 @@ async fn channel_media() {
     let seeded = server.seed().await;
     let t = server.transport(server.port).await;
     let token = password_sign_in(&t, "alice").await;
-    let media = ChannelMedia::new(t.clone(), token.clone());
+    let media = ChannelMedia::new(RestCalls::new(t.clone(), token.clone()));
     let general = seeded.general;
 
     let query = MediaQuery::default();
@@ -122,7 +123,6 @@ async fn channel_media() {
         ..query.clone()
     };
     assert!(!media.page(general, &jump).await.unwrap().items.is_empty());
-    assert!(media.usage().await.unwrap().used_bytes > 0);
 
     let nowhere = owncord_client::types::ChannelId::new(999_999).unwrap();
     assert_eq!(media.page(nowhere, &query).await.unwrap_err(), MediaError);

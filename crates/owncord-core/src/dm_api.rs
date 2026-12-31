@@ -2,25 +2,25 @@
 //! session asks a [`DmSource`]; production calls the server over the pinned
 //! transport, tests use the fake server's store.
 
-use std::sync::Arc;
-
 use owncord_proto::payloads::{
     AddGroupMembersRequest, CreateGroupDmRequest, DmList, DmRequestList, DmSummary, OpenDmReply,
     OpenDmRequest, RenameGroupDmRequest, TransferGroupOwnerRequest,
 };
 use owncord_proto::{ChannelId, DmRequestId, UserId};
-use owncord_transport::Transport;
-use secrecy::SecretString;
+use owncord_transport::{RestCalls, read_optional};
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
 use crate::reply;
 
 /// Cap for a DM list reply: up to a few hundred summaries.
-const DM_LIST_BODY_CAP: u64 = 2 * 1024 * 1024;
+const DM_LIST_BODY_CAP: Option<u64> = Some(2 * 1024 * 1024);
 
 /// Cap for the small open/close replies.
-const DM_SMALL_BODY_CAP: u64 = 64 * 1024;
+const DM_SMALL_BODY_CAP: Option<u64> = Some(64 * 1024);
+
+/// Where the DM routes are.
+const DMS: &str = "/api/v1/dms";
 
 /// A recipient's decision on a waiting message request (api.md "Message
 /// Requests"). Only the recipient may decide, and only from `pending`.
@@ -205,74 +205,39 @@ impl DmSource for NoDms {
 }
 
 /// The DM routes over the pinned transport.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct RestDms {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for RestDms {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestDms").finish_non_exhaustive()
-    }
+    calls: RestCalls,
 }
 
 impl RestDms {
-    /// DM routes for the server of `transport`, authorised by `token`.
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    /// The DM routes, called with `calls`.
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 }
 
 /// The summary a group route answers with; an empty body is the `204` the
 /// docs allow after the change committed, not a failure.
 fn summary_or_none(what: &'static str, body: &[u8]) -> Result<Option<DmSummary>, ApiError> {
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(None);
-    }
-    reply::read(what, body).map(Some)
+    Ok(read_optional(what, body)?)
 }
 
 impl DmSource for RestDms {
     fn list(&self) -> BoxFuture<'static, Result<DmList, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .get("/api/v1/dms", Some(&this.token), Some(DM_LIST_BODY_CAP))
-                .await?;
-            reply::read("dm list", &body)
-        })
+        let sent = self.calls.get(DMS, DM_LIST_BODY_CAP);
+        reply::answer(sent, |body| reply::read("dm list", body))
     }
 
     fn open(&self, user: UserId) -> BoxFuture<'static, Result<OpenDmReply, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .post_json(
-                    "/api/v1/dms",
-                    &OpenDmRequest { recipient_id: user },
-                    Some(&this.token),
-                    Some(DM_SMALL_BODY_CAP),
-                )
-                .await?;
-            reply::read("dm open", &body)
-        })
+        let request = OpenDmRequest { recipient_id: user };
+        let sent = self.calls.post(DMS, request, DM_SMALL_BODY_CAP);
+        reply::answer(sent, |body| reply::read("dm open", body))
     }
 
     fn close(&self, channel: ChannelId) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            this.transport
-                .delete(
-                    &format!("/api/v1/dms/{channel}"),
-                    Some(&this.token),
-                    Some(DM_SMALL_BODY_CAP),
-                )
-                .await?;
-            Ok(())
-        })
+        let path = format!("{DMS}/{channel}");
+        reply::done(self.calls.delete(path, DM_SMALL_BODY_CAP))
     }
 
     fn create_group(
@@ -280,25 +245,15 @@ impl DmSource for RestDms {
         recipients: Vec<UserId>,
         name: String,
     ) -> BoxFuture<'static, Result<DmSummary, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .post_json(
-                    "/api/v1/dms/group",
-                    &CreateGroupDmRequest {
-                        recipient_ids: recipients,
-                        name,
-                    },
-                    Some(&this.token),
-                    Some(DM_SMALL_BODY_CAP),
-                )
-                .await?;
-            // The 201 always carries the summary; without it the caller
-            // could not name the new group.
-            let what = "group dm create";
-            summary_or_none(what, &body)?.ok_or_else(|| reply::unusable(what, "it is empty"))
-        })
+        let request = CreateGroupDmRequest {
+            recipient_ids: recipients,
+            name,
+        };
+        let path = format!("{DMS}/group");
+        let sent = self.calls.post(path, request, DM_SMALL_BODY_CAP);
+        // The 201 always carries the summary; without it the caller could
+        // not name the new group.
+        reply::answer(sent, |body| reply::read("group dm create", body))
     }
 
     fn rename_group(
@@ -306,19 +261,10 @@ impl DmSource for RestDms {
         channel: ChannelId,
         name: String,
     ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .patch_json(
-                    &format!("/api/v1/dms/{channel}"),
-                    &RenameGroupDmRequest { name },
-                    Some(&this.token),
-                    Some(DM_SMALL_BODY_CAP),
-                )
-                .await?;
-            summary_or_none("group dm rename", &body)
-        })
+        let path = format!("{DMS}/{channel}");
+        let request = RenameGroupDmRequest { name };
+        let sent = self.calls.patch(path, request, DM_SMALL_BODY_CAP);
+        reply::answer(sent, |body| summary_or_none("group dm rename", body))
     }
 
     fn add_members(
@@ -326,19 +272,10 @@ impl DmSource for RestDms {
         channel: ChannelId,
         users: Vec<UserId>,
     ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .post_json(
-                    &format!("/api/v1/dms/{channel}/members"),
-                    &AddGroupMembersRequest { user_ids: users },
-                    Some(&this.token),
-                    Some(DM_SMALL_BODY_CAP),
-                )
-                .await?;
-            summary_or_none("group dm add", &body)
-        })
+        let path = format!("{DMS}/{channel}/members");
+        let request = AddGroupMembersRequest { user_ids: users };
+        let sent = self.calls.post(path, request, DM_SMALL_BODY_CAP);
+        reply::answer(sent, |body| summary_or_none("group dm add", body))
     }
 
     fn remove_member(
@@ -346,17 +283,8 @@ impl DmSource for RestDms {
         channel: ChannelId,
         user: UserId,
     ) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            this.transport
-                .delete(
-                    &format!("/api/v1/dms/{channel}/members/{user}"),
-                    Some(&this.token),
-                    Some(DM_SMALL_BODY_CAP),
-                )
-                .await?;
-            Ok(())
-        })
+        let path = format!("{DMS}/{channel}/members/{user}");
+        reply::done(self.calls.delete(path, DM_SMALL_BODY_CAP))
     }
 
     fn transfer_owner(
@@ -364,52 +292,24 @@ impl DmSource for RestDms {
         channel: ChannelId,
         user: UserId,
     ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .put_json(
-                    &format!("/api/v1/dms/{channel}/owner"),
-                    &TransferGroupOwnerRequest { user_id: user },
-                    Some(&this.token),
-                    Some(DM_SMALL_BODY_CAP),
-                )
-                .await?;
-            summary_or_none("group dm owner", &body)
-        })
+        let path = format!("{DMS}/{channel}/owner");
+        let request = TransferGroupOwnerRequest { user_id: user };
+        let sent = self.calls.put(path, request, DM_SMALL_BODY_CAP);
+        reply::answer(sent, |body| summary_or_none("group dm owner", body))
     }
 
     fn remove_icon(
         &self,
         channel: ChannelId,
     ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .delete(
-                    &format!("/api/v1/dms/{channel}/icon"),
-                    Some(&this.token),
-                    Some(DM_SMALL_BODY_CAP),
-                )
-                .await?;
-            summary_or_none("group dm icon", &body)
-        })
+        let path = format!("{DMS}/{channel}/icon");
+        let sent = self.calls.delete(path, DM_SMALL_BODY_CAP);
+        reply::answer(sent, |body| summary_or_none("group dm icon", body))
     }
 
     fn list_requests(&self) -> BoxFuture<'static, Result<DmRequestList, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .get(
-                    "/api/v1/dm-requests",
-                    Some(&this.token),
-                    Some(DM_LIST_BODY_CAP),
-                )
-                .await?;
-            reply::read("dm request list", &body)
-        })
+        let sent = self.calls.get("/api/v1/dm-requests", DM_LIST_BODY_CAP);
+        reply::answer(sent, |body| reply::read("dm request list", body))
     }
 
     fn decide_request(
@@ -417,18 +317,9 @@ impl DmSource for RestDms {
         id: DmRequestId,
         decision: RequestDecision,
     ) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            this.transport
-                .post_json(
-                    &format!("/api/v1/dm-requests/{id}/{}", decision.action()),
-                    &serde_json::Map::new(),
-                    Some(&this.token),
-                    Some(DM_SMALL_BODY_CAP),
-                )
-                .await?;
-            Ok(())
-        })
+        let path = format!("/api/v1/dm-requests/{id}/{}", decision.action());
+        let nothing = serde_json::Map::new();
+        reply::done(self.calls.post(path, nothing, DM_SMALL_BODY_CAP))
     }
 }
 

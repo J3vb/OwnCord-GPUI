@@ -13,14 +13,15 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_proto::decode_json;
 use owncord_proto::payloads::{
     ApiTokens, ChangePasswordRequest, ConfirmTotpRequest, PartialChangeReply, PasswordRequest,
     RecoveryCodesReply, RecoveryKitReply, RestUser, SignOutEverywhereReply, SignedInDevices,
     TotpSetupReply,
 };
-use owncord_transport::{Transport, TransportError};
+use owncord_transport::{RestCalls, TransportError, read_reply};
 use secrecy::SecretString;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::device_codes::add_phone::{AddPhone, AddPhoneApi};
@@ -247,35 +248,26 @@ pub trait AccountHooks: Send + Sync + 'static {
 
 /// The calls over a session's transport and token.
 pub struct Account {
-    transport: Arc<Transport>,
-    token: SecretString,
+    calls: RestCalls,
     hooks: Arc<dyn AccountHooks>,
 }
 
 impl std::fmt::Debug for Account {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Account { token: [redacted] }")
+        f.debug_struct("Account").finish_non_exhaustive()
     }
 }
 
 impl Account {
-    /// The calls of the account `token` signs in.
+    /// The calls of the account `calls` are signed in to.
     #[must_use]
-    pub fn new(
-        transport: Arc<Transport>,
-        token: SecretString,
-        hooks: Arc<dyn AccountHooks>,
-    ) -> Self {
-        Self {
-            transport,
-            token,
-            hooks,
-        }
+    pub fn new(calls: RestCalls, hooks: Arc<dyn AccountHooks>) -> Self {
+        Self { calls, hooks }
     }
 
     /// Whether the server says it does not know this sign-in any more.
     async fn sign_in_gone(&self) -> bool {
-        let me = self.transport.get(ME, Some(&self.token), None).await;
+        let me = self.calls.get(ME, None).await;
         matches!(
             me,
             Err(TransportError::Http {
@@ -285,60 +277,39 @@ impl Account {
         )
     }
 
-    async fn read(&self, path: &str) -> AccountResult<Vec<u8>> {
-        self.transport
-            .get(path, Some(&self.token), None)
-            .await
-            .map_err(|e| refused(Route::Read, &e))
+    async fn read<T: DeserializeOwned>(
+        &self,
+        what: &'static str,
+        path: &'static str,
+    ) -> AccountResult<T> {
+        let reply = self.calls.read(what, path, None).await;
+        reply.map_err(|e| refused(Route::Read, &e))
     }
 
-    async fn post<B: serde::Serialize>(
+    /// A change that asks for the password; the server is given longer to
+    /// answer.
+    async fn change<B: Serialize + Send + Sync>(
         &self,
         path: &str,
-        body: &B,
+        body: B,
         route: Route,
     ) -> AccountResult<Vec<u8>> {
-        self.transport
-            .post_json(path, body, Some(&self.token), None)
-            .await
-            .map_err(|e| refused(route, &e))
-    }
-
-    /// [`Self::post`] for a change: the server is given longer to answer.
-    async fn change<B: serde::Serialize>(
-        &self,
-        path: &str,
-        body: &B,
-        route: Route,
-    ) -> AccountResult<Vec<u8>> {
-        self.transport
-            .post_json_within(path, body, Some(&self.token), CHANGE_TIMEOUT)
-            .await
-            .map_err(|e| refused(route, &e))
+        let answer = self.calls.post_within(path, body, CHANGE_TIMEOUT).await;
+        answer.map_err(|e| refused(route, &e))
     }
 
     /// `DELETE` of one row; the caller treats [`AccountError::NotFound`] as
     /// "already gone".
     async fn remove(&self, path: String) -> AccountResult<()> {
-        self.transport
-            .delete(&path, Some(&self.token), None)
-            .await
-            .map(drop)
-            .map_err(|e| refused(Route::Read, &e))
+        let gone = self.calls.delete(path, None).await;
+        gone.map(drop).map_err(|e| refused(Route::Read, &e))
     }
-}
-
-fn decode<T: serde::de::DeserializeOwned>(what: &str, body: &[u8]) -> AccountResult<T> {
-    std::str::from_utf8(body)
-        .ok()
-        .and_then(|text| decode_json(what, text).ok())
-        .ok_or(AccountError::Failed)
 }
 
 /// A change's answer: empty when all of it was done.
 fn changed(body: &[u8]) -> Changed {
     // The change is made whatever the body says, so junk is no failure.
-    let partial: PartialChangeReply = decode("account change", body).unwrap_or_default();
+    let partial: PartialChangeReply = read_reply("account change", body).unwrap_or_default();
     Changed {
         others_stay: !partial.warning.is_empty(),
     }
@@ -346,13 +317,12 @@ fn changed(body: &[u8]) -> Changed {
 
 impl AccountApi for Account {
     fn phones(&self) -> Option<Arc<dyn AddPhoneApi>> {
-        let (transport, token) = (Arc::clone(&self.transport), self.token.clone());
-        Some(Arc::new(AddPhone::new(transport, token)))
+        Some(Arc::new(AddPhone::new(self.calls.clone())))
     }
 
     fn totp_enabled(&self) -> BoxFuture<'_, AccountResult<bool>> {
         Box::pin(async move {
-            let me: RestUser = decode("account", &self.read(ME).await?)?;
+            let me: RestUser = self.read("account", ME).await?;
             Ok(me.totp_enabled)
         })
     }
@@ -369,11 +339,8 @@ impl AccountApi for Account {
                 new_password: new.clone(),
                 revoke_api_tokens,
             };
-            let reply = self
-                .transport
-                .put_json_within(PASSWORD, &body, Some(&self.token), CHANGE_TIMEOUT)
-                .await
-                .map_err(|e| refused(Route::Password, &e))?;
+            let reply = self.calls.put_within(PASSWORD, body, CHANGE_TIMEOUT).await;
+            let reply = reply.map_err(|e| refused(Route::Password, &e))?;
             self.hooks.password_changed(&new).await;
             Ok(changed(&reply))
         })
@@ -382,10 +349,10 @@ impl AccountApi for Account {
     fn start_totp(&self, password: SecretString) -> BoxFuture<'_, AccountResult<TotpSetup>> {
         Box::pin(async move {
             let body = PasswordRequest { password };
-            let reply = self
-                .post(&format!("{TOTP}/enable"), &body, Route::TotpEnable)
-                .await?;
-            let setup: TotpSetupReply = decode("two-factor setup", &reply)?;
+            let path = format!("{TOTP}/enable");
+            let reply = self.calls.post(path, body, None).await;
+            let setup = reply.and_then(|r| read_reply::<TotpSetupReply>("two-factor setup", &r));
+            let setup = setup.map_err(|e| refused(Route::TotpEnable, &e))?;
             Ok(TotpSetup {
                 uri: setup.qr_uri,
                 backup_codes: setup.backup_codes,
@@ -401,7 +368,7 @@ impl AccountApi for Account {
         Box::pin(async move {
             let body = ConfirmTotpRequest { password, code };
             let path = format!("{TOTP}/confirm");
-            let reply = self.change(&path, &body, Route::TotpConfirm).await?;
+            let reply = self.change(&path, body, Route::TotpConfirm).await?;
             Ok(changed(&reply))
         })
     }
@@ -409,11 +376,8 @@ impl AccountApi for Account {
     fn disable_totp(&self, password: SecretString) -> BoxFuture<'_, AccountResult<Changed>> {
         Box::pin(async move {
             let body = PasswordRequest { password };
-            let reply = self
-                .transport
-                .delete_json(TOTP, &body, Some(&self.token), Some(CHANGE_TIMEOUT))
-                .await
-                .map_err(|e| refused(Route::TotpDisable, &e))?;
+            let reply = (self.calls.delete_with(TOTP, body, Some(CHANGE_TIMEOUT))).await;
+            let reply = reply.map_err(|e| refused(Route::TotpDisable, &e))?;
             Ok(changed(&reply))
         })
     }
@@ -425,16 +389,16 @@ impl AccountApi for Account {
         Box::pin(async move {
             let body = PasswordRequest { password };
             let path = format!("{TOTP}/recovery-codes");
-            let reply = self.change(&path, &body, Route::Codes).await?;
+            let reply = self.change(&path, body, Route::Codes).await?;
             // The server has made them, readable here or not.
             let codes: RecoveryCodesReply =
-                decode("recovery codes", &reply).map_err(|_| AccountError::Unconfirmed)?;
+                read_reply("recovery codes", &reply).map_err(|_| AccountError::Unconfirmed)?;
             Ok(codes.backup_codes)
         })
     }
 
     fn recovery_kit(&self) -> BoxFuture<'_, AccountResult<RecoveryKitStatus>> {
-        Box::pin(async move { decode("recovery kit", &self.read(KIT).await?) })
+        Box::pin(self.read("recovery kit", KIT))
     }
 
     fn new_recovery_kit(
@@ -443,8 +407,8 @@ impl AccountApi for Account {
     ) -> BoxFuture<'_, AccountResult<SecretString>> {
         Box::pin(async move {
             let body = PasswordRequest { password };
-            let reply = self.change(KIT, &body, Route::Confirm).await?;
-            let kit: Option<RecoveryKitReply> = decode("recovery kit", &reply).ok();
+            let reply = self.change(KIT, body, Route::Confirm).await?;
+            let kit: Option<RecoveryKitReply> = read_reply("recovery kit", &reply).ok();
             kit.and_then(|k| k.kit_secret)
                 .ok_or(AccountError::Unconfirmed)
         })
@@ -452,7 +416,7 @@ impl AccountApi for Account {
 
     fn devices(&self) -> BoxFuture<'_, AccountResult<Vec<SignedInDevice>>> {
         Box::pin(async move {
-            let list: SignedInDevices = decode("devices", &self.read(DEVICES).await?)?;
+            let list: SignedInDevices = self.read("devices", DEVICES).await?;
             Ok(list.sessions)
         })
     }
@@ -463,14 +427,11 @@ impl AccountApi for Account {
 
     fn sign_out_everywhere(&self) -> BoxFuture<'_, AccountResult<bool>> {
         Box::pin(async move {
-            let reply = self
-                .transport
-                .delete(DEVICES, Some(&self.token), None)
-                .await
-                .map_err(|e| refused(Route::Read, &e))?;
+            let reply = self.calls.delete(DEVICES, None).await;
+            let reply = reply.map_err(|e| refused(Route::Read, &e))?;
             // It is done whatever the body says, and it covers this sign-in
             // unless the server says otherwise.
-            let this_too = decode("sign out everywhere", &reply)
+            let this_too = read_reply("sign out everywhere", &reply)
                 .map_or(true, |r: SignOutEverywhereReply| r.current_session_revoked);
             if this_too {
                 self.hooks.signed_out().await;
@@ -481,7 +442,7 @@ impl AccountApi for Account {
 
     fn api_tokens(&self) -> BoxFuture<'_, AccountResult<Vec<ApiToken>>> {
         Box::pin(async move {
-            let list: ApiTokens = decode("API tokens", &self.read(TOKENS).await?)?;
+            let list: ApiTokens = self.read("API tokens", TOKENS).await?;
             Ok(list.tokens)
         })
     }
@@ -492,15 +453,9 @@ impl AccountApi for Account {
 
     fn change_username(&self, name: String) -> BoxFuture<'_, AccountResult<()>> {
         Box::pin(async move {
-            self.transport
-                .patch_json(
-                    "/api/v1/users/me",
-                    &json!({ "username": name }),
-                    Some(&self.token),
-                    None,
-                )
-                .await
-                .map_err(|e| refused(Route::Name, &e))?;
+            let body = json!({ "username": name });
+            let answer = self.calls.patch("/api/v1/users/me", body, None).await;
+            answer.map_err(|e| refused(Route::Name, &e))?;
             self.hooks.username_changed(&name).await;
             Ok(())
         })
@@ -508,16 +463,9 @@ impl AccountApi for Account {
 
     fn delete(&self, password: SecretString) -> BoxFuture<'_, AccountResult<()>> {
         Box::pin(async move {
-            let answer = self
-                .transport
-                .delete_json(
-                    "/api/v1/auth/account",
-                    &PasswordRequest { password },
-                    Some(&self.token),
-                    Some(CHANGE_TIMEOUT),
-                )
-                .await;
-            if let Err(e) = answer {
+            let (path, body) = ("/api/v1/auth/account", PasswordRequest { password });
+            let answer = (self.calls).delete_with(path, body, Some(CHANGE_TIMEOUT));
+            if let Err(e) = answer.await {
                 // The answer can be lost while the server erases the account,
                 // also behind a proxy that gives up first and says so (5xx).
                 let answered = matches!(e, TransportError::Http { status, .. } if status < 500);

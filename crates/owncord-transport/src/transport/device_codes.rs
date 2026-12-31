@@ -4,11 +4,11 @@
 use owncord_proto::payloads::{
     DeviceCodeOpened, DeviceCodeOutcome, DeviceCodePoll, DeviceCodePollRequest,
 };
-use owncord_proto::{DecodeError, DecodeErrorKind, decode_json};
+use owncord_proto::{DecodeError, DecodeErrorKind};
 use secrecy::SecretString;
 
 use super::Transport;
-use super::sign_in::utf8;
+use crate::calls::read_reply;
 use crate::error::SignInError;
 
 impl Transport {
@@ -23,7 +23,7 @@ impl Transport {
         let body = self
             .post_sign_in("/api/v1/auth/device-code", &nothing, None)
             .await?;
-        Ok(decode_json("device code", utf8("device code", &body)?)?)
+        Ok(read_reply("device code", &body)?)
     }
 
     /// Asks how the request behind `secret` stands
@@ -41,7 +41,7 @@ impl Transport {
         let body = self
             .post_sign_in("/api/v1/auth/device-code/poll", &request, None)
             .await?;
-        let reply: DeviceCodePoll = decode_json("device code", utf8("device code", &body)?)?;
+        let reply: DeviceCodePoll = read_reply("device code", &body)?;
         reply
             .into_outcome()
             .ok_or_else(|| DecodeError::new("device code", DecodeErrorKind::Shape, "").into())

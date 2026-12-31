@@ -20,20 +20,24 @@ use common::{
     start, uid, until,
 };
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use owncord_client::downloads::{Progress, SaveError};
 use owncord_client::{
-    AccountData, Client, ClientError, ClientTimings, SignOutApi, TeardownKind,
-    connect_then_remember,
+    AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, SignOutApi,
+    TeardownKind, connect_then_remember,
 };
 use owncord_core::VoiceSignal;
 use owncord_platform::{AccountKind, Keychain, KeyringBackend, PlatformError, SecretBackend};
 use owncord_proto::payloads::VoiceStateRow;
 use owncord_proto::{SessionId, UserId};
 use owncord_testserver::MemConnector;
-use owncord_transport::TransportError;
+use owncord_transport::{
+    AddrPolicy, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
+};
 use owncord_voice_api::{FakeVoiceEngine, output_channel, test_security};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -265,6 +269,61 @@ async fn sign_out_and_forget_remove_the_account_data() {
     );
     h.shutdown().await;
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// What each way to a file of `session` answers: a picture, a clip, a part of
+/// a video, the start of a text and a download.
+async fn file_errors(h: &ClientHandle, session: SessionId) -> [SaveError; 5] {
+    let path = || String::from("/api/v1/files/a");
+    let dest = PathBuf::from("never-written");
+    let (picture, clip) = (h.media_fetch(), h.clip_fetch());
+    let (video, text, file) = (h.video_fetch(), h.text_fetch(), h.file_saver());
+    [
+        picture.fetch(session, path(), 9).await.unwrap_err().into(),
+        (clip.fetch_clip(session, "a".into(), 9).await)
+            .unwrap_err()
+            .into(),
+        (video.fetch_part(session, "a".into(), 0..9, 9).await)
+            .unwrap_err()
+            .into(),
+        text.head(session, path(), 9).await.unwrap_err().into(),
+        (file
+            .save(session, "a".into(), dest, Arc::new(Progress::default()))
+            .await)
+            .unwrap_err(),
+    ]
+}
+
+/// Files come through a live session only: one that ended asks its server
+/// for nothing more, whatever kind of file it is.
+#[tokio::test]
+async fn no_file_is_asked_for_after_the_session_ended() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    // A server that does not answer: a fetch that goes out fails otherwise
+    // than one that is not made.
+    let policy = AddrPolicy {
+        allow_plain_loopback: true,
+    };
+    let nobody = ServerAddr::parse("http://127.0.0.1:1", policy).unwrap();
+    let pins = Arc::new(PinStore::new(None));
+    let transport = Transport::new(nobody, pins, TransportOptions::default()).unwrap();
+    let media = Some(Arc::new(transport));
+    let params = ConnectParams {
+        media,
+        ..params(&server, A)
+    };
+    let sid = h.connect(params).await.unwrap();
+    connected(&h, sid).await;
+    for e in file_errors(&h, sid).await {
+        assert!(matches!(e, SaveError::Network(None)), "asked: {e:?}");
+    }
+    h.teardown(sid, TeardownKind::SwitchServer).await;
+    for e in file_errors(&h, sid).await {
+        assert!(matches!(e, SaveError::NoSession), "not asked: {e:?}");
+    }
+    h.shutdown().await;
 }
 
 /// A logout call that waits until released.

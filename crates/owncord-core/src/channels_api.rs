@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 use owncord_proto::payloads::{ChannelKind, WireCategory};
 use owncord_proto::{CategoryId, ChannelId};
-use owncord_transport::Transport;
-use secrecy::SecretString;
+use owncord_transport::RestCalls;
 use serde_json::json;
 
 use crate::api::BoxFuture;
@@ -16,7 +15,7 @@ use crate::error::ApiError;
 use crate::reply;
 
 /// Cap for every reply body.
-const CHANNELS_BODY_CAP: u64 = 1024 * 1024;
+const CHANNELS_BODY_CAP: Option<u64> = Some(1024 * 1024);
 
 /// A change of the server's channels by someone who manages them. The
 /// session keeps nothing of it: the server tells everybody, the viewer too,
@@ -263,29 +262,94 @@ impl ChannelsSource for NoChannels {
 }
 
 /// The channel routes over the pinned transport.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct RestChannels {
-    transport: Arc<Transport>,
-    token: SecretString,
+    calls: RestCalls,
     /// Held while channels move, so a second move is not overtaken.
     moving: Arc<tokio::sync::Mutex<()>>,
 }
 
-impl std::fmt::Debug for RestChannels {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestChannels").finish_non_exhaustive()
-    }
-}
-
 impl RestChannels {
-    /// The channel routes of the server of `transport`, authorised by
-    /// `token`.
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
+    /// The channel routes, called with `calls`.
+    pub fn new(calls: RestCalls) -> Self {
         Self {
-            transport,
-            token,
+            calls,
             moving: Arc::default(),
         }
+    }
+
+    async fn change(self, op: ChannelOp) -> Result<(), ApiError> {
+        let (calls, cap) = (&self.calls, CHANNELS_BODY_CAP);
+        match op {
+            ChannelOp::CreateCategory { name } => {
+                let path = format!("{MANAGE}/categories");
+                calls.post(path, json!({ "name": name }), cap).await?;
+            }
+            ChannelOp::RenameCategory { category, name } => {
+                let path = format!("{MANAGE}/categories/{category}");
+                calls.patch(path, json!({ "name": name }), cap).await?;
+            }
+            ChannelOp::DeleteCategory { category } => {
+                let path = format!("{MANAGE}/categories/{category}");
+                calls.delete(path, cap).await?;
+            }
+            ChannelOp::OrderCategories { order } => {
+                let ids: Vec<i64> = order.iter().map(|c| c.get()).collect();
+                let path = format!("{MANAGE}/categories/order");
+                calls.put(path, json!({ "ids": ids }), cap).await?;
+            }
+            ChannelOp::CreateChannel(new) => {
+                let mut body = json!({
+                    "name": new.name,
+                    "type": kind_name(new.kind),
+                    "category_id": new.category.map_or(0, CategoryId::get),
+                    "position": new.position,
+                });
+                if !new.topic.is_empty() {
+                    add(&mut body, "topic", json!(new.topic));
+                }
+                calls.post(MANAGE, body, cap).await?;
+            }
+            ChannelOp::EditChannel { channel, changes } => {
+                let path = format!("{MANAGE}/{channel}");
+                let body = changes.body();
+                if !body.is_empty() {
+                    calls.patch(&path, body, cap).await?;
+                }
+                if let Some(on) = changes.join_to_create {
+                    let path = format!("{path}/join-to-create");
+                    calls.put(path, json!({ "enabled": on }), cap).await?;
+                }
+            }
+            ChannelOp::EditRoom {
+                channel,
+                name,
+                max_users,
+            } => {
+                let path = format!("/api/v1/channels/{channel}/room");
+                let changes = ChannelChanges {
+                    name,
+                    max_users,
+                    ..ChannelChanges::default()
+                };
+                calls.patch(path, changes.body(), cap).await?;
+            }
+            ChannelOp::DeleteChannel { channel } => {
+                calls.delete(format!("{MANAGE}/{channel}"), cap).await?;
+            }
+            ChannelOp::MoveChannels { places } => {
+                let _turn = self.moving.lock().await;
+                for place in places {
+                    let path = format!("{MANAGE}/{}", place.channel);
+                    let mut body = json!({ "position": place.position });
+                    if let Some(id) = place.category.id() {
+                        add(&mut body, "category_id", json!(id));
+                    }
+                    calls.patch(path, body, cap).await?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -295,116 +359,22 @@ impl ChannelsSource for RestChannels {
         channel: ChannelId,
         agreed: bool,
     ) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let path = format!("/api/v1/channels/{channel}/nsfw-acknowledgement");
-            let (token, cap) = (Some(&this.token), Some(CHANNELS_BODY_CAP));
-            if agreed {
-                // The route takes no fields.
-                this.transport
-                    .put_json(&path, &json!({}), token, cap)
-                    .await?;
-            } else {
-                this.transport.delete(&path, token, cap).await?;
-            }
-            Ok(())
-        })
+        let path = format!("/api/v1/channels/{channel}/nsfw-acknowledgement");
+        if agreed {
+            // The route takes no fields.
+            reply::done(self.calls.put(path, json!({}), CHANNELS_BODY_CAP))
+        } else {
+            reply::done(self.calls.delete(path, CHANNELS_BODY_CAP))
+        }
     }
 
     fn manage(&self, op: ChannelOp) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let (token, cap) = (Some(&this.token), Some(CHANNELS_BODY_CAP));
-            let t = &this.transport;
-            match op {
-                ChannelOp::CreateCategory { name } => {
-                    let path = format!("{MANAGE}/categories");
-                    t.post_json(&path, &json!({ "name": name }), token, cap)
-                        .await?
-                }
-                ChannelOp::RenameCategory { category, name } => {
-                    let path = format!("{MANAGE}/categories/{category}");
-                    t.patch_json(&path, &json!({ "name": name }), token, cap)
-                        .await?
-                }
-                ChannelOp::DeleteCategory { category } => {
-                    let path = format!("{MANAGE}/categories/{category}");
-                    t.delete(&path, token, cap).await?
-                }
-                ChannelOp::OrderCategories { order } => {
-                    let ids: Vec<i64> = order.iter().map(|c| c.get()).collect();
-                    let path = format!("{MANAGE}/categories/order");
-                    t.put_json(&path, &json!({ "ids": ids }), token, cap)
-                        .await?
-                }
-                ChannelOp::CreateChannel(new) => {
-                    let mut body = json!({
-                        "name": new.name,
-                        "type": kind_name(new.kind),
-                        "category_id": new.category.map_or(0, CategoryId::get),
-                        "position": new.position,
-                    });
-                    if !new.topic.is_empty() {
-                        add(&mut body, "topic", json!(new.topic));
-                    }
-                    t.post_json(MANAGE, &body, token, cap).await?
-                }
-                ChannelOp::EditChannel { channel, changes } => {
-                    let path = format!("{MANAGE}/{channel}");
-                    let body = changes.body();
-                    if !body.is_empty() {
-                        t.patch_json(&path, &json!(body), token, cap).await?;
-                    }
-                    if let Some(on) = changes.join_to_create {
-                        let path = format!("{path}/join-to-create");
-                        t.put_json(&path, &json!({ "enabled": on }), token, cap)
-                            .await?;
-                    }
-                    return Ok(());
-                }
-                ChannelOp::EditRoom {
-                    channel,
-                    name,
-                    max_users,
-                } => {
-                    let path = format!("/api/v1/channels/{channel}/room");
-                    let changes = ChannelChanges {
-                        name,
-                        max_users,
-                        ..ChannelChanges::default()
-                    };
-                    t.patch_json(&path, &json!(changes.body()), token, cap)
-                        .await?
-                }
-                ChannelOp::DeleteChannel { channel } => {
-                    let path = format!("{MANAGE}/{channel}");
-                    t.delete(&path, token, cap).await?
-                }
-                ChannelOp::MoveChannels { places } => {
-                    let _turn = this.moving.lock().await;
-                    for place in places {
-                        let path = format!("{MANAGE}/{}", place.channel);
-                        let mut body = json!({ "position": place.position });
-                        if let Some(id) = place.category.id() {
-                            add(&mut body, "category_id", json!(id));
-                        }
-                        t.patch_json(&path, &body, token, cap).await?;
-                    }
-                    return Ok(());
-                }
-            };
-            Ok(())
-        })
+        Box::pin(self.clone().change(op))
     }
 
     fn categories(&self) -> BoxFuture<'static, Result<Vec<WireCategory>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let path = format!("{MANAGE}/categories");
-            let (token, cap) = (Some(&this.token), Some(CHANNELS_BODY_CAP));
-            let body = this.transport.get(&path, token, cap).await?;
-            reply::read("categories", &body)
-        })
+        let sent = (self.calls).get(format!("{MANAGE}/categories"), CHANNELS_BODY_CAP);
+        reply::answer(sent, |body| reply::read("categories", body))
     }
 }
 
