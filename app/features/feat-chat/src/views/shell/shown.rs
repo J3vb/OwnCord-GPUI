@@ -62,7 +62,7 @@ impl ServerShell {
             // The bars, the panes beside the parts, and what lies over them.
             composer: _, tray: _, posting: _, tabs_width: _, tab_over: _,
             switcher: _, search: _, search_window: _, search_suggest: _, search_top: _,
-            search_header: _, members_overlay: _, sidebar_overlay: _,
+            search_header: _, members_overlay: _, sidebar_overlay: _, swipe: _,
             status_menu: _, own_status: _, overlay: _, group: _, pins: _, thread_pins_of: _,
             thread_pins: _, threads: _, media: _, popout_focus: _, popout_buttons: _,
             popout_rows: _, reaction_picker: _, picker_shut_at: _, confirm: _,

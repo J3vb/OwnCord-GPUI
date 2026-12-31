@@ -1260,6 +1260,8 @@ mod external;
 mod file_preview;
 #[path = "shell/files.rs"]
 mod files;
+#[path = "shell/fingers.rs"]
+mod fingers;
 #[path = "shell/floating.rs"]
 mod floating;
 #[path = "shell/forward.rs"]

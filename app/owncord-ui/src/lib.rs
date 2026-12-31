@@ -27,6 +27,7 @@ pub mod destinations;
 pub mod dialog;
 mod edge;
 pub mod errors;
+pub mod finger;
 pub mod fonts;
 pub mod forum_tag;
 pub mod import_card;

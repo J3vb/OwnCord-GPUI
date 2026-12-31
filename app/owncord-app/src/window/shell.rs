@@ -226,6 +226,7 @@ impl Render for AppShell {
             .capture_any_mouse_down(|_, _, cx| crate::desktop::idle::input(cx))
             .on_mouse_move(|_, _, cx| crate::desktop::idle::input(cx))
             .on_scroll(|_, _, cx| crate::desktop::idle::input(cx))
+            .child(owncord_ui::finger::back_is_escape())
             // Its own element, without a size: focus would follow every
             // click on the shell itself.
             .child(div().absolute().track_focus(&self.rest))

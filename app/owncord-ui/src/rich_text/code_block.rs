@@ -85,6 +85,9 @@ pub(super) fn code_block(
                 .text_size(t.text.sm)
                 .line_height(relative(1.5))
                 .whitespace_nowrap()
+                // In a flex box the lines keep their width: that is what
+                // there is to scroll to.
+                .flex()
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
                 .child(code),

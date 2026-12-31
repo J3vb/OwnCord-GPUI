@@ -1,6 +1,7 @@
 // Modified for OwnCord-GPUI (see patches/README.md): a `.hover()` style on an
-// element without an id redraws its view too, and a press ends the wait for a
-// tooltip.
+// element without an id redraws its view too, a press ends the wait for a
+// tooltip, and a finger that pans sideways does not scroll up and down, nor
+// anything around what it scrolls.
 //! Div is the central, reusable element that most GPUI trees will be built from.
 //! It functions as a container for other elements, and provides a number of
 //! useful features for laying out and styling its children as well as binding
@@ -3469,11 +3470,24 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            // OWNCORD-PATCH: not in upstream. Whether there is anything to
+            // scroll to sideways.
+            let padding = style
+                .padding
+                .to_pixels(hitbox.bounds.size.into(), window.rem_size());
+            let wider = overflow.x == Overflow::Scroll
+                && self.content_size.width + padding.left + padding.right
+                    - hitbox.bounds.size.width
+                    > px(1.);
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     let mut scroll_offset = scroll_offset.borrow_mut();
                     let old_scroll_offset = *scroll_offset;
                     let mut delta = event.delta.pixel_delta(line_height);
+                    // OWNCORD-PATCH: not in upstream. What a finger pans goes
+                    // the finger's way.
+                    let restrict_scroll_to_axis =
+                        restrict_scroll_to_axis || event.source == crate::ScrollSource::Touch;
 
                     if restrict_scroll_to_axis
                         && event.delta.precise()
@@ -3513,6 +3527,15 @@ impl Interactivity {
                     scroll_offset.x += delta_x;
                     if *scroll_offset != old_scroll_offset {
                         cx.notify(current_view);
+                    }
+                    // OWNCORD-PATCH: not in upstream. A pan sideways is of
+                    // the innermost element that can go sideways, also at
+                    // its end: what is around it does not take it as a swipe.
+                    if wider
+                        && event.source == crate::ScrollSource::Touch
+                        && !event.delta.pixel_delta(line_height).x.is_zero()
+                    {
+                        cx.stop_propagation();
                     }
                 }
             });

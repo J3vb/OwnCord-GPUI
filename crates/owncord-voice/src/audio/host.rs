@@ -10,7 +10,7 @@
 //! callback edge into a buffer allocated when the stream is built.
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -27,11 +27,6 @@ use super::beside::Beside;
 use super::device_name::device_name;
 use super::frames::{MIX_FRAMES, OPEN_TIMEOUT, PERIOD_FRAMES, SAMPLE_RATE};
 use super::start::{Stuck, start_within};
-
-/// How long the user may take over the question of iOS whether the app may
-/// use the microphone. The question covers the app, so nothing else is asked
-/// of the device thread meanwhile.
-const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 
 /// The formats a stream converts from, best first: every PCM format cpal
 /// builds a stream in, but 64-bit.
@@ -330,7 +325,7 @@ impl Backend for CpalHost {
         data: InputFactory<'_>,
         health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
-        if !owncord_platform::sound_session::may_record(ANSWER_WITHIN) {
+        if !owncord_platform::sound_session::may_record() {
             health.refuse();
             return Err(BackendError("the microphone is not allowed".into()));
         }

@@ -72,6 +72,10 @@ name = "menu"
 required-features = ["test-support"]
 
 [[test]]
+name = "fingers"
+required-features = ["test-support"]
+
+[[test]]
 name = "scroll_bar"
 required-features = ["test-support"]
 

@@ -2,7 +2,9 @@
 //! records too, the system lists no microphone and plays its sound through
 //! the earpiece's rules; the other systems have nothing of the kind.
 
-use std::time::Duration;
+/// How long the user may take over the question whether the app may record.
+#[cfg(target_os = "ios")]
+const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Asks for a session that plays and records beside the sound of other apps,
 /// through the loudspeaker unless something is plugged in. Asking again while
@@ -46,7 +48,7 @@ pub fn open() {
 pub fn open() {}
 
 /// Whether the app may record. The first time the system asks the user, over
-/// the app; this waits up to `patience` for the answer. A recording that
+/// the app; this waits for the answer, a minute at most. A recording that
 /// started before the answer would stay silent after it.
 #[cfg(target_os = "ios")]
 #[must_use]
@@ -54,7 +56,7 @@ pub fn open() {}
     deprecated,
     reason = "its successor is not there before iOS 17, and the app starts on 15"
 )]
-pub fn may_record(patience: Duration) -> bool {
+pub fn may_record() -> bool {
     use std::sync::mpsc;
 
     use block2::RcBlock;
@@ -63,7 +65,7 @@ pub fn may_record(patience: Duration) -> bool {
 
     let (tell, answer) = mpsc::channel();
     let answered = RcBlock::new(move |granted: Bool| {
-        // Nobody listens any more once the patience is over.
+        // Nobody listens any more once the minute is over.
         let _ = tell.send(granted.as_bool());
     });
     // SAFETY: the shared session is there for as long as the app runs, and
@@ -72,12 +74,12 @@ pub fn may_record(patience: Duration) -> bool {
     // SAFETY: the system keeps the block for as long as it needs it, and the
     // block may run on every thread: all it has is a channel's sender.
     unsafe { session.requestRecordPermission(&answered) };
-    answer.recv_timeout(patience).unwrap_or(false)
+    answer.recv_timeout(ANSWER_WITHIN).unwrap_or(false)
 }
 
 /// See the iOS one: elsewhere a recording that is not allowed does not open.
 #[cfg(not(target_os = "ios"))]
 #[must_use]
-pub fn may_record(_patience: Duration) -> bool {
+pub fn may_record() -> bool {
     true
 }

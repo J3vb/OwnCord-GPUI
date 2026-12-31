@@ -162,6 +162,7 @@ impl CallPanel {
             .flex()
             .items_end()
             .group("call-resize")
+            .child(owncord_ui::finger::finger_drags())
             .cursor_ns_resize()
             .tooltip(tooltip(Text::new(Key::CallResize).resolve()))
             .on_mouse_down(

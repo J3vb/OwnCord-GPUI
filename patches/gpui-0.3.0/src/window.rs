@@ -1,5 +1,7 @@
 // Modified for OwnCord-GPUI (see patches/README.md): `Window::set_content_zoom`
-// draws the content larger or smaller, as a browser zooms a page.
+// draws the content larger or smaller, as a browser zooms a page. Two fingers
+// pinch, a tap moves the pointer, a swipe back is a touch, and a fling can be
+// stopped.
 
 #[cfg(feature = "profiler")]
 use crate::DebugFrameOverlayMode;
@@ -6657,7 +6659,9 @@ impl Window {
             PlatformInput::KeyDown(key) if key.is_held => self.last_input_modality,
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
-            PlatformInput::Touch(_) => InputModality::Touch,
+            // OWNCORD-PATCH: not in upstream, where a swipe back after a key
+            // found no element: nothing is hovered while a keyboard is used.
+            PlatformInput::Touch(_) | PlatformInput::BackGesture(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
         if self.last_input_modality != old_modality {
@@ -6911,14 +6915,36 @@ impl Window {
             RecognizedTouchGesture::Scroll(scroll_wheel) => {
                 self.mouse_position = scroll_wheel.position;
                 cx.propagate_event = true;
+                self.default_prevented = false;
                 self.dispatch_mouse_event(&scroll_wheel, cx);
+                // OWNCORD-PATCH: not in upstream. Who has its own use for a
+                // pan prevents the default: the pan does not run on after the
+                // finger, where the next tap would only stop it.
+                if self.default_prevented {
+                    self.touch_gestures.stop_momentum();
+                }
             }
             RecognizedTouchGesture::Tap { down, up } => {
                 self.mouse_position = up.position;
+                // OWNCORD-PATCH: not in upstream. As in a browser, a tap first
+                // moves the pointer there: what shows under a pointer that
+                // moves shows under a finger too.
+                cx.propagate_event = true;
+                let moved = MouseMoveEvent {
+                    position: up.position,
+                    pressed_button: None,
+                    modifiers: up.modifiers,
+                };
+                self.dispatch_mouse_event(&moved, cx);
                 cx.propagate_event = true;
                 self.dispatch_mouse_event(&down, cx);
                 cx.propagate_event = true;
                 self.dispatch_mouse_event(&up, cx);
+            }
+            RecognizedTouchGesture::Pinch(pinch) => {
+                self.mouse_position = pinch.position;
+                cx.propagate_event = true;
+                self.dispatch_mouse_event(&pinch, cx);
             }
             RecognizedTouchGesture::TouchDrag(touch_drag) => {
                 self.mouse_position = touch_drag.start_position;
