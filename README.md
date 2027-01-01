@@ -2,7 +2,14 @@
 
 A native desktop client for [OwnCord](https://github.com/J3vb/OwnCord), for Windows and Linux. It is written in Rust with [GPUI](https://github.com/zed-industries/gpui).
 
-Nearly every feature of the current client is built. Some still have gaps, and [docs/parity.md](docs/parity.md) lists them. There is no release yet. The supported OwnCord client is the Tauri app in [J3vb/OwnCord](https://github.com/J3vb/OwnCord).
+Nearly every feature of the current client is built. Some still have gaps, and [docs/parity.md](docs/parity.md) lists them. It is an early version: the supported OwnCord client is the Tauri app in [J3vb/OwnCord](https://github.com/J3vb/OwnCord).
+
+## Install
+
+Get it from the [latest release](https://github.com/J3vb/OwnCord-GPUI/releases/latest). It installs beside the current client, and it says when there is a new version.
+
+- **Windows:** `x64-setup.exe`, or `arm64-setup.exe` for Windows on ARM. Windows warns the first time, because the installer has no Windows certificate yet: choose "More info" and then "Run anyway".
+- **Linux, x64, Ubuntu 22.04 or newer:** the `.deb` or the `.AppImage`.
 
 ## Build
 
