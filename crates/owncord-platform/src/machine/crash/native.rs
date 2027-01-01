@@ -1,13 +1,11 @@
 //! The handler that writes the line.
 
-use std::fs::File;
-use std::io::{self, Cursor, Write as _};
+use std::io;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crash_handler::{CrashContext, CrashEventResult, CrashHandler, make_crash_event};
 
-use super::{name, note_file};
+use super::{note_file, write_line};
 
 /// The handler; dropping it takes it away again.
 pub struct CrashNote {
@@ -35,7 +33,8 @@ impl CrashNote {
         // buffer once to a file that is open already.
         let event = unsafe {
             make_crash_event(move |context: &CrashContext| {
-                write_line(&file, context);
+                let (code, thread) = facts(context);
+                write_line(&file, code, Some(thread));
                 // Not handled: the system goes on as it would have.
                 CrashEventResult::Handled(false)
             })
@@ -45,21 +44,6 @@ impl CrashNote {
         handler.set_ptracer(Some(std::process::id()));
         Ok(Self { _handler: handler })
     }
-}
-
-fn write_line(mut file: &File, context: &CrashContext) {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let at = now.map_or(0, |t| t.as_secs());
-    let (code, thread) = facts(context);
-    let mut line = [0; 160];
-    let mut out = Cursor::new(&mut line[..]);
-    // Each part fits; what could not be written cannot be told here.
-    let _ = match name(code) {
-        "" => writeln!(out, "code=0x{code:08X} thread={thread} at={at}"),
-        name => writeln!(out, "code={name} thread={thread} at={at}"),
-    };
-    let end = usize::try_from(out.position()).unwrap_or(0);
-    let _ = file.write_all(line.get(..end).unwrap_or_default());
 }
 
 #[cfg(target_os = "linux")]

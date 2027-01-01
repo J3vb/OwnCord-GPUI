@@ -27,7 +27,7 @@
 - Android-only features (push, metered network, share-in, phone UI) and the
   browser client layer.
 - macOS (no target, no CI). Code stays portable where it costs nothing. The
-  iPhone has a trial build, not a supported client (D-715).
+  iPhone app is a beta, not a supported client (D-716).
 - The admin panel: it stays server-rendered and opens in the browser, as today.
   Inline moderation and management features are in scope.
 - Embedded web content, but for one thing: YouTube's own player, on Windows

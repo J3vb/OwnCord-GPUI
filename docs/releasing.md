@@ -1,7 +1,7 @@
 # Releasing
 
 Decisions: D-362 (updater), D-364 (packages), D-365 (version and build), D-366
-(release workflows), D-593 (kind of key).
+(release workflows), D-593 (kind of key), D-716 (the iPhone).
 
 ## Once, before the first release
 
@@ -46,6 +46,9 @@ is started for the first time. Updates are not affected.
    them again, and they must be the same. It ends with a draft release. When a
    job had to run again there can be two drafts: delete the older one.
 4. Read the draft, install a package from it, and publish it. Nobody is told yet.
+   `OwnCord-1.2.0-unsigned.ipa` is for the iPhone. Put it on one as
+   `packaging/ios/README.md` says: the simulator of the workflow has no
+   microphone, no lock screen and no Bluetooth.
 5. Run the workflow "Offer an update" for that version, at first for 10 percent.
    Read the offer on the run's page before you approve the signing. Run it again
    with more when no problem shows, up to 100.

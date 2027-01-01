@@ -1,6 +1,6 @@
 # OwnCord-GPUI
 
-A native desktop client for [OwnCord](https://github.com/J3vb/OwnCord), for Windows and Linux. It is written in Rust with [GPUI](https://github.com/zed-industries/gpui).
+A native desktop client for [OwnCord](https://github.com/J3vb/OwnCord), for Windows and Linux, with a beta for the iPhone. It is written in Rust with [GPUI](https://github.com/zed-industries/gpui).
 
 Nearly every feature of the current client is built. Some still have gaps, and [docs/parity.md](docs/parity.md) lists them. It is an early version: the supported OwnCord client is the Tauri app in [J3vb/OwnCord](https://github.com/J3vb/OwnCord).
 
@@ -10,6 +10,7 @@ Get it from the [latest release](https://github.com/J3vb/OwnCord-GPUI/releases/l
 
 - **Windows:** `x64-setup.exe`, or `arm64-setup.exe` for Windows on ARM. Windows warns the first time, because the installer has no Windows certificate yet: choose "More info" and then "Run anyway".
 - **Linux, x64, Ubuntu 22.04 or newer:** the `.deb` or the `.AppImage`.
+- **iPhone, iOS 15 or newer (beta):** the `-unsigned.ipa`, which you sign with your own Apple account. [How to install it, and what it does not do yet](packaging/ios/README.md).
 
 ## Build
 

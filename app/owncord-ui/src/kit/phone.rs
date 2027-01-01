@@ -1,4 +1,4 @@
-//! The application on an iPhone (D-715): gpui-kit brings no platform for it.
+//! The application on an iPhone (D-716): gpui-kit brings no platform for it.
 
 use gpui_platform_ios::{StatusBarContentStyle, ios};
 

@@ -1,31 +1,42 @@
 name: iPhone build
 
-# A trial build for the iPhone (D-715): an unsigned .ipa to sideload, and the
-# same code started once in a simulator. Not a release.
+# The app for the iPhone (D-716): an unsigned .ipa to sideload, and the same
+# code started in a simulator. The release workflow calls this one. Nothing
+# here has a secret.
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/ios.yml
-      - packaging/ios/**
-      - scripts/webrtc-toolchain.sh
+  workflow_call:
   workflow_dispatch:
+  schedule:
+    # Mondays, off the hour.
+    - cron: "11 4 * * 1"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".github/workflows/ios.yml"
+      - "packaging/ios/**"
+      - "packaging/notices/**"
+      - "patches/gpui_platform_ios-*/**"
+      - "scripts/webrtc-toolchain.sh"
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: iphone-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  # Names and lines for crash reports, in a file beside the app (D-365).
+  CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+  CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: packed
   IPHONEOS_DEPLOYMENT_TARGET: "15.0"
 
 jobs:
   build:
     name: iPhone build (${{ matrix.kind }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -49,18 +60,25 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           webrtc: "true"
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-about@0.9.3
       - name: Release build
         run: |
           rustup target add "$TARGET"
           cargo build --locked --release -p owncord-app --bin owncord-native --target "$TARGET"
+      - name: Licences
+        run: packaging/notices/make.sh "$RUNNER_TEMP/third-party-notices.html"
       - name: Package
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          packaging/ios/package.sh "$OWNCORD_IOS" "$version" "target/$TARGET/release/owncord-native" "$RUNNER_TEMP/out"
+          packaging/ios/package.sh "$OWNCORD_IOS" "$version" "target/$TARGET/release/owncord-native" \
+            "$RUNNER_TEMP/third-party-notices.html" "$RUNNER_TEMP/out"
       - name: Start it in a simulator
         if: matrix.kind == 'simulator'
         timeout-minutes: 15
         run: packaging/ios/try.sh "$RUNNER_TEMP/out/OwnCord.app" "$RUNNER_TEMP/try"
+      # As it is, not in a .zip: a phone or a sideloading program takes it so.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.kind == 'device'
         with:
@@ -68,9 +86,44 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+      - name: Set the symbols apart
+        if: matrix.kind == 'device'
+        run: |
+          mkdir -p symbols/ios
+          cp -RL "target/$TARGET/release/owncord-native.dSYM" symbols/ios/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.kind == 'device'
+        with:
+          name: symbols-ios
+          path: symbols
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && matrix.kind == 'simulator' }}
         with:
           name: iphone-simulator
           path: ${{ runner.temp }}/try
           retention-days: 14
+
+  # Takes the file the way the release does, so that a fault in that shows here.
+  check:
+    name: Check the .ipa
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*.ipa"
+          path: out
+          merge-multiple: true
+      - name: One file, and everything in it
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          packaging/ios/check.sh "$version" out
+          (cd out && sha256sum -- *) | tee -a "$GITHUB_STEP_SUMMARY"
