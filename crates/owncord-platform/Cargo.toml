@@ -28,7 +28,7 @@ tracing.workspace = true
 zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-async-io-crypto-rust"] }
 # Notices (shell/notify/linux.rs) on the same zbus 5 and async-io executor as the
 # Secret Service store; GPUI's own notifications do not fit (D-40, G-262).
-zbus = { version = "=5.19.2", default-features = false, features = ["async-io"] }
+zbus = { version = "=5.19.3", default-features = false, features = ["async-io"] }
 futures-util.workspace = true
 # The tray (shell/tray/linux.rs): used directly, on async-io so zbus 5 keeps one
 # runtime backend (G-263).
@@ -95,7 +95,7 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # A stub notification server on a private peer-to-peer connection.
-zbus = { version = "=5.19.2", default-features = false, features = ["async-io", "p2p"] }
+zbus = { version = "=5.19.3", default-features = false, features = ["async-io", "p2p"] }
 
 # owncord-platform is the one crate allowed `unsafe` (docs/architecture/02-crates.md
 # section 2.4 item 3), so it cannot inherit `unsafe_code = "forbid"`. Every
