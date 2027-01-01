@@ -148,6 +148,8 @@ pub struct CallGrid {
     out: bool,
     /// The main pane shows the channel's chat instead of the call.
     closed: bool,
+    /// A tile lies over the whole main window.
+    covers: bool,
     /// The panel of a DM's call is one row, without its tiles.
     folded: bool,
     /// Counts the asks to bring a window to the front, and which was asked
@@ -225,6 +227,8 @@ impl CallGrid {
             *self = Self {
                 // Its window goes along to another channel.
                 out: self.out && place.is_some(),
+                // The same camera may go on filling the window there.
+                covers: self.covers && place.is_some(),
                 folded: self.folded,
                 raised: self.raised,
                 endings: self.endings,

@@ -2,23 +2,24 @@
 //! its own window (UI-118). Who may do what is the caller's to check: the
 //! server decides again.
 
-pub(crate) mod act_dialog;
 pub(crate) mod ban_dialog;
 pub(crate) mod banned;
+pub(crate) mod lengths;
 pub(crate) mod menu;
 pub(crate) mod nickname_dialog;
+pub(crate) mod warn_dialog;
 
 use std::rc::Rc;
 
 use gpui::{App, Entity, SharedString, Task, Window};
 use owncord_bridge::ask;
 use owncord_client::member_actions::MemberApi;
-use owncord_client::moderation::{Act, ActionKind, Answer, ModerationError, VoiceHalf};
+use owncord_client::moderation::{Answer, ModerationError, VoiceHalf};
 use owncord_client::types::{RoleId, SessionId, UserId};
 use owncord_ui::{ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Toast, ToastKind};
 
 use crate::MemberActions;
-use crate::member::act_dialog::{ActDialog, LENGTHS};
+use crate::member::lengths::LENGTHS;
 use crate::questions;
 
 /// Who it is about.
@@ -79,74 +80,6 @@ fn tell(
         });
     })
     .detach();
-}
-
-/// Opens the window that warns `member`.
-pub fn ask_warn(
-    host: &Entity<OverlayHost>,
-    actions: Rc<dyn MemberActions>,
-    member: Member,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    ask_act(host, actions, member, ActionKind::Warning, window, cx);
-}
-
-/// Opens the window that times `member` out.
-pub fn ask_time_out(
-    host: &Entity<OverlayHost>,
-    actions: Rc<dyn MemberActions>,
-    member: Member,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    ask_act(host, actions, member, ActionKind::Timeout, window, cx);
-}
-
-fn ask_act(
-    host: &Entity<OverlayHost>,
-    actions: Rc<dyn MemberActions>,
-    member: Member,
-    kind: ActionKind,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let Member {
-        session,
-        user,
-        name,
-    } = member;
-    let who = name.clone();
-    let send = Rc::new(move |act, reason, _: &mut Window, cx: &mut App| {
-        let who = who.clone();
-        let (done, failed) = match act {
-            Act::TimeOut(seconds) => (member_timed_out(who, seconds), Key::ModTimeoutFailed),
-            _ => (
-                Text::new(Key::ModWarned).arg("username", who),
-                Key::ModWarnFailed,
-            ),
-        };
-        let answer = call(
-            &actions,
-            session,
-            move |api| match act {
-                Act::TimeOut(seconds) => {
-                    let sent = api.time_out(user, seconds, reason);
-                    Box::pin(async move { sent.await.map(drop) })
-                }
-                _ => api.warn(user, reason),
-            },
-            cx,
-        );
-        cx.spawn(async move |cx| {
-            answer.await.map_err(|e| Text::new(refused(e, failed)))?;
-            cx.update(|cx| {
-                Toast::new(ToastKind::Success, done).show(cx);
-            });
-            Ok(())
-        })
-    });
-    ActDialog::open(host, kind, name, send, window, cx);
 }
 
 /// What the app says once the member `who` is timed out from their profile or

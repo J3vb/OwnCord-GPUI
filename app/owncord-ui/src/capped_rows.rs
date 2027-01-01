@@ -61,6 +61,15 @@ impl<K: Eq + Hash> CappedRows<K> {
         Some(&self.rows)
     }
 
+    /// Scrolls as little as shows row `ix`.
+    pub fn reveal(&self, ix: usize, scroll: &ScrollHandle) {
+        if self.filled.get() == Some(true) {
+            self.rows.list().scroll_to_reveal_item(ix);
+        } else {
+            scroll.scroll_to_item(ix);
+        }
+    }
+
     /// Goes to the first row.
     pub fn to_start(&self, scroll: &ScrollHandle) {
         scroll.set_offset(Point::default());

@@ -1,9 +1,9 @@
 //! When the jitter of a stream this client sends counts again after a pause.
 //!
-//! Nothing is sent while the microphone is muted, and the media server takes
-//! the whole pause for one late packet: its estimate jumps by a sixteenth of
-//! it (1563 ms after 25 s, measured with livekit-server) and then loses a
-//! sixteenth with each packet. What this client receives does not do that.
+//! Nothing is sent while the microphone is muted or opened again, and the
+//! media server takes the whole pause for one late packet: its estimate jumps
+//! by a sixteenth of it (1563 ms after 25 s, measured with livekit-server) and
+//! then loses a sixteenth with each packet. What this client receives does not do that.
 
 use std::collections::HashMap;
 
@@ -18,24 +18,24 @@ const SETTLED: u64 = 200;
 pub(super) struct Pauses {
     /// The packets of each stream at its last pause.
     at: HashMap<String, u64>,
-    /// The microphone was muted since the last look.
-    muted: bool,
+    /// The microphone paused since the last look.
+    paused: bool,
 }
 
 impl Pauses {
-    /// The microphone is muted now. A pause between two looks is not seen
-    /// in the counters.
-    pub(super) fn muted(&mut self) {
-        self.muted = true;
+    /// The microphone pauses, or did since the last look: a pause between
+    /// two looks is not seen in the counters.
+    pub(super) fn paused(&mut self) {
+        self.paused = true;
     }
 
     /// The streams of `now` whose jitter counts. `before` is the last look.
     pub(super) fn settled(&mut self, before: &Streams, now: &Streams) -> Streams {
-        let muted = std::mem::take(&mut self.muted);
+        let paused = std::mem::take(&mut self.paused);
         self.at.retain(|id, _| now.contains_key(id));
         for (id, packets) in now {
             let still = before.get(id).is_some_and(|b| b.total() == packets.total());
-            if muted || still {
+            if paused || still {
                 self.at.insert(id.clone(), packets.total());
             }
         }
@@ -86,7 +86,7 @@ mod tests {
     fn a_pause_between_two_looks_is_none_either() {
         let mut meter = StatsMeter::new(Instant::now());
         assert_eq!(look(&mut meter, 300, 2), 2);
-        meter.muted();
+        meter.paused();
         assert_eq!(look(&mut meter, 350, 62), 0);
         assert_eq!(look(&mut meter, 450, 40), 0);
         assert_eq!(look(&mut meter, 550, 40), 40);

@@ -70,6 +70,14 @@ jobs:
           PROPTEST_CASES: "10000"
           SETTLES_WALKS: "2000"
         run: cargo nextest run --locked --workspace --profile nightly
+      # The next step builds its crates again, with other features, beside what
+      # is there. The Android tools of GitHub's image are not used here (G-1077).
+      - name: Free disk space (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android
+          df -h /
       # The crates whose tests wait for real threads and the real clock, again
       # and again on a machine that is too busy: what fails here one night
       # fails on somebody's pull request one day (D-555). Also after a property
@@ -78,7 +86,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          trap 'kill $(jobs -p)' EXIT
+          trap 'kill $(jobs -p); df -h .' EXIT
           for _ in $(seq "$(nproc)"); do yes > /dev/null & done
           cargo nextest run --locked --profile nightly --stress-duration 15m \
             -p owncord-voice -p owncord-client -p owncord-bridge -p owncord-transport \

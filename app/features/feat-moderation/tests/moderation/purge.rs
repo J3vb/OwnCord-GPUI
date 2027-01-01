@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use feat_moderation::{PurgeDialog, Purged};
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px};
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::ChannelId;
 
@@ -69,6 +69,17 @@ fn a_purge_takes_a_number_in_reach_and_only_its_button(cx: &mut TestAppContext) 
     s.answered();
     assert_eq!(s.api.calls(), ["purge 5 20", "purge 5 20"]);
     assert!(!s.shows("mod-purge"));
+}
+
+/// A click beside the window keeps the number.
+#[gpui::test]
+fn a_click_beside_a_purge_keeps_it_open(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.purge();
+    s.vcx.simulate_input("20");
+    let beside = gpui::point(px(20.), px(780.));
+    s.vcx.simulate_click(beside, gpui::Modifiers::none());
+    assert!(s.shows("mod-purge"));
 }
 
 /// Edge case: the window is closed before the answer comes.

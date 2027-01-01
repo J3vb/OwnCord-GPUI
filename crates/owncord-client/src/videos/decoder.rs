@@ -18,7 +18,8 @@ pub(super) enum Decoder {
     H264Deep(Box<H264Deep>, Lengths),
     H265(Box<h265::Decoder>),
     Vp8(Box<vp8_decoder::Decoder>),
-    Vp9(Box<Vp9Decoder>),
+    /// With the colors its newest key picture gave.
+    Vp9(Box<Vp9Decoder>, Option<Colors>),
     Av1(Box<rav1d_safe::Decoder>),
 }
 
@@ -32,7 +33,7 @@ impl Decoder {
                 decoder.set_max_pixels(MAX_PIXELS);
                 Self::Vp8(Box::new(decoder))
             }
-            Codec::Vp9 => Self::Vp9(Box::new(Vp9Decoder::new())),
+            Codec::Vp9 => Self::Vp9(Box::new(Vp9Decoder::new()), None),
             Codec::Av1 => {
                 let mut settings = rav1d_safe::Settings::default();
                 // More threads give the pictures later than their packets.
@@ -55,24 +56,27 @@ impl Decoder {
     ) -> Result<(), VideoError> {
         match self {
             Self::H264(decoder, lengths) => {
-                let unit = lengths.unit(data)?;
+                let (unit, colors) = lengths.unit(data)?;
                 if let Some(frame) = decoder.decode(unit).map_err(damaged)? {
                     let planes = [&frame.y, &frame.u, &frame.v];
-                    take(Planes::packed(
+                    let mut planes = Planes::packed(
                         (frame.width, frame.height),
                         planes.map(|p| Plane::Bytes(p)),
-                    ));
+                    );
+                    planes.colors = colors;
+                    take(planes);
                     decoder.recycle_frame(frame);
                 }
             }
             Self::H264Deep(decoder, lengths) => {
-                let unit = lengths.unit(data)?;
+                let (unit, colors) = lengths.unit(data)?;
                 if let Some(frame) = decoder.decode(unit).map_err(damaged)? {
                     let planes = [&frame.y, &frame.u, &frame.v];
-                    let planes = Planes::packed(
+                    let mut planes = Planes::packed(
                         (frame.width, frame.height),
                         planes.map(|p| Plane::Words(p)),
                     );
+                    planes.colors = colors;
                     take(planes.deep(frame.bit_depth));
                 }
             }
@@ -91,7 +95,7 @@ impl Decoder {
                     take(planes);
                 }
             }
-            Self::Vp9(decoder) => vp9(decoder, data, take)?,
+            Self::Vp9(decoder, colors) => vp9(decoder, colors, data, take)?,
             Self::Av1(decoder) => {
                 let mut next = decoder.decode(data).map_err(damaged)?;
                 while let Some(frame) = next {
@@ -157,13 +161,49 @@ fn vp9_fits(data: &[u8]) -> bool {
     })
 }
 
+/// What a key picture of VP9 says about its colors (6.2 and 7.2.2 of the VP9
+/// specification); `None` for another picture. The decoder reads past the
+/// range.
+fn vp9_colors(frame: &[u8]) -> Option<Option<Colors>> {
+    let mut at = BitReader::new(frame);
+    let mut bits = |len| at.f(len).ok();
+    let (_, low, high) = (bits(2)?, bits(1)?, bits(1)?);
+    let profile = high << 1 | low;
+    if profile == 3 {
+        bits(1)?;
+    }
+    // Not one shown again, and a key picture; then whether it is shown, how
+    // mistakes are met, and its mark.
+    if bits(2)? != 0 {
+        return None;
+    }
+    bits(2 + 24)?;
+    if profile >= 2 {
+        bits(1)?;
+    }
+    let matrix = match bits(3)? {
+        1 | 3 => 6,
+        2 => 1,
+        4 => 7,
+        5 => 9,
+        // Red, green and blue themselves, without a range.
+        7 => return Some(None),
+        _ => 2,
+    };
+    Some(Colors::said(matrix, 2, bits(1)? == 1))
+}
+
 fn vp9(
     decoder: &mut Vp9Decoder,
+    colors: &mut Option<Colors>,
     data: &[u8],
     take: &mut dyn FnMut(Planes<'_>),
 ) -> Result<(), VideoError> {
     if !vp9_fits(data) {
         return Err(VideoError::Unsupported);
+    }
+    if let Some(said) = vp9_frames(data).into_iter().find_map(vp9_colors) {
+        *colors = said;
     }
     decoder.push(data, None).map_err(damaged)?;
     loop {
@@ -189,6 +229,7 @@ fn vp9(
             if deep { bytes / 2 } else { bytes }
         };
         planes.strides = [stride(0), stride(1), stride(2)];
+        planes.colors = *colors;
         take(planes.deep(frame.bit_depth as u8));
     }
 }
@@ -205,11 +246,11 @@ fn av1(frame: &rav1d_safe::Frame, take: &mut dyn FnMut(Planes<'_>)) {
         let mut planes = Planes::packed(size, all);
         planes.strides = strides;
         planes.half = half;
-        planes.colors = (raw.matrix_coefficients != 2 || raw.full_range).then_some(Colors {
-            matrix: raw.matrix_coefficients,
-            transfer: raw.transfer_characteristics,
-            full: raw.full_range,
-        });
+        planes.colors = Colors::said(
+            raw.matrix_coefficients,
+            raw.transfer_characteristics,
+            raw.full_range,
+        );
         take(planes.deep(frame.bit_depth()));
     };
     match frame.planes() {
@@ -252,6 +293,32 @@ pub(super) fn is_key(codec: &Codec, data: &[u8]) -> bool {
         Codec::Av1 => {
             let kind = |at: usize| data.get(at).map(|head| head >> 3 & 15);
             kind(0) == Some(1) || (kind(0) == Some(2) && kind(2) == Some(1))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_picture_of_vp9_says_its_colors() {
+        // Profile 0: BT.709, then what no key picture has, a full range alone
+        // and nothing at all.
+        let said = |matrix, full| Colors::said(matrix, 2, full);
+        for (frame, wanted) in [
+            (
+                &[0x82, 0x49, 0x83, 0x42, 0b0100_0000][..],
+                Some(said(1, false)),
+            ),
+            (&[0x86, 0x49, 0x83, 0x42, 0b0100_0000], None),
+            (&[0x82, 0x49, 0x83, 0x42, 0b0001_0000], Some(said(2, true))),
+            (&[0x82, 0x49, 0x83, 0x42, 0], Some(None)),
+            // Profile 2 has the depth in front of them: BT.2020.
+            (&[0x92, 0x49, 0x83, 0x42, 0b0101_0000], Some(said(9, false))),
+            (&[0x82, 0x49], None),
+        ] {
+            assert_eq!(vp9_colors(frame), wanted, "{frame:02X?}");
         }
     }
 }

@@ -165,7 +165,9 @@ impl VoiceOrchestrator {
     /// `owner`: joins it again, unless the user is on the way to another.
     pub(super) fn call_lost(&self, st: &mut State, owner: VoiceOwner, away: Duration) {
         let (session, channel) = (owner.session_id, owner.channel);
-        let camera = st.media_owner == Some(owner) && st.media.camera != CameraState::Off;
+        let camera = st.media_owner == Some(owner)
+            && st.media.camera != CameraState::Off
+            && !st.videos.camera_off;
         let reason = DisconnectReason::ConnectionLost;
         self.end_by_server(st, session, owner, reason, CallOwnership::None);
         if st.sessions.values().any(|s| s.outstanding.is_some()) {

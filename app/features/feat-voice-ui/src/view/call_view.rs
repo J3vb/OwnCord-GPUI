@@ -68,6 +68,8 @@ pub struct CallView {
     /// The tile whose "..." menu is open: its buttons stay.
     menu: Option<TileKey>,
     pub(super) full: Option<Full>,
+    /// The grid was told that a tile of this view covers the main window.
+    pub(super) covers: bool,
     /// The video the last single click was on.
     clicked: Option<VideoSource>,
     /// The last press on a tile was the second of a double click.
@@ -148,6 +150,7 @@ impl CallView {
             pointer: None,
             menu: None,
             full: None,
+            covers: false,
             clicked: None,
             twice: false,
             idle: None,
@@ -228,6 +231,7 @@ impl CallView {
         {
             self.leave_full_screen(window, cx);
         }
+        self.tell_covers(cx);
         // Under a tile over the whole screen the others are not seen.
         let full = self.full_screen();
         let stage = self.grid(cx).stage();
