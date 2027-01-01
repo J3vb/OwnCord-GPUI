@@ -49,6 +49,8 @@ is started for the first time. Updates are not affected.
    `OwnCord-1.2.0-unsigned.ipa` is for the iPhone. Put it on one as
    `packaging/ios/README.md` says: the simulator of the workflow has no
    microphone, no lock screen and no Bluetooth.
+   The draft waits for the iPhone job too; run that one again when the simulator
+   did not start.
 5. Run the workflow "Offer an update" for that version, at first for 10 percent.
    Read the offer on the run's page before you approve the signing. Run it again
    with more when no problem shows, up to 100.

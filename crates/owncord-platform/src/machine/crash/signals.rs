@@ -1,6 +1,7 @@
-//! The handler for iOS, where `crash-handler` does not build. It uses the
-//! alternate stack that Rust gives to its threads, so that a thread which ran
-//! out of stack is noted too.
+//! The handler for iOS, where `crash-handler` does not build. Rust gives its
+//! threads no second stack there, so the thread that installs the handler gets
+//! one of ours: that one, the main thread, is noted too when it ran out of
+//! stack. Another thread that does ends without a line.
 
 use std::ffi::c_int;
 use std::fs::File;
@@ -19,6 +20,9 @@ const SIGNALS: [c_int; 6] = [
     libc::SIGFPE,
     libc::SIGSEGV,
 ];
+
+/// What iOS advises, in bytes (`SIGSTKSZ`).
+const SECOND_STACK: usize = 128 * 1024;
 
 /// The file for the line; reading it takes no lock.
 static FILE: OnceLock<File> = OnceLock::new();
@@ -39,8 +43,26 @@ impl CrashNote {
         if FILE.set(file).is_err() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
+        second_stack()?;
         SIGNALS.into_iter().try_for_each(catch)?;
         Ok(Self)
+    }
+}
+
+/// Gives this thread a stack for the handler to run on. It stays for as long
+/// as the handler.
+fn second_stack() -> io::Result<()> {
+    let stack = Box::leak(vec![0_u8; SECOND_STACK].into_boxed_slice());
+    let stack = libc::stack_t {
+        ss_sp: stack.as_mut_ptr().cast(),
+        ss_flags: 0,
+        ss_size: stack.len(),
+    };
+    // SAFETY: the memory is never freed and nothing else uses it.
+    if unsafe { libc::sigaltstack(&raw const stack, std::ptr::null_mut()) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
 
@@ -83,11 +105,25 @@ mod tests {
         std::hint::black_box(deeper(std::hint::black_box(n))) + n[0]
     }
 
+    /// Takes away the second stack that Rust gives to a thread on Linux, as
+    /// there is none on iOS.
+    fn without_a_second_stack() {
+        let none = libc::stack_t {
+            ss_sp: std::ptr::null_mut(),
+            ss_flags: libc::SS_DISABLE,
+            ss_size: SECOND_STACK,
+        };
+        // SAFETY: no handler runs on it now.
+        let done = unsafe { libc::sigaltstack(&raw const none, std::ptr::null_mut()) };
+        assert_eq!(done, 0);
+    }
+
     // The crash is real, so it happens in a second process: this test
     // program started again.
     #[test]
     fn a_crash_is_noted_and_still_ends_the_process() {
         if let Some(path) = std::env::var_os(TEST) {
+            without_a_second_stack();
             let _note = CrashNote::install(path.as_ref()).unwrap();
             assert!(CrashNote::install(path.as_ref()).is_err(), "one only");
             if std::env::var_os(HOW).is_some_and(|how| how == "stack") {

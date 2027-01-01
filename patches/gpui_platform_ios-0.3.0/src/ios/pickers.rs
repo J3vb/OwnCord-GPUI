@@ -10,8 +10,8 @@ use block2::RcBlock;
 use futures::channel::oneshot;
 use gpui::PathPromptOptions;
 use objc2::{
-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, extern_class,
-    extern_methods, extern_protocol, msg_send,
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, extern_class, extern_methods,
+    extern_protocol, msg_send,
     rc::{Allocated, Retained},
     runtime::{NSObject, NSObjectProtocol, ProtocolObject},
 };
@@ -38,10 +38,13 @@ use std::{
     ptr::NonNull,
     rc::Rc,
     sync::{
-        Arc, Once,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
 };
+
+/// The folder of chosen photos, in the temporary folder of the app.
+const PICKED: &str = "picked";
 
 type Answer = oneshot::Sender<Result<Option<Vec<PathBuf>>>>;
 
@@ -59,6 +62,24 @@ pub(super) struct Pickers {
 }
 
 impl Pickers {
+    /// Call it at the start of the app: it deletes the copies of chosen files
+    /// that an earlier run left.
+    pub(super) fn new() -> Self {
+        let temporary = std::env::temp_dir();
+        for entry in std::fs::read_dir(&temporary)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name();
+            // iOS puts copies into `<id of the app>-Inbox`.
+            if name == PICKED || name.to_string_lossy().ends_with("-Inbox") {
+                std::fs::remove_dir_all(entry.path()).ok();
+            }
+        }
+        Self::default()
+    }
+
     /// Asks where to choose from, then shows that picker over `over`.
     pub(super) fn prompt_for_paths(
         self: &Rc<Self>,
@@ -365,13 +386,9 @@ fn load_photos(photos: Vec<Retained<NSItemProvider>>, answer: Answer) {
 /// Moves a file that iOS deletes after this call into our temporary folder.
 fn keep(file: &Path) -> Result<PathBuf> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
-    static CLEAN: Once = Once::new();
-    let picked = std::env::temp_dir().join("picked");
-    CLEAN.call_once(|| {
-        // What an earlier run of the app left.
-        std::fs::remove_dir_all(&picked).ok();
-    });
-    let folder = picked.join(COUNT.fetch_add(1, Ordering::Relaxed).to_string());
+    let folder = std::env::temp_dir()
+        .join(PICKED)
+        .join(COUNT.fetch_add(1, Ordering::Relaxed).to_string());
     std::fs::create_dir_all(&folder)?;
     let kept = folder.join(file.file_name().unwrap_or_else(|| "photo".as_ref()));
     if std::fs::rename(file, &kept).is_err() {
