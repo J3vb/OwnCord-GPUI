@@ -120,7 +120,7 @@ rusty_h264-common = { version = "=1.0.0", default-features = false, features = [
 rusty_h265 = "=1.0.0"
 rusty_vp9 = "=0.4.0"
 vp8-decoder = "=0.1.3"
-rav1d-safe = "=0.8.1"
+rav1d-safe = "=0.8.3"
 # Voice messages at 1.5x and 2x with the voice's own pitch (D-470).
 wsola = "=0.3.0"
 # Capture at the device's own rate, resampled to 48 kHz off the callback
