@@ -435,6 +435,37 @@ async fn a_video_in_large_fragments_plays_before_they_are_there() {
     }
 }
 
+/// How long a video plays is what its last fragment says, in two forms: with
+/// pictures of a second each and no sound, and without the time it starts at.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_fragment_says_how_long_a_video_is() {
+    let clip = include_bytes!("fixtures/videos/fragments.mp4");
+    let last = clip.windows(4).rposition(|n| n == b"moof").unwrap();
+    let places = |name: &'static [u8; 4]| {
+        let all = clip.windows(4).enumerate().skip(last);
+        all.filter(move |(_, n)| *n == name).map(|(at, _)| at)
+    };
+    let mut slow = clip.to_vec();
+    let lasts = places(b"tfhd").next().unwrap() + 12;
+    assert_eq!(slow[lasts..lasts + 4], 1024_u32.to_be_bytes());
+    slow[lasts..lasts + 4].copy_from_slice(&15_360_u32.to_be_bytes());
+    let sound = places(b"traf").nth(1).unwrap();
+    slow[sound..sound + 4].copy_from_slice(b"free");
+    let mut undated = clip.to_vec();
+    for at in places(b"tfdt") {
+        undated[at..at + 4].copy_from_slice(b"free");
+    }
+    for (name, file, wanted) in [
+        ("slow", slow, 11.25..11.28),
+        ("undated", undated, 1.95..2.1),
+    ] {
+        let server = Server::new(file, |_, _| Answer::Part);
+        let showing = showing(server.load(Load::Play).await.unwrap()).await;
+        let length = showing.unwrap().length().as_secs_f32();
+        assert!(wanted.contains(&length), "{name}: {length}");
+    }
+}
+
 /// The sound of a video may start some fragments after its pictures.
 #[tokio::test(flavor = "multi_thread")]
 async fn sound_that_starts_late_is_played() {

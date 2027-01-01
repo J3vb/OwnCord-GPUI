@@ -199,21 +199,18 @@ impl Mp4 {
     }
 
     /// When the last picture or sound ends, in nanoseconds. The last fragments
-    /// say so; where they do not, all are read.
+    /// say so; where one only says that it follows the others, all are read.
     pub(super) fn length(&self) -> Result<i64, VideoError> {
         self.step_over_large()?;
-        let (from, mut last) = {
+        let (from, empty) = {
             let index = self.index();
             let Some(from) = index.more else {
                 return Ok(index.length());
             };
             (from, index.without_samples())
         };
-        let is_known = |last: &Index| {
-            let sound = last.sound.as_ref();
-            !last.pictures.samples.is_empty() && sound.is_none_or(|s| !s.samples.is_empty())
-        };
-        let mut looks = 0;
+        let (mut pictures, mut sound) = (false, empty.sound.is_none());
+        let (mut length, mut looks, mut is_undated) = (0, 0, false);
         self.file.find_last(*b"moof", from, |at| {
             // The size is in front of the name.
             let at = at.saturating_sub(4);
@@ -227,19 +224,26 @@ impl Mp4 {
                 Err(why) => Err(why),
             };
             match moof {
-                Ok(moof) if fragments::says_when(&moof) => {
-                    fragments::add(&moof, at, &self.file, &mut last);
+                Ok(moof) if !fragments::says_when(&moof) => is_undated = true,
+                // On its own: how long its last picture lasts is not what one
+                // before it says.
+                Ok(moof) => {
+                    let mut one = empty.without_samples();
+                    fragments::add(&moof, at, &self.file, &mut one);
+                    length = length.max(one.length());
+                    pictures |= !one.pictures.samples.is_empty();
+                    sound |= one.sound.is_some_and(|part| !part.samples.is_empty());
                 }
                 Err(why @ (VideoError::Fetch | VideoError::Stopped)) => return Err(why),
                 // One that broke off; those before it may be whole.
                 _ => {}
             }
-            Ok((looks == MAX_LOOK || is_known(&last)).then_some(()))
+            Ok((is_undated || looks == MAX_LOOK || (pictures && sound)).then_some(()))
         })?;
-        if last.pictures.samples.is_empty() {
+        if is_undated || !pictures {
             return Ok(self.until(|_| false)?.length());
         }
-        Ok(last.length().max(self.index().length()))
+        Ok(length.max(self.index().length()))
     }
 
     /// The last time at or before `time` where decoding can start. With
