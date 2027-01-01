@@ -1,0 +1,31 @@
+name: Task Manager probe
+on:
+  push:
+    branches: [claude/project-thread-8m73lk]
+    paths: ["probes/task-manager/**", ".github/workflows/task-manager-probe.yml"]
+permissions: {}
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: probes/task-manager
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: dotnet publish host.csproj -c Release -o out
+      - run: ./run.ps1 -Exe (Resolve-Path out/probehost.exe) -Out results
+        shell: pwsh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: task-manager-${{ matrix.os }}
+          path: probes/task-manager/results
