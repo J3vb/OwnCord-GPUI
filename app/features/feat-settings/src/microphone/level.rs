@@ -129,6 +129,7 @@ impl MicrophoneSettings {
             })
             .when(manual, |d| {
                 d.cursor_pointer()
+                    .child(owncord_ui::finger::finger_drags())
                     .track_focus(&self.handle)
                     .on_mouse_down(
                         MouseButton::Left,

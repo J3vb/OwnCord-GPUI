@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StyleRefinement, Styled as _, Subscription, Window, div,
+    AnyView, Context, Div, Edges, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, StyleRefinement, Styled as _, Subscription, Window, div,
 };
 use owncord_client::types::SessionId;
 use owncord_ui::DestinationRegistry;
@@ -203,43 +203,55 @@ impl Render for AppShell {
         let settings = (self.settings)
             .then(|| self.view(RouteKind::Settings, window, cx))
             .flatten();
-        window_frame().child(
-            div()
-                .relative()
-                .size_full()
-                .capture_key_down(|event, _, cx| {
-                    if crate::voice::shortcuts::window::key_down(event, cx) {
-                        cx.stop_propagation();
-                    }
-                })
-                .capture_key_up(|event, _, cx| {
-                    crate::voice::shortcuts::window::key_up(Some(&event.keystroke.key), cx);
-                    crate::voice::ring_keys::key_up(Some(&event.keystroke.key), cx);
-                })
-                .on_key_down(|event, _, cx| {
-                    if crate::voice::ring_keys::key_down(event, cx) {
-                        cx.stop_propagation();
-                    }
-                })
-                .on_modifiers_changed(|event, _, cx| {
-                    crate::voice::shortcuts::window::modifiers_changed(event.modifiers, cx);
-                })
-                .capture_any_mouse_down(|_, _, cx| crate::desktop::idle::input(cx))
-                .on_mouse_move(|_, _, cx| crate::desktop::idle::input(cx))
-                .on_scroll(|_, _, cx| crate::desktop::idle::input(cx))
-                // Its own element, without a size: focus would follow every
-                // click on the shell itself.
-                .child(div().absolute().track_focus(&self.rest))
-                .children(content)
-                .children(settings.map(|v| {
-                    let cover = owncord_ui::toast::under_dialog();
-                    div().absolute().inset_0().child(v).child(cover)
-                }))
-                .children(self.notices.iter().cloned())
-                // Last: the toasts lie over the route, settings and dialogs.
-                .children(toasts),
-        )
+        let shell = div()
+            .relative()
+            .size_full()
+            .capture_key_down(|event, _, cx| {
+                if crate::voice::shortcuts::window::key_down(event, cx) {
+                    cx.stop_propagation();
+                }
+            })
+            .capture_key_up(|event, _, cx| {
+                crate::voice::shortcuts::window::key_up(Some(&event.keystroke.key), cx);
+                crate::voice::ring_keys::key_up(Some(&event.keystroke.key), cx);
+            })
+            .on_key_down(|event, _, cx| {
+                if crate::voice::ring_keys::key_down(event, cx) {
+                    cx.stop_propagation();
+                }
+            })
+            .on_modifiers_changed(|event, _, cx| {
+                crate::voice::shortcuts::window::modifiers_changed(event.modifiers, cx);
+            })
+            .capture_any_mouse_down(|_, _, cx| crate::desktop::idle::input(cx))
+            .on_mouse_move(|_, _, cx| crate::desktop::idle::input(cx))
+            .on_scroll(|_, _, cx| crate::desktop::idle::input(cx))
+            .child(owncord_ui::finger::back_is_escape())
+            // Its own element, without a size: focus would follow every
+            // click on the shell itself.
+            .child(div().absolute().track_focus(&self.rest))
+            .children(content)
+            .children(settings.map(|v| {
+                let cover = owncord_ui::toast::under_dialog();
+                div().absolute().inset_0().child(v).child(cover)
+            }))
+            .children(self.notices.iter().cloned())
+            // Last: the toasts lie over the route, settings and dialogs.
+            .children(toasts);
+        window_frame().child(inside(window.insets().effective(), shell))
     }
+}
+
+/// `content` within what a phone keeps along the edges for its notch, its
+/// home bar and its keyboard. A desktop keeps nothing.
+fn inside(kept: Edges<Pixels>, content: impl IntoElement) -> Div {
+    div()
+        .size_full()
+        .pt(kept.top)
+        .pr(kept.right)
+        .pb(kept.bottom)
+        .pl(kept.left)
+        .child(content)
 }
 
 #[cfg(test)]
@@ -261,6 +273,37 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().child(div().track_focus(&self.0))
         }
+    }
+
+    /// Edge case: the keyboard of a phone comes up over a notch and a home
+    /// bar. The shell keeps clear of all three.
+    #[gpui::test]
+    fn the_shell_keeps_clear_of_notch_and_keyboard(cx: &mut TestAppContext) {
+        struct Phone;
+        impl Render for Phone {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let edges = |top, bottom| Edges {
+                    top: px(top),
+                    bottom: px(bottom),
+                    ..Edges::default()
+                };
+                let insets = gpui::WindowInsets {
+                    safe_area: edges(59., 34.),
+                    ime: edges(0., 336.),
+                    ..Default::default()
+                };
+                let shell = div().size_full().debug_selector(|| "shell".into());
+                inside(insets.effective(), shell)
+            }
+        }
+        owncord_ui::testing::init(cx);
+        let (_, _, mut vcx) =
+            owncord_ui::testing::open_window(cx, size(px(393.), px(852.)), |_, cx| {
+                cx.new(|_| Phone)
+            });
+        let shell = vcx.debug_bounds("shell").unwrap();
+        assert_eq!(shell.top(), px(59.));
+        assert_eq!(shell.size, size(px(393.), px(852. - 59. - 336.)));
     }
 
     /// Edge case: nothing has the focus, or what had it is gone. The keys

@@ -271,6 +271,10 @@ impl RenderOnce for VoiceParticipantRow {
                     let (open, at) = (open.clone(), focus.menu_point());
                     d.on_action(move |_: &ShowContextMenu, window, cx| open(at(), window, cx))
                 })
+                .child(crate::finger::finger_holds({
+                    let open = open.clone();
+                    move |at, window, cx| open(at, window, cx)
+                }))
                 .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
                     cx.stop_propagation();
                     open(ev.position, window, cx);

@@ -752,3 +752,22 @@ fn the_strip_has_what_is_shared(cx: &mut TestAppContext) {
     o.sharing(ScreenShareState::Off, SoundShareState::On);
     assert!(!o.shown("voice-strip-screen") && o.shown("voice-strip-music"));
 }
+
+/// The narrowest iPhone has room for the buttons of a call, side by side.
+#[gpui::test]
+fn a_phone_has_the_buttons_of_the_call(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(375.), px(667.)));
+    let buttons = [
+        "user-mute",
+        "user-deafen",
+        "user-settings",
+        "voice-strip-leave",
+        "direct-dock",
+    ]
+    .map(|id| bounds(&mut o.vcx, id));
+    for two in buttons.windows(2) {
+        assert!(two[0].right() <= two[1].left(), "{two:?}");
+    }
+    assert!(buttons.iter().all(|b| b.size.width >= px(28.)));
+    assert!(buttons[4].right() <= px(375.));
+}

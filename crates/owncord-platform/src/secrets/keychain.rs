@@ -2,8 +2,8 @@
 //!
 //! Every secret this client keeps lives in the OS keychain under the service
 //! [`SERVICE`]. One real store crate is compiled in per target (Secret
-//! Service on Linux, Credential Manager on Windows); a target without one does
-//! not compile. Calls run on the blocking pool with a timeout
+//! Service on Linux, Credential Manager on Windows, the app's own keychain on
+//! iOS); a target without one does not compile. Calls run on the blocking pool with a timeout
 //! ([`KEYCHAIN_TIMEOUT`]) and at most [`MAX_CONCURRENT_CALLS`] in flight, and
 //! every write is read back before it counts as done.
 
@@ -27,6 +27,10 @@ use linux as os;
 mod windows;
 #[cfg(windows)]
 use windows as os;
+#[cfg(target_os = "ios")]
+mod ios;
+#[cfg(target_os = "ios")]
+use ios as os;
 
 /// Keychain service name for every entry of this client (KEY-1). Never the
 /// current client's service (KEY-2).
@@ -273,7 +277,7 @@ impl SecretBackend for KeyringBackend {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "ios", windows)))]
 compile_error!("owncord-platform needs a real keychain backend for this target (KEY-1)");
 
 /// Async keychain front end: blocking pool, timeout, concurrency cap and

@@ -16,6 +16,10 @@ pub(crate) use linux::launcher;
 mod windows;
 #[cfg(windows)]
 use windows as os;
+#[cfg(not(any(windows, target_os = "linux")))]
+mod other;
+#[cfg(not(any(windows, target_os = "linux")))]
+use other as os;
 
 /// What registration did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

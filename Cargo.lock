@@ -366,6 +366,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
+name = "apple-native-keyring-store"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02e465454e78fda6f7cd9dab7eb47518ca28c59b1bc392ca865af61452741dd3"
+dependencies = [
+ "keyring-core",
+ "log",
+ "security-framework",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -535,12 +546,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "assert_matches"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b34d609dfbaf33d6889b2b7106d3ca345eacad44200913df5ba02bfd31d2ba9"
 
 [[package]]
 name = "async-broadcast"
@@ -724,26 +729,6 @@ name = "atomic_refcell"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "21e4227379beff4205943696e6c3e0cd809bacdf3f0edd6e3dd153e2269571a4"
-
-[[package]]
-name = "atomig"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd0f41f4bb89f5c6450325e283fb78c4a3d042181b54f3855ee2f872919f9863"
-dependencies = [
- "atomig-macro",
-]
-
-[[package]]
-name = "atomig-macro"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49c98dba06b920588de7d63f6acc23f1e6a9fade5fd6198e564506334fb5a4f5"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "atspi"
@@ -5513,15 +5498,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "likely_stable"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d61f7017d8abea1fc23ff7f01a8147b2656dea3aeb24d519aab6e2177eaf671c"
-dependencies = [
- "rustc_version",
-]
-
-[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6562,6 +6538,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
 ]
@@ -7207,8 +7184,10 @@ dependencies = [
 name = "owncord-platform"
 version = "0.1.0"
 dependencies = [
+ "apple-native-keyring-store",
  "ashpd 0.13.13",
  "backtrace",
+ "block2 0.6.2",
  "crash-handler",
  "futures-util",
  "gstreamer",
@@ -7218,6 +7197,8 @@ dependencies = [
  "ksni",
  "libc",
  "netwatcher",
+ "objc2 0.6.5",
+ "objc2-avf-audio",
  "owncord-proto",
  "owncord-testutil",
  "proptest",
@@ -7364,6 +7345,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui-kit",
+ "gpui_platform_ios",
  "owncord-client",
  "owncord-testutil",
  "owncord-text",
@@ -8340,43 +8322,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08"
 
 [[package]]
-name = "rav1d-disjoint-mut"
-version = "0.4.1"
+name = "rav1d-asm"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32d2a86864d04e74e0ac7b27e12cf3ebeaac67d3bd3222a59a62ddd7caa5c8eb"
+checksum = "f782fab53a5a968af55ab7daf34f3cd4a6e157bb119f48a72fa7836683f2f625"
 dependencies = [
- "aligned",
+ "cc",
+ "nasm-rs",
+]
+
+[[package]]
+name = "rav1d-disjoint-mut"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25bc055379c0c3eda1068180403e7feaa9acc5a0964ded7d5c1b41dd67faa5f6"
+dependencies = [
+ "bytemuck",
  "loom",
- "spin 0.12.3",
- "zerocopy",
 ]
 
 [[package]]
 name = "rav1d-safe"
-version = "0.8.1"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f9463198dd61af31f187053fcfa398a6b064fa60113abe9063c054546f24b88"
+checksum = "ce23c2ae7db022f355283f05fb5576e494002fc788fa1c42686007a1157214b6"
 dependencies = [
- "aligned",
  "archmage",
- "assert_matches",
- "atomig",
  "bitflags 2.13.2",
- "cc",
- "cfg-if",
+ "bytemuck",
  "enough",
  "how-far",
- "likely_stable",
- "nasm-rs",
- "parking_lot",
- "pastey 0.2.3",
+ "rav1d-asm",
  "rav1d-disjoint-mut",
- "raw-cpuid",
  "safe_unaligned_simd",
- "strum",
- "to_method",
  "whereat",
- "zerocopy",
 ]
 
 [[package]]
@@ -8427,15 +8406,6 @@ dependencies = [
  "rav1e",
  "rayon",
  "rgb",
-]
-
-[[package]]
-name = "raw-cpuid"
-version = "11.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "498cd0dc59d73224351ee52a95fee0f1a617a2eae0e7d9d720cc622c73a54186"
-dependencies = [
- "bitflags 2.13.2",
 ]
 
 [[package]]
@@ -9667,12 +9637,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "spin"
-version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
-
-[[package]]
 name = "spirv"
 version = "0.4.0+sdk-1.4.341.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10342,12 +10306,6 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
-
-[[package]]
-name = "to_method"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c4ceeeca15c8384bbc3e011dbd8fccb7f068a440b752b7d9b32ceb0ca0e2e8"
 
 [[package]]
 name = "tokio"

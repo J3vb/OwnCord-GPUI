@@ -9,7 +9,7 @@ name = "gpui"
 version = "0.3.0"
 sha256 = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 licence = "Apache-2.0"
-reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view. A part of a line without colour draws no colour glyphs, and right-to-left lines keep the style of each part. NativeView::from_web_view shows a web view on Windows. A timed transformation can start later, rest and move by whole pixels. App::read_offered_image reads a copied picture beside the UI thread. A key that is held does not turn the hover styles off"
+reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view. A part of a line without colour draws no colour glyphs, and right-to-left lines keep the style of each part. NativeView::from_web_view shows a web view on Windows. A timed transformation can start later, rest and move by whole pixels. App::read_offered_image reads a copied picture beside the UI thread. A key that is held does not turn the hover styles off. Two fingers pinch, a tap moves the pointer, a sideways pan stays with what scrolls sideways, a fling can be stopped, and a swipe back is a touch"
 
 [[crate]]
 name = "gpui_platform_linux"
@@ -30,7 +30,7 @@ name = "gpui-component"
 version = "1.0.0"
 sha256 = "9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339"
 licence = "Apache-2.0"
-reason = "A context menu stays open when the row it was opened on moves. The system menu of text fields follows the colours in use. The default mono font is looked for after the start. A spinner turns without a draw"
+reason = "A context menu stays open when the row it was opened on moves. The system menu of text fields follows the colours in use. The default mono font is looked for after the start. A spinner turns without a draw. A long press opens a menu over text"
 
 [[crate]]
 name = "gpui_renderer_d3d11"
@@ -81,5 +81,5 @@ name = "cpal"
 version = "0.18.2"
 sha256 = "6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1"
 licence = "Apache-2.0"
-reason = "PulseAudio: output streams of one connection play beside each other, and a microphone that sends its sound in pieces of more than 10 ms is heard"
+reason = "PulseAudio: output streams of one connection play beside each other, and a microphone that sends its sound in pieces of more than 10 ms is heard. iOS: an output may be opened at 48 kHz on hardware of another rate, plays on with a locked screen, and is only reported as broken when it is"
 omit = [".github", ".gitignore", "Cross.toml", "Dockerfile"]

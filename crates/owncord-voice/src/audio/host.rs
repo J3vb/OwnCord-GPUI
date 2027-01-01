@@ -246,6 +246,7 @@ impl CpalHost {
         &self,
         direction: Direction,
     ) -> Result<Vec<(DeviceInfo, cpal::Device)>, cpal::Error> {
+        owncord_platform::sound_session::open();
         let (kind, default, all) = match direction {
             Direction::Input => (
                 DeviceKind::AudioInput,
@@ -324,6 +325,10 @@ impl Backend for CpalHost {
         data: InputFactory<'_>,
         health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
+        if !owncord_platform::sound_session::may_record() {
+            health.refuse();
+            return Err(BackendError("the microphone is not allowed".into()));
+        }
         let device = self.find(Direction::Input, id)?;
         let stuck = Stuck::on(id);
         stuck.check()?;

@@ -877,62 +877,62 @@ fn message(
         .when(replied_to && !flash, |d| {
             tinted(d, accent, 0.1, "reply-target")
         })
-        .when(flash, |d| tinted(d, yellow, 0.12, "jump-flash"))
-        .child(
-            MessageRowView::new(UserText::new(author), body, time, starts_group)
-                .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
-                .picture(picture)
-                .picked(picked.is_some())
-                .lit(lit)
-                .look(look)
-                .day(day)
-                .new_line(new_line)
-                .on_author(username.is_some().then(|| {
-                    opens_profile(Person {
-                        session: ctx.session,
-                        user: r.row.author,
-                    })
-                }))
-                .when_some(username, |v, name| {
-                    v.author_tip("author-name", UserText::new(format!("@{name}")))
-                })
-                .highlight(ctx.names.borrow().mentions_viewer(&r.row.mentions))
-                .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
-                .reply(
-                    reply_quote(
-                        &r.row,
-                        ctx.window.read(cx),
-                        &ctx.names.borrow(),
-                        (&ctx.quotes, owncord_ui::streamer::on(cx)),
-                        &say_time(
-                            ctx.models.read(cx),
-                            Some((&ctx.clock, window.current_view())),
-                            cx,
-                        ),
-                    )
-                    .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
-                )
-                .toolbar(
-                    ElementId::NamedInteger("message-actions".into(), ix as u64),
-                    toolbar,
-                )
-                .footer(
-                    failed
-                        .or_else(|| reactions(&r.row, ix, &gates, ctx, window.scale_factor(), cx))
-                        .map(own_click),
-                )
-                .when_some(r.local_time, |v, local| {
-                    v.time_detail(
-                        ElementId::NamedInteger("message-time".into(), ix as u64),
-                        ctx.models
-                            .read(cx)
-                            .times
-                            .read(cx)
-                            .full_date_time(local)
-                            .into(),
-                    )
-                }),
-        );
+        .when(flash, |d| tinted(d, yellow, 0.12, "jump-flash"));
+    let view = MessageRowView::new(UserText::new(author), body, time, starts_group)
+        .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
+        .picture(picture)
+        .picked(picked.is_some())
+        .lit(lit)
+        .look(look)
+        .day(day)
+        .new_line(new_line)
+        .on_author(username.is_some().then(|| {
+            opens_profile(Person {
+                session: ctx.session,
+                user: r.row.author,
+            })
+        }))
+        .when_some(username, |v, name| {
+            v.author_tip("author-name", UserText::new(format!("@{name}")))
+        })
+        .highlight(ctx.names.borrow().mentions_viewer(&r.row.mentions))
+        .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
+        .reply(
+            reply_quote(
+                &r.row,
+                ctx.window.read(cx),
+                &ctx.names.borrow(),
+                (&ctx.quotes, owncord_ui::streamer::on(cx)),
+                &say_time(
+                    ctx.models.read(cx),
+                    Some((&ctx.clock, window.current_view())),
+                    cx,
+                ),
+            )
+            .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
+        )
+        .toolbar(
+            ElementId::NamedInteger("message-actions".into(), ix as u64),
+            toolbar,
+        )
+        .footer(
+            failed
+                .or_else(|| reactions(&r.row, ix, &gates, ctx, window.scale_factor(), cx))
+                .map(own_click),
+        )
+        .when_some(r.local_time, |v, local| {
+            v.time_detail(
+                ElementId::NamedInteger("message-time".into(), ix as u64),
+                ctx.models
+                    .read(cx)
+                    .times
+                    .read(cx)
+                    .full_date_time(local)
+                    .into(),
+            )
+        });
+    let answered = gates.can.reply.then_some(&r.row);
+    let el = super::shell::pulls_to_reply(el, view, answered, &ctx.shell, window, cx);
     owncord_ui::kit::context_menu_marked(el, mark, menu).into_any_element()
 }
 

@@ -405,6 +405,7 @@ impl MiniPlayer {
             .bg(black())
             .shadow_lg()
             .child(playing.surface.clone())
+            .child(owncord_ui::finger::finger_drags())
             .children(ended)
             .child(
                 canvas(

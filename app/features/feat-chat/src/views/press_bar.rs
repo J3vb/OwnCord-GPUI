@@ -10,6 +10,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, SharedString, Stateful, Styled as _,
     canvas, div, px, relative,
 };
+use owncord_ui::finger::finger_drags;
 
 /// The colors of a [`bar`].
 #[derive(Clone, Copy)]
@@ -43,7 +44,11 @@ pub(crate) fn bar(
         .flex()
         .items_center()
         .child(line().relative().w_full().bg(colors.all).child(done))
-        .when_some(set, |d, set| d.cursor_pointer().child(press_bar(set)))
+        .when_some(set, |d, set| {
+            d.cursor_pointer()
+                .child(finger_drags())
+                .child(press_bar(set))
+        })
 }
 
 /// Lies over its parent, which needs an id: a press on it calls `set` with

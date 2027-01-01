@@ -15,6 +15,8 @@ use std::time::Duration;
 mod again;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(not(any(windows, target_os = "linux")))]
+mod other;
 #[cfg(any(windows, test))]
 mod rules;
 #[cfg(windows)]
@@ -22,6 +24,8 @@ mod windows;
 
 #[cfg(target_os = "linux")]
 use linux as os;
+#[cfg(not(any(windows, target_os = "linux")))]
+use other as os;
 #[cfg(windows)]
 use windows as os;
 

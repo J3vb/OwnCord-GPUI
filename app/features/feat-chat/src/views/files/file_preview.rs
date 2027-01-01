@@ -213,6 +213,9 @@ fn view(
                 .pl(px(8.))
                 .pr(px(12.))
                 .whitespace_nowrap()
+                // In a flex box the lines keep their width: that is what
+                // there is to scroll to.
+                .flex()
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
                 .child(selectable),
