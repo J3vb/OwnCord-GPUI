@@ -86,7 +86,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          trap 'kill $(jobs -p)' EXIT
+          trap 'kill $(jobs -p); df -h .' EXIT
           for _ in $(seq "$(nproc)"); do yes > /dev/null & done
           cargo nextest run --locked --profile nightly --stress-duration 15m \
             -p owncord-voice -p owncord-client -p owncord-bridge -p owncord-transport \
