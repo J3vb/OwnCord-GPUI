@@ -7,6 +7,27 @@ using System; using System.Runtime.InteropServices;
 public static class W {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, int p);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] static extern bool IsProcessInJob(IntPtr p, IntPtr j, out bool r);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetPackageFullName(IntPtr p, ref uint n, System.Text.StringBuilder s);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr p, ref uint n, System.Text.StringBuilder s);
+  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr p, uint a, out IntPtr t);
+  [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr t, int c, IntPtr b, int n, out int r);
+  public static string Info(int pid) {
+    IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return "no access";
+    bool job; IsProcessInJob(h, IntPtr.Zero, out job);
+    uint n = 512; var a = new System.Text.StringBuilder(512); int ra = GetPackageFullName(h, ref n, a);
+    n = 512; var b = new System.Text.StringBuilder(512); int rb = GetApplicationUserModelId(h, ref n, b);
+    string il = "?"; IntPtr t;
+    if (OpenProcessToken(h, 8, out t)) {
+      IntPtr m = Marshal.AllocHGlobal(256); int r;
+      if (GetTokenInformation(t, 25, m, 256, out r)) { IntPtr sid = Marshal.ReadIntPtr(m); il = Marshal.ReadInt32(sid, 8).ToString("x"); }
+      Marshal.FreeHGlobal(m); CloseHandle(t);
+    }
+    CloseHandle(h);
+    return "job=" + job + " package=" + (ra == 0 ? a.ToString() : "-") + " aumid=" + (rb == 0 ? b.ToString() : "-") + " level=" + il;
+  }
 }
 '@
 $A = [System.Windows.Automation.AutomationElement]
@@ -43,9 +64,10 @@ function Variant($name, [string[]]$flags, [scriptblock]$launch) {
   Start-Sleep 4
   $h = Get-Process probehost | Select-Object -First 1
   Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | ForEach-Object { Write-Host "explorer $($_.ProcessId)" }
-  Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|probehost' -and $_.CommandLine -notmatch 'SearchHost' } |
-    ForEach-Object { "{0} parent={1} {2} {3}" -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine } | Tee-Object "$Out/$name-procs.txt" | ForEach-Object { Write-Host $_.Substring(0, [Math]::Min(220, $_.Length)) }
-  Start-Process taskmgr
+  Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|probehost|SearchHost' } | ForEach-Object {
+    $k = if ($_.CommandLine -match '--type=(\S+)') { $Matches[1] } elseif ($_.CommandLine -match 'webview-exe-name=(\S+)') { "browser of $($Matches[1])" } else { '' }
+    Write-Host "PROC $($_.ProcessId) parent=$($_.ParentProcessId) $($_.Name) $k $([W]::Info($_.ProcessId))" }
+  if (-not (Get-Process Taskmgr -ErrorAction SilentlyContinue)) { Start-Process taskmgr }
   Start-Sleep 8
   $tm = Get-Process Taskmgr | Select-Object -First 1
   [W]::ShowWindow($tm.MainWindowHandle, 3) | Out-Null
@@ -59,7 +81,7 @@ function Variant($name, [string[]]$flags, [scriptblock]$launch) {
   $l = New-Object System.Collections.Generic.List[string]
   Dump $root 0 $l
   $l | Set-Content "$Out/$name-tree.txt"
-  $l | Where-Object { $_ -match 'TreeItem|Group' } | ForEach-Object { Write-Host $_ }
+  $l | Where-Object { $_ -match 'Probe|WebView2|TreeItem \[Search|Group \[[ABW]' } | ForEach-Object { Write-Host $_ }
   Shot "$name-2"
   Stop-Process -Id $tm.Id -Force
   Stop-Process -Id $h.Id -Force
@@ -71,10 +93,11 @@ Get-ComputerInfo OsName, OsDisplayVersion, OsBuildNumber | Out-String | Write-Ho
 $dir = Split-Path $Exe
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'ProbeHost.lnk'
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($link); $s.TargetPath = "$Exe"; $s.Save()
-Variant 'script' @() { Start-Process $Exe }
-Variant 'explorer' @() { explorer.exe "$Exe" }
-Variant 'shortcut' @() { explorer.exe "$link" }
-Variant 'shortcut-aumid' @('composition', 'aumid') { explorer.exe "$link" }
+function Limited { runas.exe /trustlevel:0x20000 "`"$Exe`"" | Out-Null }
+Variant 'limited' @() { Limited }
+Variant 'limited-aumid' @('composition', 'aumid') { Limited }
+Variant 'job' @('job') { Limited }
+Variant 'taskmgr-first' @() { Start-Process taskmgr; Start-Sleep 5; Limited }
 
 New-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Force | Out-Null
 Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' AllowDevelopmentWithoutDevLicense 1 -Type DWord
