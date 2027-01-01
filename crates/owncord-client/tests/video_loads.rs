@@ -338,6 +338,151 @@ async fn a_silent_video_waits_for_its_pictures() {
     assert_eq!(showing.head().position(), showing.length());
 }
 
+/// Two videos recorded without their length, as a browser and a camera do,
+/// with much that says nothing before the last pictures. That is in pieces, as
+/// what is recorded is: only going over all of them finds the end from here.
+fn recorded() -> [(&'static str, Vec<u8>); 3] {
+    const PIECES: usize = 40;
+    let mut webm = include_bytes!("fixtures/videos/live.webm").to_vec();
+    let last = webm.windows(4).rposition(|n| n == [0x1F, 0x43, 0xB6, 0x75]);
+    let mut nothing = vec![0xEC, 1];
+    nothing.extend(&(MB as u64).to_be_bytes()[1..]);
+    nothing.extend(vec![0; MB]);
+    let last = last.unwrap();
+    webm.splice(last..last, nothing.repeat(PIECES));
+    // The same with a checksum in front of what the last cluster holds.
+    let mut checked = webm.clone();
+    let size = checked
+        .windows(4)
+        .rposition(|n| n == [0x1F, 0x43, 0xB6, 0x75]);
+    let size = size.unwrap() + 4;
+    assert_eq!(checked[size..size + 2], [0x41, 0x20]);
+    checked.splice(size..size + 2, [0x41, 0x26, 0xBF, 0x84, 1, 2, 3, 4]);
+
+    let mut mp4 = include_bytes!("fixtures/videos/fragments.mp4").to_vec();
+    let last = mp4.windows(4).rposition(|n| n == b"moof").unwrap() - 4;
+    let mut nothing = (MB as u32).to_be_bytes().to_vec();
+    nothing.extend(b"free");
+    nothing.resize(MB, 0);
+    mp4.splice(last..last, nothing.repeat(PIECES));
+    [("webm", webm), ("checksum", checked), ("mp4", mp4)]
+}
+
+/// Edge case: most of a video that does not say how long it is has not arrived.
+/// Its end says so, and it plays from its start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recorded_video_plays_before_all_of_it_is_there() {
+    for (name, file) in recorded() {
+        let end = (file.len() - 4 * MB) as u64;
+        let server = Server::new(file, move |_, range| {
+            if (4 * MB as u64..end).contains(&range.start) {
+                Answer::Never
+            } else {
+                Answer::Part
+            }
+        });
+        let showing = showing(server.load(Load::Play).await.unwrap());
+        let showing = tokio::time::timeout(Duration::from_secs(20), showing).await;
+        let showing = showing.expect(name).unwrap();
+        let length = showing.length().as_secs_f32();
+        assert!((1.95..2.1).contains(&length), "{name}: {length}");
+        showing.head().play();
+        let _clock = SilentClock::start(showing.fill());
+        until(name, || showing.take_picture().is_some()).await;
+        assert!(!showing.failed(), "{name}");
+    }
+}
+
+/// `fragments.mp4` up to the end of fragment `count`, each with `more` bytes
+/// behind its samples, and where the fragments start.
+fn large_fragments(count: usize, more: usize) -> (Vec<u8>, Vec<u64>) {
+    let clip = include_bytes!("fixtures/videos/fragments.mp4");
+    let starts = clip.windows(4).enumerate().filter(|(_, n)| *n == b"moof");
+    let starts: Vec<usize> = starts.map(|(at, _)| at - 4).collect();
+    let mut file = clip[..starts[0]].to_vec();
+    let mut places = Vec::new();
+    for start in &starts[..count] {
+        places.push(file.len() as u64);
+        let size = |at: usize| u32::from_be_bytes(clip[at..at + 4].try_into().unwrap()) as usize;
+        let samples = start + size(*start);
+        file.extend(&clip[*start..samples]);
+        file.extend(((size(samples) + more) as u32).to_be_bytes());
+        file.extend(&clip[samples + 4..samples + size(samples)]);
+        file.resize(file.len() + more, 0);
+    }
+    (file, places)
+}
+
+/// Edge case: a video in few large fragments has not arrived. Only their
+/// starts are needed to play it and to say how long it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_in_large_fragments_plays_before_they_are_there() {
+    for count in [1, 3] {
+        let (file, starts) = large_fragments(count, 40 * MB);
+        let server = Server::new(file, move |_, range| {
+            let near = |at: &u64| (*at..at + 4 * MB as u64).contains(&(range.start + 64 * 1024));
+            if starts.iter().any(near) {
+                Answer::Part
+            } else {
+                Answer::Never
+            }
+        });
+        let showing = showing(server.load(Load::Play).await.unwrap());
+        let showing = tokio::time::timeout(Duration::from_secs(20), showing).await;
+        let length = showing.expect("it plays").unwrap().length().as_secs_f32();
+        let wanted = if count == 3 { 1.95..2.1 } else { 0.3..1.0 };
+        assert!(wanted.contains(&length), "{count}: {length}");
+    }
+}
+
+/// How long a video plays is what its last fragment says, in two forms: with
+/// pictures of a second each and no sound, and without the time it starts at.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_fragment_says_how_long_a_video_is() {
+    let clip = include_bytes!("fixtures/videos/fragments.mp4");
+    let last = clip.windows(4).rposition(|n| n == b"moof").unwrap();
+    let places = |name: &'static [u8; 4]| {
+        let all = clip.windows(4).enumerate().skip(last);
+        all.filter(move |(_, n)| *n == name).map(|(at, _)| at)
+    };
+    let mut slow = clip.to_vec();
+    let lasts = places(b"tfhd").next().unwrap() + 12;
+    assert_eq!(slow[lasts..lasts + 4], 1024_u32.to_be_bytes());
+    slow[lasts..lasts + 4].copy_from_slice(&15_360_u32.to_be_bytes());
+    let sound = places(b"traf").nth(1).unwrap();
+    slow[sound..sound + 4].copy_from_slice(b"free");
+    let mut undated = clip.to_vec();
+    for at in places(b"tfdt") {
+        undated[at..at + 4].copy_from_slice(b"free");
+    }
+    for (name, file, wanted) in [
+        ("slow", slow, 11.25..11.28),
+        ("undated", undated, 1.95..2.1),
+    ] {
+        let server = Server::new(file, |_, _| Answer::Part);
+        let showing = showing(server.load(Load::Play).await.unwrap()).await;
+        let length = showing.unwrap().length().as_secs_f32();
+        assert!(wanted.contains(&length), "{name}: {length}");
+    }
+}
+
+/// The sound of a video may start some fragments after its pictures.
+#[tokio::test(flavor = "multi_thread")]
+async fn sound_that_starts_late_is_played() {
+    let clip = include_bytes!("fixtures/videos/fragments.mp4");
+    let fragment = 1274..3795;
+    let mut quiet = clip[fragment.clone()].to_vec();
+    let sound = quiet.windows(4).rposition(|n| n == b"traf").unwrap();
+    quiet[sound..sound + 4].copy_from_slice(b"free");
+    for (before, silent) in [(5, false), (9, true)] {
+        let mut file = clip.to_vec();
+        file.splice(fragment.start..fragment.start, quiet.repeat(before));
+        let server = Server::new(file, |_, _| Answer::Part);
+        let showing = showing(server.load(Load::Play).await.unwrap()).await;
+        assert_eq!(showing.unwrap().is_silent(), silent, "{before}");
+    }
+}
+
 /// A WebM that says how long it is, with `size` bytes that say nothing before
 /// its last pictures.
 fn large_webm(size: usize) -> Vec<u8> {

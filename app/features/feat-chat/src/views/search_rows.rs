@@ -9,13 +9,14 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyElement, App, Context, FontWeight, HighlightStyle, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledText, div, prelude::FluentBuilder as _, px,
+    IntoElement as _, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{SEARCH_PAGE, SearchHit, UserId};
+use owncord_client::types::{ChannelId, MessageId, SEARCH_PAGE, SearchHit, UserId};
 use owncord_ui::components::AuthorTag;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Key, Text, Theme, UserText, streamer};
-use owncord_viewmodel::{SearchStatus, hit_time};
+use owncord_viewmodel::{SearchResults, SearchStatus, hit_time};
 
 use super::plain::say_time;
 use super::search_hits::group_header;
@@ -24,6 +25,8 @@ use super::shell::ServerShell;
 
 /// The widest a row lets its author's name be.
 const AUTHOR_W: f32 = 120.;
+/// Every line of the results is higher than this.
+const LEAST_LINE: f32 = 20.;
 
 /// The members among the authors of `hits`, by their names of now.
 fn authors(shell: &ServerShell, hits: &[SearchHit], cx: &App) -> HashMap<UserId, SharedString> {
@@ -111,11 +114,39 @@ fn head(at: usize, name: SharedString, count: usize, cx: &App) -> AnyElement {
 struct Rows<'a> {
     shell: &'a ServerShell,
     window: &'a SearchWindow,
-    known: HashMap<UserId, SharedString>,
+    known: &'a HashMap<UserId, SharedString>,
     attachment: SharedString,
 }
 
-impl Rows<'_> {
+impl<'a> Rows<'a> {
+    fn new(
+        shell: &'a ServerShell,
+        window: &'a SearchWindow,
+        known: &'a HashMap<UserId, SharedString>,
+    ) -> Self {
+        Self {
+            shell,
+            window,
+            known,
+            attachment: Text::new(Key::ReplyAttachment).resolve(),
+        }
+    }
+
+    fn line(&self, line: Line, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
+        let results = &self.window.results;
+        match line {
+            Line::TooBroad => Some(too_broad(cx)),
+            Line::Head(at) => {
+                let groups = results.groups();
+                let group = groups.get(at)?;
+                let name = group_header(self.shell, group, cx).resolve();
+                Some(head(at, name, group.hits.len(), cx))
+            }
+            Line::Hit(i) => Some(self.row(i, results.hits().get(i)?, cx)),
+            Line::More => Some(more(self.window, cx)),
+        }
+    }
+
     /// When hit `hit` was written.
     fn time(&self, hit: &SearchHit, cx: &App) -> Option<String> {
         let models = self.shell.models.read(cx);
@@ -176,7 +207,7 @@ impl Rows<'_> {
         let c = t.colors;
         let selected = i == self.window.pick;
         let words = self.words(i, hit, cx);
-        let name = author_of(hit, &self.known);
+        let name = author_of(hit, self.known);
         div()
             .id(("search-hit", i))
             .debug_selector(move || format!("search-hit-{i}"))
@@ -224,15 +255,12 @@ impl Rows<'_> {
 }
 
 /// The line under the hits: the next page, or that it could not be had.
-fn more(window: &SearchWindow, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
+fn more(window: &SearchWindow, cx: &mut Context<ServerShell>) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let status = window.results.status();
-    if matches!(status, SearchStatus::MoreFailed(_)) {
-        return Some(super::search_window::failed("search-more-failed", cx));
-    }
-    if !window.results.has_more() {
-        return None;
+    if more_failed(&window.results) {
+        return super::search_window::failed("search-more-failed", cx);
     }
     let label = if status == SearchStatus::LoadingMore {
         Key::SearchLoadingMore
@@ -254,38 +282,98 @@ fn more(window: &SearchWindow, cx: &mut Context<ServerShell>) -> Option<AnyEleme
         .hover(move |s| s.bg(c.bg_hover))
         .on_click(cx.listener(|this, _, _, cx| this.load_more_hits(cx)))
         .child(Text::new(label).resolve());
-    Some(row.into_any_element())
+    row.into_any_element()
 }
 
-/// The hits under their conversations, as the children of the results' list
-/// ([`super::search_run`] scrolls to one by its place among them).
+fn more_failed(results: &SearchResults) -> bool {
+    matches!(results.status(), SearchStatus::MoreFailed(_))
+}
+
+/// A line of the results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Line {
+    /// That these are the best matches of more.
+    TooBroad,
+    /// The conversation of this group.
+    Head(usize),
+    /// This hit.
+    Hit(usize),
+    /// What loads the rest.
+    More,
+}
+
+/// What makes a line the same one when others came above it.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) enum HitLine {
+    TooBroad,
+    Head(ChannelId),
+    Hit(MessageId),
+    More { failed: bool },
+}
+
+/// The lines of `results`: each group is a head and its hits.
+pub(super) fn lines(results: &SearchResults) -> Vec<Line> {
+    let mut out = Vec::new();
+    out.extend(results.too_broad().then_some(Line::TooBroad));
+    for (at, group) in results.groups().into_iter().enumerate() {
+        out.push(Line::Head(at));
+        out.extend(group.hits.map(Line::Hit));
+    }
+    let more = results.has_more() || more_failed(results);
+    out.extend(more.then_some(Line::More));
+    out
+}
+
+/// What each of the `lines` of `results` is.
+fn keys(results: &SearchResults, lines: &[Line]) -> Vec<HitLine> {
+    let (hits, groups) = (results.hits(), results.groups());
+    let key = |line: &Line| match *line {
+        Line::TooBroad => Some(HitLine::TooBroad),
+        Line::Head(at) => groups.get(at).map(|g| HitLine::Head(g.channel)),
+        Line::Hit(i) => hits.get(i).map(|h| HitLine::Hit(h.message_id)),
+        Line::More => Some(HitLine::More {
+            failed: more_failed(results),
+        }),
+    };
+    lines.iter().filter_map(key).collect()
+}
+
+/// The hits under their conversations.
+pub(super) enum HitList {
+    /// Every line: they decide how high the window is.
+    All(Vec<AnyElement>),
+    /// The lines in view, of more than the window has room for.
+    InView(AnyElement),
+}
+
+/// The hits under their conversations, in a window at most `room` high.
 pub(super) fn hit_list(
     shell: &ServerShell,
-    window: &SearchWindow,
+    open: &SearchWindow,
+    room: Pixels,
+    window: &Window,
     cx: &mut Context<ServerShell>,
-) -> Vec<AnyElement> {
-    let hits = window.results.hits();
-    let rows = Rows {
-        shell,
-        window,
-        known: authors(shell, hits, cx),
-        attachment: Text::new(Key::ReplyAttachment).resolve(),
+) -> HitList {
+    let results = &open.results;
+    let lines = lines(results);
+    let known = authors(shell, results.hits(), cx);
+    let fill = px(LEAST_LINE) * lines.len() >= room;
+    let keys = || keys(results, &lines);
+    let drawn = open.drawn.in_view(fill, keys, &open.scroll, window, cx);
+    let Some(drawn) = drawn else {
+        let rows = Rows::new(shell, open, &known);
+        return HitList::All(lines.iter().filter_map(|l| rows.line(*l, cx)).collect());
     };
-    let mut out: Vec<AnyElement> = Vec::new();
-    if window.results.too_broad() {
-        out.push(too_broad(cx));
-    }
-    for (at, group) in window.results.groups().into_iter().enumerate() {
-        let name = group_header(shell, &group, cx).resolve();
-        out.push(head(at, name, group.hits.len(), cx));
-        for i in group.hits.clone() {
-            if let Some(hit) = hits.get(i) {
-                out.push(rows.row(i, hit, cx));
-            }
-        }
-    }
-    out.extend(more(window, cx));
-    out
+    let me = cx.weak_entity();
+    let list = drawn.element(move |ix, _, cx| {
+        let line = me.update(cx, |shell, cx| {
+            let open = shell.search_window.as_ref()?;
+            Rows::new(shell, open, &known).line(*lines.get(ix)?, cx)
+        });
+        let line = line.ok().flatten();
+        div().w_full().children(line).into_any_element()
+    });
+    HitList::InView(barred_list(list, &drawn.list(), Bar::List).into_any_element())
 }
 
 #[cfg(test)]

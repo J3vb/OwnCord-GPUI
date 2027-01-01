@@ -59,6 +59,9 @@ pub(super) struct OwnVideos {
     /// The camera goes on with the call being joined: it was on in it before
     /// the connection was lost, or the user joins with video.
     pub(super) camera_back: bool,
+    /// The user turned the camera off in the held call; the engine may not
+    /// have said yet that it is.
+    pub(super) camera_off: bool,
     /// A lost call is joined again.
     pub(super) back: bool,
     /// The engine was told that nobody watches in the held call.
@@ -109,7 +112,7 @@ impl OwnVideos {
 
     /// Another call is held: the server knows nothing of it.
     pub(super) fn another_call(&mut self) {
-        self.unwatched = false;
+        (self.unwatched, self.camera_off) = (false, false);
         for video in BOTH {
             let told = self.of(video);
             (told.on, told.frame, told.off_tries) = (None, None, 0);
@@ -133,6 +136,7 @@ impl VoiceOrchestrator {
         let mut st = self.lock();
         if let Some(owner) = st.held {
             self.submit(&mut st, VoiceDirective::SetCamera { owner, on });
+            st.videos.camera_off = !on;
             // A call with video that is being joined starts without it too.
             st.videos.camera_back &= on;
         } else if st.videos.back || st.videos.camera_back {
@@ -154,6 +158,7 @@ impl VoiceOrchestrator {
         if joining {
             st.videos.camera_back = on;
         } else if let Some(owner) = held.filter(|_| on) {
+            st.videos.camera_off = false;
             self.submit(&mut st, VoiceDirective::SetCamera { owner, on: true });
         }
         self.release(st);

@@ -1143,6 +1143,7 @@ impl ClientHandle {
     /// Drops the call volumes saved for `server`.
     pub fn forget_peer_volumes(&self, server: &str) {
         lock(&self.inner.peer_volumes).forget_server(server);
+        self.voice().forget_screen_volumes(server);
     }
 
     /// Sets the diagnostic event log; call it once at start.

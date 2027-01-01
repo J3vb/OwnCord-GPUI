@@ -51,6 +51,8 @@ fn the_chip_marks_an_archived_thread(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("thread-chip-archived-3").is_none());
     let mut old = map_vote(true);
     old.archived = true;
-    thread_delta(&models, &mut vcx, 3, vec![old]);
+    // The thread alone changes, not the message it started from.
+    let threads = [Arc::new(old)].into();
+    apply(&models, &mut vcx, 3, DeltaKind::ThreadsChanged { threads });
     bounds(&mut vcx, "thread-chip-archived-3");
 }
