@@ -13,6 +13,7 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length == 0) args = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "args.txt"));
         bool Has(string a) => args.Contains(a);
         string data = args[0];
         if (Has("aumid")) SetCurrentProcessExplicitAppUserModelID("com.owncord.probe");

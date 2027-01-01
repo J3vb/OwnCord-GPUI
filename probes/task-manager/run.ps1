@@ -33,14 +33,17 @@ function Dump($e, $depth, $lines, [switch]$expand) {
     $c = $walker.GetNextSibling($c)
   }
 }
-function Variant($name, [string[]]$flags) {
+function Variant($name, [string[]]$flags, [scriptblock]$launch) {
   Write-Host "=== $name ($flags)"
   $data = Join-Path $env:RUNNER_TEMP "wv-$name"
-  $h = Start-Process $Exe -ArgumentList (@($data) + $flags) -PassThru
+  Set-Content (Join-Path (Split-Path $Exe) 'args.txt') (@($data) + $flags)
+  & $launch
   for ($i = 0; $i -lt 60 -and -not (Test-Path "$data/ready.txt"); $i++) { Start-Sleep 1 }
   Write-Host (Get-Content "$data/ready.txt" -Raw)
   Start-Sleep 4
-  Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|probehost' } |
+  $h = Get-Process probehost | Select-Object -First 1
+  Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | ForEach-Object { Write-Host "explorer $($_.ProcessId)" }
+  Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|probehost' -and $_.CommandLine -notmatch 'SearchHost' } |
     ForEach-Object { "{0} parent={1} {2} {3}" -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine } | Tee-Object "$Out/$name-procs.txt" | ForEach-Object { Write-Host $_.Substring(0, [Math]::Min(220, $_.Length)) }
   Start-Process taskmgr
   Start-Sleep 8
@@ -56,15 +59,41 @@ function Variant($name, [string[]]$flags) {
   $l = New-Object System.Collections.Generic.List[string]
   Dump $root 0 $l
   $l | Set-Content "$Out/$name-tree.txt"
-  $l | Where-Object { $_ -match 'Probe|WebView2|Apps|Background' } | ForEach-Object { Write-Host $_ }
+  $l | Where-Object { $_ -match 'TreeItem|Group' } | ForEach-Object { Write-Host $_ }
   Shot "$name-2"
   Stop-Process -Id $tm.Id -Force
   Stop-Process -Id $h.Id -Force
   Start-Sleep 5
 }
 Write-Host ([Environment]::OSVersion.VersionString)
-Variant 'plain' @()
-Variant 'aumid' @('aumid')
-Variant 'aumid-late' @('aumid-late')
-Variant 'composition' @('composition')
-Variant 'composition-aumid' @('composition', 'aumid')
+
+Get-ComputerInfo OsName, OsDisplayVersion, OsBuildNumber | Out-String | Write-Host
+$dir = Split-Path $Exe
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'ProbeHost.lnk'
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($link); $s.TargetPath = "$Exe"; $s.Save()
+Variant 'script' @() { Start-Process $Exe }
+Variant 'explorer' @() { explorer.exe "$Exe" }
+Variant 'shortcut' @() { explorer.exe "$link" }
+Variant 'shortcut-aumid' @('composition', 'aumid') { explorer.exe "$link" }
+
+New-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Force | Out-Null
+Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' AllowDevelopmentWithoutDevLicense 1 -Type DWord
+$b = New-Object System.Drawing.Bitmap 150, 150; $b.Save("$dir/logo.png"); $b.Dispose()
+@"
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
+  <Identity Name="OwnCord.Probe" Publisher="CN=Probe" Version="1.0.0.0" ProcessorArchitecture="neutral" />
+  <Properties><DisplayName>Probe</DisplayName><PublisherDisplayName>Probe</PublisherDisplayName><Logo>logo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Applications><Application Id="App" Executable="probehost.exe" EntryPoint="Windows.FullTrustApplication">
+    <uap:VisualElements DisplayName="ProbePackaged" Description="Probe" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
+  </Application></Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+</Package>
+"@ | Set-Content "$dir/AppxManifest.xml"
+powershell.exe -NoProfile -Command "Add-AppxPackage -Register '$dir\AppxManifest.xml'" 2>&1 | ForEach-Object { Write-Host $_ }
+$fam = powershell.exe -NoProfile -Command "(Get-AppxPackage OwnCord.Probe).PackageFamilyName"
+Write-Host "family $fam"
+if ($fam) { Variant 'packaged' @('composition') { explorer.exe "shell:AppsFolder\$fam!App" } }
+exit 0
