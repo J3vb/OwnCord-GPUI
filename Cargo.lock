@@ -3889,8 +3889,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68f752d40996a598e51779e512495de347f1e7320c496da2e203b7fc663e5bfd"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -3901,8 +3899,10 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
+ "objc2-photos-ui",
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit",
+ "objc2-uniform-type-identifiers",
  "parking_lot",
  "raw-window-handle",
  "uuid",
@@ -6763,6 +6763,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-photos-ui"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdddde9dfb986546746e3115021a85c4a83e1c5e9037b3c865a688fe9bf94ebb"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-quartz-core"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6816,6 +6827,7 @@ dependencies = [
  "objc2-core-text",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "objc2-uniform-type-identifiers",
  "objc2-user-notifications",
 ]
 
@@ -7188,6 +7200,7 @@ dependencies = [
  "ashpd 0.13.13",
  "backtrace",
  "block2 0.6.2",
+ "core-foundation",
  "crash-handler",
  "futures-util",
  "gstreamer",
@@ -7204,6 +7217,7 @@ dependencies = [
  "proptest",
  "pulseaudio",
  "secrecy",
+ "security-framework-sys",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

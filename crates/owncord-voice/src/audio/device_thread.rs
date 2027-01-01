@@ -225,6 +225,8 @@ impl DeviceThread {
                     lane.open = None;
                     lane.left = Some(on);
                 }
+                // The speaker does not wait for the user's answer.
+                (true, None) if direction == Direction::Input && self.backend.asking() => {}
                 (true, None) => self.open(direction, now),
                 (true, Some(on))
                     if follow && self.target(direction).is_some_and(|(t, _)| t != on) =>

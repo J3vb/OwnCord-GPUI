@@ -19,7 +19,7 @@ tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util", 
 tracing.workspace = true
 
 # The line of a native crash (machine/crash/native.rs, D-353); it does not build for
-# iOS, which keeps its own record of a crash.
+# iOS, which has machine/crash/signals.rs (D-716).
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 crash-handler = "=0.8.1"
 
@@ -60,6 +60,8 @@ libc.workspace = true
 [target.'cfg(target_os = "ios")'.dependencies]
 # The keychain items of the app itself (secrets/keychain/ios.rs).
 apple-native-keyring-store = { version = "=1.0.3", features = ["protected"] }
+core-foundation = "=0.10.1"
+security-framework-sys = "=2.17.0"
 # The app's sound session (machine/sound_session.rs), at the versions cpal brings.
 block2 = "=0.6.2"
 objc2 = "=0.6.5"

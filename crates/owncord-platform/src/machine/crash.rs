@@ -1,22 +1,22 @@
 //! One line in a file when native code brings the process down: a signal on
-//! Linux, an unhandled exception on Windows (D-353). A panic is not one; the
-//! app's panic hook writes that. The system's own record of the crash (a core
-//! dump, Windows Error Reporting) is made as without this. iOS has only that
-//! record: the handler does not build there.
+//! Linux and iOS, an unhandled exception on Windows (D-353, D-716). A panic is
+//! not one; the app's panic hook writes that. The system's own record of the
+//! crash (a core dump, Windows Error Reporting) is made as without this.
 
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Cursor, Write as _};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(not(target_os = "ios"))]
 mod native;
-#[cfg(target_os = "ios")]
-mod other;
+#[cfg(any(target_os = "ios", all(test, target_os = "linux")))]
+mod signals;
 
 #[cfg(not(target_os = "ios"))]
 pub use native::CrashNote;
 #[cfg(target_os = "ios")]
-pub use other::CrashNote;
+pub use signals::CrashNote;
 
 /// The emptied file at `path`, which only this user can read.
 fn note_file(path: &Path) -> io::Result<File> {
@@ -32,6 +32,26 @@ fn note_file(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Writes the line of a crash at once. Takes no lock and allocates nothing:
+/// the process is coming down.
+fn write_line(mut file: &File, code: u32, thread: Option<i64>) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let at = now.map_or(0, |t| t.as_secs());
+    let mut line = [0; 160];
+    let mut out = Cursor::new(&mut line[..]);
+    // Each part fits; what could not be written cannot be told here.
+    let _ = match name(code) {
+        "" => write!(out, "code=0x{code:08X}"),
+        name => write!(out, "code={name}"),
+    };
+    if let Some(thread) = thread {
+        let _ = write!(out, " thread={thread}");
+    }
+    let _ = writeln!(out, " at={at}");
+    let end = usize::try_from(out.position()).unwrap_or(0);
+    let _ = file.write_all(line.get(..end).unwrap_or_default());
+}
+
 /// The name of a crash: a signal's number, or a Windows exception code.
 /// Empty for one that has none here.
 #[must_use]
@@ -40,7 +60,8 @@ pub fn name(code: u32) -> &'static str {
         4 => "SIGILL",
         5 => "SIGTRAP",
         6 => "SIGABRT",
-        7 => "SIGBUS",
+        // Linux's number, and Apple's.
+        7 | 10 => "SIGBUS",
         8 => "SIGFPE",
         11 => "SIGSEGV",
         0x8000_0003 => "BREAKPOINT",

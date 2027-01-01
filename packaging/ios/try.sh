@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts OwnCord.app in an iPhone simulator and fails unless it shows the
-# sign-in screen and still runs half a minute later:
+# sign-in screen, still runs half a minute later, and opens a link:
 #
 #   try.sh <OwnCord.app> <folder for the picture and the logs>
 set -euo pipefail
@@ -18,11 +18,18 @@ xcrun simctl boot "$phone"
 trap 'xcrun simctl shutdown "$phone" || true' EXIT
 xcrun simctl bootstatus "$phone" -b
 xcrun simctl install "$phone" "$app"
+# iOS asks before a link opens an app; this is what it writes down for a yes.
+xcrun simctl spawn "$phone" defaults write com.apple.launchservices.schemeapproval \
+    'com.apple.CoreSimulator.CoreSimulatorBridge-->owncord-next' "$id"
 launched=$(xcrun simctl launch "$phone" "$id")
 echo "$launched"
 pid=${launched##*: }
 sleep 30
 xcrun simctl io "$phone" screenshot "$out/screen.png"
+# An invitation fills in the address of its server.
+xcrun simctl openurl "$phone" 'owncord-next://invite/TRY?host=chat.example'
+sleep 10
+xcrun simctl io "$phone" screenshot "$out/link.png"
 
 data=$(xcrun simctl get_app_container "$phone" "$id" data)
 find "$data" -name '*.log*' -type f -exec cp {} "$out/" \;
@@ -38,6 +45,11 @@ if ! kill -0 "$pid" 2>/dev/null; then
     find ~/Library/Logs/DiagnosticReports -name 'owncord-native*' -exec head -c 20000 {} \; >&2
     exit 1
 fi
-texts=$(swift "$here/read-text.swift" "$out/screen.png")
-echo "$texts"
-grep -qi 'server address' <<<"$texts" || { echo "no sign-in screen" >&2; exit 1; }
+shows() { # <picture> <text>
+    local texts
+    texts=$(swift "$here/read-text.swift" "$1")
+    echo "$texts"
+    grep -qi "$2" <<<"$texts" || { echo "$(basename "$1") does not show '$2'" >&2; exit 1; }
+}
+shows "$out/screen.png" 'server address'
+shows "$out/link.png" 'chat\.example'

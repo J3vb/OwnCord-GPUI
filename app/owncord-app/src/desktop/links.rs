@@ -5,13 +5,25 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Entity, Subscription};
 use owncord_client::platform::deep_link::InviteInput;
-use owncord_client::platform::{DeepLink, LinkHost, server_key_for};
+use owncord_client::platform::{
+    self as os, DeepLink, Launch, LinkHost, PlatformEventSender, server_key_for,
+};
 use owncord_client::types::{ChannelId, JumpLanding, MessageId, SessionId};
 use owncord_viewmodel::ViewModels;
 
 use crate::desktop::notices::{AfterSettings, open_after_settings, uncover};
 use crate::desktop::thread_links;
 use crate::window::main::main_window;
+
+/// Takes the links the system hands to the running app: an iPhone gives them
+/// so, also the one that started the app. Elsewhere a link is a launch.
+pub fn given_by_the_system(events: PlatformEventSender) -> impl FnMut(Vec<String>) {
+    move |links| {
+        for link in links {
+            events.offer(os::event_for(&Launch::OpenLink(link)));
+        }
+    }
+}
 
 /// Scrolls a conversation to a message.
 pub type Jump = Rc<dyn Fn(SessionId, ChannelId, MessageId, &mut App)>;

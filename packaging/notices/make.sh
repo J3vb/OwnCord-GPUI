@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes the licences of everything in the app, for Windows and Linux alike:
+# Writes the licences of everything in the app, for every system alike:
 #
 #   make.sh <file.html>
 #

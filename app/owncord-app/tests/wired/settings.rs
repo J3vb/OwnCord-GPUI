@@ -210,7 +210,7 @@ fn each_reset_clears_its_own(cx: &mut TestAppContext) {
     let opened = rig.cx.opened_url();
     assert_eq!(opened.as_deref(), Some(platform::NOTIFICATION_SETTINGS_URL));
     let shown = rig.cx.update(|cx| settings.open_log_folder(cx));
-    assert_eq!(shown, platform::can_open_files());
+    assert_eq!(shown, platform::can_open_folders());
     assert_eq!(rig.cx.opened_path(), rig.logs.dir.clone().filter(|_| shown));
 
     assert!(

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Makes OwnCord.app and, for a phone, the .ipa around it (D-715).
+# Makes OwnCord.app and, for a phone, the .ipa around it (D-716).
 #
-#   package.sh device|simulator <version> <binary> <folder for the result>
+#   package.sh device|simulator <version> <binary> <notices.html> <folder for the result>
 #
 # The .ipa is not signed: whoever installs it signs it with their own Apple
 # account, which the usual sideloading programs do. Run it on a Mac.
 set -euo pipefail
 
-kind=$1 version=$2 binary=$3
-mkdir -p "$4"
-out=$(cd "$4" && pwd)
+kind=$1 version=$2 binary=$3 notices=$4
+mkdir -p "$5"
+out=$(cd "$5" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 case "$kind" in
     device) platform=iPhoneOS ;;
@@ -24,6 +24,8 @@ mkdir -p "$app"
 install -m 755 "$binary" "$app/owncord-native"
 strip -Sx "$app/owncord-native"
 install -m 644 "$here"/icons/*.png "$here/../../LICENSE" "$app/"
+# The app looks for them beside its program.
+install -m 644 "$notices" "$app/third-party-notices.html"
 sed "s/>VERSION</>$version</; s/>PLATFORM</>$platform</" "$here/Info.plist" >"$app/Info.plist"
 plutil -lint "$app/Info.plist"
 plutil -convert binary1 "$app/Info.plist"

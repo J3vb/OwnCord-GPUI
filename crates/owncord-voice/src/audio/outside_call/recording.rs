@@ -6,6 +6,7 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use owncord_voice_api::{AudioProcessing, DeviceId, Sensitivity};
 use rtrb::RingBuffer;
@@ -208,9 +209,15 @@ fn record_on(
         .unwrap_or(default)
         .id
         .clone();
-    // Given up while the devices were listed: the microphone stays closed.
-    if stopped.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected) {
-        return;
+    // Given up while the devices were listed or while the user was asked: the
+    // microphone stays closed.
+    let mut asking = true;
+    while asking {
+        asking = host.asking();
+        let wait = if asking { HEALTH_EVERY } else { Duration::ZERO };
+        if stopped.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
+            return;
+        }
     }
     let mut mic = match open(host, &device, shared) {
         Ok(mic) => Some(mic),
@@ -250,7 +257,6 @@ mod tests {
     use super::super::super::capture::PassThrough;
     use super::super::super::reopen::SETTLED;
     use super::*;
-    use std::time::Duration;
 
     /// Inputs that call back twice with 10 ms of stereo when opened.
     #[derive(Default)]
@@ -266,6 +272,9 @@ mod tests {
         unplugged: Arc<AtomicBool>,
         opened: Vec<String>,
         closed: Arc<AtomicUsize>,
+        /// The user is asked for the microphone once, and meanwhile the
+        /// recording is given up.
+        given_up_when_asked: Option<SyncSender<()>>,
     }
 
     struct Closes(Arc<AtomicUsize>);
@@ -277,6 +286,10 @@ mod tests {
     }
 
     impl Backend for Host {
+        fn asking(&mut self) -> bool {
+            self.given_up_when_asked.take().is_some()
+        }
+
         fn list(&mut self, _: Direction) -> Result<Vec<DeviceInfo>, BackendError> {
             if self.unplugged.load(Ordering::Acquire) {
                 return Ok(Vec::new());
@@ -435,18 +448,37 @@ mod tests {
         assert_eq!(gone.opened, ["default"]);
     }
 
+    /// Records from `host`, which ends it by itself.
+    fn run(host: &mut Host, stopped: &Receiver<()>) {
+        let stage: StageFactory = Arc::new(|_| Box::new(PassThrough));
+        let shared = shared(stage, AudioProcessing::default(), Box::new(|_| {}));
+        let state = AtomicU8::new(RecordingState::Opening as u8);
+        record_on(host, None, &shared, &state, stopped);
+    }
+
     #[test]
     fn a_recording_given_up_early_leaves_the_microphone_alone() {
         let mut host = Host {
             inputs: vec!["default"],
             ..Host::default()
         };
-        let stage: StageFactory = Arc::new(|_| Box::new(PassThrough));
-        let shared = shared(stage, AudioProcessing::default(), Box::new(|_| {}));
-        let state = AtomicU8::new(RecordingState::Opening as u8);
         let (stop, stopped) = sync_channel::<()>(1);
         drop(stop);
-        record_on(&mut host, None, &shared, &state, &stopped);
+        run(&mut host, &stopped);
+        assert!(host.opened.is_empty());
+    }
+
+    #[test]
+    fn a_recording_given_up_while_the_user_is_asked_leaves_it_alone_too() {
+        let (stop, stopped) = sync_channel::<()>(1);
+        let mut host = Host {
+            inputs: vec!["default"],
+            // So that a microphone that is opened after all ends the test.
+            refuses: true,
+            given_up_when_asked: Some(stop),
+            ..Host::default()
+        };
+        run(&mut host, &stopped);
         assert!(host.opened.is_empty());
     }
 }
