@@ -93,11 +93,11 @@ Get-ComputerInfo OsName, OsDisplayVersion, OsBuildNumber | Out-String | Write-Ho
 $dir = Split-Path $Exe
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'ProbeHost.lnk'
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($link); $s.TargetPath = "$Exe"; $s.Save()
-function Limited { runas.exe /trustlevel:0x20000 "`"$Exe`"" | Out-Null }
-Variant 'limited' @() { Limited }
-Variant 'limited-aumid' @('composition', 'aumid') { Limited }
-Variant 'job' @('job') { Limited }
-Variant 'taskmgr-first' @() { Start-Process taskmgr; Start-Sleep 5; Limited }
+icacls.exe "$Exe" /setintegritylevel medium | ForEach-Object { Write-Host $_ }
+Variant 'medium' @() { explorer.exe "$Exe" }
+Variant 'medium-aumid' @('aumid') { explorer.exe "$Exe" }
+Variant 'medium-composition' @('composition') { explorer.exe "$Exe" }
+Variant 'medium-composition-aumid' @('composition', 'aumid') { explorer.exe "$Exe" }
 
 New-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Force | Out-Null
 Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' AllowDevelopmentWithoutDevLicense 1 -Type DWord
