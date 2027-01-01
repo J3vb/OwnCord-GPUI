@@ -7,6 +7,7 @@
 )]
 
 use super::*;
+use crate::room::Packets;
 
 /// Headline edge case 2: a reconnect replaces the room while a remote
 /// track is being played. The old room's reader is stopped and its ring
@@ -248,6 +249,46 @@ async fn statistics_are_read_every_two_seconds_in_the_live_room_only() {
     tokio::time::advance(STATS_EVERY).await;
     h.outputs(a).await;
     assert_eq!(h.script.counters.lock().unwrap().len(), 1, "not read");
+    h.engine.close().await;
+}
+
+/// The media server takes the time in which another microphone opens for one
+/// late packet: that says nothing about the connection.
+#[tokio::test(start_paused = true)]
+async fn another_microphone_in_a_call_is_no_jitter() {
+    let script = Arc::new(Script::default());
+    let audio = FakeAudio::new(script.clone());
+    let mut h = Harness::with_script(script, audio.clone());
+    let sent = |(arrived, jitter_ms)| RoomCounters {
+        outbound: HashMap::from([(
+            "far".to_owned(),
+            Packets {
+                lost: 0,
+                arrived,
+                jitter_ms,
+            },
+        )]),
+        ..RoomCounters::default()
+    };
+    let looks = [(100, 2), (200, 125), (300, 60), (400, 30)];
+    h.script.counters.lock().unwrap().extend(looks.map(sent));
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    h.settle().await;
+    h.outputs(a).await;
+    let mut shown = Vec::new();
+    for look in 0..looks.len() {
+        if look == 1 {
+            audio.mic_opens.fetch_add(1, Ordering::SeqCst);
+        }
+        tokio::time::advance(STATS_EVERY).await;
+        h.settle().await;
+        let (_, VoiceOutputKind::Stats(stats)) = h.next(a).await else {
+            panic!("no statistics");
+        };
+        shown.push(stats.jitter_ms);
+    }
+    assert_eq!(shown, [2, 0, 0, 30]);
     h.engine.close().await;
 }
 

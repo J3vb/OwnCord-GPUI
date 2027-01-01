@@ -66,6 +66,11 @@ fn user_tip(
     }
 }
 
+/// The size the own name is drawn in.
+fn own_name_size(t: &ThemeTokens) -> Pixels {
+    t.text.sm
+}
+
 /// The own name with a line under it, as the user bar has them.
 pub(super) fn own_lines(name: SharedString, line: SharedString, t: &ThemeTokens) -> gpui::Div {
     let c = t.colors;
@@ -76,8 +81,9 @@ pub(super) fn own_lines(name: SharedString, line: SharedString, t: &ThemeTokens)
         .flex_col()
         .child(
             div()
+                .debug_selector(|| "own-name".into())
                 .truncate()
-                .text_size(t.text.sm)
+                .text_size(own_name_size(t))
                 .line_height(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c.header_primary)
@@ -173,7 +179,7 @@ pub fn bottom_bar(
     let models = shell.models.read(cx);
     let (user, picture) = (own_name(models, cx), own_picture(models, cx));
     // How wide the name is and where it is drawn, for the tooltip.
-    let wide = name_width(&user, t.text.md, FontWeight::SEMIBOLD, window);
+    let wide = name_width(&user, own_name_size(&t), FontWeight::SEMIBOLD, window);
     let room = Rc::default();
     let own = shell.own_presence(cx);
     bar_row(&t)

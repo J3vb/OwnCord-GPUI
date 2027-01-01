@@ -300,7 +300,7 @@ impl EngineTask {
         {
             mic.set_muted(muted);
             if muted {
-                stats.meter.muted();
+                stats.meter.paused();
             }
         }
         self.forget_mic_tries().await;

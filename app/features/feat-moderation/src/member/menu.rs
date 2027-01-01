@@ -9,12 +9,10 @@ use owncord_ui::kit::IconName;
 use owncord_ui::{Key, MenuItem, OverlayHost, Text, UserText};
 use owncord_viewmodel::{Right, ViewModels, now_unix};
 
-use crate::member::act_dialog::LENGTHS;
-use crate::member::{
-    Member, MemberActions, ask_sign_out, ask_warn, end_timeout, set_role, time_out_now,
-};
+use crate::member::lengths::LENGTHS;
+use crate::member::{Member, MemberActions, ask_sign_out, end_timeout, set_role, time_out_now};
 use crate::parts::both_names;
-use crate::{BanDialog, NicknameDialog, ReportDialog};
+use crate::{BanDialog, NicknameDialog, ReportDialog, WarnDialog};
 
 type Ask = fn(&Entity<OverlayHost>, Rc<dyn MemberActions>, Member, &mut Window, &mut App);
 
@@ -36,16 +34,6 @@ fn listed<'a>(
     };
     (me != user).then_some((member, row))
 }
-
-/// The lengths of a timeout in the menu, as `LENGTHS` has them.
-const MENU_LENGTHS: [Key; 6] = [
-    Key::MemberTimeout60s,
-    Key::MemberTimeout5m,
-    Key::MemberTimeout10m,
-    Key::MemberTimeout1h,
-    Key::MemberTimeout1d,
-    Key::MemberTimeout1w,
-];
 
 /// The moderation entries about `user`, the harsh ones after a line; their
 /// windows open on `overlay`.
@@ -84,7 +72,7 @@ pub fn member_items(
         items.push(nickname.icon(IconName::Pencil));
     }
     if rights.has(Right::MODERATE_MEMBERS) {
-        items.push(opens(Key::ModWarn, None, ask_warn));
+        items.push(opens(Key::ModWarn, None, WarnDialog::open));
         items.push(timeout(m, actions, &member, cx));
     }
     let mut harsh = Vec::new();
@@ -124,10 +112,9 @@ fn timeout(m: &ViewModels, actions: &Rc<dyn MemberActions>, member: &Member, cx:
         });
         return end.icon(IconName::Clock);
     }
-    let lengths = MENU_LENGTHS.iter().zip(LENGTHS);
-    let entries = lengths.map(|(label, (_, seconds))| {
+    let entries = LENGTHS.into_iter().map(|(label, seconds)| {
         let (actions, member) = (Rc::clone(actions), member.clone());
-        MenuItem::new(Text::new(*label), move |_, cx| {
+        MenuItem::new(Text::new(label), move |_, cx| {
             time_out_now(&actions, &member, seconds, cx);
         })
     });

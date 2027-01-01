@@ -28,8 +28,9 @@ use owncord_transport::{
     AddrPolicy, PinSnapshot, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
     Unreached, WsEvent, fingerprint_hex,
 };
-use rustls::ServerConfig;
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{NamedGroup, ServerConfig};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -67,6 +68,8 @@ struct Server {
     refused: Arc<AtomicUsize>,
     /// The last HTTP request read, head and body.
     last_request: Arc<Mutex<String>>,
+    /// The key exchange group of every completed handshake.
+    groups: Arc<Mutex<Vec<NamedGroup>>>,
 }
 
 fn http(status: &str, extra_headers: &str, body: &str) -> Reply {
@@ -166,9 +169,12 @@ async fn serve_one<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 async fn start_tls(reply: Reply) -> Server {
+    start_tls_with(reply, aws_lc_rs::default_provider()).await
+}
+
+async fn start_tls_with(reply: Reply, provider: CryptoProvider) -> Server {
     let (cert, key) = certificate();
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let mut config = ServerConfig::builder_with_provider(provider)
+    let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
@@ -181,26 +187,31 @@ async fn start_tls(reply: Reply) -> Server {
     let app_bytes = Arc::new(AtomicUsize::new(0));
     let refused = Arc::new(AtomicUsize::new(0));
     let last_request = Arc::new(Mutex::new(String::new()));
-    let (app, bad, last) = (
+    let groups = Arc::new(Mutex::new(Vec::new()));
+    let (app, bad, last, chosen) = (
         Arc::clone(&app_bytes),
         Arc::clone(&refused),
         Arc::clone(&last_request),
+        Arc::clone(&groups),
     );
     tokio::spawn(async move {
         loop {
             let Ok((tcp, _)) = listener.accept().await else {
                 return;
             };
-            let (acceptor, reply, app, bad, last) = (
+            let (acceptor, reply, app, bad, last, chosen) = (
                 acceptor.clone(),
                 reply.clone(),
                 Arc::clone(&app),
                 Arc::clone(&bad),
                 Arc::clone(&last),
+                Arc::clone(&chosen),
             );
             tokio::spawn(async move {
                 match acceptor.accept(tcp).await {
                     Ok(mut tls) => {
+                        let group = tls.get_ref().1.negotiated_key_exchange_group();
+                        chosen.lock().unwrap().extend(group.map(|g| g.name()));
                         let garble = matches!(reply, Reply::BadRecord);
                         serve_one(&mut tls, reply, &app, &last).await;
                         if garble {
@@ -221,6 +232,7 @@ async fn start_tls(reply: Reply) -> Server {
         app_bytes,
         refused,
         last_request,
+        groups,
     }
 }
 
@@ -389,7 +401,10 @@ async fn pinned(reply: Reply) -> (Server, Transport) {
 }
 
 async fn pinned_with(reply: Reply, options: TransportOptions) -> (Server, Transport) {
-    let server = start_tls(reply).await;
+    pin(start_tls(reply).await, options)
+}
+
+fn pin(server: Server, options: TransportOptions) -> (Server, Transport) {
     let addr = ServerAddr::parse(&server.addr.to_string(), AddrPolicy::default()).unwrap();
     let mut snapshot = PinSnapshot::default();
     snapshot.certs.insert(
@@ -399,6 +414,25 @@ async fn pinned_with(reply: Reply, options: TransportOptions) -> (Server, Transp
     let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
     let t = Transport::new(addr, pins, options).unwrap();
     (server, t)
+}
+
+#[tokio::test]
+async fn a_server_that_knows_the_hybrid_group_gets_it() {
+    let (server, t) = pinned(login_ok()).await;
+    assert_eq!(signed_in(t.login(&login()).await.unwrap()), "tok-123");
+    assert_eq!(*server.groups.lock().unwrap(), [NamedGroup::X25519MLKEM768]);
+}
+
+#[tokio::test]
+async fn a_server_without_the_hybrid_group_still_connects() {
+    let classical = CryptoProvider {
+        kx_groups: vec![aws_lc_rs::kx_group::X25519],
+        ..aws_lc_rs::default_provider()
+    };
+    let server = start_tls_with(login_ok(), classical).await;
+    let (server, t) = pin(server, TransportOptions::default());
+    assert_eq!(signed_in(t.login(&login()).await.unwrap()), "tok-123");
+    assert_eq!(*server.groups.lock().unwrap(), [NamedGroup::X25519]);
 }
 
 /// A page of long messages over a slow line takes longer than one request

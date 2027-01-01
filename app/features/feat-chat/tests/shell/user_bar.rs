@@ -282,18 +282,36 @@ fn the_user_bar_follows_the_own_name_and_says_a_cut_one(cx: &mut TestAppContext)
 
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     assert!(!says_the_whole_name(&mut vcx, "user-identity"));
-    let row = MemberRow::new(UserId::new(1).unwrap(), "owl")
-        .with_display_name(Some("Owl of the northern lights"));
-    vcx.update(|_, cx| {
-        let kinds = vec![DeltaKind::MemberChanged {
-            row: std::sync::Arc::new(row),
-        }];
-        models.update(cx, |m, cx| {
-            m.apply_group(DeltaGroup::new(session(), Rev(2), kinds), cx);
+    let call = |vcx: &mut VisualTestContext, rev, name: &str| {
+        let row = MemberRow::new(UserId::new(1).unwrap(), "owl").with_display_name(Some(name));
+        vcx.update(|_, cx| {
+            let kinds = vec![DeltaKind::MemberChanged {
+                row: std::sync::Arc::new(row),
+            }];
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), kinds), cx);
+            });
         });
-    });
-    vcx.run_until_parked();
+        vcx.run_until_parked();
+    };
+    call(&mut vcx, 2, "Owl of the northern lights");
     assert!(says_the_whole_name(&mut vcx, "user-identity"));
+
+    // Up to the letter: the name is measured as it is drawn.
+    let mut cut = Vec::new();
+    for letters in 8..20 {
+        let name = "n".repeat(letters);
+        call(&mut vcx, letters as u64, &name);
+        let room = bounds(&mut vcx, "own-name").size.width;
+        let wide = vcx.update(|window, cx| {
+            let size = owncord_ui::Theme::of(cx).text.sm;
+            owncord_ui::name_width(&name.into(), size, gpui::FontWeight::SEMIBOLD, window)
+        });
+        let says = says_the_whole_name(&mut vcx, "user-identity");
+        assert_eq!(says, wide > room, "{letters}: {wide} in {room}");
+        cut.push(says);
+    }
+    assert!(cut.contains(&true) && cut.contains(&false), "{cut:?}");
 }
 
 /// A server tab whose name does not fit shows it whole on hover; one that

@@ -287,6 +287,32 @@ async fn a_camera_stopped_while_the_call_is_lost_stays_off() {
     h.shutdown().await;
 }
 
+/// Edge case: the call is lost before the engine said that the camera the
+/// user turned off is off. One turned on again since comes back.
+#[tokio::test(start_paused = true)]
+async fn a_camera_turned_off_just_before_the_call_is_lost_stays_off() {
+    for on_again in [false, true] {
+        let server = server();
+        let (client, engine) = start(ClientTimings::default());
+        let h = client.handle();
+        let (sid, call) = held_call(&server, &h).await;
+        h.set_voice_camera(true);
+        camera(&engine, call, CameraState::On).await;
+        h.set_voice_camera(false);
+        if on_again {
+            h.set_voice_camera(true);
+        }
+        server.restart_notice(2, 1_000);
+        settle().await;
+        server.restart_process(0);
+        until("rejoined", || owner(&h, sid).is_some_and(|o| o != call)).await;
+        settle().await;
+        let again = owner(&h, sid).unwrap();
+        assert_eq!(asked(&engine, again).contains(&true), on_again);
+        h.shutdown().await;
+    }
+}
+
 /// The server's video limit reaches each call from its start, and every
 /// change of it the call held.
 #[tokio::test(start_paused = true)]

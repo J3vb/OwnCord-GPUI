@@ -20,6 +20,7 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{MIN_QUERY_CHARS, SearchStatus, is_searchable};
 
+use super::search_rows::{HitList, hit_list};
 use super::search_run::{Anchor, SearchWindow};
 use super::shell::ServerShell;
 
@@ -104,21 +105,24 @@ pub(super) fn failed(selector: &'static str, cx: &mut Context<ServerShell>) -> A
         .into_any_element()
 }
 
-/// What stands under the head: a line about the search, or the hits.
+/// What stands under the head: a line about the search, or the hits. The
+/// window is at most `room` high.
 fn results(
     shell: &ServerShell,
     open: &SearchWindow,
+    room: Pixels,
+    window: &Window,
     cx: &mut Context<ServerShell>,
-) -> Vec<AnyElement> {
+) -> HitList {
     let words = shell.search.value(cx).trim().to_owned();
     if words.is_empty() {
-        return Vec::new();
+        return HitList::All(Vec::new());
     }
     if !is_searchable(&words) {
         let least = Text::new(Key::SearchTooShort).arg("count", MIN_QUERY_CHARS.to_string());
-        return vec![line("search-too-short", least, cx)];
+        return HitList::All(vec![line("search-too-short", least, cx)]);
     }
-    match open.results.status() {
+    HitList::All(match open.results.status() {
         SearchStatus::Idle => Vec::new(),
         SearchStatus::Loading => {
             let text = Text::new(Key::SearchSearching);
@@ -132,8 +136,8 @@ fn results(
         _ if open.results.hits().is_empty() => {
             vec![line("search-none", Text::new(Key::SearchNone), cx)]
         }
-        _ => super::search_rows::hit_list(shell, open, cx),
-    }
+        _ => return hit_list(shell, open, room, window, cx),
+    })
 }
 
 /// The channel or DM the search can be limited to, as its block reads.
@@ -272,6 +276,29 @@ pub(super) fn search_button(
         })
 }
 
+/// The results under a line, `None` without any.
+fn results_box(results: HitList, open: &SearchWindow, cx: &App) -> Option<AnyElement> {
+    let around = div()
+        .id("search-results")
+        .debug_selector(|| "search-results".into())
+        .min_h_0()
+        .border_t_1()
+        .border_color(Theme::of(cx).colors.border);
+    match results {
+        HitList::All(lines) if lines.is_empty() => None,
+        HitList::All(lines) => Some(
+            around
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(lines)
+                .with_bar_of(&open.scroll, Bar::List)
+                .into_any_element(),
+        ),
+        HitList::InView(list) => Some(around.flex_1().child(list).into_any_element()),
+    }
+}
+
 /// The window over the shell, `None` while it is closed.
 pub(super) fn search_window(
     shell: &ServerShell,
@@ -294,13 +321,15 @@ pub(super) fn search_window(
         .child(shell.search.render_plain("search-input".into()));
     let suggestions = super::search_suggest::filter_list(shell, cx);
     let head = head(shell, open, cx);
-    let results = results(shell, open, cx);
+    let results = results(shell, open, height, window, cx);
+    let filled = matches!(results, HitList::InView(..));
     let panel = div()
         .id("search-window")
         .debug_selector(|| "search-window".into())
         .track_focus(&open.focus)
         .w(width)
         .max_h(height)
+        .when(filled, |d| d.h(height))
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -315,21 +344,7 @@ pub(super) fn search_window(
         .child(input)
         .child(head)
         .children(suggestions)
-        .when(!results.is_empty(), |d| {
-            d.child(
-                div()
-                    .id("search-results")
-                    .debug_selector(|| "search-results".into())
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .border_t_1()
-                    .border_color(c.border)
-                    .children(results)
-                    .with_bar_of(&open.scroll, Bar::List),
-            )
-        });
+        .children(results_box(results, open, cx));
     let scrim = div()
         .debug_selector(|| "search-scrim".into())
         .absolute()

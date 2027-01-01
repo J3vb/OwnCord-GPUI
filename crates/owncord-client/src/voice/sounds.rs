@@ -109,6 +109,12 @@ impl State {
 }
 
 impl VoiceOrchestrator {
+    /// Drops how loud the screens of `server`'s people play.
+    pub(crate) fn forget_screen_volumes(&self, server: &str) {
+        let screens = &mut self.lock().sounds.screens;
+        screens.retain(|(key, _), _| &**key != server);
+    }
+
     /// Shares a sound of this computer in the held call, or stops that with
     /// `None`; without a call it does nothing. While a lost call is joined
     /// again it counts for when that is back. How it goes is in
