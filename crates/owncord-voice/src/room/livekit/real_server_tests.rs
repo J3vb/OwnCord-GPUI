@@ -124,6 +124,7 @@ async fn send_everything(room: &LiveKitRoom) -> JoinSet<()> {
     let mic = room.publish_microphone(None).await.unwrap();
     let spec = VideoSpec {
         screen: None,
+        test: None,
         format: VideoFormat::Vp8,
         hardware: false,
         size: CAMERA,

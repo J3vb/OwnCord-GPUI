@@ -457,6 +457,7 @@ fn the_keyboard_path_signs_in_through_the_code_step_and_a_sign_out_wait(cx: &mut
     vcx.executor().advance_clock(Duration::from_secs(1));
     vcx.run_until_parked();
     assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    greeting::server_ready(&models, &mut vcx);
     let (route, user) = vcx.read_entity(&models, |m, cx| {
         (
             m.navigator.read(cx).main(),
@@ -1032,7 +1033,7 @@ fn kept_drafts_are_there_when_the_server_opens(cx: &mut TestAppContext) {
         })
     });
     sign_in_by_keyboard(&mut vcx);
-    vcx.run_until_parked();
+    greeting::server_ready(&models, &mut vcx);
     assert_eq!(seen.borrow().as_deref(), Some("half a thought"));
 }
 
@@ -1245,6 +1246,7 @@ fn registering_with_a_pasted_invite_link_signs_in(cx: &mut TestAppContext) {
         ["register chat.example alice long enough abcdef0123456789"]
     );
     assert!(!dialog_open(&view, &mut vcx));
+    greeting::server_ready(&models, &mut vcx);
     let route = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).main());
     assert_eq!(route, Route::Server { session: session() });
 }
@@ -2482,6 +2484,8 @@ mod certificate;
 mod code_step;
 #[path = "connect/form.rs"]
 mod form;
+#[path = "connect/greeting.rs"]
+mod greeting;
 #[path = "connect/login_choices.rs"]
 mod login_choices;
 #[path = "connect/narrow.rs"]

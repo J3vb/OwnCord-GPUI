@@ -152,6 +152,7 @@ pub(super) const SHARE: ScreenShare = ScreenShare {
     fps: 30,
     cursor: true,
     copy: false,
+    test: None,
 };
 
 const FULL_HD: PictureSize = PictureSize {
@@ -167,6 +168,7 @@ const SPEC: VideoSpec = VideoSpec {
     fps: 30,
     bitrate: 3_000_000,
     copies: Copies::Off,
+    test: None,
 };
 
 pub(super) fn share(h: &Harness, owner: VoiceOwner, share: Option<ScreenShare>) {

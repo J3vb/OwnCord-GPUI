@@ -740,7 +740,9 @@ impl SettingsWindow {
             level: self.choice(registry::LOG_MIN_LEVEL, diagnostics::LEVELS, window, cx),
             events: self.switch(registry::EVENT_LOG, window, cx),
         };
-        (self.diagnostics).update(cx, |d, cx| d.page(controls, window, cx))
+        let mut page = (self.diagnostics).update(cx, |d, cx| d.page(controls, window, cx));
+        page.push(self.share_test_section(cx));
+        page
     }
 
     fn go(&mut self, to: Leave, cx: &mut Context<Self>) {

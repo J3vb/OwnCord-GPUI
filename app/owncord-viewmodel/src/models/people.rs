@@ -67,6 +67,20 @@ impl ViewModels {
         });
     }
 
+    /// The server of `session` is ready once its people are there: they come
+    /// with its first `ready`, and nothing before that has them.
+    pub(super) fn follow_ready(&self, session: SessionId, cx: &mut App) {
+        let people = self.members_of(session, cx);
+        if people.is_none_or(|l| l.members().is_empty()) {
+            return;
+        }
+        self.servers.update(cx, |s, cx| {
+            if s.set_ready(session) {
+                cx.notify();
+            }
+        });
+    }
+
     /// The session of the server `key` the user is signed in on; `None` when
     /// it ended for good and only its tab is left.
     pub fn signed_in_to(&self, key: &str, cx: &App) -> Option<SessionId> {

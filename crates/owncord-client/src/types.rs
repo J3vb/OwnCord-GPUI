@@ -62,10 +62,10 @@ pub use owncord_transport::{
 pub use owncord_voice_api::{
     AppIcon, Arrived, CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId,
     DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
-    E2eeFailure, EngineState, InfoWatch, JoinAttempt, MicLevel, MicPreview, PeerSecurity,
+    E2eeFailure, EngineState, GivesWay, InfoWatch, JoinAttempt, MicLevel, MicPreview, PeerSecurity,
     PeerTrust, PeerVolume, Picture, PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState,
-    ScreenSource, ShareMode, ShareQuality, ShareRights, ShareableScreen, SharedSound, SoundApp,
-    SoundAppId, SoundShareProblem, SoundShareState, SoundSource, SoundTarget, StreamCopy,
+    ScreenSource, ShareMode, ShareQuality, ShareRights, ShareTest, ShareableScreen, SharedSound,
+    SoundApp, SoundAppId, SoundShareProblem, SoundShareState, SoundSource, SoundTarget, StreamCopy,
     StreamInfo, StreamLimit, TalkGate, Traffic, VideoKind, VideoSource, VideoState, VideoView,
     VideoViews, VoiceError, VoiceOwner,
 };

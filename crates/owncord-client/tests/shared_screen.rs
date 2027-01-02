@@ -61,6 +61,7 @@ const SHARE: ScreenShare = ScreenShare {
     fps: 30,
     cursor: true,
     copy: false,
+    test: None,
 };
 
 const SOUND: SoundTarget = SoundTarget::Window {

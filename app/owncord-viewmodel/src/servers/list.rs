@@ -162,6 +162,8 @@ pub struct ServerEntry {
     pub filtered: bool,
     /// The session was connected at some time.
     pub reached: bool,
+    /// The server sent the session its channels and people.
+    pub ready: bool,
     /// The session ended for good; it is closed once the user leaves its
     /// page.
     pub ended: Option<SessionEnd>,
@@ -193,6 +195,7 @@ impl ServerEntry {
             certificate: None,
             retention_days: None,
             reached: false,
+            ready: false,
             wait: Wait::default(),
         }
     }
@@ -294,6 +297,7 @@ impl ServerList {
             e.ended = None;
             e.certificate = None;
             e.reached = false;
+            e.ready = false;
             e.wait = Wait::default();
             changed = true;
         }
@@ -444,6 +448,13 @@ impl ServerList {
     pub fn set_filtered(&mut self, session: SessionId, on: bool) -> bool {
         let entry = self.entries.iter_mut().find(|e| e.session == Some(session));
         entry.is_some_and(|e| std::mem::replace(&mut e.filtered, on) != on)
+    }
+
+    /// `session`'s server sent its channels and people. Returns whether that
+    /// is new.
+    pub fn set_ready(&mut self, session: SessionId) -> bool {
+        let entry = self.entries.iter_mut().find(|e| e.session == Some(session));
+        entry.is_some_and(|e| !std::mem::replace(&mut e.ready, true))
     }
 
     /// The user answered `session`'s certificate question: it goes, and

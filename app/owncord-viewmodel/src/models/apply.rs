@@ -337,6 +337,7 @@ impl ViewModels {
         }
         if changed.people {
             self.follow_own_name(session, cx);
+            self.follow_ready(session, cx);
         }
         if changed.voice || changed.calls {
             self.check_failed_ring(cx);

@@ -158,3 +158,52 @@ fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
     let offer = vcx.read_entity(&view, |v, _| v.import_offer().len());
     assert_eq!(offer, 2, "the offer lists what an import would take now");
 }
+
+const LOCAL: &str = "localhost:8443";
+
+/// While nothing is saved the list has one row, for a server on this
+/// computer: it says how that server is, and a click fills in its address.
+#[gpui::test]
+fn an_empty_list_offers_the_server_of_this_computer(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.health.borrow_mut().insert(LOCAL.into(), UP);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert!(vcx.read_entity(&view, |v, _| v.health_line(LOCAL).is_some()));
+    let values = |vcx: &mut VisualTestContext| {
+        let (host, name) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+        (host.to_string(), name.to_string())
+    };
+    vcx.simulate_input("elsewhere");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("alice");
+    click(&mut vcx, "server-localhost:8443");
+    assert_eq!(values(&mut vcx), (LOCAL.into(), "alice".into()));
+    assert!(calls(&fake).is_empty(), "nobody is signed in");
+
+    // The keyboard is in the password: the name is there already.
+    vcx.simulate_input("hunter2");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(calls(&fake), ["sign_in localhost:8443 alice hunter2"]);
+}
+
+/// The row is not a saved server, and it goes once there is one.
+#[gpui::test]
+fn the_row_of_this_computer_goes_once_a_server_is_saved(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("server-localhost:8443").is_some());
+    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 0);
+
+    vcx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.open_add_server(w, cx);
+            v.add_server("Lab", "lab", w, cx).unwrap();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("server-lab").is_some());
+    assert!(vcx.debug_bounds("server-localhost:8443").is_none());
+}

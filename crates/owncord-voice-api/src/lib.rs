@@ -38,6 +38,7 @@ mod output;
 mod rights;
 mod screen;
 mod security;
+mod share_test;
 mod sound;
 mod video;
 
@@ -72,6 +73,7 @@ pub use security::{
     CallSecurity, E2eeFailure, IdentitySecret, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust,
     PinBook, PinRead, PinWrite,
 };
+pub use share_test::{GivesWay, ShareTest};
 pub use sound::{
     AppIcon, PeerVolume, SharedSound, SoundApp, SoundAppId, SoundShareProblem, SoundShareState,
     SoundSource, SoundTarget,

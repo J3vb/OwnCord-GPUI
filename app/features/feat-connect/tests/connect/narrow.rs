@@ -266,3 +266,16 @@ fn a_first_start_has_its_card_under_the_links(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("below-card").is_none());
 }
+
+/// Without a saved server there is nothing to fold: the row of this computer
+/// stands over the form.
+#[gpui::test]
+fn the_server_of_this_computer_stands_over_the_form(cx: &mut TestAppContext) {
+    for window in [SMALLEST, ZOOMED] {
+        let (view, mut vcx) = open_at(cx, &Rc::new(Fake::default()), window);
+        assert!(vcx.debug_bounds("server-fold").is_none());
+        click(&mut vcx, "server-localhost:8443");
+        let (host, _) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+        assert_eq!(host, "localhost:8443", "{window:?}");
+    }
+}

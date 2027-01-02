@@ -343,4 +343,12 @@ keys! {
         "You are logged out on this PC, but {server} did not get the message. The sign-in stays valid there until it expires.";
     /// Over the sign-in form.
     ConnectSubtitle = "Connect to your server";
+    /// Signed in: the server sends its channels.
+    ConnectedTitle = "Connected!";
+    /// Under it, who signed in.
+    ConnectedAs = "Logged in as {username}";
+    /// The channels are on their way.
+    ConnectedLoading = "Loading server data...";
+    /// They are there; the server opens.
+    ConnectedReady = "Ready!";
 }

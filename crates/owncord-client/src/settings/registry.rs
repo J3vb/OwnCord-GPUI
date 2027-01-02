@@ -478,6 +478,9 @@ pub const LOG_MIN_LEVEL: &str = "logs.min_level";
 pub const LOG_SHOW: &str = "logs.show";
 /// `logs.events`: keep the diagnostic event log.
 pub const EVENT_LOG: &str = "logs.events";
+/// `logs.share_test`: a test mode for the next shared screen; `legacy` is
+/// none.
+pub const SHARE_TEST: &str = "logs.share_test";
 
 /// The widths of the chat beside a call.
 const CHAT_WIDTHS: SettingKind = SettingKind::Int {
@@ -1033,6 +1036,21 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(true),
                 &["diagnostics", "record", "history"],
+            ),
+            def(
+                SHARE_TEST,
+                Logs,
+                Choice(&[
+                    "legacy",
+                    "detail-resolution",
+                    "detail-balanced",
+                    "detail-framerate",
+                    "motion-resolution",
+                    "motion-balanced",
+                    "motion-framerate",
+                ]),
+                text("legacy"),
+                &["stream", "sharing", "degradation"],
             ),
             def(
                 CLOSE_TO_TRAY,

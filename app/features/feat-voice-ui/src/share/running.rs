@@ -1,7 +1,7 @@
 //! What the user shares now, and what they shared before it.
 
 use gpui::{Context, SharedString};
-use owncord_client::types::ScreenSource;
+use owncord_client::types::{ScreenShare, ScreenSource};
 
 use super::{ScreenShares, ShareChoice, Shared};
 
@@ -19,13 +19,19 @@ impl ScreenShares {
         choice: ShareChoice,
         cx: &mut Context<Self>,
     ) {
-        let share = choice.share(source, &self.actions.store());
+        let on = self.on(cx);
+        let mut share = choice.share(source, &self.actions.store());
+        // Another test mode is for the next share.
+        if let Some(now) = self.shared.as_ref().filter(|_| on)
+            && now.share.source == source
+        {
+            share.test = now.share.test;
+        }
         let next = Shared {
             share,
             name,
             choice,
         };
-        let on = self.on(cx);
         let before = self.shared.replace(next).filter(|_| on);
         match before {
             Some(before) => {
@@ -71,7 +77,11 @@ impl ScreenShares {
             return;
         };
         let choice = *choice;
-        if choice.share(share.source, &self.actions.store()) != *share {
+        let now = ScreenShare {
+            test: share.test,
+            ..choice.share(share.source, &self.actions.store())
+        };
+        if now != *share {
             self.set_choice(choice, cx);
         }
     }

@@ -32,7 +32,7 @@ use owncord_ui::{
     OverlayHost, Reveal, Text, TextField, Theme, Toast, ToastKind, UserText, ask_remove_server,
     streamer,
 };
-use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, RouteKind, ViewModels};
+use owncord_viewmodel::{ChannelTree, ComeBack, DraftKey, OnConnect, Route, RouteKind, ViewModels};
 
 use crate::backend::NoteToast;
 use crate::backend::{
@@ -45,10 +45,13 @@ use crate::recover::RecoverDialog;
 use crate::register::RegisterDialog;
 use crate::servers::ServerDialog;
 use certificate_question::CertificateQuestion;
+use connected::{Greeting, take_in};
 use narrow::Room;
 
 mod certificate_question;
 mod code_step;
+mod connected;
+mod local_server;
 mod login_choices;
 mod narrow;
 mod open_servers;
@@ -104,6 +107,8 @@ pub struct ConnectView {
     /// The address [`ConnectBackend::look_up`] last asked.
     looked_up: String,
     servers: Vec<SavedServer>,
+    /// The row of a list without a saved server.
+    local: SavedServer,
     selected: Option<String>,
     /// Whether the list folded over the form of a narrow window is open.
     list_open: bool,
@@ -125,6 +130,8 @@ pub struct ConnectView {
     /// The server the launch opened while the user signed in there: shown
     /// once its tab is there.
     opening: Option<SharedString>,
+    /// The server signed in to, until it is there to be shown.
+    greeting: Option<Greeting>,
     /// Counts the steps started: only the newest one's answer is shown.
     job: u64,
     /// Sends six typed digits once no more is typed.
@@ -207,6 +214,7 @@ impl ConnectView {
         let shown = navigator.read(cx).main().kind() == RouteKind::Connect;
         host.focus(window, cx);
         subs.push(cx.observe_in(&navigator, window, |this, _, window, cx| {
+            this.follow_greeted(cx);
             this.follow_route(window, cx);
         }));
         cx.defer_in(window, Self::follow_route);
@@ -215,11 +223,13 @@ impl ConnectView {
         let list = models.read(cx).servers.clone();
         subs.push(cx.observe(&list, |this, _, cx| {
             this.show_opening(cx);
+            this.follow_greeted(cx);
             cx.notify();
         }));
         subs.push(cx.on_release(|this: &mut Self, cx| {
             // Nobody answers a code or a prompt now.
             (this.backend.letting_go())(cx);
+            this.open_greeted(cx);
         }));
         Self {
             flow: ConnectFlow::new(),
@@ -236,6 +246,7 @@ impl ConnectView {
             sent: Default::default(),
             looked_up: String::new(),
             servers,
+            local: local_server::local_server(),
             selected: None,
             list_open: false,
             boxes: KeepChoice {
@@ -251,6 +262,7 @@ impl ConnectView {
             way_back_kept: Cell::default(),
             reveal: Reveal::default(),
             opening: None,
+            greeting: None,
             job: 0,
             health: std::collections::HashMap::new(),
             code_wait: None,
@@ -274,7 +286,7 @@ impl ConnectView {
                 let Ok(Some(servers)) = this.update(cx, |v, _| {
                     // Behind a server's chat nobody sees the answers.
                     v.shown.then(|| {
-                        v.servers
+                        v.listed()
                             .iter()
                             .map(|s| (s.key.clone(), s.address.clone()))
                             .collect::<Vec<_>>()
@@ -587,7 +599,10 @@ impl ConnectView {
         }
         let remembered = self.servers.iter().find(|s| s.key == key);
         let user = remembered.and_then(|s| s.remembered);
-        if user.is_some() {
+        if self.is_local(key) {
+            self.pick_local(window, cx);
+            self.ask_certificate(window, cx);
+        } else if user.is_some() {
             let server = key.into();
             self.sign_in_to(&ComeBack { server, user }, window, cx);
         } else {
@@ -619,9 +634,9 @@ impl ConnectView {
                 self.selected = Some(server.key);
                 cx.notify();
             }
-            None if key.is_some() => {
+            None if let Some(key) = &key => {
                 self.follow_server(None, cx);
-                self.selected = None;
+                self.selected = (self.is_local(key.as_str())).then(|| key.to_string());
                 cx.notify();
             }
             _ => {}
@@ -1221,6 +1236,7 @@ impl ConnectView {
         self.step = None;
         self.question.drop_it();
         self.opening = None;
+        self.greeting = None;
         self.job += 1;
         let job = self.job;
         let models = self.models.clone();
@@ -1242,7 +1258,14 @@ impl ConnectView {
             });
             match result {
                 Some(Ok(BackendStep::Connected(info))) => {
-                    cx.update(|cx| apply_signed_in(info, &models, &backend.saved_servers(), cx));
+                    let greets = this.read_with(cx, |v, _| v.greeting.is_some());
+                    cx.update(|cx| {
+                        let place = take_in(info, &models, &backend.saved_servers(), cx);
+                        // A newer sign-in keeps the screen.
+                        if let Some(place) = place.filter(|_| !greets.unwrap_or(false)) {
+                            place.open(&models, cx);
+                        }
+                    });
                 }
                 Some(_) if this.upgrade().is_none() => {
                     cx.update(let_go);
@@ -1372,19 +1395,6 @@ impl ConnectView {
             }
             _ => {}
         }
-    }
-
-    fn connected(&mut self, info: SignedInfo, window: &mut Window, cx: &mut Context<Self>) {
-        self.dialog = None;
-        self.close_prompts(cx);
-        self.password.clear_password(window, cx);
-        self.servers = self.backend.saved_servers();
-        self.selected = Some(info.server.to_string());
-        self.boxes_chosen = false;
-        let server = self.servers.iter().find(|s| *s.key == *info.server);
-        self.follow_server(server.cloned().as_ref(), cx);
-        self.code.set_value("", window, cx);
-        apply_signed_in(info, &self.models, &self.servers, cx);
     }
 
     fn field<F: IntoElement>(&self, label: Key, field: F, cx: &App) -> gpui::Div {
@@ -2054,9 +2064,16 @@ pub(crate) struct Place {
 impl Place {
     /// Shows it in the main pane.
     pub(crate) fn open(self, models: &Entity<ViewModels>, cx: &mut App) {
-        let navigator = models.read(cx).navigator.clone();
+        let m = models.read(cx);
+        // The last channel is in the warm start the session showed first;
+        // once the tree holds this session and the channel is gone (a
+        // `ready` already removed it), the server opens instead.
+        let tree = m.tree_of(self.session, cx);
+        let there = |t: &ChannelTree, c| t.session().is_none() || t.channel(c).is_some();
+        let channel = self.channel.filter(|c| tree.is_none_or(|t| there(t, *c)));
+        let navigator = m.navigator.clone();
         navigator.update(cx, |n, cx| {
-            let opened = match self.channel {
+            let opened = match channel {
                 Some(channel) => n.open_channel(self.session, channel),
                 None => n.open_server(self.session),
             };
@@ -2064,25 +2081,6 @@ impl Place {
                 cx.notify();
             }
         });
-    }
-}
-
-/// Puts a finished sign-in into the app: its drafts, its tab and, when the
-/// sign-in screen is still shown, its place. Needs no window.
-fn apply_signed_in(
-    info: SignedInfo,
-    models: &Entity<ViewModels>,
-    saved: &[SavedServer],
-    cx: &mut App,
-) {
-    let n = models.read(cx).navigator.read(cx);
-    // The user went elsewhere, or asked for something else here meanwhile:
-    // the new server waits in its tab.
-    let shows = n.main() == Route::Connect && !n.is_wanted_on_connect();
-    let behind: &[Arc<str>] = &[];
-    let place = put_in_tab(info, models, saved, (!shows).then_some(behind), cx);
-    if shows {
-        place.open(models, cx);
     }
 }
 
@@ -2109,13 +2107,6 @@ pub(crate) fn put_in_tab(
             d.set(key, draft.into());
         }
     });
-    // The last channel is in the warm start the session showed first;
-    // once the tree holds this session and the channel is gone (a
-    // `ready` already removed it), the server opens instead.
-    let tree = models.read(cx).tree_of(info.session, cx);
-    let channel = info
-        .last_channel
-        .filter(|c| tree.is_none_or(|t| t.session().is_none() || t.channel(*c).is_some()));
     let name = saved
         .iter()
         .find(|s| s.key == *info.server)
@@ -2148,7 +2139,7 @@ pub(crate) fn put_in_tab(
     });
     Place {
         session: info.session,
-        channel,
+        channel: info.last_channel,
     }
 }
 
@@ -2161,7 +2152,9 @@ impl Render for ConnectView {
             _ if let Some(qr) = &self.qr => qr.clone().into_any_element(),
             _ => self.sign_in_form(room, cx),
         };
-        let page = if room == Room::Wide {
+        let page = if let Some(greeting) = &self.greeting {
+            self.greeting_page(greeting, cx)
+        } else if room == Room::Wide {
             self.wide_page(content, window, cx)
         } else {
             self.narrow_page(room, content, cx)

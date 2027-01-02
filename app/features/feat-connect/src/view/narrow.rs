@@ -43,7 +43,7 @@ impl Room {
 }
 
 /// The room around what a row of the list holds.
-fn row(el: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+pub(super) fn row(el: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
     el.w_full()
         .pl(px(14.))
         .pr(px(12.))
@@ -150,19 +150,7 @@ impl ConnectView {
             .overflow_hidden();
         let add = |cx: &Context<Self>| self.add_button(cx).leading_icon(IconName::Plus);
         if self.servers.is_empty() {
-            let line = row(div().id("servers-none"))
-                .text_size(t.text.md)
-                .text_color(c.text_muted)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Text::new(Key::ServersNone).resolve()),
-                )
-                .child(div().flex_none().child(add(cx)));
-            let link = (self.import_link(cx)).map(|link| div().pb(px(10.)).child(link));
-            let empty = div().child(line).children(link);
-            return frame.child(self.reveal.part("add-server", empty, cx));
+            return frame.child(self.local_list(room, cx));
         }
         let picked = |s: &&SavedServer| self.selected.as_deref() == Some(s.key.as_str());
         let head = self.reveal.part("server-fold", div(), cx);
@@ -296,7 +284,7 @@ impl ConnectView {
     }
 
     /// The icon of a server, its name and the line under it.
-    fn server_lines(
+    pub(super) fn server_lines(
         &self,
         server: &SavedServer,
         room: Room,
