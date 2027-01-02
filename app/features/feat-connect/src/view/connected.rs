@@ -9,21 +9,26 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Context, Entity, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _, Task,
-    Window, div, px, rgb,
+    Window, div, px, relative, rgb,
 };
 use owncord_client::SavedServer;
-use owncord_ui::kit::{IconName, icon, spinner_of};
+use owncord_ui::kit::{IconName, icon};
+use owncord_ui::turning_ring::turning_ring;
 use owncord_ui::{Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::{ConnectionBadge, Route, ServerEntry, ViewModels};
 
 use super::{ConnectView, Place, put_in_tab};
 use crate::backend::SignedInfo;
+use crate::flow::Stage;
 
 /// How long a connected server may take to send its channels; its page opens
 /// then as it is (`Client/src/app/readyDeadline.ts`).
 const PATIENCE: Duration = Duration::from_secs(30);
 /// "Ready!" is drawn once before the server takes its place.
 const FRAME: Duration = Duration::from_millis(16);
+
+/// The height of a line where the style sheet names none, in our font.
+const LINE: f32 = 1.21;
 
 const ICON: f32 = 72.;
 const ICON_LETTER: f32 = 28.;
@@ -43,9 +48,12 @@ const TILES: [u32; 8] = [
 /// A server that is signed in to and not shown yet.
 pub(super) struct Greeting {
     place: Place,
-    key: Arc<str>,
-    name: Arc<str>,
     user: SharedString,
+    /// What the form or the code step shows until the server took the
+    /// connection.
+    step: Stage,
+    /// The server took the connection, and said who it is.
+    pub(super) up: bool,
     ready: bool,
     /// Opens the server: after [`PATIENCE`], or a frame once it is ready.
     opens: Task<()>,
@@ -58,9 +66,36 @@ impl ConnectView {
         self.greeting.as_ref().map(|g| g.ready)
     }
 
+    /// Whether the page is there, in place of the form (tests).
+    pub fn says_connected(&self) -> bool {
+        self.greeting.as_ref().is_some_and(|g| g.up)
+    }
+
+    /// What the form or the code step shows: a sign-in goes on there until
+    /// the server took the connection.
+    pub(super) fn stage(&self) -> &Stage {
+        (self.greeting.as_ref()).map_or_else(|| self.flow.stage(), |g| &g.step)
+    }
+
+    /// Whether the form waits for a sign-in.
+    pub(super) fn is_busy(&self) -> bool {
+        self.flow.is_busy() || self.greeting.is_some()
+    }
+
+    /// The name of the server the screen is connected to, as others may see
+    /// it; empty once it is gone.
+    pub fn greeted_name(&self, cx: &App) -> SharedString {
+        let servers = self.models.read(cx).servers.read(cx);
+        (self.greeting.as_ref())
+            .and_then(|g| servers.entry(g.place.session))
+            .map(|e| streamer::server_text(&e.key, &e.name, cx))
+            .unwrap_or_default()
+    }
+
     pub(super) fn connected(
         &mut self,
         info: SignedInfo,
+        step: Stage,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -77,21 +112,21 @@ impl ConnectView {
         let typed = server.map(|s| s.username).unwrap_or_default();
         let user = info.user_name.as_deref().unwrap_or(&typed);
         let user = UserText::new(user.to_owned()).0;
-        if let Some(place) = take_in(info, &self.models, &self.servers, cx) {
-            self.greet(place, user, cx);
+        if let Some(place) = take_in(info, true, &self.models, &self.servers, cx) {
+            self.greet(place, user, step, cx);
         }
     }
 
-    fn greet(&mut self, place: Place, user: SharedString, cx: &mut Context<Self>) {
+    fn greet(&mut self, place: Place, user: SharedString, step: Stage, cx: &mut Context<Self>) {
         let servers = self.models.read(cx).servers.read(cx);
-        let Some(entry) = servers.entry(place.session) else {
+        if servers.entry(place.session).is_none() {
             return place.open(&self.models.clone(), cx);
-        };
+        }
         self.greeting = Some(Greeting {
             place,
-            key: Arc::clone(&entry.key),
-            name: Arc::clone(&entry.name),
             user,
+            step,
+            up: false,
             ready: false,
             opens: Self::open_after(PATIENCE, cx),
         });
@@ -131,6 +166,7 @@ impl ConnectView {
         let entry = models.servers.read(cx).entry(greeting.place.session);
         match entry {
             Some(entry) if is_waited_for_here(models, cx) => {
+                greeting.up |= entry.ready || entry.badge == ConnectionBadge::Connected;
                 if has_news(entry) {
                     self.open_greeted(cx);
                 } else if entry.ready && !greeting.ready {
@@ -148,13 +184,24 @@ impl ConnectView {
         let t = *Theme::of(cx);
         let c = t.colors;
         let policies = self.models.read(cx).policies(greeting.place.session);
-        let motd = policies.welcome.as_deref().unwrap_or_default();
+        let motd = policies.welcome.as_deref().map(|motd| {
+            div()
+                .debug_selector(|| "connected-motd".into())
+                .mt(px(4.))
+                .max_w(px(340.))
+                .text_center()
+                .italic()
+                .text_size(t.text.sm)
+                .line_height(relative(1.5))
+                .text_color(c.text_faint)
+                .child(streamer::written(motd, cx))
+        });
         let (sign, words) = if greeting.ready {
             let check = icon(IconName::Check).size(px(16.));
             (check.into_any_element(), Key::ConnectedReady)
         } else {
-            let turns = spinner_of(px(14.));
-            (turns.into_any_element(), Key::ConnectedLoading)
+            let turns = turning_ring(14., 1.5, c.text_micro, cx);
+            (turns, Key::ConnectedLoading)
         };
         let loader = div()
             .mt(px(12.))
@@ -175,8 +222,9 @@ impl ConnectView {
             .items_center()
             .justify_center()
             .gap(px(12.))
+            .line_height(relative(LINE))
             .bg(c.bg_primary)
-            .child(server_face(greeting, cx))
+            .child(server_face(&self.greeted_name(cx), cx))
             .child(
                 div()
                     .text_size(t.text.xl)
@@ -191,27 +239,17 @@ impl ConnectView {
                         .resolve(),
                 ),
             )
-            .child(
-                div()
-                    .mt(px(4.))
-                    .max_w(px(340.))
-                    .text_center()
-                    .italic()
-                    .text_size(t.text.sm)
-                    .line_height(t.text.sm * 1.5)
-                    .text_color(c.text_faint)
-                    .child(streamer::written(motd, cx)),
-            )
+            .children(motd)
             .child(loader)
             .into_any_element()
     }
 }
 
 /// The server's letter with the green check at its corner; both pop up.
-fn server_face(greeting: &Greeting, cx: &App) -> impl IntoElement + use<> {
+fn server_face(name: &str, cx: &App) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let name = streamer::server_text(&greeting.key, &greeting.name, cx);
+    let color = tile_color(name);
     let first: SharedString = (name.chars().next())
         .map(|first| first.to_uppercase().to_string())
         .unwrap_or_default()
@@ -221,7 +259,7 @@ fn server_face(greeting: &Greeting, cx: &App) -> impl IntoElement + use<> {
             .size(px(ICON * grown))
             .opacity(grown)
             .rounded(t.radius.lg * grown)
-            .bg(tile_color(&name))
+            .bg(color)
             .flex()
             .items_center()
             .justify_center()
@@ -322,14 +360,15 @@ fn is_waited_for_here(models: &ViewModels, cx: &App) -> bool {
 
 /// Puts a finished sign-in into the app: its drafts and its tab. Returns
 /// where it opens when the user waits for it here; otherwise the server waits
-/// in its tab. Needs no window.
+/// in its tab, as it does when the screen is not `free`. Needs no window.
 pub(super) fn take_in(
     info: SignedInfo,
+    free: bool,
     models: &Entity<ViewModels>,
     saved: &[SavedServer],
     cx: &mut App,
 ) -> Option<Place> {
-    let shows = is_waited_for_here(models.read(cx), cx);
+    let shows = free && is_waited_for_here(models.read(cx), cx);
     let behind: &[Arc<str>] = &[];
     let place = put_in_tab(info, models, saved, (!shows).then_some(behind), cx);
     shows.then_some(place)

@@ -62,6 +62,7 @@ pub mod testing;
 pub mod text;
 pub mod theme;
 pub mod toast;
+pub mod turning_ring;
 pub mod virtual_rows;
 pub mod voice;
 

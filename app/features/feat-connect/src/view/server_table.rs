@@ -143,7 +143,7 @@ impl ConnectView {
             .with_bar(Bar::List);
         let add = {
             let me = cx.entity().downgrade();
-            let busy = self.flow.is_busy();
+            let busy = self.is_busy();
             pressable(div().id("add-server"), cx)
                 .debug_selector(|| "add-server".into())
                 .h(px(40.))

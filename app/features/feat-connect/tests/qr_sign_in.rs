@@ -249,9 +249,11 @@ fn a_phone_signs_this_pc_in(cx: &mut TestAppContext) {
     s.vcx.read_entity(&models, |m, cx| {
         assert!(m.servers.read(cx).entry(session).is_some());
     });
-    assert!(s.drawn("connected") && !s.drawn("qr-sign-in"));
+    assert!(!s.drawn("qr-sign-in"));
     let ready = owncord_viewmodel::fixtures::ready(session, 1);
     (s.vcx).update(|_, cx| models.update(cx, |m, cx| m.apply_group(ready, cx)));
+    s.vcx.run_until_parked();
+    assert!(s.drawn("connected"));
     s.wait(1);
     assert!(s.on_form());
 }

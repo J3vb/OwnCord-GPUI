@@ -35,6 +35,9 @@ const MAY: &[(&str, &str)] = &[
     // The line numbers of a file's preview, as there
     // (`.msg-textpreview-gutter`).
     ("file_preview.rs", "text_micro"),
+    // "Loading server data..." after a sign-in, as there
+    // (`.connected-loader`).
+    ("connected.rs", "text_micro"),
 ];
 
 #[expect(

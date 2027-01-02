@@ -278,7 +278,7 @@ fn a_test_mode_for_the_next_shared_screen_is_picked(cx: &mut TestAppContext) {
     let normal = bounds(&mut vcx, button).size.width;
     click(&mut vcx, button);
     vcx.simulate_keystrokes("down down enter");
-    assert_ne!(saved(), "legacy");
+    assert_eq!(saved(), "detail-resolution");
     assert!(ShareTest::from_setting(&saved()).is_some());
     assert!(
         bounds(&mut vcx, button).size.width > normal,

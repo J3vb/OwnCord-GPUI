@@ -408,8 +408,7 @@ impl ConnectView {
 
     /// A server that was not trusted may be so now: its row asks again.
     fn check_untrusted(&mut self, cx: &mut Context<Self>) {
-        let servers = self.servers.iter();
-        let untrusted: Vec<_> = servers
+        let untrusted: Vec<_> = (self.listed().iter())
             .filter(|s| self.health.get(&s.key) == Some(&ServerHealth::Untrusted))
             .map(|s| (s.key.clone(), s.address.clone()))
             .collect();
@@ -818,6 +817,10 @@ impl ConnectView {
         self.server_gone(key, window, cx);
         self.backend.forget_server(key, cx);
         self.servers = self.backend.saved_servers();
+        if self.servers.is_empty() {
+            // Its row is there again.
+            self.check_one(self.local.key.clone(), self.local.address.clone(), cx);
+        }
         if self.selected.as_deref() == Some(key) {
             self.selected = None;
         }
@@ -1056,7 +1059,7 @@ impl ConnectView {
 
     /// Submits the sign-in form (Enter in a field, or the button).
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sign_in_blocked() {
+        if self.sign_in_blocked() || self.greeting.is_some() {
             return;
         }
         let host = self.host.value(cx);
@@ -1110,6 +1113,9 @@ impl ConnectView {
 
     fn submit_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.code_wait = None;
+        if self.greeting.is_some() {
+            return;
+        }
         let code = self.code.value(cx);
         let sent = normalized_code(&code).unwrap_or_default();
         if !self.flow.submit_totp(&code) {
@@ -1259,11 +1265,12 @@ impl ConnectView {
             });
             match result {
                 Some(Ok(BackendStep::Connected(info))) => {
+                    // A newer sign-in keeps the screen.
                     let greets = this.read_with(cx, |v, _| v.greeting.is_some());
+                    let free = !greets.unwrap_or(false);
                     cx.update(|cx| {
-                        let place = take_in(info, &models, &backend.saved_servers(), cx);
-                        // A newer sign-in keeps the screen.
-                        if let Some(place) = place.filter(|_| !greets.unwrap_or(false)) {
+                        let place = take_in(info, free, &models, &backend.saved_servers(), cx);
+                        if let Some(place) = place {
                             place.open(&models, cx);
                         }
                     });
@@ -1284,6 +1291,7 @@ impl ConnectView {
         cx: &mut Context<Self>,
     ) {
         self.step = None;
+        let step = self.flow.stage().clone();
         let next = self.flow.finish(result);
         // A code is used once: back on the form, the field starts empty.
         if !matches!(self.flow.stage(), Stage::Totp | Stage::Verifying) {
@@ -1295,7 +1303,7 @@ impl ConnectView {
                 self.run(task, window, cx);
             }
             Next::RetryAfter(wait) => self.retry_after(wait, window, cx),
-            Next::Connected(info) => self.connected(info, window, cx),
+            Next::Connected(info) => self.connected(info, step, window, cx),
             Next::Phone(step) => self.phone_step(step, window, cx),
             Next::Open(key) => {
                 self.dialog = None;
@@ -1542,7 +1550,7 @@ impl ConnectView {
             IconName::EllipsisVertical,
             Text::new(Key::ServersMenu),
         )
-        .disabled(self.flow.is_busy())
+        .disabled(self.is_busy())
         .with_menu(auto.into_iter().chain([edit, remove.danger()]).collect())
     }
 
@@ -1555,7 +1563,7 @@ impl ConnectView {
                 let (later, now) = (me.clone(), me.clone());
                 Some(import_card::offer(
                     &self.import_offer,
-                    self.flow.is_busy() || self.importing,
+                    self.is_busy() || self.importing,
                     move |_, cx| {
                         later.update(cx, |v, cx| v.decline_import(cx)).ok();
                     },
@@ -1578,7 +1586,7 @@ impl ConnectView {
     /// The link that brings the offer back.
     fn import_link(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let hidden = self.import_card == ImportCard::Hidden && !self.import_offer.is_empty();
-        (hidden && !self.flow.is_busy()).then(|| {
+        (hidden && !self.is_busy()).then(|| {
             let me = cx.entity().downgrade();
             let open = move |_: &mut Window, cx: &mut App| {
                 me.update(cx, |v, cx| v.open_import(cx)).ok();
@@ -1594,7 +1602,7 @@ impl ConnectView {
             ButtonKind::Secondary,
             Text::new(Key::ServersAdd),
         )
-        .disabled(self.flow.is_busy())
+        .disabled(self.is_busy())
         .on_click(move |window, cx| {
             me.update(cx, |v, cx| v.open_add_server(window, cx)).ok();
         })
@@ -1608,13 +1616,13 @@ impl ConnectView {
         } else {
             space.s3
         };
-        let label = match self.flow.stage() {
+        let label = match self.stage() {
             _ if self.flow.is_retrying() => Key::ServerBusyRetrying,
             Stage::SigningIn | Stage::Trusting => Key::SigningIn,
             Stage::SigningOut => Key::SigningOut,
             _ => Key::SignInTitle,
         };
-        let busy = self.flow.is_busy();
+        let busy = self.is_busy();
         let part = |id: &'static str, el: gpui::Div| self.reveal.part(id, el, cx);
         let host = self.field(Key::HostLabel, self.host.render("host".into()), cx);
         let username = self.username.render("username".into());
@@ -1688,7 +1696,7 @@ impl ConnectView {
         // Beside the server table they start where the fields do.
         let beside = room == Room::Wide;
         let t = Theme::of(cx);
-        let off = self.flow.is_busy() || self.sign_in_blocked();
+        let off = self.is_busy() || self.sign_in_blocked();
         let link = |id: &'static str, key: Key| {
             let el = div().id(id);
             let el = if off {
@@ -1900,7 +1908,7 @@ impl ConnectView {
 
     fn totp_form(&self, cx: &Context<Self>) -> AnyElement {
         let t = Theme::of(cx);
-        let busy = self.flow.stage() == &Stage::Verifying;
+        let busy = self.stage() == &Stage::Verifying;
         let label = if busy {
             Key::TotpVerifying
         } else {
@@ -2134,12 +2142,12 @@ impl Render for ConnectView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let room = Room::of(window);
-        let content = match self.flow.stage() {
+        let content = match self.stage() {
             Stage::Totp | Stage::Verifying => self.totp_form(cx),
             _ if let Some(qr) = &self.qr => qr.clone().into_any_element(),
             _ => self.sign_in_form(room, cx),
         };
-        let page = if let Some(greeting) = &self.greeting {
+        let page = if let Some(greeting) = self.greeting.as_ref().filter(|g| g.up) {
             self.greeting_page(greeting, cx)
         } else if room == Room::Wide {
             self.wide_page(content, window, cx)

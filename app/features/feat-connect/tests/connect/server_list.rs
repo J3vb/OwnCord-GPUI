@@ -207,3 +207,42 @@ fn the_row_of_this_computer_goes_once_a_server_is_saved(cx: &mut TestAppContext)
     assert!(vcx.debug_bounds("server-lab").is_some());
     assert!(vcx.debug_bounds("server-localhost:8443").is_none());
 }
+
+/// The row asks again once its certificate is trusted, and when it is back
+/// because the last saved server was removed.
+#[gpui::test]
+fn the_row_of_this_computer_asks_again(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.health
+        .borrow_mut()
+        .insert(LOCAL.into(), ServerHealth::Untrusted);
+    fake.replies.borrow_mut().extend([
+        Ok(BackendStep::Certificate(CertPrompt {
+            host: LOCAL.into(),
+            fingerprint: "AA:BB".into(),
+            previous: None,
+        })),
+        Err(FailureKind::Server.into()),
+    ]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    let line = |vcx: &mut VisualTestContext| vcx.read_entity(&view, |v, _| v.health_line(LOCAL));
+    let before = line(&mut vcx);
+    assert!(before.is_some());
+    sign_in_by_keyboard(&mut vcx);
+    fake.health.borrow_mut().insert(LOCAL.into(), UP);
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.trust_certificate(w, cx)));
+    vcx.run_until_parked();
+    assert_ne!(line(&mut vcx), before);
+
+    let fake = Rc::new(Fake::default());
+    fake.health.borrow_mut().insert(LOCAL.into(), UP);
+    fake.servers.borrow_mut().push(saved("home", "Home", ""));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    let line = |vcx: &mut VisualTestContext| vcx.read_entity(&view, |v, _| v.health_line(LOCAL));
+    assert_eq!(line(&mut vcx), None);
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.remove_server("home", w, cx)));
+    vcx.run_until_parked();
+    assert!(line(&mut vcx).is_some());
+}

@@ -9,6 +9,7 @@
 //! a different meaning; add a new key (and a migration if old values move).
 
 mod keys;
+mod logs;
 mod shared;
 mod unlisted;
 
@@ -538,7 +539,7 @@ fn device(key: &'static str, keywords: &'static [&'static str]) -> SettingDef {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{App, Appearance, Logs, Notifications, TextImages, Voice};
+    use SettingGroup::{App, Appearance, Notifications, TextImages, Voice};
     use SettingKind::{Bool, Choice, Color, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -1017,42 +1018,6 @@ pub fn all() -> &'static [SettingDef] {
             ),
             sound(SOUND_CONNECTION, true, &["voice", "call"]),
             def(
-                LOG_MIN_LEVEL,
-                Logs,
-                Choice(&["debug", "info", "warn", "error"]),
-                text("info"),
-                &["debug", "verbose", "troubleshoot"],
-            ),
-            def(
-                LOG_SHOW,
-                Logs,
-                Choice(&["all", "info", "warn", "error"]),
-                text("all"),
-                &["filter", "errors", "warnings"],
-            ),
-            def(
-                EVENT_LOG,
-                Logs,
-                Bool,
-                SettingValue::Bool(true),
-                &["diagnostics", "record", "history"],
-            ),
-            def(
-                SHARE_TEST,
-                Logs,
-                Choice(&[
-                    "legacy",
-                    "detail-resolution",
-                    "detail-balanced",
-                    "detail-framerate",
-                    "motion-resolution",
-                    "motion-balanced",
-                    "motion-framerate",
-                ]),
-                text("legacy"),
-                &["stream", "sharing", "degradation"],
-            ),
-            def(
                 CLOSE_TO_TRAY,
                 App,
                 Bool,
@@ -1104,6 +1069,7 @@ pub fn all() -> &'static [SettingDef] {
         ];
         all.extend(keys::keys());
         all.extend(shared::shared());
+        all.extend(logs::logs());
         all.extend(unlisted::unlisted());
         all
     })

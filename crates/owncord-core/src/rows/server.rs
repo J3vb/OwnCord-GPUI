@@ -14,12 +14,10 @@ const WELCOME_LIMITS: PlainTextLimits = PlainTextLimits {
 /// The text a new server has; it says nothing.
 const DEFAULT_WELCOME: &str = "Welcome!";
 
-/// The server's welcome message (`motd`); `None` when the server's owner
-/// wrote none.
+/// The server's welcome message (`motd`); `None` when it is empty.
 pub(crate) fn welcome(motd: Option<&str>) -> Option<Arc<str>> {
     let text = sanitize_plain(motd?.trim(), WELCOME_LIMITS);
-    let said = !is_blank(&text) && text != DEFAULT_WELCOME;
-    said.then(|| Arc::from(&*text))
+    (!is_blank(&text)).then(|| Arc::from(&*text))
 }
 
 /// A custom emoji of the server. Whether it is animated is not on the wire:
@@ -109,11 +107,17 @@ pub struct ServerPolicies {
     /// When the viewer's new-member wait ends, Unix ms on this device's
     /// clock; `None` when there is none.
     pub new_member_wait_until_ms: Option<i64>,
-    /// The welcome message the server's owner wrote (`motd`).
+    /// The server's welcome message (`motd`), also the one a new server has.
     pub welcome: Option<Arc<str>>,
 }
 
 impl ServerPolicies {
+    /// The welcome message, if the server's owner wrote one.
+    #[must_use]
+    pub fn own_welcome(&self) -> Option<&Arc<str>> {
+        (self.welcome.as_ref()).filter(|text| &***text != DEFAULT_WELCOME)
+    }
+
     /// Whether the server shows what a member plays: its switch, or `ready`
     /// for a server that states none.
     #[must_use]
@@ -166,11 +170,20 @@ mod tests {
 
     #[test]
     fn a_welcome_message_is_what_the_owner_wrote() {
-        let said = |motd: &str| welcome(Some(motd)).map(|t| t.to_string());
-        assert_eq!(welcome(None), None);
+        let own = |motd: Option<&str>| {
+            let policies = ServerPolicies {
+                welcome: welcome(motd),
+                ..ServerPolicies::default()
+            };
+            policies.own_welcome().map(ToString::to_string)
+        };
+        let said = |motd: &str| own(Some(motd));
+        assert_eq!(own(None), None);
         for nothing in ["", " \n ", "Welcome!", " Welcome! ", "\u{200b}"] {
             assert_eq!(said(nothing), None, "{nothing:?}");
         }
+        assert_eq!(welcome(Some(" Welcome! ")).as_deref(), Some("Welcome!"));
+        assert_eq!(welcome(Some(" \n ")), None);
         assert_eq!(said("One\r\nTwo\u{202e}"), Some("One\nTwo".into()));
         assert_eq!(said(&"a".repeat(900)).unwrap().chars().count(), 500);
     }
