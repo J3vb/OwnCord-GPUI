@@ -2,7 +2,7 @@
 //! messages with a changed thread chip are measured again, and a thread that
 //! was waited for opens.
 
-use gpui::{Context, Entity, Subscription};
+use gpui::{Context, Entity, Subscription, Window};
 use owncord_client::types::WindowKey;
 use owncord_viewmodel::Revision;
 use owncord_viewmodel::ThreadList;
@@ -12,17 +12,22 @@ use super::ServerShell;
 impl ServerShell {
     pub(super) fn follow_threads(
         threads: &Entity<ThreadList>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Subscription {
         let mut seen = Revision::default();
-        cx.observe(threads, move |this, threads, cx| {
+        cx.observe_in(threads, window, move |this, threads, window, cx| {
             this.remeasure_thread_starters(seen, cx);
             if let Some(session) = this.session(cx) {
                 seen = threads.read(cx).rev(session);
             }
             this.remeasure_on_new_names(cx);
             this.open_pending_thread(cx);
+            let searching = this.pending_hit.is_some() && this.search.is_focused(window, cx);
             this.open_pending_hit(cx);
+            if searching {
+                Self::keep_searching(window, cx);
+            }
         })
     }
 

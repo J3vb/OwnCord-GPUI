@@ -136,6 +136,33 @@ fn a_half_typed_edit_outlives_a_closed_window(cx: &mut TestAppContext) {
     assert!(text.unwrap().ends_with(" again"));
 }
 
+/// The same for an edit that was sent, when the server refuses it with no
+/// window left to show it in.
+#[gpui::test]
+fn a_refused_edit_outlives_a_closed_window(cx: &mut TestAppContext) {
+    let size = size(px(1280.), px(720.));
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size);
+    sent.thread_outcome
+        .set(Some(owncord_client::types::ActionOutcome::Refused(None)));
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_input(" again");
+    vcx.update(|w, cx| {
+        shell.update(cx, |s, cx| s.save_edit(w, cx));
+        w.remove_window();
+    });
+    drop(shell);
+    vcx.run_until_parked();
+
+    let (shell, mut vcx) = reopen(cx, &models, size);
+    assert_eq!(toast_texts(&mut vcx), ["Couldn't edit the message"]);
+    vcx.simulate_keystrokes("up");
+    vcx.run_until_parked();
+    let text = vcx.read_entity(&shell, |s, cx| {
+        s.edit_field().map(|f| f.value(cx).to_string())
+    });
+    assert!(text.unwrap().ends_with(" again"));
+}
+
 /// The thread's first message acts on a click as the rows do.
 #[gpui::test]
 fn a_link_in_the_thread_starter_opens(cx: &mut TestAppContext) {

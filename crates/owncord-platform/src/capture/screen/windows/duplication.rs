@@ -73,12 +73,21 @@ struct Taken {
     duplication: Option<IDXGIOutputDuplication>,
 }
 
+/// The pictures of the screen. A turned screen is refused: its pictures come
+/// lying down.
 fn duplicate(
     output: &IDXGIOutput1,
     device: &ID3D11Device,
 ) -> windows::core::Result<IDXGIOutputDuplication> {
     // SAFETY: a plain call on live interfaces of one card.
-    unsafe { output.DuplicateOutput(device) }
+    let duplication = unsafe { output.DuplicateOutput(device) }?;
+    // SAFETY: only writes the description it returns.
+    let turned = unsafe { duplication.GetDesc() }.Rotation;
+    if [DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED].contains(&turned) {
+        Ok(duplication)
+    } else {
+        Err(DXGI_ERROR_UNSUPPORTED.into())
+    }
 }
 
 impl Duplication {
@@ -98,11 +107,6 @@ impl Duplication {
         })?;
         // SAFETY: only writes the description it returns.
         let about = unsafe { duplication.GetDesc() };
-        // A turned screen comes lying down.
-        if ![DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED].contains(&about.Rotation)
-        {
-            return Err(ScreenProblem::Unsupported);
-        }
         let shared = Arc::new(Shared {
             newest: Mutex::new(None),
             stop: AtomicBool::new(false),

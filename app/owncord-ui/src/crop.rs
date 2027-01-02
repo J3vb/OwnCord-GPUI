@@ -5,13 +5,14 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, DispatchPhase, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollEvent, Styled as _,
-    StyledImage as _, Window, canvas, div, img, px, rgba,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, ParentElement as _, Pixels, Point,
+    Render, RenderImage, ScrollEvent, Styled as _, StyledImage as _, Window, canvas, div, img, px,
+    rgba,
 };
 use owncord_client::images::Part;
 
+use crate::drag::{DragStep, follow_drag};
 use crate::kit::{IconName, SliderField, icon};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
@@ -230,30 +231,21 @@ impl CropView {
 
     /// Follows the pointer over the whole window while it drags.
     fn follow_drag(cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (moved, released) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let me = cx.entity();
         canvas(
             |_, _, _| {},
-            move |_, (), window, _| {
-                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture {
-                        return;
-                    }
-                    let held = ev.pressed_button == Some(MouseButton::Left);
-                    drop(moved.update(cx, |this, cx| {
-                        if let Some(from) = this.drag.take().filter(|_| held) {
-                            this.drag = Some(ev.position);
-                            let by = ev.position - from;
+            move |_, (), window, cx| {
+                me.update(cx, |_, cx| {
+                    follow_drag(window, cx, |this: &mut Self, step, _, cx| {
+                        let from = this.drag.take();
+                        if let (DragStep::To(at), Some(from)) = (step, from) {
+                            this.drag = Some(at);
+                            let by = at - from;
                             this.move_by((f32::from(by.x), f32::from(by.y)), cx);
-                        }
-                    }));
-                });
-                window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
-                        drop(released.update(cx, |this, cx| {
-                            this.drag = None;
+                        } else {
                             cx.notify();
-                        }));
-                    }
+                        }
+                    });
                 });
             },
         )

@@ -179,6 +179,7 @@ pub(super) fn keys(cx: &App) -> gpui::Div {
             .text_color(t.colors.text_muted)
     };
     div()
+        .debug_selector(|| "call-card-keys".into())
         .px(px(12.))
         .pb(px(6.))
         .h(px(30.))

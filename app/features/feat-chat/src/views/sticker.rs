@@ -34,9 +34,10 @@ pub(crate) fn body(
     let side = (SIDE * window.scale_factor()).ceil().clamp(1., 4096.) as u32;
     let colors = Theme::of(cx).colors;
     let place = div().size(px(SIDE)).mt(px(2.));
-    let playable = Pictures::animation(session, ImageSource::sticker(id), (side, side), cx);
+    let source = ImageSource::sticker(id);
+    let playable = Pictures::animation(session, source.clone(), (side, side), cx);
     let gif = gif::player(playable, owner, gif::Place::Sticker, window, cx);
-    let shown = match Pictures::sticker(session, id, side, cx) {
+    let shown = match Pictures::get(session, source.clone(), (side, side), cx) {
         // Learned after the row was laid out: the line stays in the box
         // reserved for the image, so the list keeps the row's height.
         ImageState::Failed(ImageFailure::Missing) => {
@@ -49,7 +50,7 @@ pub(crate) fn body(
             return unavailable(
                 place,
                 ElementId::NamedInteger("retry-sticker".into(), row as u64),
-                move |cx| Pictures::retry_sticker(session, id, side, cx),
+                move |cx| Pictures::retry(session, source.clone(), (side, side), cx),
                 cx,
             );
         }

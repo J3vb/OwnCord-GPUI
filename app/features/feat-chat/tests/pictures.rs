@@ -96,7 +96,9 @@ fn start(cx: &mut TestAppContext) -> Arc<Server> {
 }
 
 fn get(cx: &mut TestAppContext) -> ImageState<Arc<gpui::RenderImage>> {
-    cx.update(|cx: &mut App| Pictures::attachment(session(), "a1", false, (8, 8), cx))
+    cx.update(|cx: &mut App| {
+        Pictures::get(session(), ImageSource::attachment("a1", false), (8, 8), cx)
+    })
 }
 
 /// Waits (in real time: the store runs on tokio) until the picture leaves
@@ -166,7 +168,12 @@ struct Shows(&'static str);
 
 impl Render for Shows {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = Pictures::attachment(session(), self.0, false, (8, 8), cx);
+        let _ = Pictures::get(
+            session(),
+            ImageSource::attachment(self.0, false),
+            (8, 8),
+            cx,
+        );
         div()
     }
 }
@@ -249,7 +256,7 @@ fn pictures_leave_the_memory_while_the_app_has_no_main_window(cx: &mut TestAppCo
     cx.add_window(|_, _| Shows("a1"));
     assert!(matches!(settled(cx), ImageState::Ready(_)));
     let load = |cx: &mut TestAppContext| {
-        cx.update(|cx| Pictures::attachment(session(), "b1", false, (8, 8), cx))
+        cx.update(|cx| Pictures::get(session(), ImageSource::attachment("b1", false), (8, 8), cx))
     };
     assert!(soon(cx, |cx| matches!(load(cx), ImageState::Ready(_))));
 
@@ -278,7 +285,7 @@ fn retry_loads_again_and_an_ended_session_keeps_nothing(cx: &mut TestAppContext)
     server.down.store(true, Ordering::SeqCst);
     assert!(matches!(settled(cx), ImageState::Failed(_)));
     server.down.store(false, Ordering::SeqCst);
-    cx.update(|cx| Pictures::retry(session(), "a1", false, (8, 8), cx));
+    cx.update(|cx| Pictures::retry(session(), ImageSource::attachment("a1", false), (8, 8), cx));
     assert!(matches!(settled(cx), ImageState::Ready(_)));
 
     let end = cx.update(|cx| Pictures::session_ender(cx));
@@ -304,7 +311,9 @@ fn an_image_from_another_site_loads_and_ends_with_its_session(cx: &mut TestAppCo
     let server = start(cx);
     let url = "https://i.example.net/cat.png";
     let get = |cx: &mut TestAppContext| {
-        cx.update(|cx: &mut App| Pictures::external(session(), url, 840, 640, cx))
+        cx.update(|cx: &mut App| {
+            Pictures::get(session(), ImageSource::external(url), (840, 640), cx)
+        })
     };
     let mut state = get(cx);
     for _ in 0..500 {

@@ -307,6 +307,27 @@ fn a_timeout_is_told_when_it_starts(cx: &mut TestAppContext) {
     assert!(last.starts_with("You're timed out until "), "{last}");
 }
 
+/// A server that goes by its address is not named while streaming.
+#[gpui::test]
+fn a_timeout_covers_the_address_while_streaming(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    let models = s.models.clone();
+    s.vcx.update(|_, cx| {
+        owncord_ui::streamer::set(true, cx);
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, _| {
+            s.signed_in("club.example", "club.example", session(2));
+        });
+    });
+    s.two.history_is("");
+    s.changed(2, 1);
+    s.two.history_is(timeout(3, "2099-01-02 15:30:00", ""));
+    s.changed(2, 2);
+    let told = s.toasts();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("You're timed out on •••••••• until "));
+}
+
 /// Edge case: the timeout ran before the app read anything, or it is over by
 /// the time the app hears of it.
 #[gpui::test]

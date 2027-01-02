@@ -215,7 +215,9 @@ impl ForumPages {
             self.open = Reach::default();
             self.archived = Reach::default();
         }
-        let more = page.has_more && !page.next_before.is_empty();
+        // A cursor that stands still would ask for ever.
+        let stands = query.before.as_ref() == Some(&page.next_before);
+        let more = page.has_more && !page.next_before.is_empty() && !stands;
         let last =
             (page.threads.last()).map(|t| PostRank::of(&ThreadRow::from_wire(t, None), self.sort));
         let reach = if archived {

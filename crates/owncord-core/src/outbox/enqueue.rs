@@ -141,6 +141,7 @@ impl Outbox {
             request: None,
             written_at: None,
             resends: 0,
+            reminted: false,
             sent: false,
             owed: false,
             queued: false,

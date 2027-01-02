@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use owncord_core::{MessageKey, SessionCommand, VisiblePanes, WallClock as _, WindowKey};
-use owncord_proto::{ClientMessageId, SessionId};
+use owncord_core::{MessageKey, ReplyTo, SessionCommand, VisiblePanes, WallClock as _, WindowKey};
+use owncord_proto::{ClientMessageId, MessageId, SessionId};
 use owncord_testserver::MemConnector;
 use serde_json::json;
 use tokio::time::Instant;
@@ -78,11 +78,14 @@ async fn a_channel_that_opened_without_history_is_read_again() {
 }
 
 /// The PC clock was an hour behind and is set right while connected: ids stay
-/// on the server's time, and a message refused meanwhile can be sent again.
+/// on the server's time, and a reply refused meanwhile can be sent again, still
+/// as a reply.
 #[tokio::test(start_paused = true)]
 async fn a_clock_set_right_while_connected_keeps_ids_on_the_servers_time() {
     const HOUR: u64 = 3_600_000;
-    let mut h = Harness::mem(server());
+    let server = server();
+    let parent = server.post(1, 2, "before");
+    let mut h = Harness::mem(server);
     let started = Instant::now();
     h.server.script(|s| {
         s.ready_patches
@@ -105,7 +108,13 @@ async fn a_clock_set_right_while_connected_keeps_ids_on_the_servers_time() {
     };
 
     h.clock.jump(HOUR);
-    h.handle.send_message(ch(1), "early".to_owned()).unwrap();
+    let to = ReplyTo {
+        id: MessageId::new(parent).unwrap(),
+        ping: true,
+    };
+    h.handle
+        .send_reply(ch(1), "early".to_owned(), Some(to))
+        .unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
     let refused = sent(&h, 1);
     assert!(near(refused, HOUR), "the client cannot know yet");
@@ -123,6 +132,11 @@ async fn a_clock_set_right_while_connected_keeps_ids_on_the_servers_time() {
         .command(SessionCommand::Retry { id: again, reply })
         .unwrap();
     retried.await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    sent(&h, 2);
+    let retry = &h.server.client_frames("chat_send")[1]["payload"];
+    assert_eq!(retry["reply_to"].as_i64(), Some(parent));
+    assert_eq!(retry["reply_ping"].as_bool(), Some(true));
     h.handle.send_message(ch(1), "late".to_owned()).unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(near(sent(&h, 3), 0));

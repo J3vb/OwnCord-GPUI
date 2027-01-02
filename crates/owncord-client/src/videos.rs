@@ -108,6 +108,16 @@ impl Colors {
             full,
         })
     }
+
+    /// These, with what they leave unknown taken from `file`.
+    fn or_from(self, file: Self) -> Self {
+        let known = |own: u8, other: u8| if own == 2 { other } else { own };
+        Self {
+            matrix: known(self.matrix, file.matrix),
+            transfer: known(self.transfer, file.transfer),
+            full: self.full,
+        }
+    }
 }
 
 /// How the camera was held.

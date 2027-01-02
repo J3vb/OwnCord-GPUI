@@ -21,7 +21,7 @@ use owncord_viewmodel::{CallGrid, StreamEnded, TileKey, ViewModels};
 use super::dm_tiles_shown;
 use super::dock::DOCK;
 use super::full_screen::Full;
-use super::surface::{Shape, Surface, open_source};
+use super::surface::{Shape, Surface, open_source, tell_shape};
 use super::tile::tile_id;
 use super::watching::say_ended;
 use crate::actions::CallActions;
@@ -35,6 +35,24 @@ use crate::{Own, above_buttons};
 
 /// How long a tile's buttons stay without a move of the pointer (UI-70).
 pub const CONTROLS_IDLE: Duration = Duration::from_millis(2500);
+
+/// Runs `rest` once the pointer has not moved for [`CONTROLS_IDLE`]; while
+/// something is dragged, such as a volume, it waits on. A move drops the task
+/// and starts another.
+pub(crate) fn when_idle<V: 'static>(
+    cx: &mut Context<V>,
+    rest: impl FnOnce(&mut V, &mut Context<V>) + 'static,
+) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(CONTROLS_IDLE).await;
+            if !cx.update(|cx| cx.has_active_drag()) {
+                break;
+            }
+        }
+        this.update(cx, rest).ok();
+    })
+}
 
 /// The tile the pointer is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,7 +235,8 @@ impl CallView {
                 });
                 let subs = [
                     cx.subscribe(&surface, move |this, _, shape: &Shape, cx| {
-                        this.shape(source, *shape, cx);
+                        let grid = this.models.read(cx).call_grid.clone();
+                        tell_shape(&grid, source, *shape, cx);
                     }),
                     // Its first picture, and a refusal, change the tile.
                     cx.observe(&surface, |_, _, cx| cx.notify()),
@@ -261,15 +280,6 @@ impl CallView {
         cx.notify();
     }
 
-    fn shape(&self, source: VideoSource, shape: Shape, cx: &mut App) {
-        let grid = self.models.read(cx).call_grid.clone();
-        grid.update(cx, |g, cx| {
-            if g.set_shape(source, shape.0, shape.1) {
-                cx.notify();
-            }
-        });
-    }
-
     /// The surface of `source`, while it plays.
     pub fn surface(&self, source: VideoSource) -> Option<&Entity<Surface>> {
         self.surfaces.get(&source).map(|s| &s.0)
@@ -291,18 +301,11 @@ impl CallView {
         if std::mem::replace(&mut self.pointer, now) != now {
             cx.notify();
         }
-        self.idle = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(CONTROLS_IDLE).await;
-            this.update(cx, |this, cx| {
-                match this.pointer {
-                    // The volume is being moved.
-                    Some(p) if cx.has_active_drag() => this.pointer_moved(p.on, cx),
-                    Some(ref mut p) => p.idle = true,
-                    None => {}
-                }
+        self.idle = Some(when_idle(cx, |this, cx| {
+            if let Some(p) = &mut this.pointer {
+                p.idle = true;
                 cx.notify();
-            })
-            .ok();
+            }
         }));
     }
 

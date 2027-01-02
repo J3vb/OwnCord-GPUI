@@ -25,7 +25,8 @@ use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
 use owncord_ui::play_on_hover;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
-    ButtonKind, ConfirmDialog, Key, RowFocus, Text, Theme, Toast, ToastKind, opens_person, streamer,
+    ButtonKind, ConfirmDialog, Key, Question, RowFocus, Text, Theme, Toast, ToastKind,
+    opens_person, streamer,
 };
 use owncord_viewmodel::ViewModels;
 
@@ -359,40 +360,10 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = self.owner_view(channel, user, cx) else {
-            return;
-        };
-        let name = view
-            .members
-            .iter()
-            .find(|m| m.user == user)
-            .map(|m| m.name.clone())
-            .unwrap_or_default();
-        let shell = cx.entity().downgrade();
-        let dialog = ConfirmDialog::ask(
-            &self.overlay,
-            "group-remove",
-            questions::remove_from_group(name, view.title.clone()),
-            ButtonKind::Danger,
-            move |_, cx| {
-                drop(shell.update(cx, |s, cx| {
-                    s.owner_send(
-                        channel,
-                        user,
-                        |channel, user| DmAction::RemoveMember { channel, user },
-                        cx,
-                    );
-                }));
-            },
-            window,
-            cx,
-        );
-        self.group.guard = Some(Guard {
-            session: view.session,
-            channel,
-            target: Some(user),
-            dialog: dialog.entity_id(),
-        });
+        let question = |name, group| questions::remove_from_group(name, group);
+        let action = |channel, user| DmAction::RemoveMember { channel, user };
+        let look = ("group-remove", ButtonKind::Danger);
+        self.ask_as_owner((channel, user), question, look, action, window, cx);
     }
 
     /// Asks before handing the group `channel` to `user`.
@@ -403,30 +374,37 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let question = |name, _| questions::make_owner(name);
+        let action = |channel, user| DmAction::TransferOwner { channel, user };
+        let look = ("group-owner", ButtonKind::Primary);
+        self.ask_as_owner((channel, user), question, look, action, window, cx);
+    }
+
+    /// Asks the `question` about a member and their group, and sends the
+    /// `action` on a yes. The question closes when the group changes so that
+    /// it no longer holds ([`Guard`]).
+    fn ask_as_owner(
+        &mut self,
+        (channel, user): (ChannelId, UserId),
+        question: impl FnOnce(SharedString, SharedString) -> Question,
+        (selector, button): (&'static str, ButtonKind),
+        action: fn(ChannelId, UserId) -> DmAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(view) = self.owner_view(channel, user, cx) else {
             return;
         };
-        let name = view
-            .members
-            .iter()
-            .find(|m| m.user == user)
-            .map(|m| m.name.clone())
-            .unwrap_or_default();
+        let member = view.members.iter().find(|m| m.user == user);
+        let name = member.map(|m| m.name.clone()).unwrap_or_default();
         let shell = cx.entity().downgrade();
         let dialog = ConfirmDialog::ask(
             &self.overlay,
-            "group-owner",
-            questions::make_owner(name),
-            ButtonKind::Primary,
+            selector,
+            question(name, view.title.clone()),
+            button,
             move |_, cx| {
-                drop(shell.update(cx, |s, cx| {
-                    s.owner_send(
-                        channel,
-                        user,
-                        |channel, user| DmAction::TransferOwner { channel, user },
-                        cx,
-                    );
-                }));
+                drop(shell.update(cx, |s, cx| s.owner_send(channel, user, action, cx)));
             },
             window,
             cx,

@@ -29,7 +29,7 @@ use gpui::{
     relative,
 };
 
-use crate::kit::{Button, ButtonKind, IconName};
+use crate::kit::{Button, ButtonKind, IconName, icon};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
 use marks::{Marks, place};
@@ -73,6 +73,7 @@ pub struct Toast {
     kind: ToastKind,
     message: SharedString,
     detail: Option<SharedString>,
+    icon: Option<IconName>,
     actions: Vec<(SharedString, Run)>,
     duration: Option<Duration>,
     closable: bool,
@@ -88,6 +89,7 @@ impl Toast {
             kind,
             message: message.resolve(),
             detail: None,
+            icon: None,
             actions: Vec::new(),
             duration: (kind != ToastKind::Error).then_some(DEFAULT_DURATION),
             closable: false,
@@ -95,9 +97,15 @@ impl Toast {
         }
     }
 
-    /// A second, quieter line.
-    pub fn detail(mut self, detail: Text) -> Self {
-        self.detail = Some(detail.resolve());
+    /// A second, quieter line, already put into words.
+    pub fn detail(mut self, detail: SharedString) -> Self {
+        self.detail = Some(detail);
+        self
+    }
+
+    /// A sign before the message.
+    pub fn icon(mut self, name: IconName) -> Self {
+        self.icon = Some(name);
         self
     }
 
@@ -194,6 +202,8 @@ pub struct Shown {
     pub kind: ToastKind,
     /// Its message.
     pub message: String,
+    /// Its second line.
+    pub detail: Option<SharedString>,
     /// How many identical toasts it stands for.
     pub count: u32,
 }
@@ -293,6 +303,7 @@ impl Toasts {
             .map(|e| Shown {
                 kind: e.toast.kind,
                 message: e.toast.message.to_string(),
+                detail: e.toast.detail.clone(),
                 count: e.count,
             })
             .collect()
@@ -575,6 +586,7 @@ impl Toasts {
             .border_r_1()
             .border_b_1()
             .border_color(line)
+            .children((e.toast.icon).map(|name| icon(name).size(px(20.)).text_color(c.accent_text)))
             .child(text)
             .children(count)
             .children(actions)

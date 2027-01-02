@@ -32,7 +32,7 @@ use owncord_client::account::{
 use owncord_client::types::{ExposeSecret as _, SecretString, SessionId};
 use owncord_client::username_input::check_new_username;
 use owncord_ui::qr::QrCode;
-use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
+use owncord_ui::{FieldEvent, Key, Text, TextField, Toast, ToastKind, UserText};
 use owncord_viewmodel::ViewModels;
 
 use self::add_phone::{AddPhoneApi, AddPhoneForm};
@@ -1093,7 +1093,7 @@ impl AccountPage {
                 Err(AccountError::NotFound) => {}
                 Err(_) => {
                     put_back(&mut this.devices, gone, |a, b| a.id == b.id);
-                    this.problem = Some(Key::AccountSignedInEndFailed);
+                    this.not_ended(Key::AccountSignedInEndFailed, cx);
                 }
             },
             window,
@@ -1116,7 +1116,7 @@ impl AccountPage {
                 Err(AccountError::NotFound) => {}
                 Err(_) => {
                     put_back(&mut this.tokens, gone, |a, b| a.id == b.id);
-                    this.problem = Some(Key::AccountTokensRevokeFailed);
+                    this.not_ended(Key::AccountTokensRevokeFailed, cx);
                 }
             },
             window,
@@ -1124,6 +1124,16 @@ impl AccountPage {
         );
         self.problem = None;
         cx.notify();
+    }
+
+    /// The server kept a row of the devices: said there, or in a notice when
+    /// something else is open by now.
+    fn not_ended(&mut self, line: Key, cx: &mut Context<Self>) {
+        if matches!(self.form, Some(Form::Devices { .. })) {
+            self.problem = Some(line);
+        } else {
+            Toast::new(ToastKind::Error, Text::new(line)).show(cx);
+        }
     }
 
     /// Copies one of the form's secrets.
