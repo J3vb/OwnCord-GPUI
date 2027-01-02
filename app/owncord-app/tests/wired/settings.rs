@@ -210,6 +210,7 @@ fn each_reset_clears_its_own(cx: &mut TestAppContext) {
     assert_eq!(profiles.external_content("s"), None);
 
     rig.cx.update(|cx| settings.open_notification_settings(cx));
+    rig.wait("the system's page", || rig.cx.opened_url().is_some());
     let opened = rig.cx.opened_url();
     assert_eq!(opened.as_deref(), Some(platform::NOTIFICATION_SETTINGS_URL));
     let shown = rig.cx.update(|cx| settings.open_log_folder(cx));

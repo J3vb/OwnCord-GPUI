@@ -174,7 +174,17 @@ impl SettingsActions for ClientSettings {
     }
 
     fn open_notification_settings(&self, cx: &mut App) {
-        cx.open_url(platform::NOTIFICATION_SETTINGS_URL);
+        // An iPhone that was not asked yet asks; its settings page has no
+        // switch for the app before that.
+        let asked = cx
+            .background_executor()
+            .spawn(async { platform::ask_for_notifications() });
+        cx.spawn(async move |cx| {
+            if !asked.await {
+                cx.update(|cx| cx.open_url(platform::NOTIFICATION_SETTINGS_URL));
+            }
+        })
+        .detach();
     }
 
     fn launch_at_login(&self, cx: &mut App) -> Task<Option<bool>> {

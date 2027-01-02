@@ -14,6 +14,7 @@ mod recorder;
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
@@ -68,6 +69,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
     let recorder = Arc::new(Recorder::default());
     let sink = Arc::clone(&recorder);
     let models = cx.update(|cx| {
+        owncord_ui::Theme::install(owncord_ui::ThemeTokens::dark(), cx);
         alerts::install(sink, cx);
         let m = fixtures::models(cx);
         fixtures::load(&m, session(1), 5, cx);
@@ -659,3 +661,41 @@ fn a_refused_custom_status_says_why(cx: &mut TestAppContext) {
 
 #[path = "alerts/places.rs"]
 mod places;
+
+/// An iPhone is asked for the right to notify once: not before the sign-in,
+/// and not again when a second server follows or the list changes.
+#[gpui::test]
+fn the_right_to_notify_is_asked_once_after_the_first_sign_in(cx: &mut TestAppContext) {
+    let asked = Arc::new(AtomicU32::new(0));
+    let models = cx.update(|cx| {
+        let (m, asked) = (fixtures::models(cx), Arc::clone(&asked));
+        let ask = move || {
+            asked.fetch_add(1, Ordering::Relaxed);
+        };
+        alerts::permission::ask_after_sign_in(&m, ask, cx);
+        m
+    });
+    let servers = cx.update(|cx| models.read(cx).servers.clone());
+    servers.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(asked.load(Ordering::Relaxed), 0, "nobody signed in yet");
+
+    for n in [1, 2] {
+        cx.update(|cx| fixtures::load(&models, session(n), 5, cx));
+        servers.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+    }
+}
+
+/// A phone shows a popup while the app is in front, for what is not open.
+#[gpui::test]
+fn a_phone_in_front_still_shows_a_popup(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.look_at(true, true, cx);
+    cx.update(|cx| owncord_ui::Theme::set_touch(true, cx));
+    rig.offer(1, chat(GENERAL, 6, FOX), cx);
+    assert!(rig.notices().is_empty(), "it is being read");
+    rig.offer(1, chat(GAMES, 7, FOX), cx);
+    assert_eq!(rig.notices().len(), 1);
+}

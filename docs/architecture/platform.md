@@ -181,7 +181,7 @@ token from the frame, or from a notification click, arrives as
 the patched GPUI (D-235); on Wayland without one, activation only asks for
 attention (G-261).
 
-## 5. Notifications (REN-8, D-31, D-40)
+## 5. Notifications (REN-8, D-31, D-40, D-723)
 
 - **Policy** in `owncord-client::notify` (D-44): a port of the current
   client's rules (`features/notifications/notifications.ts`,
@@ -234,7 +234,7 @@ attention (G-261).
      which a mention passes.
   5. Plan: Do Not Disturb silences popup, flash and chime, a mention
      included. Focused on another surface: no popup and no flash, the chime
-     may play. Then each preference gates its own signal (desktop
+     may play; on a phone the popup shows then too. Then each preference gates its own signal (desktop
      notifications, flash taskbar, the sounds switch and the mention or
      message sound). A plan with nothing to do ends here.
   6. Coalescing: within 5 s of the last alert for the same channel, a new
@@ -284,7 +284,8 @@ attention (G-261).
 - **Target**: `NoticeTarget { session, server, channel, message }`. A click
   for a session that has ended is dropped (D-29).
 - **Delivery**: `trait Notifier` (`owncord-desktop`), one adapter per OS in
-  `owncord-platform`, each with one worker and a bounded queue (`try_send`).
+  `owncord-platform`, on Linux and Windows with one worker and a bounded queue
+  (`try_send`).
   GPUI's notification API is not used (D-40).
   - Linux (`notify_linux`): `zbus` to `org.freedesktop.Notifications` over
     one session-bus connection that both sends and listens (some servers
@@ -304,9 +305,17 @@ attention (G-261).
     registers `HKCU\Software\Classes\AppUserModelId\com.owncord.native` with
     the display name, both in `main` before any window or toast and in every
     build (an unpackaged app's toasts are dropped silently without the key).
+  - iPhone (`notify/ios.rs`, D-723): `UNUserNotificationCenter`, whose calls
+    return at once, so without a worker. The notice tag is the identifier, so
+    a new notice replaces the old one; the target's link is kept in
+    `userInfo`. The delegate is set while the app starts, on the main thread:
+    later it misses the tap that started the app. Leave to notify is asked
+    once, after the first sign-in (`alerts/permission.rs`), and by the Allow
+    button of the Notifications page.
 - **Click-through**: Linux maps the clicked id to its `NoticeTarget` and
   offers `PlatformEvent::NotificationActivated`; Windows arrives as
-  `PlatformEvent::OpenLink`. Both end in the `message` link navigation of
+  `PlatformEvent::OpenLink`; an iPhone gives the link of the notice back,
+  which goes the same way. All end in the `message` link navigation of
   section 3 plus window activation.
 
 ## 6. Identity

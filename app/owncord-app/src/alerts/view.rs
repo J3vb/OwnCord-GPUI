@@ -162,6 +162,10 @@ impl AlertView for ModelView<'_> {
         self.navigator().window_focused()
     }
 
+    fn on_a_phone(&self) -> bool {
+        owncord_ui::Theme::of(self.cx).layout.touch
+    }
+
     fn main_channel(&self) -> Option<ChannelId> {
         // Not a chat hidden beside a call, which nobody reads.
         self.uncovered()?.visible_panes().main_channel

@@ -4,10 +4,14 @@
 //! The adapter only shows, replaces and withdraws plain-text notices by tag
 //! and reports which tag was clicked. What a notice says and where a click
 //! leads are decided above it (`owncord-desktop::notify`). Every call queues
-//! the work for one worker task and never blocks.
+//! the work for one worker task, or for the system itself, and never blocks.
 
 use std::sync::Arc;
 
+#[cfg(target_os = "ios")]
+mod ios;
+#[cfg(target_os = "ios")]
+pub use ios::{CenterNotifier, allowed, ask};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -44,7 +48,8 @@ pub struct OsNotice {
     /// markup.
     pub body: String,
     /// The `owncord-next://` link a click opens where the OS launches links
-    /// itself (Windows); Linux reports the click by tag instead.
+    /// itself (Windows) or gives back (an iPhone); Linux reports the click by
+    /// tag instead.
     pub launch: Option<String>,
 }
 

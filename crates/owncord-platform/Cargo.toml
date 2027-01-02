@@ -73,6 +73,8 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, features
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "CMSampleBuffer", "objc2-core-video"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSSet", "NSString", "NSValue", "objc2-core-foundation"] }
+# Notices (shell/notify/ios.rs, D-723).
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter", "bitflags", "block2"] }
 objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "UIApplication", "UIOrientation", "UIResponder", "UIScene", "UIWindowScene"] }
 
 [target.'cfg(windows)'.dependencies]

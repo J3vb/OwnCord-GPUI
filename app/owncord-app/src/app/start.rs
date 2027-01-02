@@ -351,6 +351,14 @@ pub(super) fn desktop(
             crate::desktop::tray_words::text(),
             cx,
         ));
+        #[cfg(target_os = "ios")]
+        crate::alerts::permission::ask_after_sign_in(
+            models,
+            || {
+                owncord_client::platform::ask_for_notifications();
+            },
+            cx,
+        );
     }
     let ([idle_poll, idle_voice], idle_keys) = crate::desktop::idle::start(base.client.clone(), cx);
     keep.watchers.push(idle_keys);

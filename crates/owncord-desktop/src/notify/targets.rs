@@ -41,6 +41,7 @@ impl Targets {
         all.retain(|n| &*n.target.server != server);
     }
 
+    #[cfg(any(test, not(target_os = "ios")))]
     pub(super) fn get(&self, key: &str) -> Option<NoticeTarget> {
         let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         all.iter()

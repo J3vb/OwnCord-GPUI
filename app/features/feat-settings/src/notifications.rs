@@ -56,6 +56,19 @@ const ALERTS: &[(&str, Key, Key)] = &[
     ),
 ];
 
+/// The switches a phone does not have: it has no taskbar.
+const DESKTOP_ONLY: [&str; 2] = [registry::FLASH_TASKBAR, registry::UNREAD_BADGE];
+
+/// The label and the description of an alert switch on a phone, where the
+/// notifications are not "desktop" ones.
+fn phone_words(key: &str, desktop: (Key, Key)) -> (Key, Key) {
+    if key == registry::DESKTOP_NOTIFICATIONS {
+        (Key::TabNotifications, Key::SettingsPhoneNotificationsDesc)
+    } else {
+        desktop
+    }
+}
+
 /// The levels: setting value and label, in `Level::CHOICES` order.
 const LEVELS: &[(&str, Key)] = &[
     ("all", Key::NotifyLevelAll),
@@ -71,9 +84,14 @@ pub const SEARCH_NOTES: &[Key] = &[
     Key::SettingsChannelsHeading,
     Key::SettingsMutedChannelsDesc,
     Key::SettingsChannelLevelsDesc,
+    #[cfg(not(target_os = "ios"))]
     Key::SettingsDesktopNotificationsDesc,
+    #[cfg(target_os = "ios")]
+    Key::SettingsPhoneNotificationsDesc,
+    #[cfg(not(target_os = "ios"))]
     Key::SettingsFlashTaskbarDesc,
     Key::SettingsSuppressEveryoneDesc,
+    #[cfg(not(target_os = "ios"))]
     Key::SettingsUnreadBadgeDesc,
     Key::SettingsSoundsHeading,
     Key::SettingsSoundVolumeDesc,
@@ -81,7 +99,7 @@ pub const SEARCH_NOTES: &[Key] = &[
     Key::SettingsSoundsMessagesDesc,
     Key::SettingsSoundsCallsDesc,
     Key::SettingsSoundsVoiceDesc,
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "ios")))]
     Key::SettingsPermissionUnknownDesc,
 ];
 
@@ -93,10 +111,16 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new("", Key::SettingsPermission),
     Setting::new(
         registry::DESKTOP_NOTIFICATIONS,
-        Key::SettingsDesktopNotifications,
+        if cfg!(target_os = "ios") {
+            Key::TabNotifications
+        } else {
+            Key::SettingsDesktopNotifications
+        },
     ),
+    #[cfg(not(target_os = "ios"))]
     Setting::new(registry::FLASH_TASKBAR, Key::SettingsFlashTaskbar),
     Setting::new(registry::SUPPRESS_EVERYONE, Key::SettingsSuppressEveryone),
+    #[cfg(not(target_os = "ios"))]
     Setting::new(registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
     Setting::new(registry::SOUND_VOLUME, Key::SettingsSoundVolume),
     Setting::new(registry::SOUND_STYLE, Key::SettingsSoundStyle),
@@ -236,10 +260,10 @@ impl NotificationsPage {
         }));
     }
 
-    /// What the system says about our notifications. Windows says it after a
-    /// moment, the other systems never do.
+    /// What the system says about our notifications. Windows and an iPhone
+    /// say it after a moment, the other systems never do.
     fn permission(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.allowed.is_none() && cfg!(windows) {
+        if self.allowed.is_none() && cfg!(any(windows, target_os = "ios")) {
             return None;
         }
         let blocked = self.allowed == Some(false);
@@ -352,11 +376,17 @@ impl NotificationsPage {
     }
 
     fn alerts(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let flash = can_flash(cx);
+        let (flash, phone) = (can_flash(cx), Theme::of(cx).layout.touch);
         let rows: Vec<AnyElement> = ALERTS
             .iter()
             .filter(|(key, ..)| *key != registry::FLASH_TASKBAR || flash)
+            .filter(|(key, ..)| !(phone && DESKTOP_ONLY.contains(key)))
             .map(|&(key, label, desc)| {
+                let (label, desc) = if phone {
+                    phone_words(key, (label, desc))
+                } else {
+                    (label, desc)
+                };
                 let set: SetSwitch<Self> = Rc::new(move |this, on, cx| {
                     this.set(key, SettingValue::Bool(on), cx);
                 });

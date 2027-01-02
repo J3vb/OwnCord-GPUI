@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use owncord_text::deep_link::{DeepLink, NOTICE_PARAM};
 
+#[cfg(not(target_os = "ios"))]
+use super::NotifyOptions;
 use super::targets::Targets;
-use super::{Notice, NoticeTag, NotifyOptions};
+use super::{Notice, NoticeTag};
 use owncord_platform::notify::GROUP_END;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "ios", windows))]
 use owncord_platform::notify::OsNotice;
 
 use crate::event::{NoticeTarget, PlatformEvent, PlatformEventSender};
@@ -65,6 +67,7 @@ pub(super) fn tag_key(tag: &NoticeTag) -> Arc<str> {
 }
 
 /// What a click on the notice with `key` asks of the app, if it is known.
+#[cfg(any(test, not(target_os = "ios")))]
 pub(super) fn clicked_event(key: &str, targets: &Targets) -> Option<PlatformEvent> {
     if key == APP_KEY {
         return Some(PlatformEvent::Activate);
@@ -74,23 +77,39 @@ pub(super) fn clicked_event(key: &str, targets: &Targets) -> Option<PlatformEven
 
 #[cfg(target_os = "linux")]
 type OsAdapter = owncord_platform::notify::BusNotifier;
+#[cfg(target_os = "ios")]
+type OsAdapter = owncord_platform::notify::CenterNotifier;
 #[cfg(windows)]
 type OsAdapter = owncord_platform::notify::ToastNotifier;
 
 /// The OS notifier: shows [`Notice`]s through `owncord-platform`. A click
 /// becomes [`PlatformEvent::NotificationActivated`] on Linux; on Windows
 /// the toast launches its `owncord-next://` link, which arrives as a later
-/// launch (design note section 5).
+/// launch, and an iPhone gives that link back (design note section 5).
 #[derive(Debug)]
 pub struct SystemNotifier {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "ios", windows))]
     os: OsAdapter,
     targets: Arc<Targets>,
 }
 
 impl SystemNotifier {
+    /// The notifier of an iPhone, which has nothing to wait for. Call it
+    /// before the app finished launching.
+    #[cfg(target_os = "ios")]
+    #[must_use]
+    pub fn at_once(events: PlatformEventSender) -> Self {
+        Self {
+            os: OsAdapter::start(Arc::new(move |link| {
+                events.offer(PlatformEvent::from_link(link));
+            })),
+            targets: Arc::default(),
+        }
+    }
+
     /// Connects to the OS notification service. `None` where there is none;
     /// the app then uses [`NoNotifier`].
+    #[cfg(not(target_os = "ios"))]
     pub async fn start(options: NotifyOptions, events: PlatformEventSender) -> Option<Self> {
         let targets = Arc::new(Targets::default());
         let lookup = Arc::clone(&targets);
@@ -136,7 +155,7 @@ impl Notifier for SystemNotifier {
         let launch = notice.target.link().map(|l| notice_link(&l, &token));
         self.targets
             .remember(Arc::clone(&key), token, notice.target);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "ios", windows))]
         if !self.os.show(OsNotice {
             tag: key,
             title: notice.title,
@@ -145,14 +164,14 @@ impl Notifier for SystemNotifier {
         }) {
             tracing::debug!("a notice was dropped: the queue is full");
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "ios", windows)))]
         let _ = (key, launch, notice.title, notice.body);
     }
 
     fn withdraw(&self, tag: &NoticeTag) {
         let key = tag_key(tag);
         self.targets.forget(&key);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "ios", windows))]
         if !self.os.withdraw(key) {
             tracing::debug!("a withdrawal was dropped: the queue is full");
         }
@@ -160,14 +179,14 @@ impl Notifier for SystemNotifier {
 
     fn withdraw_server(&self, server: &Arc<str>) {
         self.targets.forget_server(server);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "ios", windows))]
         if !self.os.withdraw_group(Arc::clone(server)) {
             tracing::debug!("a withdrawal was dropped: the queue is full");
         }
     }
 
     fn tell(&self, title: &str, body: &str) -> bool {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "ios", windows))]
         return self.os.show(OsNotice {
             tag: APP_KEY.into(),
             title: title.to_owned(),
@@ -175,7 +194,7 @@ impl Notifier for SystemNotifier {
             // A link that names nothing: the launch brings the window forward.
             launch: Some(format!("{}://", owncord_text::deep_link::SCHEME)),
         });
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "ios", windows)))]
         {
             let _ = (title, body);
             false
