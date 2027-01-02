@@ -1,22 +1,18 @@
 //! The cpal audio host (WASAPI on Windows; PulseAudio protocol with ALSA
 //! as the fallback on Linux).
 //!
-//! Ported from J3vb/OwnCord `Client/src-tauri/src/native_voice/stream_format.rs`
-//! and the stream-opening parts of `playout.rs` and `capture.rs`
-//! (AGPL-3.0): the same format choice, the same device order and the same
-//! monitor-source filter. Playout opens at 48 kHz; capture opens at the
-//! device's own rate (48 kHz when offered) and is resampled off the
-//! callback (`resample.rs`). Every sample format is converted to f32 at the
-//! callback edge into a buffer allocated when the stream is built.
+//! Ported from the stream-opening parts of J3vb/OwnCord
+//! `Client/src-tauri/src/native_voice/playout.rs` and `capture.rs`
+//! (AGPL-3.0): the same device order and the same monitor-source filter.
+//! Every sample format is converted to f32 at the callback edge into a buffer
+//! allocated when the stream is built.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{
-    BufferSize, ChannelCount, ErrorKind, FromSample, Sample, SampleFormat, SampleRate, SizedSample,
-    StreamConfig, SupportedStreamConfigRange,
-};
+use cpal::{BufferSize, ErrorKind, FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
+use owncord_platform::sound_session::{self, SoundUse};
 use owncord_voice_api::{DeviceId, DeviceInfo, DeviceKind};
 
 use super::backend::{
@@ -27,20 +23,7 @@ use super::beside::Beside;
 use super::device_name::device_name;
 use super::frames::{MIX_FRAMES, OPEN_TIMEOUT, PERIOD_FRAMES, SAMPLE_RATE};
 use super::start::{Stuck, start_within};
-
-/// The formats a stream converts from, best first: every PCM format cpal
-/// builds a stream in, but 64-bit.
-const FORMATS: [SampleFormat; 9] = [
-    SampleFormat::F32,
-    SampleFormat::I16,
-    SampleFormat::I32,
-    SampleFormat::U16,
-    SampleFormat::I24,
-    SampleFormat::U24,
-    SampleFormat::U32,
-    SampleFormat::I8,
-    SampleFormat::U8,
-];
+use super::stream_format::{pick_capture_config, pick_config};
 
 /// `$build::<T>(..)` with `T` the sample type of `$format`.
 macro_rules! typed {
@@ -57,48 +40,6 @@ macro_rules! typed {
             _ => $build::<f32>($($arg),*),
         }
     };
-}
-
-/// The config to open at `want_rate`: on `want_channels` (the device's
-/// default count) the best of [`FORMATS`] any range covers it in; only when
-/// no such range has that count, the best format on the first count that
-/// does. `None` when no range covers `want_rate` in one of [`FORMATS`].
-pub(crate) fn pick_config(
-    supported: impl Iterator<Item = SupportedStreamConfigRange>,
-    want_rate: SampleRate,
-    want_channels: Option<ChannelCount>,
-) -> Option<(StreamConfig, SampleFormat)> {
-    supported
-        .filter(|r| r.min_sample_rate() <= want_rate && want_rate <= r.max_sample_rate())
-        .filter_map(|r| Some((FORMATS.iter().position(|f| *f == r.sample_format())?, r)))
-        .min_by_key(|(rank, r)| (Some(r.channels()) != want_channels, *rank))
-        .map(|(_, r)| {
-            let config = StreamConfig {
-                channels: r.channels(),
-                sample_rate: want_rate,
-                buffer_size: BufferSize::Default,
-            };
-            (config, r.sample_format())
-        })
-}
-
-/// The capture config: 48 kHz when any range offers it, else the device's
-/// default rate, else the highest rate of the first range that has a usable
-/// format. The capture path resamples whatever it gets to 48 kHz.
-pub(crate) fn pick_capture_config(
-    supported: &[SupportedStreamConfigRange],
-    native: Option<SampleRate>,
-    want_channels: Option<ChannelCount>,
-) -> Option<(StreamConfig, SampleFormat)> {
-    [SAMPLE_RATE]
-        .into_iter()
-        .chain(native)
-        .chain(
-            supported
-                .iter()
-                .map(SupportedStreamConfigRange::max_sample_rate),
-        )
-        .find_map(|rate| pick_config(supported.iter().cloned(), rate, want_channels))
 }
 
 /// What a cpal stream error means. Underruns, overruns, a refused realtime
@@ -195,6 +136,8 @@ pub(crate) struct CpalHost {
     retry_at: Option<Instant>,
     /// Its output streams are not the call's: what they play goes here.
     beside: Option<Arc<Beside>>,
+    /// What its output streams are for.
+    plays: SoundUse,
 }
 
 impl CpalHost {
@@ -204,13 +147,15 @@ impl CpalHost {
             renewed: false,
             retry_at: None,
             beside: None,
+            plays: SoundUse::Talk,
         }
     }
 
     /// For streams beside the call.
-    pub(super) fn beside_the_call() -> Self {
+    pub(super) fn beside_the_call(plays: SoundUse) -> Self {
         Self {
             beside: Some(Beside::app()),
+            plays,
             ..Self::new()
         }
     }
@@ -298,7 +243,7 @@ static SPARE: Mutex<Vec<CpalHost>> = Mutex::new(Vec::new());
 pub(crate) fn with_shared_host<T>(with: impl FnOnce(&mut CpalHost) -> T) -> T {
     let spare = || SPARE.lock().unwrap_or_else(PoisonError::into_inner);
     let taken = spare().pop();
-    let mut host = taken.unwrap_or_else(CpalHost::beside_the_call);
+    let mut host = taken.unwrap_or_else(|| CpalHost::beside_the_call(SoundUse::Listen));
     let done = with(&mut host);
     spare().push(host);
     done
@@ -318,12 +263,23 @@ impl Backend for CpalHost {
         std::mem::take(&mut self.renewed)
     }
 
+    fn asking(&mut self) -> bool {
+        sound_session::asking()
+    }
+
     fn open_input(
         &mut self,
         id: &DeviceId,
         data: InputFactory<'_>,
         health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
+        if !sound_session::may_record() {
+            health.refuse();
+            return Err(BackendError("the microphone is not allowed".into()));
+        }
+        // Before the device says what it can do: without it there is no
+        // microphone.
+        let session = sound_session::hold(SoundUse::Talk);
         let device = self.find(Direction::Input, id)?;
         let stuck = Stuck::on(id);
         stuck.check()?;
@@ -363,7 +319,8 @@ impl Backend for CpalHost {
         // 10 ms at the stream's rate.
         let frame = config.sample_rate / 100;
         let stream = build(BufferSize::Fixed(frame)).or_else(|_| build(BufferSize::Default))?;
-        let started = start_within(stream, OPEN_TIMEOUT, &stuck, |s| {
+        // A start that is given up keeps the session until its stream closes.
+        let started = start_within((stream, session), OPEN_TIMEOUT, &stuck, |(s, _)| {
             s.play().map_err(|e| err("starting capture", e))
         });
         if started.is_err() {
@@ -379,6 +336,7 @@ impl Backend for CpalHost {
         data: OutputCallback,
         health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
+        let session = sound_session::hold(self.plays);
         let device = self.find(Direction::Output, id)?;
         let supported = device
             .supported_output_configs()
@@ -404,7 +362,8 @@ impl Backend for CpalHost {
         let stream =
             build(BufferSize::Fixed(PERIOD_FRAMES)).or_else(|_| build(BufferSize::Default))?;
         stream.play().map_err(|e| err("starting playout", e))?;
-        Ok(Box::new(stream))
+        // Dropped in this order.
+        Ok(Box::new((stream, session)))
     }
 }
 
@@ -496,62 +455,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cpal::SupportedBufferSize;
-
-    fn range(
-        format: SampleFormat,
-        channels: ChannelCount,
-        min: SampleRate,
-        max: SampleRate,
-    ) -> SupportedStreamConfigRange {
-        SupportedStreamConfigRange::new(channels, min, max, SupportedBufferSize::Unknown, format)
-    }
-
-    fn picked(
-        ranges: Vec<SupportedStreamConfigRange>,
-        want_channels: Option<ChannelCount>,
-    ) -> Option<(ChannelCount, SampleFormat)> {
-        pick_config(ranges.into_iter(), 48_000, want_channels).map(|(config, format)| {
-            assert_eq!(config.sample_rate, 48_000);
-            (config.channels, format)
-        })
-    }
-
-    #[test]
-    fn prefers_f32_then_i16_at_48k() {
-        let ranges = vec![
-            range(SampleFormat::I16, 2, 8_000, 192_000),
-            range(SampleFormat::F32, 2, 8_000, 192_000),
-        ];
-        assert_eq!(picked(ranges, Some(2)), Some((2, SampleFormat::F32)));
-        let ranges = vec![
-            range(SampleFormat::I32, 2, 44_100, 44_100),
-            range(SampleFormat::I16, 2, 48_000, 48_000),
-        ];
-        assert_eq!(picked(ranges, Some(2)), Some((2, SampleFormat::I16)));
-    }
-
-    #[test]
-    fn none_without_48k() {
-        let ranges = vec![range(SampleFormat::F32, 2, 44_100, 44_100)];
-        assert_eq!(picked(ranges, Some(2)), None);
-    }
-
-    #[test]
-    fn capture_prefers_48k_then_the_native_rate() {
-        let ranges = vec![
-            range(SampleFormat::F32, 2, 44_100, 44_100),
-            range(SampleFormat::I16, 1, 16_000, 48_000),
-        ];
-        let (config, format) = pick_capture_config(&ranges, Some(44_100), Some(2)).unwrap();
-        assert_eq!((config.sample_rate, format), (48_000, SampleFormat::I16));
-        let ranges = vec![range(SampleFormat::F32, 2, 44_100, 44_100)];
-        let (config, _) = pick_capture_config(&ranges, Some(44_100), Some(2)).unwrap();
-        assert_eq!(config.sample_rate, 44_100);
-        let ranges = vec![range(SampleFormat::I16, 1, 16_000, 16_000)];
-        let (config, _) = pick_capture_config(&ranges, None, None).unwrap();
-        assert_eq!(config.sample_rate, 16_000);
-    }
 
     #[test]
     fn an_xrun_is_a_glitch_and_a_lost_device_ends_the_stream() {
@@ -622,14 +525,5 @@ mod tests {
         assert!(is_refused(&cpal::Error::new(ErrorKind::PermissionDenied)));
         assert!(!is_refused(&unclassified("(os error -2147023728)")));
         assert!(!is_refused(&cpal::Error::new(ErrorKind::DeviceBusy)));
-    }
-
-    #[test]
-    fn the_default_channel_count_outranks_the_format() {
-        let ranges = vec![
-            range(SampleFormat::I16, 2, 48_000, 48_000),
-            range(SampleFormat::F32, 1, 48_000, 48_000),
-        ];
-        assert_eq!(picked(ranges, Some(2)), Some((2, SampleFormat::I16)));
     }
 }

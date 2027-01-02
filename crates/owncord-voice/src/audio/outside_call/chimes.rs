@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use owncord_platform::sound_session::SoundUse;
 use owncord_voice_api::DeviceId;
 
 use super::super::SAMPLE_RATE;
@@ -76,7 +77,9 @@ impl Default for SoundOutput {
 impl SoundOutput {
     /// A player on the system's devices. Starts nothing yet.
     pub fn new() -> Self {
-        Self::with_host(Box::new(|| Box::new(CpalHost::beside_the_call())))
+        Self::with_host(Box::new(|| {
+            Box::new(CpalHost::beside_the_call(SoundUse::Notice))
+        }))
     }
 
     pub(super) fn with_host(host: HostFactory) -> Self {

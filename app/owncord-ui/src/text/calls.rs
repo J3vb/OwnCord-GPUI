@@ -95,6 +95,10 @@ keys! {
     CallResize = "Resize call";
     /// The button that calls a DM.
     CallStart = "Call";
+    /// The tooltip of the Call button in a direct message's header.
+    CallStartInDm = "Start a call";
+    /// The tooltip of the video call button in a direct message's header.
+    CallStartVideo = "Start a video call";
     /// That button while the user is in the call.
     CallRunning = "In this call";
     /// "Stage": one video large, the others small below it (UI-68).
@@ -104,7 +108,7 @@ keys! {
     /// Why Stage cannot be used.
     CallStageHint = "Watch a stream or show your camera to use Stage";
     /// The edge between the call and its chat.
-    CallChatResize = "Drag to resize the chat";
+    CallChatResize = "Resize call chat";
     /// "Chat": the chat beside the call.
     CallChat = "Chat";
     /// "View": the call view's menu.
@@ -130,11 +134,13 @@ keys! {
     /// The button of the preview that turns the camera on.
     CallCameraConfirm = "Turn on camera";
     /// The user's own tile until its first picture.
-    CallCameraStarting = "Turning on your camera\u{2026}";
+    CallCameraStarting = "Turning on your camera…";
     /// The arrow on the camera button.
     CallCameraPick = "Choose camera";
     /// The first entry of the camera list.
     CallCameraDefault = "Default";
+    /// A camera that gives no name.
+    CallCameraNumber = "Camera {n}";
     /// The camera list without a camera.
     CallCameraNone = "No camera found";
     /// "People" under its button.
@@ -150,7 +156,7 @@ keys! {
     /// "Leave" under its button.
     CallLeaveShort = "Leave";
     /// The call, while its channel or conversation has no name here.
-    CallUnnamed = "Voice channel";
+    CallUnnamed = "Voice Channel";
     /// Why the display stays on, where the system shows that.
     CallShowsPictures = "Video in a call";
     /// A video that is not watched.
@@ -191,6 +197,8 @@ keys! {
     CallPopOut = "Pop out";
     /// In place of a tile that is in a window of its own.
     CallPoppedOut = "Playing in a pop-out window";
+    /// It stays where it was.
+    PopOutFailed = "Couldn't open the pop-out window";
     /// Brings that tile back.
     CallBringBack = "Bring back";
     /// Shows the whole call in a window of its own.
@@ -204,7 +212,7 @@ keys! {
     /// Closes a pop-out window.
     CallCloseWindow = "Close";
     /// The title of a pop-out window, for the taskbar.
-    CallWindowTitle = "{name} \u{2014} OwnCord";
+    CallWindowTitle = "{name} — OwnCord";
     /// A call from a group that a newer call replaced: `{name}`.
     CallMissedGroup = "Missed call in {name}";
     /// What `{text}` says of a call, and the server it is on: `{server}`.

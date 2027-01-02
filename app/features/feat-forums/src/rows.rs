@@ -11,7 +11,6 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, ThreadRow};
-use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Stops, Text, Theme};
 use owncord_viewmodel::{ForumFoot, ForumLayout, ForumPosts};
 
@@ -25,20 +24,22 @@ const CARD: f32 = 260.;
 /// The widest block of the feed.
 pub(crate) const FEED: f32 = 760.;
 /// Under this width the table has no room for its columns.
-const TABLE: f32 = 460.;
+const TABLE: f32 = 560.;
 /// The columns of the table beside the post's own.
 const DOT: f32 = 12.;
-const BY: f32 = 120.;
-const REPLIES: f32 = 64.;
-const LAST: f32 = 110.;
+const BY: f32 = 140.;
+const REPLIES: f32 = 72.;
+const LAST: f32 = 104.;
 
 /// How a row is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shape {
     /// Columns.
     Table,
-    /// Three short lines.
+    /// Three short lines, for a list too narrow for its columns.
     Lines,
+    /// The same, beside the open post.
+    Reader,
     /// So many cards beside each other.
     Cards(usize),
     /// A wide block.
@@ -52,7 +53,7 @@ impl Shape {
         match layout {
             ForumLayout::List if width > 0. && width < TABLE => Self::Lines,
             ForumLayout::List => Self::Table,
-            ForumLayout::Reader => Self::Lines,
+            ForumLayout::Reader => Self::Reader,
             ForumLayout::Feed => Self::Feed,
             ForumLayout::Cards => {
                 #[expect(
@@ -148,13 +149,9 @@ pub(crate) fn empty(filtered: bool, may_post: bool, cx: &App) -> AnyElement {
         .flex()
         .flex_col()
         .items_center()
-        .justify_center()
-        .gap(t.space.s2)
-        .child(
-            icon(IconName::MessageSquare)
-                .size(px(32.))
-                .text_color(t.colors.text_muted),
-        )
+        .gap(t.space.s1)
+        .px(t.space.s4)
+        .py(px(48.))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -164,6 +161,7 @@ pub(crate) fn empty(filtered: bool, may_post: bool, cx: &App) -> AnyElement {
         .children((may_post && !filtered).then(|| {
             div()
                 .debug_selector(|| "forum-empty-hint".into())
+                .text_size(t.text.xs)
                 .text_color(t.colors.text_muted)
                 .child(Text::new(Key::ForumEmptyHint).resolve())
         }))
@@ -179,15 +177,20 @@ pub(crate) fn columns(cx: &App) -> AnyElement {
         .flex_none()
         .flex()
         .items_center()
-        .gap(t.space.s2)
-        .mx(t.space.s3)
+        .gap(t.space.s3)
+        .min_h(px(32.))
+        .mx(t.space.s4)
+        .mt(t.space.s2)
         .px(t.space.s3)
-        .py(t.space.s2)
-        .border_b_1()
+        .border_t_1()
+        .border_l_1()
+        .border_r_1()
         .border_color(t.colors.border)
-        .text_size(t.text.xs)
+        .rounded_t(t.radius.sm)
+        .bg(t.colors.bg_secondary)
+        .text_size(t.text.xxs)
         .font_weight(FontWeight::BOLD)
-        .text_color(t.colors.text_faint)
+        .text_color(t.colors.text_muted)
         .child(div().flex_none().w(px(DOT)))
         .child(div().flex_1().min_w_0().child(name(Key::ForumColumnPost)))
         .child(cell(BY).child(name(Key::ForumColumnBy)))

@@ -8,7 +8,7 @@ use gpui::{
     WeakEntity, Window, div, px,
 };
 use owncord_client::types::SecretString;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Reveal, Text, TextField, Theme};
 
 use crate::backend::RecoverForm;
@@ -45,10 +45,10 @@ impl RecoverDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let fields = [
-            TextField::new(Text::new(Key::UsernameLabel), false, window, cx),
+            TextField::plain(false, window, cx),
             TextField::new(Text::new(Key::RecoverSecretPlaceholder), false, window, cx)
                 .sensitive(window, cx),
-            TextField::new(Text::new(Key::RecoverPasswordLabel), true, window, cx),
+            TextField::plain(true, window, cx),
         ];
         let mut subscriptions: Vec<Subscription> = fields
             .iter()
@@ -199,7 +199,7 @@ impl Render for RecoverDialog {
                 .into_any_element(),
             label(Key::RecoverSecretLabel, cx).into_any_element(),
             div()
-                .font_family(MONO_FONT)
+                .font_family(mono_font())
                 .child(self.secret.render("recover-secret".into()))
                 .into_any_element(),
             label(Key::RecoverPasswordLabel, cx).into_any_element(),

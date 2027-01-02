@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::document::{DocFile, Document, Migration};
-use crate::error::{PersistError, file_name};
+use crate::error::PersistError;
 
 /// Longest name of a game, in characters (the server's limit).
 pub const MAX_GAME_NAME_CHARS: usize = 128;
@@ -94,14 +94,7 @@ impl GamesFile {
     /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
     /// exceeded.
     pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        let doc = DocFile::<Self>::load(path)?;
-        if doc.value.within_bounds() {
-            Ok(doc)
-        } else {
-            Err(PersistError::Corrupt {
-                file: file_name(path),
-            })
-        }
+        DocFile::load_within(path, Self::within_bounds)
     }
 }
 

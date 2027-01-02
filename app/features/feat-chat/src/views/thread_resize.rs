@@ -132,6 +132,7 @@ impl ThreadPanel {
             .top(corner)
             .bottom(corner)
             .w(px(EDGE))
+            .child(owncord_ui::finger::finger_drags())
             .cursor_ew_resize()
             .track_focus(&self.resize_focus)
             .hover(move |s| s.bg(accent))

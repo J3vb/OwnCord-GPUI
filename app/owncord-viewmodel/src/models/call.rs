@@ -196,10 +196,10 @@ impl ViewModels {
     }
 
     /// Nothing is being read in a chat that does not show. The member list
-    /// makes room for the call.
+    /// makes room for the call, a forum's posts and the Moderation Center.
     pub fn refresh_chat_shown(&self, cx: &mut App) {
         let hidden = !self.chat_shown(cx);
-        let aside = self.call_open(cx) && !self.navigator.read(cx).moderation_open();
+        let aside = self.call_open(cx) || self.main_content(cx).is_some();
         self.navigator.update(cx, |n, cx| {
             if n.set_chat_hidden(hidden) | n.set_members_aside(aside) {
                 cx.notify();

@@ -73,6 +73,16 @@ fn a_button_that_is_off_opens_nothing(cx: &mut TestAppContext) {
     };
     c.rights(none);
     assert_eq!(c.opens(), [false; 3]);
+    // "Share again" under a notice has no words of its own for that.
+    c.vcx.update(|w, cx| {
+        w.activate_window();
+        w.dispatch_action(Box::new(feat_voice_ui::ShareAgain), cx);
+    });
+    c.vcx.run_until_parked();
+    assert!(!c.shown("share-picker"));
+    let said = c.vcx.update(|_, cx| owncord_ui::toast::shown(cx).pop());
+    let why = "You don't have permission to share your screen here";
+    assert_eq!(said.unwrap().message, why);
     let camera = true;
     c.rights(ShareRights { camera, ..none });
     assert_eq!(c.opens(), [true, false, false]);

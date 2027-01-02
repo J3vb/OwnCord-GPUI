@@ -203,6 +203,7 @@ impl Render for VolumeMenu {
         };
         let me = cx.entity().downgrade();
         let (shell, lines) = (self.shell.clone(), self.lines.clone());
+        let percent = Text::new(Key::VolumeUser).arg("percent", sound.volume.percent().to_string());
         let marks = div()
             .mt(px(2.))
             .flex()
@@ -246,12 +247,6 @@ impl Render for VolumeMenu {
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "volume-percent".into())
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{}%", sound.volume.percent())),
                     ),
             )
             .child(
@@ -259,6 +254,14 @@ impl Render for VolumeMenu {
                     .px(t.space.s2)
                     .pt(t.space.s2)
                     .pb(t.space.s1)
+                    .child(
+                        div()
+                            .debug_selector(|| "volume-percent".into())
+                            .pb(t.space.s1)
+                            .text_size(t.text.xs)
+                            .text_color(c.text_muted)
+                            .child(percent.resolve()),
+                    )
                     .child(
                         div()
                             .relative()

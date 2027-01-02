@@ -81,7 +81,7 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
             ),
             (
                 refused(WsErrorCode::NotFound),
-                "That message no longer exists.",
+                "That message no longer exists",
             ),
             (
                 refused(WsErrorCode::RateLimited),
@@ -97,11 +97,11 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
     }
     assert_eq!(
         said(refused(WsErrorCode::Internal), "delete").as_deref(),
-        Some("Couldn't delete the message. It is still there. Try again.")
+        Some("Couldn't delete the message")
     );
     assert_eq!(
         said(refused(WsErrorCode::ReactionLimit), "react").as_deref(),
-        Some("This message has reached the reaction limit (20).")
+        Some("This message has reached the reaction limit (20)")
     );
     assert_eq!(
         said(refused(WsErrorCode::RateLimited), "react").as_deref(),
@@ -142,9 +142,9 @@ fn what_needs_the_server_is_greyed_out_offline(cx: &mut TestAppContext) {
     threads_on(&models, &mut vcx, 2);
     connection(&models, &mut vcx, false);
     let why = Some("Reconnecting\u{2026}".to_owned());
-    assert_eq!(on(&mut vcx, 9, "Add reaction"), (false, why.clone()));
-    assert_eq!(on(&mut vcx, 9, "Create thread"), (false, why.clone()));
-    assert_eq!(on(&mut vcx, 11, "Delete message"), (false, why));
+    assert_eq!(on(&mut vcx, 9, "Add Reaction"), (false, why.clone()));
+    assert_eq!(on(&mut vcx, 9, "Create Thread"), (false, why.clone()));
+    assert_eq!(on(&mut vcx, 11, "Delete Message"), (false, why));
     assert_eq!(on(&mut vcx, 9, "Reply"), (true, None));
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-quick-0-9");
@@ -154,7 +154,7 @@ fn what_needs_the_server_is_greyed_out_offline(cx: &mut TestAppContext) {
     );
 
     connection(&models, &mut vcx, true);
-    assert_eq!(on(&mut vcx, 9, "Add reaction"), (true, None));
+    assert_eq!(on(&mut vcx, 9, "Add Reaction"), (true, None));
     hover(&mut vcx, "message-row-8");
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-quick-0-9");
@@ -168,7 +168,7 @@ fn reactions_say_why_they_are_off(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, wide());
     let why = |vcx: &mut VisualTestContext| {
         let menu = message_menu(&shell, vcx, 9);
-        let add = menu.iter().find(|i| i.label() == "Add reaction").unwrap();
+        let add = menu.iter().find(|i| i.label() == "Add Reaction").unwrap();
         add.detail_text().unwrap_or_default().to_owned()
     };
     let now = owncord_viewmodel::now_unix_ms();
@@ -194,7 +194,7 @@ fn reactions_say_why_they_are_off(cx: &mut TestAppContext) {
         models.update(cx, |m, cx| m.apply_group(group, cx));
     });
     vcx.run_until_parked();
-    assert_eq!(why(&mut vcx), "You can't add reactions in this channel.");
+    assert_eq!(why(&mut vcx), "You can't add reactions in this channel");
 }
 
 /// The handle on the thread panel's left edge resizes it, by mouse and by

@@ -6,12 +6,8 @@
 keys! {
     /// Opens the forum's topic under the bar.
     ForumGuidelines = "Guidelines";
-    /// What the order button is for (tooltip).
-    ForumSortLabel = "Sort posts";
     /// By the last message.
     ForumSortActivity = "Latest activity";
-    /// The same, where the bar is narrow.
-    ForumSortActivityShort = "Latest";
     /// By when the post was made.
     ForumSortCreated = "Newest";
     /// Layout: cards.
@@ -24,14 +20,12 @@ keys! {
     ForumFeed = "Feed";
     /// Takes every tag out of the filter.
     ForumClearFilter = "Clear filter";
-    /// The rest of the tags, in a menu.
-    ForumMoreTags = "+{n}";
     /// The heading over the archived posts.
     ForumOlder = "Older posts";
     /// A page is on its way.
-    ForumLoading = "Loading posts\u{2026}";
+    ForumLoading = "Loading posts…";
     /// A page did not come.
-    ForumFailed = "Couldn't load posts.";
+    ForumFailed = "Couldn't load posts";
     /// Asks for it again.
     ForumRetry = "Retry";
     /// A forum without posts.
@@ -40,6 +34,14 @@ keys! {
     ForumEmptyTags = "No posts with these tags";
     /// A post without replies.
     ForumNoReplies = "No replies yet";
+    /// A post answered under a minute ago.
+    ForumAgoNow = "just now";
+    /// The same, minutes ago.
+    ForumAgoMinutes = "{count} min ago";
+    /// Hours ago.
+    ForumAgoHours = "{count} h ago";
+    /// Days ago.
+    ForumAgoDays = "{count} d ago";
     /// Stands for the preview of a deleted opening message.
     ForumOpeningDeleted = "The opening message was deleted";
     /// Stands for the preview of an opening message without words.
@@ -57,9 +59,9 @@ keys! {
     /// Replies the user has not read.
     ForumNewReplies = "+{count} new";
     /// Writes a post (button), and the window's title.
-    ForumNewPost = "New post";
+    ForumNewPost = "New Post";
     /// Under "No posts yet", for who can post.
-    ForumEmptyHint = "Start the first conversation with New post.";
+    ForumEmptyHint = "Start the first conversation with New Post.";
     /// The post's title.
     ForumPostTitle = "Title";
     /// Placeholder of the title.
@@ -81,77 +83,73 @@ keys! {
     /// Takes a file off the post (tooltip).
     ForumPostRemoveFile = "Remove {name}";
     /// A file is on its way.
-    ForumPostUploading = "Uploading\u{2026}";
+    ForumPostUploading = "Uploading…";
     /// A file did not arrive.
-    ForumPostUploadFailed = "Couldn't upload it.";
+    ForumPostUploadFailed = "Upload failed";
     /// Sends the post.
     ForumPostSubmit = "Post";
     /// The post is on its way.
-    ForumPostSending = "Posting\u{2026}";
+    ForumPostSending = "Posting…";
     /// The post is there without one of its files.
-    ForumPostSkippedOne = "Posted, but 1 attachment couldn't be added.";
+    ForumPostSkippedOne = "Posted, but 1 attachment couldn't be added";
     /// The post is there without some of its files.
-    ForumPostSkipped = "Posted, but {count} attachments couldn't be added.";
+    ForumPostSkipped = "Posted, but {count} attachments couldn't be added";
     /// No title.
-    ForumPostNoTitle = "Give your post a title.";
+    ForumPostNoTitle = "Give your post a title";
     /// A title over the limit.
     ForumPostTitleTooLong = "The title is too long. Shorten it to {max} characters or fewer.";
     /// No tag where one is asked for.
-    ForumPostNoTag = "Pick at least one tag.";
+    ForumPostNoTag = "Pick at least one tag";
     /// Neither text nor a file.
-    ForumPostNoMessage = "Write a message or attach a file.";
+    ForumPostNoMessage = "Write a message or attach a file";
     /// A message over the limit.
-    ForumPostTooLong = "The message is too long. Shorten it to {max} characters or fewer.";
+    ForumPostTooLong = "The message is too long. Shorten it to {max} characters or fewer";
     /// A file is still on its way.
-    ForumPostWaitForFiles = "Wait for the uploads to finish.";
+    ForumPostWaitForFiles = "Wait for the uploads to finish";
     /// A file did not arrive.
     ForumPostFailedFile = "Remove the file that failed, or try it again.";
     /// The server did not take what was written.
-    ForumPostRejected = "Check the title, tags and message, then try again.";
+    ForumPostRejected = "Check the title, tags and message, then try again";
     /// The user may not post here.
-    ForumPostForbidden = "You can't post in this forum.";
+    ForumPostForbidden = "You can't post in this forum";
     /// The forum was deleted.
-    ForumPostGone = "This forum is no longer available.";
+    ForumPostGone = "This forum is no longer available";
     /// Too many posts.
-    ForumPostRateLimited = "You're posting too fast. Try again in a few minutes.";
+    ForumPostRateLimited = "You're posting too fast. Try again in a few minutes";
     /// The forum's slow mode.
-    ForumPostSlowMode = "Slow mode is on in this forum.";
+    ForumPostSlowMode = "Slow mode is on. Try again in a moment";
     /// The viewer is timed out.
-    ForumPostTimedOut = "You're timed out.";
+    ForumPostTimedOut = "You're timed out";
     /// The same post was sent again with other words.
-    ForumPostConflict = "That post changed while it was being sent. Review it and post again.";
+    ForumPostConflict = "That post changed while it was being sent. Review it and post again";
     /// No answer; sending it again is safe.
-    ForumPostUnconfirmed = "No answer from the server. Post again: it won't appear twice.";
+    ForumPostUnconfirmed = "No answer from the server. Post again to retry; it won't be duplicated";
     /// Not connected.
-    ForumPostOffline = "Not connected. Your post is kept. Try again when you're back online.";
+    ForumPostOffline = "Not connected. Your post is kept; try again when you're back online";
     /// Changes the tags of a post (menu entry and title).
     PostEditTags = "Edit tags";
     /// Saves them.
     PostTagsSave = "Save";
     /// Any other refusal.
-    ForumPostFailed = "Couldn't create the post. Your text is still here. Try again.";
+    ForumPostFailed = "Couldn't create the post";
     /// Saves the forum's settings.
     ForumSettingsSave = "Save forum settings";
     /// While they are on their way.
-    ForumSettingsSaving = "Saving\u{2026}";
+    ForumSettingsSaving = "Saving…";
     /// They are saved.
     ForumSettingsSaved = "Forum settings saved";
     /// Another manager's change was taken in.
-    ForumSettingsMerged =
-        "Another admin changed these settings too. Their changes were added to yours.";
+    ForumSettingsMerged = "Another admin changed these settings; their changes were merged in";
     /// The user may not change them.
-    ForumSettingsForbidden = "You can't change this forum's settings.";
+    ForumSettingsForbidden = "Couldn't save the forum settings";
     /// The server did not take them.
-    ForumSettingsRefused =
-        "The server didn't accept these settings. Check the tags, then try again.";
+    ForumSettingsRefused = "Couldn't save the forum settings";
     /// No answer; saving again is safe.
     ForumSettingsUnconfirmed = "No answer from the server. Save again to be sure.";
     /// Any other refusal.
-    ForumSettingsFailed =
-        "Couldn't save the forum settings. Your changes are still here. Try again.";
+    ForumSettingsFailed = "Couldn't save the forum settings";
     /// Under the tags.
-    ForumTagsHint =
-        "Members pick up to 5 per post. Renaming a tag keeps it on its posts. Removing one takes it off them.";
+    ForumTagsHint = "Members pick up to 5 per post. Renaming a tag keeps it on its posts; removing one takes it off them.";
     /// How many tags there are.
     ForumTagsCount = "{count}/{max} tags";
     /// A forum without tags.
@@ -179,13 +177,13 @@ keys! {
     /// Under it.
     ForumArchiveHint = "How long a new post may sit idle before it is archived.";
     /// A tag without a name, or with a long one.
-    ForumTagNameWrong = "Every tag needs a name of 1 to {max} characters.";
+    ForumTagNameWrong = "Every tag needs a name of 1 to {max} characters";
     /// Two tags with one name.
-    ForumTagTwice = "Tag names must be different.";
+    ForumTagTwice = "Tag names must be different";
     /// A tag's emoji is something else.
-    ForumTagEmojiWrong = "A tag's emoji must be a single emoji.";
+    ForumTagEmojiWrong = "A tag's emoji must be a single emoji";
     /// Over the limit.
-    ForumTagsTooMany = "A forum holds at most {max} tags.";
+    ForumTagsTooMany = "A forum holds at most {max} tags";
     /// A tag is asked for and there is none.
-    ForumTagsNone = "Add a tag before requiring one on every post.";
+    ForumTagsNone = "Add a tag before requiring one on every post";
 }

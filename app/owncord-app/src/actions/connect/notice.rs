@@ -19,7 +19,8 @@ pub(super) fn notice(p: &LoadProblem) -> Option<SavedFileNotice> {
             | SavedDoc::Volumes
             | SavedDoc::TrustedSites
             | SavedDoc::Themes
-            | SavedDoc::Games,
+            | SavedDoc::Games
+            | SavedDoc::Players,
             _,
         ) => return None,
         (SavedDoc::Folders, _) => SavedFileNotice::FolderUnusable(path),

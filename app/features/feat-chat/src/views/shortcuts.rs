@@ -28,7 +28,7 @@ pub(super) fn on_actions<E: InteractiveElement>(el: E, cx: &Context<ServerShell>
         }))
         .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
             this.leave_floating(window, cx);
-            this.focus_search(window, cx);
+            this.toggle_switcher(window, cx);
         }))
         .on_action(cx.listener(|this, _: &FocusMessageSearch, window, cx| {
             this.leave_floating(window, cx);
@@ -127,7 +127,7 @@ impl ServerShell {
     /// Shift+Escape reads the whole server, from the chat or its message
     /// box: another field or panel may have its own use for the key.
     fn mark_server_read_key(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let here = self.has_keyboard(window) || self.composer.is_focused(window, cx);
+        let here = self.has_keyboard(window, cx) || self.composer.is_focused(window, cx);
         let session = self.models.read(cx).navigator.read(cx).session();
         if let Some(session) = session.filter(|_| here && !self.composing(cx)) {
             self.chat.mark_server_read(session, cx);

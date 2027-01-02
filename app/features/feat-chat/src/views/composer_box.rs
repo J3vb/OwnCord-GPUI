@@ -79,6 +79,9 @@ impl UploadTray {
             .when(locked, |d| {
                 d.tooltip(owncord_ui::kit::tooltip(self.placeholder.resolve()))
             })
+            .when(self.pane == Pane::Main, |d| {
+                d.child(owncord_ui::toast::over_here())
+            })
             .children(self.plus_button(gate, cx))
             .children(tag)
             .child(div().flex_1().min_w_0().mx(px(TEXT_OUT)).child(field))

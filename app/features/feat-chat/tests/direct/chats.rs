@@ -1,10 +1,9 @@
-//! The Direct panel's Chats tab (UI-53): search, the pinned conversations,
-//! what a row shows and its x.
+//! The Direct panel's Chats tab (UI-53): search, the pinned conversations
+//! and what a row shows.
 
 use std::sync::Arc;
 
-use feat_chat::DmAction;
-use gpui::{Modifiers, TestAppContext, px, size};
+use gpui::{TestAppContext, px, size};
 use owncord_client::types::{
     ActionOutcome, DeltaGroup, DeltaKind, DmRow, GameActivity, PresenceRow, Rev, ServerPolicies,
     UserId, UserStatus, WsErrorCode,
@@ -110,7 +109,7 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     let menu = r.dm_menu(DM);
     assert_eq!(
         labels(&menu),
-        ["Mute conversation", "Close DM"],
+        ["Mute Conversation", "Close DM"],
         "a server without pins"
     );
 
@@ -118,10 +117,10 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     let menu = r.dm_menu(DM + 1);
     assert_eq!(
         labels(&menu),
-        ["Pin conversation", "Mute conversation", "Close DM"]
+        ["Pin Conversation", "Mute Conversation", "Close DM"]
     );
     r.sent.11.set(Some(ActionOutcome::Done));
-    r.pick(&menu, "Pin conversation");
+    r.pick(&menu, "Pin Conversation");
     assert_eq!(*r.sent.10.borrow(), [(ch(DM + 1), true)]);
     assert_eq!(chats(&mut r).0, Vec::<String>::new(), "not before the list");
     assert!(r.toasts().is_empty());
@@ -135,11 +134,13 @@ fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
             vec!["Annie Vale".to_owned()]
         )
     );
+    assert!(r.drawn("direct-row-pinned-0") && r.drawn("direct-row-pinned-1"));
+    assert!(!r.drawn("direct-row-pinned-2"));
     // Row 0 is bo's: a click opens it.
     r.click("direct-row-0");
     assert_eq!(r.open_dm(), Some(ch(DM + 1)));
     let menu = r.dm_menu(DM + 1);
-    r.pick(&menu, "Unpin conversation");
+    r.pick(&menu, "Unpin Conversation");
     assert_eq!(r.sent.10.borrow().last(), Some(&(ch(DM + 1), false)));
 }
 
@@ -150,7 +151,7 @@ fn a_muted_chat_is_dimmed_but_for_a_mention(cx: &mut TestAppContext) {
     let mut r = open_panel(cx);
     apply(&mut r, 50, vec![support(), pins(&[])]);
     let menu = r.dm_menu(DM);
-    let mute = menu.iter().find(|i| i.label() == "Mute conversation");
+    let mute = menu.iter().find(|i| i.label() == "Mute Conversation");
     let forever = mute.unwrap().items().last().unwrap().clone();
     r.vcx.update(|window, cx| forever.activate(window, cx));
     r.vcx.run_until_parked();
@@ -168,9 +169,9 @@ fn a_muted_chat_is_dimmed_but_for_a_mention(cx: &mut TestAppContext) {
     assert_eq!(
         labels(&menu),
         [
-            "Mark as read",
-            "Pin conversation",
-            "Unmute conversation",
+            "Mark As Read",
+            "Pin Conversation",
+            "Unmute Conversation",
             "Close DM"
         ]
     );
@@ -186,7 +187,7 @@ fn a_pin_that_failed_says_so(cx: &mut TestAppContext) {
     let mut try_pin = |outcome| {
         r.sent.11.set(outcome);
         let menu = r.dm_menu(DM);
-        r.pick(&menu, "Pin conversation");
+        r.pick(&menu, "Pin Conversation");
         assert_eq!(chats(&mut r).0, ["Trip"]);
         r.toasts().pop()
     };
@@ -204,9 +205,9 @@ fn a_pin_that_failed_says_so(cx: &mut TestAppContext) {
     );
 }
 
-/// A row shows plain words with its spoilers hidden, a group's size, the
-/// marks of a tab and of the conversation on screen, and a game instead of
-/// the last line.
+/// A row shows plain words with its spoilers hidden, the marks of a tab, of
+/// the conversation on screen and of its call, and a game above the last
+/// line.
 #[gpui::test]
 fn a_row_shows_plain_words_and_its_marks(cx: &mut TestAppContext) {
     let mut r = open_panel(cx);
@@ -216,10 +217,9 @@ fn a_row_shows_plain_words_and_its_marks(cx: &mut TestAppContext) {
             .unwrap()
             .0
     };
-    assert_eq!(text(&mut r, DM), "it ends with (spoiler)");
+    assert_eq!(text(&mut r, DM), "it ends with Spoiler");
     assert_eq!(text(&mut r, GROUP), "bring snacks");
     assert_eq!(text(&mut r, DM + 1), "", "only a file");
-    assert!(r.drawn("direct-row-members-1") && !r.drawn("direct-row-members-0"));
     assert!(!r.drawn("direct-row-tab-0") && !r.drawn("direct-row-active-0"));
 
     r.click("direct-row-0");
@@ -240,15 +240,15 @@ fn a_row_shows_plain_words_and_its_marks(cx: &mut TestAppContext) {
     assert!(r.drawn("direct-row-activity-0"));
     assert!(!r.drawn("direct-row-activity-1"), "fox is in the group too");
 
-    // During their call the row says so, as the tab does.
+    // During their call the row is marked.
     r.vcx
         .update(|_, cx| fixtures::set_voice(&r.models, session(), DM, &[2], cx));
     r.vcx.run_until_parked();
-    assert!(r.drawn("dm-call-mark-100") && !r.drawn("direct-row-activity-0"));
+    assert!(r.drawn("dm-call-mark-100") && r.drawn("direct-row-activity-0"));
     r.vcx
         .update(|_, cx| fixtures::set_voice(&r.models, session(), DM, &[], cx));
     r.vcx.run_until_parked();
-    assert!(r.drawn("direct-row-activity-0"));
+    assert!(!r.drawn("dm-call-mark-100"));
 }
 
 /// A window too low for the whole panel still has its tabs and its buttons.
@@ -260,34 +260,6 @@ fn the_panel_fits_a_low_window(cx: &mut TestAppContext) {
     assert!(panel.top() >= px(0.) && panel.size.height > px(200.));
     r.click("dm-tab-people");
     assert!(r.drawn("dm-people"));
-}
-
-/// The x closes a 1:1 at once and asks before it leaves a group, unless
-/// Shift is held; it never opens the row.
-#[gpui::test]
-fn the_x_closes_a_chat_and_asks_for_a_group(cx: &mut TestAppContext) {
-    let mut r = open_panel(cx);
-    r.click("direct-row-close-0");
-    assert_eq!(r.asked(), [DmAction::Close { channel: ch(DM) }]);
-    assert_eq!(r.open_dm(), None);
-    assert!(r.drawn("direct-panel"));
-
-    r.click("direct-row-close-1");
-    assert_eq!(r.asked().len(), 1, "it asks first");
-    r.vcx.simulate_keystrokes("escape");
-    r.vcx.run_until_parked();
-    if !r.drawn("direct-panel") {
-        r.click("direct-button");
-    }
-    let x = r.bounds("direct-row-close-1").center();
-    r.vcx.simulate_mouse_move(x, None, Modifiers::shift());
-    r.vcx.simulate_click(x, Modifiers::shift());
-    r.vcx.run_until_parked();
-    assert_eq!(
-        r.asked().last(),
-        Some(&DmAction::Close { channel: ch(GROUP) })
-    );
-    assert_eq!(r.asked().len(), 2);
 }
 
 /// From the search field Tab goes to the first conversation; Down and Enter

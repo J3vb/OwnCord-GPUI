@@ -1,7 +1,7 @@
 //! Watching a shared screen (UI-158): what is over the picture, its volume,
 //! and zooming into it.
 
-use gpui::{ScrollDelta, ScrollEvent};
+use gpui::{InputEvent as _, ScrollDelta, ScrollEvent, TouchEvent, TouchId, TouchPhase};
 use owncord_client::types::{SharedSound, VoiceWatching};
 
 use super::*;
@@ -254,4 +254,55 @@ fn a_pop_out_zooms_too_and_moves_its_window_only_when_whole(cx: &mut TestAppCont
     ctrl_wheel(&mut out, at, -60.);
     drag(&mut out, at, (60., 20.));
     assert_eq!(c.asked(), [Asked::Move]);
+}
+
+/// Two fingers zoom, one moves the picture then, and a double tap shows all
+/// of it again. None of it is a click on the tile.
+#[gpui::test]
+fn fingers_zoom_and_move_a_screen(cx: &mut TestAppContext) {
+    let mut c = Call::watch(cx);
+    c.click(TILE);
+    c.with_stage(None);
+    c.frames(2);
+    let (at, whole) = (c.center(TILE), c.wanted_width());
+    let mut w = c.vcx.clone();
+    let mut touch = |id, phase, x: f32| {
+        let event = TouchEvent {
+            id: TouchId(id),
+            phase,
+            position: at + point(px(x), px(0.)),
+            predicted_position: None,
+            force: None,
+        };
+        w.update(|w, cx| w.dispatch_event(event.to_platform_input(), cx));
+        w.run_until_parked();
+    };
+    touch(1, TouchPhase::Started, -40.);
+    touch(2, TouchPhase::Started, 40.);
+    touch(2, TouchPhase::Moved, 80.);
+    touch(1, TouchPhase::Moved, -80.);
+    touch(1, TouchPhase::Ended, -80.);
+    touch(2, TouchPhase::Ended, 80.);
+    let near = c.wanted_width();
+    assert!(
+        near > whole * 3 / 2 && near < whole * 5 / 2,
+        "{whole} {near}"
+    );
+    c.frames(2);
+    let map = c.center("zoom-map");
+    touch(3, TouchPhase::Started, 0.);
+    touch(3, TouchPhase::Moved, 30.);
+    touch(3, TouchPhase::Moved, 60.);
+    touch(3, TouchPhase::Ended, 60.);
+    assert_eq!(c.center("zoom-map"), map);
+    assert_eq!(c.wanted_width(), near);
+
+    c.pass(Duration::from_secs(1));
+    for _ in 0..2 {
+        touch(4, TouchPhase::Started, 0.);
+        touch(4, TouchPhase::Ended, 0.);
+        assert_eq!(c.grid(CallGrid::stage), None);
+    }
+    assert_eq!(c.wanted_width(), whole);
+    assert!(!c.shown("zoom-map"));
 }

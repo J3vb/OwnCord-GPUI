@@ -10,14 +10,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Entity, EntityId, FocusHandle, FontWeight,
+    AnyElement, AnyWindowHandle, App, ElementId, Entity, EntityId, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_kit::base::FocusTrapElement as _;
 
-use crate::kit::{Button, ButtonKind};
+use crate::kit::{Button, ButtonKind, IconName};
 use crate::overlay::{OVERLAY_CONTEXT, OverlayHost};
 use crate::scroll_bar::{Bar, WithBar as _};
 use crate::text::{Key, Text};
@@ -158,6 +158,25 @@ pub fn title(t: &ThemeTokens, text: Text) -> gpui::Div {
 /// The box with its heading, for the rows under it.
 pub fn frame(t: &ThemeTokens, heading: Text) -> gpui::Div {
     card(t).child(title(t, heading))
+}
+
+/// [`title`] with a close button at its right.
+pub fn closable_title(
+    t: &ThemeTokens,
+    text: Text,
+    id: impl Into<ElementId>,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let button = Button::icon(id, IconName::X, Text::new(Key::AccountSecurityClose))
+        .small()
+        .on_click(move |window, cx| close(window, cx));
+    div()
+        .mb(t.space.s5)
+        .flex()
+        .items_center()
+        .gap(t.space.s3)
+        .child(title(t, text).mb_0().flex_1().min_w_0())
+        .child(button)
 }
 
 /// A muted line of help.

@@ -77,7 +77,7 @@ keys! {
     /// Appearance settings.
     AccessTextSizeDesc = "Set in Appearance";
     /// Appearance settings.
-    SettingPixels = "{value} px";
+    SettingPixels = "{value}px";
     /// Accessibility settings.
     AccessMotion = "Motion";
     /// Accessibility settings.
@@ -214,7 +214,7 @@ keys! {
     /// The search field of the settings window.
     SettingsSearch = "Search";
     /// No tab matches the search.
-    SettingsNoMatch = "No settings match";
+    SettingsNoMatch = "No results";
     /// "Close settings".
     SettingsClose = "Close settings";
     /// "Version {version}".
@@ -311,7 +311,7 @@ keys! {
     /// "Level for {server}".
     SettingsServerLevel = "Level for {server}";
     /// Its description.
-    SettingsServerLevelDesc = "Only for this server";
+    SettingsServerLevelDesc = "Override the level for the server you are connected to";
     /// Every message alerts.
     NotifyLevelAll = "All messages";
     /// Only mentions alert.
@@ -361,6 +361,10 @@ keys! {
     SettingsPermissionBlockedDesc = "Allow OwnCord in your system settings.";
     /// Opens the system's settings.
     SettingsPermissionAllow = "Allow notifications";
+    /// This system does not say it.
+    SettingsPermissionUnknown = "Unknown";
+    /// Its description.
+    SettingsPermissionUnknownDesc = "If notifications don't appear, check your system notification settings.";
     /// The popup switch's description while the system blocks them.
     SettingsDesktopNotificationsBlocked = "Blocked by your system. Allow notifications above.";
     /// Unread badge switch.
@@ -376,40 +380,6 @@ keys! {
     SettingsSuppressEveryone = "Suppress @everyone";
     /// Its description.
     SettingsSuppressEveryoneDesc = "Mute @everyone and @here — messages that name you still notify";
-    /// The Notifications page's sounds section.
-    SettingsSoundsHeading = "Sounds";
-    /// The app sounds' volume.
-    SettingsSoundVolume = "App sounds volume";
-    /// Which set of sounds plays.
-    SettingsSoundStyle = "Sound style";
-    /// The musical set.
-    SettingsSoundModern = "Modern";
-    /// The plain set.
-    SettingsSoundClassic = "Classic";
-    /// Over the sound tiles.
-    SettingsSoundTiles = "Play a sound for";
-    /// How the tiles work.
-    SettingsSoundTilesDesc = "Click to turn one on or off, the arrow plays it";
-    /// The message sound's tile.
-    SettingsSoundMessage = "Messages";
-    /// The mention sound's tile.
-    SettingsSoundMention = "Mentions";
-    /// The tile of a call that rings.
-    SettingsSoundRing = "Someone calls you";
-    /// The tile of the user's own call ringing at the others.
-    SettingsSoundRingback = "Calling someone";
-    /// The tile of joins, leaves and moves.
-    SettingsSoundJoinLeave = "Join and leave";
-    /// The tile of mute and deafen.
-    SettingsSoundMuteDeafen = "Mute and deafen";
-    /// The tile of shared screens, and of who watches the user's own.
-    SettingsSoundStream = "Shared screens";
-    /// The tile of a call dropping and coming back.
-    SettingsSoundConnection = "Connection";
-    /// "Play" (a tile's arrow).
-    SettingsSoundPlay = "Play";
-    /// "Stop" (the same, while it plays).
-    SettingsSoundStop = "Stop";
     /// A switch's off segment.
     SettingOff = "Off";
     /// "Dark".
@@ -433,15 +403,15 @@ keys! {
     /// Slider: how loud a call plays here.
     SettingsOutputVolume = "Output volume";
     /// The OS default device.
-    SettingsDeviceDefault = "System default";
+    SettingsDeviceDefault = "Default";
     /// A saved device whose name is not known.
     SettingsDevicePicked = "Your device";
     /// The same with the device it is now ({name}).
-    SettingsDeviceDefaultNamed = "System default ({name})";
+    SettingsDeviceDefaultNamed = "Default ({name})";
     /// One of several devices with one name ({name}, {n}).
     DeviceNumbered = "{name} ({n})";
     /// A saved device that is not plugged in ({name}).
-    SettingsDeviceMissing = "{name} (not connected)";
+    SettingsDeviceMissing = "{name} (disconnected)";
     /// Advanced section.
     AdvancedGeneral = "General";
     /// Row label.
@@ -483,13 +453,13 @@ keys! {
     /// The button of Clear all cache & restart.
     CacheClearRestart = "Clear & restart";
     /// That button after the first click.
-    CacheClearConfirm = "Click again to confirm";
+    CacheClearConfirm = "Are you sure? Click again";
     /// The clear button.
     CacheClear = "Clear";
     /// The clear button while it runs.
-    CacheClearing = "Clearing\u{2026}";
+    CacheClearing = "Clearing...";
     /// The clear button after it worked.
     CacheCleared = "Cleared!";
     /// The clear button after a file could not be removed.
-    CacheClearFailed = "Couldn't clear. Try again.";
+    CacheClearFailed = "Failed";
 }

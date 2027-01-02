@@ -7,8 +7,6 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
-# The line of a native crash (machine/crash.rs, D-353).
-crash-handler = "=0.8.1"
 # The calls a panic came through (stack.rs), at the version GPUI brings.
 backtrace.workspace = true
 owncord-proto.workspace = true
@@ -20,6 +18,11 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util", "macros", "signal"] }
 tracing.workspace = true
 
+# The line of a native crash (machine/crash/native.rs, D-353); it does not build for
+# iOS, which has machine/crash/signals.rs (D-716).
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+crash-handler = "=0.8.1"
+
 # One real keychain backend per target (KEY-1, D-16); a target without one
 # does not compile (src/secrets/keychain.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -28,7 +31,7 @@ tracing.workspace = true
 zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-async-io-crypto-rust"] }
 # Notices (shell/notify/linux.rs) on the same zbus 5 and async-io executor as the
 # Secret Service store; GPUI's own notifications do not fit (D-40, G-262).
-zbus = { version = "=5.19.2", default-features = false, features = ["async-io"] }
+zbus = { version = "=5.19.3", default-features = false, features = ["async-io"] }
 futures-util.workspace = true
 # The tray (shell/tray/linux.rs): used directly, on async-io so zbus 5 keeps one
 # runtime backend (G-263).
@@ -54,6 +57,16 @@ pulseaudio = "=0.3.2"
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
+[target.'cfg(target_os = "ios")'.dependencies]
+# The keychain items of the app itself (secrets/keychain/ios.rs).
+apple-native-keyring-store = { version = "=1.0.3", features = ["protected"] }
+core-foundation = "=0.10.1"
+security-framework-sys = "=2.17.0"
+# The app's sound session (machine/sound_session.rs), at the versions cpal brings.
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes", "block2"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 # The per-user URL handler key (install/scheme.rs).
@@ -62,7 +75,7 @@ windows-registry = "=0.6.1"
 tray-icon = { version = "=0.28.0", default-features = false }
 # WinRT toasts (shell/notify/windows.rs) and the process app id; the version GPUI
 # already builds.
-windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Foundation", "Foundation_Metadata", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Ole", "Win32_System_Performance", "Wdk_System_SystemServices", "Win32_Media_Audio", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture"] }
+windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Foundation", "Foundation_Metadata", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Media_Control", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Ole", "Win32_System_Performance", "Wdk_System_SystemServices", "Win32_Media_Audio", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture"] }
 # YouTube's player (shell/player/windows.rs, D-455): the bindings of WebView2, at the
 # version our patched gpui_platform_windows uses.
 webview2-com = "=0.39.1"
@@ -95,7 +108,7 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # A stub notification server on a private peer-to-peer connection.
-zbus = { version = "=5.19.2", default-features = false, features = ["async-io", "p2p"] }
+zbus = { version = "=5.19.3", default-features = false, features = ["async-io", "p2p"] }
 
 # owncord-platform is the one crate allowed `unsafe` (docs/architecture/02-crates.md
 # section 2.4 item 3), so it cannot inherit `unsafe_code = "forbid"`. Every

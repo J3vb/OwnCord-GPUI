@@ -6,15 +6,13 @@ keys! {
     /// The heading over the code.
     QrSignInTitle = "Sign in with your phone";
     /// What to do with the code.
-    QrSignInSteps =
-        "Open OwnCord on your phone, go to Settings \u{203a} Account and tap {button}.";
+    QrSignInSteps = "Open OwnCord on your phone, go to Settings \u{203a} Account and tap Scan QR code.";
     /// The button on the phone, inside the two texts that name it.
     QrScanButton = "Scan QR code";
     /// Under the code: its server and when a new one comes.
     QrSignInRenews = "{server} · new code in {left}";
     /// In place of the code.
-    QrSignInCovered =
-        "The code names your server, so it is hidden while streamer mode is on.";
+    QrSignInCovered = "The code is hidden while streamer mode is on. You can change that in Settings \u{203a} Streamer mode.";
     /// While a code is on its way.
     QrSignInLoading = "Getting a code…";
     /// Back to the form.
@@ -25,7 +23,7 @@ keys! {
     QrSignInNumberHint =
         "{username} is approving. Your phone asks for it before it signs this computer in.";
     /// The code cannot be drawn.
-    QrSignInNoCode = "Couldn't draw the QR code.";
+    QrSignInNoCode = "The QR code could not be drawn.";
     /// The server is too old.
     ErrorNoPhoneSignIn = "This server does not support signing in with a QR code yet.";
     /// The phone said no, or the number was wrong.
@@ -38,16 +36,15 @@ keys! {
     /// Account: the row that signs a phone in.
     AddPhone = "Add a phone";
     /// Its first step.
-    AddPhonePassword = "Your password first, so nobody else can add a phone here.";
+    AddPhonePassword = "The code signs a phone in to your account, so enter your password first.";
     /// The password field's label.
-    AddPhonePasswordLabel = "Your password";
+    AddPhonePasswordLabel = "Password";
     /// Sends the password.
-    AddPhoneShow = "Show the code";
+    AddPhoneShow = "Continue";
     /// The heading beside the code.
     AddPhoneScan = "Scan this with your new phone";
     /// What to do with the code.
-    AddPhoneSteps =
-        "Open OwnCord on the phone and tap {button} on its sign-in screen. The server address comes with it.";
+    AddPhoneSteps = "On your phone, open OwnCord and tap Scan QR code on the sign-in screen. It fills in the server and signs you in.";
     /// How long the code can be scanned.
     AddPhoneLeft = "Works once, for {left} more";
     /// In place of the code.
@@ -57,27 +54,27 @@ keys! {
     AddPhoneOnlyHere =
         "This app is connected to {host}, which a phone cannot reach. Sign in here with the server's own address first.";
     /// The heading over the number field.
-    AddPhoneNumber = "Which number does the phone show?";
+    AddPhoneNumber = "Number your phone shows";
     /// Who scanned the code.
     AddPhoneDevice = "{device} at {ip} wants to sign in to your account.";
     /// The app on a phone, as {device}.
     AddPhoneApp = "OwnCord app";
     /// Under it.
-    AddPhoneNotYours = "Not your phone? Choose Refuse.";
+    AddPhoneNotYours = "Your phone shows no number? Then cancel: someone else used this code.";
     /// In the empty number field.
     AddPhoneNumberHint = "00";
     /// The number field is not two digits.
-    AddPhoneNumberInvalid = "Enter the two digits the phone shows.";
+    AddPhoneNumberInvalid = "Type the two digits your phone shows.";
     /// Sends the number.
-    AddPhoneApprove = "Sign the phone in";
+    AddPhoneApprove = "Sign in that phone";
     /// Ends the request.
-    AddPhoneRefuse = "Refuse";
+    AddPhoneRefuse = "Cancel";
     /// The number was right.
     AddPhoneFinishing = "Waiting for your phone…";
     /// The phone is in.
     AddPhoneDone = "Your phone is signed in.";
     /// No answer to the password.
-    AddPhoneCodeFailed = "Couldn't get a code. Try again.";
+    AddPhoneCodeFailed = "Could not get a code. Try again.";
     /// No answer to the number.
-    AddPhoneFailed = "Couldn't sign the phone in. Try again.";
+    AddPhoneFailed = "Could not sign the phone in. Try again.";
 }

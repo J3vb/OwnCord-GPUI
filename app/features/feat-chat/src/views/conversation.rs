@@ -5,7 +5,7 @@
 //! It is its own view, so what a scroll changes (the button, its count)
 //! redraws the conversation and not the shell.
 
-mod bars;
+pub(crate) mod bars;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -38,7 +38,7 @@ pub(crate) struct PaneShared {
 }
 
 /// The message the NEW line sits above, shared with the row renderer.
-pub(crate) type NewLine = Rc<Cell<Option<MessageId>>>;
+pub(crate) type NewLine = Rc<Cell<Option<(MessageId, u32)>>>;
 
 /// What the owner of a conversation follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,10 +173,11 @@ impl Conversation {
         let rows = p.list.read(cx).window().clone();
         let open = self.visit.follow(rows.read(cx), me);
         let line = self.visit.line();
-        if line != old_line {
-            p.line.set(line);
+        let mark = line.map(|id| (id, self.visit.opened_unread()));
+        if p.line.get() != mark {
+            p.line.set(mark);
             rows.update(cx, |w, cx| {
-                if w.set_new_line(line) {
+                if w.set_new_line(line) || line.is_some() {
                     cx.notify();
                 }
             });

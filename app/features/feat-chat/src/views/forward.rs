@@ -95,7 +95,9 @@ fn status_text(status: ForwardStatus) -> Text {
             outcome,
             copied: true,
         } => Text::new(Key::ForwardNoteFailed).arg("reason", Text::new(reason(outcome)).resolve()),
-        ForwardStatus::Failed { outcome, .. } => Text::new(reason(outcome)),
+        ForwardStatus::Failed { outcome, .. } => {
+            Text::new(Key::ForwardFailed).arg("reason", Text::new(reason(outcome)).resolve())
+        }
     }
 }
 
@@ -316,14 +318,38 @@ impl ForwardDialog {
         let run = self.run.as_ref();
         if run.is_some_and(|r| r.failed() == 0) {
             let sent = run.map_or(0, |r| r.statuses().count());
-            let text = match sent {
-                1 => Text::new(Key::ForwardToastOne),
-                n => Text::new(Key::ForwardToast).arg("n", n.to_string()),
-            };
+            let text = Text::new(Key::ForwardToast).arg("n", sent.to_string());
             Toast::new(ToastKind::Success, text).show(cx);
             close_later(&self.host, cx.entity_id(), self.window, cx);
         }
+        if let Some(text) = run.and_then(|run| self.partial(run, cx)) {
+            Toast::new(ToastKind::Warning, text).show(cx);
+        }
         cx.notify();
+    }
+
+    /// What a batch says that some places did not get: the first of them.
+    fn partial(&self, run: &ForwardRun, cx: &App) -> Option<Text> {
+        let total = run.statuses().count();
+        // A copy that arrived without its note is not lost: its row says so.
+        let mut lost = run.statuses().filter_map(|(target, status)| match status {
+            ForwardStatus::Failed {
+                outcome,
+                copied: false,
+            } => Some((target, outcome)),
+            _ => None,
+        });
+        let (target, outcome) = lost.next()?;
+        let sent = total - 1 - lost.count();
+        let place = self.picked.iter().find(|p| p.id == target)?;
+        let name = streamer::line(&place.name, cx).0;
+        Some(
+            Text::new(Key::ForwardPartial)
+                .arg("sent", sent.to_string())
+                .arg("total", total.to_string())
+                .arg("name", name)
+                .arg("reason", Text::new(reason(outcome)).resolve()),
+        )
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {

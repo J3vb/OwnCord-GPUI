@@ -164,13 +164,13 @@ fn what_shows_a_closed_channel_elsewhere_closes(cx: &mut TestAppContext) {
     assert!(shown(&mut vcx, "followed-thread-50"));
     let page = fixtures::search_page(vec![hit(101, 1, "general", 2, "The lobby link")], None);
     script(&sent, 0, Ok(page));
-    search_for(&mut vcx, "lobby");
     click(&mut vcx, "channel-3");
-    assert!(vcx.read_entity(&shell, |s, _| s.search_panel_open()));
+    search_for(&mut vcx, "lobby");
+    assert!(vcx.read_entity(&shell, |s, _| s.search_open()));
     restrict(&models, &mut vcx, 4, &[(1, true), (GAMES, false)]);
-    assert!(vcx.read_entity(&shell, |s, _| s.search_panel_open()));
+    assert!(vcx.read_entity(&shell, |s, _| s.search_open()));
     restrict(&models, &mut vcx, 5, &[(1, false)]);
-    assert!(!vcx.read_entity(&shell, |s, _| s.search_panel_open()));
+    assert!(!vcx.read_entity(&shell, |s, _| s.search_open()));
     assert!(!shown(&mut vcx, "followed-thread-50"));
     assert!(!shown(&mut vcx, "age-gate"), "another channel is open");
 

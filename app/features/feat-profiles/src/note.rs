@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gpui::{
     App, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Task, Window, div, px,
+    Styled as _, Subscription, Task, Window, div, px,
 };
 use owncord_client::{MAX_NOTE_CHARS, PrivacyError};
 use owncord_services::Person;
@@ -32,14 +32,17 @@ impl EventEmitter<NoteSaved> for NoteField {}
 pub struct NoteField {
     actions: Rc<dyn ProfileActions>,
     person: Person,
+    /// Whether it stands beside a direct message: a filled box there, a
+    /// dashed one on a card.
+    docked: bool,
     editor: ComposerEditor,
     /// What the server holds, as far as this field knows.
     saved: String,
     /// What went wrong last: reading or saving.
     problem: Option<Key>,
-    /// Whose profile closed: what is too long is cut, not kept back, and a
+    /// The profile closed: what is too long is cut, not kept back, and a
     /// save that fails is told in a toast.
-    closed: Option<SharedString>,
+    closed: bool,
     /// Saves go out one after the other, the newest text last.
     saving: bool,
     due: Option<Task<()>>,
@@ -52,6 +55,7 @@ impl NoteField {
     pub(crate) fn new(
         actions: Rc<dyn ProfileActions>,
         person: Person,
+        docked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -66,10 +70,11 @@ impl NoteField {
         let mut this = Self {
             actions,
             person,
+            docked,
             editor,
             saved: String::new(),
             problem: None,
-            closed: None,
+            closed: false,
             saving: false,
             due: None,
             reading: None,
@@ -171,7 +176,7 @@ impl NoteField {
 
     /// The text to send, `None` when the server has it.
     fn unsaved(&self, cx: &App) -> Option<String> {
-        if self.too_long(cx) && self.closed.is_none() {
+        if self.too_long(cx) && !self.closed {
             return None;
         }
         let value = self.editor.value(cx);
@@ -205,8 +210,8 @@ impl NoteField {
                     if !failed {
                         cx.emit(NoteSaved(text.clone()));
                         this.saved = text;
-                    } else if let Some(name) = this.closed.clone() {
-                        let words = Text::new(Key::PersonNoteLost).arg("name", name);
+                    } else if this.closed {
+                        let words = Text::new(Key::PersonNoteLost);
                         Toast::new(ToastKind::Error, words).show(cx);
                     }
                     cx.notify();
@@ -220,9 +225,9 @@ impl NoteField {
         .detach();
     }
 
-    /// The profile of `name` closed: what was typed goes out now.
-    pub(crate) fn closed(&mut self, name: SharedString, cx: &mut Context<Self>) {
-        self.closed = Some(name);
+    /// The profile closed: what was typed goes out now.
+    pub(crate) fn closed(&mut self, cx: &mut Context<Self>) {
+        self.closed = true;
         self.save(cx);
     }
 }
@@ -258,15 +263,15 @@ impl Render for NoteField {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(
-                div()
-                    .min_h(px(48.))
-                    .rounded(t.radius.sm)
-                    .border_1()
-                    .border_dashed()
-                    .border_color(c.border_strong)
-                    .child(self.editor.render_area_bare("profile-note-field".into())),
-            )
+            .child({
+                let field = div().min_h(px(48.)).rounded(t.radius.sm);
+                let field = if self.docked {
+                    field.bg(c.bg_primary)
+                } else {
+                    (field.border_1().border_dashed()).border_color(c.border_control)
+                };
+                field.child(self.editor.render_area_bare("profile-note-field".into()))
+            })
             .children(problem.map(|text| {
                 div()
                     .debug_selector(|| "profile-note-problem".into())

@@ -33,6 +33,8 @@ const CUE_CLUSTER: u32 = 0xF1;
 const TIMESTAMP_SCALE: u32 = 0x002A_D7B1;
 const DURATION: u32 = 0x4489;
 const TIMESTAMP: u32 = 0xE7;
+const VOID: u32 = 0xEC;
+const CHECKSUM: u32 = 0xBF;
 
 /// The most bytes read of an element that is kept whole.
 const MAX_ELEMENT: u64 = 8 * 1024 * 1024;
@@ -203,6 +205,7 @@ impl Webm {
         let setup = pictures.extra_data.first().map(|extra| &*extra.data);
         self.codec = match pictures.codec {
             video::CODEC_ID_H264 => Codec::H264(setup.ok_or(VideoError::Corrupt)?.into()),
+            video::CODEC_ID_HEVC => Codec::H265(setup.ok_or(VideoError::Corrupt)?.into()),
             video::CODEC_ID_VP8 => Codec::Vp8,
             video::CODEC_ID_VP9 => Codec::Vp9,
             video::CODEC_ID_AV1 => Codec::Av1,
@@ -250,21 +253,41 @@ impl Webm {
     }
 
     /// The last time at or before `time` where the index lets decoding start.
-    pub(super) fn start_near(&self, time: i64) -> Option<i64> {
-        let later = self.cues.partition_point(|c| c.time <= time);
-        self.cues.get(later.checked_sub(1)?).map(|c| c.time)
+    /// With `look` a file without one is gone over for its clusters.
+    pub(super) fn start_near(&self, time: i64, look: bool) -> Option<i64> {
+        let list = match self.cues.as_slice() {
+            [] if look => self.all(),
+            cues => cues,
+        };
+        let later = list.partition_point(|c| c.time <= time);
+        list.get(later.checked_sub(1)?).map(|c| c.time)
     }
 
-    /// How long it plays, when need be by reading to its end.
+    /// How long it plays, when need be from its last cluster.
     pub(super) fn length(&self) -> Result<i64, VideoError> {
         if let Some(length) = self.length {
             return Ok(length);
         }
-        let last = self.all().last().map_or(self.first, |cluster| cluster.at);
-        if let Some(why) = self.file.end() {
-            return Err(why);
-        }
-        let mut packets = self.packets(last, TrackType::Video)?;
+        let mark = CLUSTER.to_be_bytes();
+        let last = self.file.find_last(mark, self.first, |at| {
+            let cluster = Place::of(&self.file, at)?;
+            let Some(cluster) = cluster.filter(|cluster| cluster.data < self.end) else {
+                return Ok(None);
+            };
+            let mut first = Place::of(&self.file, cluster.data)?;
+            // Only these may stand in front of the time.
+            for _ in 0..2 {
+                let skipped = (first.as_ref()).filter(|p| matches!(p.id, CHECKSUM | VOID));
+                let Some(end) = skipped.and_then(|p| p.end) else {
+                    break;
+                };
+                first = Place::of(&self.file, end)?;
+            }
+            Ok(first
+                .is_some_and(|first| first.id == TIMESTAMP)
+                .then_some(at))
+        })?;
+        let mut packets = self.packets(last.unwrap_or(self.first), TrackType::Video)?;
         // The last cluster may have only sound.
         packets.track = None;
         let mut end = 0;

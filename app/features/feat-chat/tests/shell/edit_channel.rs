@@ -13,6 +13,9 @@ use owncord_viewmodel::Right;
 const GAMES: i64 = 2;
 const LOUNGE: i64 = 10;
 
+/// A window that shows the whole column of a voice channel's settings.
+const TALL: (f32, f32) = (1280., 1600.);
+
 fn shown(vcx: &mut VisualTestContext, name: &'static str) -> bool {
     vcx.debug_bounds(name).is_some()
 }
@@ -34,7 +37,7 @@ fn told(
 
 fn edit(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, id: i64) {
     let items = shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-    choose(vcx, &items, &["Edit channel"]);
+    choose(vcx, &items, &["Edit Channel"]);
     assert!(shown(vcx, "edit-channel"));
 }
 
@@ -57,7 +60,7 @@ fn save(vcx: &mut VisualTestContext) {
 fn an_edit_sends_what_was_touched(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(GAMES), cx));
-    assert!(!labels(&items).contains(&"Edit channel".into()));
+    assert!(!labels(&items).contains(&"Edit Channel".into()));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     categories(&models, &mut vcx, 71, LIST);
 
@@ -67,9 +70,8 @@ fn an_edit_sends_what_was_touched(cx: &mut TestAppContext) {
     assert!(sent.managed.borrow().is_empty());
 
     edit(&shell, &mut vcx, GAMES);
-    assert!(!shown(&mut vcx, "edit-part-voice"));
+    assert!(!shown(&mut vcx, "edit-user-limit"));
     vcx.simulate_input("!");
-    click(&mut vcx, "edit-part-chat");
     click(&mut vcx, "edit-nsfw");
     told(&models, &mut vcx, 72, GAMES, |c| {
         c.topic = Some("Set by fox".into());
@@ -94,21 +96,18 @@ fn an_edit_sends_what_was_touched(cx: &mut TestAppContext) {
     assert_eq!(asked(&sent, GAMES), [want.clone(), want]);
 }
 
-/// A voice channel's limits are numbers in range; what is wrong shows its
-/// part. A password is typed, removed or left alone.
+/// A voice channel's limits are numbers in range, and one that is not is
+/// refused. A password is typed, removed or left alone.
 #[gpui::test]
 fn a_voice_channel_has_limits_and_a_password(cx: &mut TestAppContext) {
-    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(TALL.0), px(TALL.1)));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     edit(&shell, &mut vcx, LOUNGE);
-    click(&mut vcx, "edit-part-voice");
     click(&mut vcx, "edit-video-limit");
     vcx.simulate_keystrokes("ctrl-a");
     vcx.simulate_input("100");
-    click(&mut vcx, "edit-part-general");
     save(&mut vcx);
     assert!(shown(&mut vcx, "edit-channel-error"));
-    assert!(shown(&mut vcx, "edit-video-limit"), "where it is wrong");
     click(&mut vcx, "edit-video-limit");
     vcx.simulate_keystrokes("backspace");
     click(&mut vcx, "edit-password-type");
@@ -125,13 +124,11 @@ fn a_voice_channel_has_limits_and_a_password(cx: &mut TestAppContext) {
 
     told(&models, &mut vcx, 71, LOUNGE, |c| c.voice.locked = true);
     edit(&shell, &mut vcx, LOUNGE);
-    click(&mut vcx, "edit-part-voice");
     click(&mut vcx, "edit-password-remove");
     click(&mut vcx, "edit-password-keep");
     save(&mut vcx);
     assert!(sent.managed.borrow().is_empty(), "left alone");
     edit(&shell, &mut vcx, LOUNGE);
-    click(&mut vcx, "edit-part-voice");
     click(&mut vcx, "edit-password-remove");
     save(&mut vcx);
     let password = Some(ChannelPassword::default());
@@ -141,7 +138,7 @@ fn a_voice_channel_has_limits_and_a_password(cx: &mut TestAppContext) {
 /// Escape works also after the field that was typed in went away.
 #[gpui::test]
 fn escape_outlives_the_field_typed_in(cx: &mut TestAppContext) {
-    let (shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (shell, _sent, mut vcx, models) = open_with_models(cx, size(px(TALL.0), px(TALL.1)));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     let ways: [&dyn Fn(&mut VisualTestContext); 3] = [
         &|vcx| {
@@ -163,7 +160,6 @@ fn escape_outlives_the_field_typed_in(cx: &mut TestAppContext) {
     for way in ways {
         edit(&shell, &mut vcx, LOUNGE);
         vcx.simulate_keystrokes("ctrl-a backspace");
-        click(&mut vcx, "edit-part-voice");
         way(&mut vcx);
         vcx.simulate_keystrokes("escape");
         assert!(!shown(&mut vcx, "edit-channel"));
@@ -180,7 +176,6 @@ fn a_deleted_category_is_not_asked_for(cx: &mut TestAppContext) {
     click(&mut vcx, "edit-channel-category");
     vcx.simulate_keystrokes("down down down enter");
     vcx.run_until_parked();
-    click(&mut vcx, "edit-part-chat");
     click(&mut vcx, "edit-nsfw");
     (sent.manage_answers.borrow_mut()).push_back(Err(ChannelError::NameTaken));
     save(&mut vcx);
@@ -214,21 +209,19 @@ fn the_categories_of_the_channels_are_offered_without_a_list(cx: &mut TestAppCon
     assert_eq!(asked(&sent, GAMES), [voice]);
 }
 
-/// The dialog goes with its channel. Delete Channel in it asks first.
+/// The dialog goes with its channel.
 #[gpui::test]
 fn a_deleted_channel_closes_its_settings(cx: &mut TestAppContext) {
-    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     edit(&shell, &mut vcx, GAMES);
-    click(&mut vcx, "edit-delete-channel");
-    click(&mut vcx, "delete-channel-confirm");
     let channel = ch(GAMES);
-    assert_eq!(sent.managed.take(), [ChannelOp::DeleteChannel { channel }]);
     apply(&models, &mut vcx, 71, DeltaKind::ChannelRemoved { channel });
     assert!(!shown(&mut vcx, "edit-channel"));
 }
 
-/// A forum has the part another feature gives it. Changes left in there
+/// A forum has the part another feature gives it, under the settings every
+/// channel has. Changes left in there
 /// hold the dialog open once, on every way out of it.
 #[gpui::test]
 fn a_forums_own_part_is_not_lost(cx: &mut TestAppContext) {
@@ -249,8 +242,7 @@ fn a_forums_own_part_is_not_lost(cx: &mut TestAppContext) {
         shell.update(cx, |s, cx| s.set_content(parts, w, cx));
     });
     edit(&shell, &mut vcx, GAMES);
-    assert!(!shown(&mut vcx, "edit-part-forum"), "not a forum");
-    click(&mut vcx, "edit-part-chat");
+    assert!(!shown(&mut vcx, "the-tags"), "not a forum");
     vcx.simulate_keystrokes("escape");
     assert!(!shown(&mut vcx, "edit-channel"));
     told(&models, &mut vcx, 71, GAMES, |c| {
@@ -258,14 +250,9 @@ fn a_forums_own_part_is_not_lost(cx: &mut TestAppContext) {
     });
     let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(GAMES), cx));
     assert!(
-        !labels(&items).contains(&"Mark as read".into()),
+        !labels(&items).contains(&"Mark as Read".into()),
         "its posts are read one by one"
     );
-    edit(&shell, &mut vcx, GAMES);
-    unsaved.set(Some(1));
-    vcx.simulate_keystrokes("escape");
-    assert!(!shown(&mut vcx, "edit-channel"), "it was never opened");
-
     let ways: [fn(&mut VisualTestContext); 4] = [
         |vcx| vcx.simulate_keystrokes("escape"),
         |vcx| click(vcx, "edit-channel-cancel"),
@@ -278,19 +265,15 @@ fn a_forums_own_part_is_not_lost(cx: &mut TestAppContext) {
     for leave in ways {
         unsaved.set(Some(1));
         edit(&shell, &mut vcx, GAMES);
-        click(&mut vcx, "edit-part-forum");
         assert!(shown(&mut vcx, "the-tags"));
-        click(&mut vcx, "edit-part-general");
         leave(&mut vcx);
         assert!(shown(&mut vcx, "edit-channel-error"));
-        assert!(shown(&mut vcx, "the-tags"), "it shows what is not saved");
         unsaved.set(Some(2));
         leave(&mut vcx);
         assert!(shown(&mut vcx, "edit-channel"), "changed since");
         leave(&mut vcx);
         assert!(!shown(&mut vcx, "edit-channel"));
         edit(&shell, &mut vcx, GAMES);
-        click(&mut vcx, "edit-part-forum");
         unsaved.set(None);
         leave(&mut vcx);
         assert!(!shown(&mut vcx, "edit-channel"), "nothing to lose");
@@ -313,16 +296,18 @@ impl gpui::Render for Tags {
     }
 }
 
-/// Tab reaches the parts and Delete Channel, and Enter presses them.
+/// Tab goes from the name down the column, and Space ticks a box.
 #[gpui::test]
-fn the_parts_open_with_the_keyboard(cx: &mut TestAppContext) {
-    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+fn the_column_is_worked_with_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     categories(&models, &mut vcx, 71, LIST);
     edit(&shell, &mut vcx, GAMES);
-    // The name has the keyboard; Delete Channel and the parts are before it.
-    row_keys::press(&mut vcx, "shift-tab shift-tab enter");
-    assert!(shown(&mut vcx, "edit-nsfw"), "the chat's part");
-    row_keys::press(&mut vcx, "tab enter");
-    assert!(shown(&mut vcx, "delete-channel-confirm"));
+    row_keys::press(&mut vcx, "tab tab tab tab space");
+    save(&mut vcx);
+    let want = ChannelChanges {
+        nsfw: Some(true),
+        ..ChannelChanges::default()
+    };
+    assert_eq!(asked(&sent, GAMES), [want]);
 }

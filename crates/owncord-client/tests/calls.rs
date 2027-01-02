@@ -345,6 +345,26 @@ async fn the_camera_does_not_go_along_to_another_call() {
     h.handle.shutdown().await;
 }
 
+/// Edge case: the camera is switched off in the call that still runs, while
+/// the one with video is being joined.
+#[tokio::test(start_paused = true)]
+async fn a_camera_switched_off_in_a_call_stays_off_in_the_next() {
+    let h = Harness::connected().await;
+    let next = h.server.add_dm(ALICE, 0);
+    h.handle.answer_dm_call(h.session, ch(h.dm)).unwrap();
+    h.held().await;
+    h.handle.answer_dm_video_call(h.session, ch(next)).unwrap();
+    h.handle.set_voice_camera(false);
+    until("the next call", || {
+        h.server.call_of_token(TOKEN) == Some(next)
+    })
+    .await;
+    h.held().await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!h.cameras().contains(&true), "{:?}", h.cameras());
+    h.handle.shutdown().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_video_call_starts_with_the_camera_and_rings() {
     let h = Harness::connected().await;

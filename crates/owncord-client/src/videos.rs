@@ -3,7 +3,7 @@
 //! [`Poster`] is the first picture and what the file says about itself; a
 //! [`Showing`] plays it.
 //!
-//! H.264, VP8, VP9 and AV1 are decoded in Rust, on threads of their own.
+//! H.264, H.265, VP8, VP9 and AV1 are decoded in Rust, on threads of their own.
 //! Anything else is [`VideoError::Unsupported`]: the app offers the system's
 //! player for it.
 
@@ -14,6 +14,7 @@ mod mp4;
 mod picture;
 mod play;
 mod sound;
+mod tone;
 mod webm;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -21,7 +22,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use file::VideoFile;
-pub use load::{Load, PartFetch, start_load};
+pub use load::{Load, PartFetch, load_poster, load_showing, start_load};
+pub use owncord_transport::MediaPart;
 pub use picture::Picture;
 pub use play::{Showing, SilentClock};
 
@@ -38,8 +40,12 @@ const MAX_LENGTH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How many packets may go by without a picture that can be shown.
 const MAX_BLIND: usize = 240;
 
+/// How many pictures before the start of the video are decoded for the first
+/// one: ten seconds of 60 a second.
+const MAX_LEAD: usize = 600;
+
 /// How many pictures may be decoded before one that is shown first: as many
-/// as H.264 lets one wait.
+/// as H.264 and H.265 let one wait.
 const REORDER: usize = 16;
 
 /// Why a video does not play.
@@ -59,6 +65,7 @@ pub enum VideoError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Codec {
     H264(Arc<[u8]>),
+    H265(Arc<[u8]>),
     Vp8,
     Vp9,
     Av1,
@@ -80,12 +87,27 @@ struct SoundFormat {
     channels: u16,
 }
 
-/// How numbers stand for colors: the matrix by its number in ITU-T H.273, and
-/// whether black is 0 (`full`) or 16.
+/// How numbers stand for colors: the matrix and the transfer by their numbers
+/// in ITU-T H.273, and whether black is 0 (`full`) or 16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Colors {
     matrix: u8,
+    transfer: u8,
     full: bool,
+}
+
+impl Colors {
+    /// What pictures say about themselves; `None` when that is nothing. 0 is
+    /// not a number an encoder may give and counts as unknown (2).
+    fn said(matrix: u8, transfer: u8, full: bool) -> Option<Self> {
+        let known = |number: u8| if number == 0 { 2 } else { number };
+        let (matrix, transfer) = (known(matrix), known(transfer));
+        (matrix != 2 || full).then_some(Self {
+            matrix,
+            transfer,
+            full,
+        })
+    }
 }
 
 /// How the camera was held.
@@ -233,10 +255,11 @@ impl Video {
         })
     }
 
-    fn read(file: Arc<VideoFile>, whole: bool) -> Result<Self, VideoError> {
+    /// With `sounds` up to where the file's sound is known.
+    fn read(file: Arc<VideoFile>, sounds: bool) -> Result<Self, VideoError> {
         let head = file.read(0, file.len().min(16))?;
         let source = if mp4::is_mp4(&head) {
-            Source::Mp4(Arc::new(Mp4::open(file, whole)?))
+            Source::Mp4(Arc::new(Mp4::open(file, sounds)?))
         } else if crate::clips::webm::is_webm(&head) {
             Source::Webm(Arc::new(Webm::open(file)?))
         } else {
@@ -257,31 +280,32 @@ impl Video {
     /// can start.
     fn pictures(&self, time: i64) -> Result<Units, VideoError> {
         Ok(match &self.source {
-            Source::Mp4(mp4) => Units::Mp4(mp4.pictures(time)),
+            Source::Mp4(mp4) => Units::Mp4(mp4.pictures(time)?),
             Source::Webm(webm) => Units::Webm(Box::new(webm.pictures(time)?)),
         })
     }
 
     /// The last time at or before `time` where decoding can start, when that
-    /// is known without looking.
-    fn start_near(&self, time: i64) -> Option<i64> {
+    /// is known. With `look` it is looked for in the file, which may block.
+    fn start_near(&self, time: i64, look: bool) -> Option<i64> {
         match &self.source {
-            Source::Mp4(mp4) => mp4.start_near(time),
-            Source::Webm(webm) => webm.start_near(time),
+            Source::Mp4(mp4) => mp4.start_near(time, look),
+            Source::Webm(webm) => webm.start_near(time, look),
         }
     }
 
     fn sound(&self, time: i64) -> Result<Units, VideoError> {
         Ok(match &self.source {
-            Source::Mp4(mp4) => Units::Mp4(mp4.sound_from(time)),
+            Source::Mp4(mp4) => Units::Mp4(mp4.sound_from(time)?),
             Source::Webm(webm) => Units::Webm(Box::new(webm.sound_from(time)?)),
         })
     }
 
-    /// How long it plays. Blocks when the file does not say so.
+    /// How long it plays. Blocks for the end of the file when its start does not
+    /// say so.
     fn length(&self) -> Result<Duration, VideoError> {
         let length = match &self.source {
-            Source::Mp4(mp4) => mp4.length(),
+            Source::Mp4(mp4) => mp4.length()?,
             Source::Webm(webm) => webm.length()?,
         };
         let length = duration(length);
@@ -295,14 +319,17 @@ impl Video {
         let mut units = self.pictures(0)?;
         let mut decoder = Decoder::new(&self.codec)?;
         let mut held = play::Held::default();
-        for _ in 0..MAX_BLIND {
+        for n in 0..MAX_LEAD + MAX_BLIND {
             let Some(unit) = units.next()? else {
                 return held.take_first().ok_or(VideoError::Corrupt);
             };
+            let early = unit.next <= 0 && n < MAX_LEAD;
             let mut painted = None;
             // A packet that cannot be decoded is left out, as players do.
             let done = decoder.decode(&unit.data, &mut |planes| {
-                painted = picture::paint(&planes, &self.shape, fit).ok();
+                if !early {
+                    painted = picture::paint(&planes, &self.shape, fit).ok();
+                }
             });
             if done == Err(VideoError::Unsupported) {
                 return Err(VideoError::Unsupported);

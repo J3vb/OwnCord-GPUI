@@ -7,7 +7,7 @@ use gpui::{
 };
 use owncord_client::keybinds::{KeyAction, Keys};
 use owncord_client::platform::global_keys::{Backend, KeysStatus};
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
@@ -86,11 +86,17 @@ impl VoiceKeys {
             .border_1()
             .border_color(edge)
             .bg(c.bg_tertiary)
-            .font_family(MONO_FONT)
+            .font_family(mono_font())
             .text_size(t.text.xs)
             .text_color(if usable { c.text_normal } else { c.text_faint })
             .when(usable, |d| {
-                d.track_focus(&self.focus[slot.index()])
+                let tip = if slot == Slot::Talk && self.portal(cx) {
+                    Key::KeybindsClickThenFunctionKey
+                } else {
+                    Key::KeybindsClickToSet
+                };
+                d.tooltip(owncord_ui::kit::tooltip(Text::new(tip).resolve()))
+                    .track_focus(&self.focus[slot.index()])
                     .cursor_pointer()
                     .hover(move |s| s.bg(c.bg_hover))
                     .focus_visible(move |s| s.border_color(c.focus_ring))

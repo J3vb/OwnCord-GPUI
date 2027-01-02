@@ -9,6 +9,7 @@
 //! a different meaning; add a new key (and a migration if old values move).
 
 mod keys;
+mod shared;
 mod unlisted;
 
 use std::sync::Arc;
@@ -269,6 +270,9 @@ pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
 /// `voice.voice_buffer_ms`: how far the sent voice runs behind the voice
 /// gate, with [`ENHANCED_SUPPRESSION`] on.
 pub const VOICE_BUFFER_MS: &str = "voice.voice_buffer_ms";
+/// `voice.soft_speech`: more soft words open the voice gate, with
+/// [`ENHANCED_SUPPRESSION`] on.
+pub const SOFT_SPEECH: &str = "voice.soft_speech";
 /// `voice.auto_gain`.
 pub const AUTO_GAIN: &str = "voice.auto_gain";
 /// `voice.camera_quality`.
@@ -405,6 +409,12 @@ pub const NOTIFICATION_LEVEL: &str = "notifications.level";
 pub const SOUND_VOLUME: &str = "notifications.sound_volume";
 /// `notifications.sound_style`.
 pub const SOUND_STYLE: &str = "notifications.sound_style";
+/// `notifications.sounds_messages`: the chimes of messages, all of them.
+pub const SOUNDS_MESSAGES: &str = "notifications.sounds_messages";
+/// `notifications.sounds_calls`: the sounds of a call that rings.
+pub const SOUNDS_CALLS: &str = "notifications.sounds_calls";
+/// `notifications.sounds_voice`: the sounds of the call the user is in.
+pub const SOUNDS_VOICE: &str = "notifications.sounds_voice";
 /// `notifications.sound_message`: the chime of a new message.
 pub const SOUND_MESSAGE: &str = "notifications.sound_message";
 /// `notifications.sound_mention`: the chime of a mention.
@@ -459,6 +469,8 @@ pub const STATUS_UNTIL: &str = "app.status_until";
 pub const STATUS_CHOSEN: &str = "app.status_chosen";
 /// `app.share_game`: others see which game the user plays.
 pub const SHARE_GAME: &str = "app.share_game";
+/// `app.share_music`: others see which song the user listens to.
+pub const SHARE_MUSIC: &str = "app.share_music";
 
 /// `logs.min_level`: the least serious lines the log takes.
 pub const LOG_MIN_LEVEL: &str = "logs.min_level";
@@ -673,6 +685,13 @@ pub fn all() -> &'static [SettingDef] {
                 &["microphone", "delay", "latency", "noise", "short words"],
             ),
             def(
+                SOFT_SPEECH,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                &["microphone", "noise", "quiet", "short words", "coughs"],
+            ),
+            def(
                 AUTO_GAIN,
                 Voice,
                 Bool,
@@ -881,7 +900,7 @@ pub fn all() -> &'static [SettingDef] {
                 FORUM_GUIDELINES,
                 TextImages,
                 Bool,
-                SettingValue::Bool(false),
+                SettingValue::Bool(true),
                 &[],
             ),
             def(
@@ -978,6 +997,9 @@ pub fn all() -> &'static [SettingDef] {
                 text("modern"),
                 &["modern", "classic", "tones"],
             ),
+            sound(SOUNDS_MESSAGES, true, &["ping", "chime", "mute"]),
+            sound(SOUNDS_CALLS, true, &["ringtone", "phone"]),
+            sound(SOUNDS_VOICE, true, &["voice", "call"]),
             sound(SOUND_MESSAGE, true, &["ping", "chime"]),
             sound(SOUND_MENTION, true, &["ping", "chime"]),
             sound(SOUND_RING, true, &["call", "ringtone", "phone"]),
@@ -1061,15 +1083,9 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 &["stream", "streamlabs", "xsplit", "record", "automatic"],
             ),
-            def(
-                SHARE_GAME,
-                App,
-                Bool,
-                SettingValue::Bool(true),
-                &["game", "playing", "activity", "status"],
-            ),
         ];
         all.extend(keys::keys());
+        all.extend(shared::shared());
         all.extend(unlisted::unlisted());
         all
     })

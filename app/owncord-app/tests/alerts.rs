@@ -642,7 +642,7 @@ fn a_refused_custom_status_says_why(cx: &mut TestAppContext) {
         ),
         (
             Some(WsErrorCode::NewMemberWait),
-            "New members wait a few minutes before they can set a custom status.",
+            "New members wait a few minutes before they can do this.",
         ),
         (
             Some(WsErrorCode::BadRequest),

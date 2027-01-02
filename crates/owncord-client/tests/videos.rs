@@ -17,12 +17,14 @@ use owncord_client::videos::{Picture, Poster, Showing, Video, VideoError, VideoF
 const FIT: (u32, u32) = (96, 64);
 
 /// Every clip this client plays, and whether it has sound.
-const CLIPS: [(&str, bool); 11] = [
+const CLIPS: [(&str, bool); 13] = [
     ("h264.mp4", true),
     ("h264-b.mp4", true),
     ("h264-b.mkv", true),
     ("h264-deep.mp4", false),
     ("fragments.mp4", true),
+    ("hevc.mov", true),
+    ("hevc.mkv", true),
     ("vp8.webm", true),
     ("vp9.webm", true),
     ("vp9.mp4", true),
@@ -100,6 +102,42 @@ fn a_video_is_shown_the_way_the_camera_was_held() {
     near("below right", color(picture, 0.75, 0.5), [0, 255, 0]);
 }
 
+/// HDR, as phones record it, has other colors and more light than a screen
+/// without it shows; and what is below the picture is not part of it.
+#[test]
+fn hdr_is_shown_in_the_colors_of_the_screen() {
+    let poster = poster("hevc-hdr.mov").unwrap();
+    assert_eq!(poster.size, (96, 60));
+    let picture = &poster.picture;
+    assert_eq!((picture.width, picture.height), (96, 60));
+    near("red", color(picture, 1. / 6., 0.25), [255, 0, 0]);
+    near("green", color(picture, 0.5, 0.25), [0, 255, 0]);
+    near("blue", color(picture, 1. / 6., 0.75), [0, 0, 240]);
+    near("white", color(picture, 0.5, 0.75), [255, 255, 255]);
+    let mut player = Player::new("hevc-hdr.mov");
+    player.showing.seek_to(0.92);
+    // Of 209, a little above the middle of the light there is.
+    player.until("a lighter gray", |player| {
+        let picture = player.picture.as_ref();
+        picture.is_some_and(|p| color(p, 5. / 6., 0.5)[0].abs_diff(211) < 12)
+    });
+}
+
+/// Edge case: a video that was cut has pictures from before its start in the
+/// file. Neither its first picture nor what plays is one of those.
+#[test]
+fn what_was_cut_off_does_not_show() {
+    let first = number(&poster("cut.mp4").unwrap().picture);
+    assert!((first - 6.).abs() < 0.6, "{first}");
+    let mut player = Player::new("cut.mp4");
+    let mut seen = Vec::new();
+    player.until("a picture", |player| {
+        seen.extend(player.picture.as_ref().map(number));
+        !seen.is_empty()
+    });
+    assert!((seen[0] - 6.).abs() < 0.6, "{seen:?}");
+}
+
 /// A picture is made no larger than it is, and no smaller than asked for.
 #[test]
 fn a_picture_shrinks_in_whole_steps() {
@@ -121,7 +159,7 @@ fn a_picture_shrinks_in_whole_steps() {
 
 #[test]
 fn another_format_is_not_supported() {
-    assert_eq!(poster("hevc.mov").unwrap_err(), VideoError::Unsupported);
+    assert_eq!(poster("mpeg4.mp4").unwrap_err(), VideoError::Unsupported);
     let text = Arc::new(VideoFile::whole(b"not a video, but long enough to look at"));
     let error = Video::poster(text, FIT).unwrap_err();
     assert_eq!(error, VideoError::Unsupported);
@@ -134,6 +172,8 @@ struct Player {
     name: &'static str,
     showing: Showing,
     fill: Fill,
+    /// The last picture it showed.
+    picture: Option<Picture>,
 }
 
 impl Player {
@@ -144,6 +184,7 @@ impl Player {
             name,
             showing,
             fill,
+            picture: None,
         }
     }
 
@@ -164,12 +205,16 @@ impl Player {
 
     fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
         let began = Instant::now();
-        while !done(self) {
+        loop {
+            self.picture = self.showing.take_picture().or(self.picture.take());
+            if done(self) {
+                return;
+            }
             let name = self.name;
             assert!(
                 began.elapsed() < Duration::from_secs(20),
                 "{name}: {what}, not {:?} at {:?}",
-                self.showing.picture().map(|p| number(&p)),
+                self.picture.as_ref().map(number),
                 self.showing.head().position()
             );
             owncord_testutil::nap(Duration::from_millis(1));
@@ -179,8 +224,8 @@ impl Player {
     /// Waits for picture `wanted`.
     fn sees(&mut self, wanted: f32) {
         self.until(&format!("picture {wanted}"), |player| {
-            let picture = player.showing.picture();
-            picture.is_some_and(|p| (number(&p) - wanted).abs() < 0.6)
+            let picture = player.picture.as_ref();
+            picture.is_some_and(|p| (number(p) - wanted).abs() < 0.6)
         });
     }
 }
@@ -236,6 +281,27 @@ fn a_jump_shows_the_picture_of_its_place_while_paused() {
         let sound = player.hear(OUT_RATE as usize / 10);
         assert_eq!(loudest(&sound) > 0.3, sounds, "{name}: the tone");
     }
+}
+
+/// Paused, the picture is made again when it is shown smaller; no other one
+/// shows meanwhile.
+#[test]
+fn a_paused_picture_follows_the_size_it_is_shown_at() {
+    let mut player = Player::new("h264.mp4");
+    let length = player.showing.length().as_secs_f32();
+    player.showing.seek_to(20.5 / 15. / length);
+    player.sees(20.);
+    let large = player.picture.as_ref().unwrap().width;
+    player.showing.set_fit((48, 32));
+    let mut seen = Vec::new();
+    player.until("the smaller picture", |player| {
+        let picture = player.picture.as_ref().unwrap();
+        seen.push(number(picture));
+        picture.width < large
+    });
+    let last = *seen.last().unwrap();
+    assert!((last - 20.).abs() < 0.6, "{last}");
+    assert!(seen.iter().all(|n| (n - 20.).abs() < 0.6), "{seen:?}");
 }
 
 /// Edge case: a jump to between two pictures that are far apart, or to where

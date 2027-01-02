@@ -1,7 +1,7 @@
 # Releasing
 
 Decisions: D-362 (updater), D-364 (packages), D-365 (version and build), D-366
-(release workflows), D-593 (kind of key).
+(release workflows), D-593 (kind of key), D-716 (the iPhone).
 
 ## Once, before the first release
 
@@ -35,7 +35,8 @@ is started for the first time. Updates are not affected.
 ## Each release
 
 1. A PR to `main` with the new `version` in `Cargo.toml` and a section
-   `## v1.2.0` in `CHANGELOG.md`.
+   `## v1.2.0` in `CHANGELOG.md`. The draft shows that section, and so does the
+   app once the version is offered (D-712).
 2. On that commit of `main`, run the workflows Perf, Voice interop, Nightly and
    Fuzz by hand, without changing their inputs, and wait until all pass. CI ran there by
    itself; when a later commit cancelled that run, use "Re-run all jobs" on it.
@@ -45,6 +46,11 @@ is started for the first time. Updates are not affected.
    them again, and they must be the same. It ends with a draft release. When a
    job had to run again there can be two drafts: delete the older one.
 4. Read the draft, install a package from it, and publish it. Nobody is told yet.
+   `OwnCord-1.2.0-unsigned.ipa` is for the iPhone. Put it on one as
+   `packaging/ios/README.md` says: the simulator of the workflow has no
+   microphone, no lock screen and no Bluetooth.
+   The draft waits for the iPhone job too; run that one again when the simulator
+   did not start.
 5. Run the workflow "Offer an update" for that version, at first for 10 percent.
    Read the offer on the run's page before you approve the signing. Run it again
    with more when no problem shows, up to 100.

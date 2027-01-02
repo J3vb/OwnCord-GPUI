@@ -39,6 +39,7 @@ pub(super) fn start(
     owncord_services::init_external_content(consent, cx);
     owncord_services::init_trusted_sites(Arc::clone(&persistence.trusted_sites), cx);
     crate::actions::certificates::init(persistence, handle.clone(), cx);
+    owncord_services::init_videos(handle.video_fetch(), cx);
     owncord_services::init_clips(
         handle.clip_fetch(),
         std::sync::Arc::new(crate::voice::ClipDevice),
@@ -70,5 +71,6 @@ pub(super) fn start(
         cx,
     );
     owncord_services::init_games(Arc::clone(&persistence.games), handle, &models, cx);
+    owncord_services::init_music(Arc::clone(&persistence.players), handle, &models, cx);
     (models, followed)
 }

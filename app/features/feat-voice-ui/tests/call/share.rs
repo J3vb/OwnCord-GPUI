@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use gpui::RenderImage;
 use owncord_client::images::picture_frame;
 use owncord_client::types::{Picture, Resumes, ShareMode, ShareQuality, SoundShareState};
+use owncord_ui::{Key, Text, Toast, ToastKind};
 
 use super::*;
 
@@ -117,6 +118,26 @@ fn share(source: ScreenSource, mode: ShareMode, quality: ShareQuality, fps: u32)
 impl Call {
     fn off(cx: &mut TestAppContext) -> Self {
         Self::open(cx, CameraState::Off, size(px(1200.), px(800.)))
+    }
+
+    /// Binds Alt+L to the screen share.
+    pub(super) fn share_key_alt_l(&mut self) {
+        let pick = owncord_client::keybinds::KeyCombo {
+            key: owncord_client::platform::global_keys::KeyCode::from_key_name("l").unwrap(),
+            ctrl: false,
+            shift: false,
+            alt: true,
+        };
+        let key = owncord_client::SettingValue::Int(pick.code());
+        self.store
+            .set(owncord_client::settings::registry::SCREEN_SHARE_KEY, key)
+            .unwrap();
+        let store = Arc::clone(&self.store);
+        self.vcx.update(|w, cx| {
+            w.activate_window();
+            let keys = owncord_client::keybinds::Keys::load(&store);
+            feat_voice_ui::rebind(&keys, cx);
+        });
     }
 
     /// What the engine says of the shared screen.
@@ -712,22 +733,7 @@ fn the_pointer_and_the_copy_follow_the_settings(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_screen_share_key_picks_and_stops(cx: &mut TestAppContext) {
     let mut c = Call::off(cx);
-    let pick = owncord_client::keybinds::KeyCombo {
-        key: owncord_client::platform::global_keys::KeyCode::from_key_name("l").unwrap(),
-        ctrl: false,
-        shift: false,
-        alt: true,
-    };
-    let key = owncord_client::SettingValue::Int(pick.code());
-    c.store
-        .set(owncord_client::settings::registry::SCREEN_SHARE_KEY, key)
-        .unwrap();
-    let store = Arc::clone(&c.store);
-    c.vcx.update(|w, cx| {
-        w.activate_window();
-        let keys = owncord_client::keybinds::Keys::load(&store);
-        feat_voice_ui::rebind(&keys, cx);
-    });
+    c.share_key_alt_l();
     c.keys("alt-l");
     assert!(c.shown("share-picker"));
     c.click("share-go");
@@ -735,4 +741,43 @@ fn the_screen_share_key_picks_and_stops(cx: &mut TestAppContext) {
     c.sharing(ScreenShareState::On, SoundShareState::Off);
     c.keys("alt-l");
     assert_eq!(c.asked(), [Asked::Share(None, false)]);
+}
+
+/// The notice of a share that was lost with the connection opens the picker,
+/// and goes once a screen is shared or the call is over.
+#[gpui::test]
+fn a_lost_share_is_picked_again_from_its_notice(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    let lost = |c: &mut Call| {
+        let text = Text::new(Key::ShareLost);
+        let toast = Toast::new(ToastKind::Warning, text).sticky();
+        c.vcx.update(|_, cx| toast.show(cx));
+    };
+    let said = |c: &mut Call| c.vcx.update(|_, cx| owncord_ui::toast::shown(cx).len());
+    let again = |c: &mut Call| {
+        c.vcx.update(|w, cx| {
+            w.activate_window();
+            w.dispatch_action(Box::new(feat_voice_ui::ShareAgain), cx);
+        });
+        c.vcx.run_until_parked();
+    };
+    lost(&mut c);
+    again(&mut c);
+    assert!(c.shown("share-picker"));
+    assert_eq!(said(&mut c), 1, "until it works");
+    c.click("share-go");
+    c.asked();
+    c.sharing(ScreenShareState::Starting, SoundShareState::Off);
+    assert_eq!(said(&mut c), 0);
+
+    // Pressed late, it leaves the new share alone.
+    again(&mut c);
+    assert!(!c.shown("share-picker"));
+    assert_eq!(c.asked(), []);
+
+    c.sharing(ScreenShareState::Off, SoundShareState::Off);
+    lost(&mut c);
+    c.set_status(CallStatus::Idle);
+    c.vcx.run_until_parked();
+    assert_eq!(said(&mut c), 0, "the call is over");
 }

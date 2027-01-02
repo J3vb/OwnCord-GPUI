@@ -1,13 +1,62 @@
 //! What opens over the chat, and what Escape closes: the channel and the
 //! member list of a narrow window first, then what is being written.
 
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, KeyDownEvent,
+    ParentElement as _, Styled as _, Window, div,
+};
+use owncord_ui::{Theme, theme::ThemeTokens};
 
+use super::super::cached::CachedColumn;
 use super::super::conversation::Conversation;
+use super::swipe::Side;
 use super::{Fold, ServerShell};
 use crate::actions::ToggleMembers;
 
+/// A panel over the chat, from its top to its bottom.
+pub(super) fn over(t: &ThemeTokens) -> Div {
+    let gap = t.layout.frame_gap;
+    div()
+        .absolute()
+        .occlude()
+        .top(gap)
+        .bottom(gap)
+        .flex()
+        .shadow_lg()
+        .rounded(t.radius.panel)
+}
+
 impl ServerShell {
+    /// The member and the channel list, where they are over the chat.
+    pub(super) fn lists_over(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Option<AnyElement>; 2] {
+        let t = *Theme::of(cx);
+        let gap = t.layout.frame_gap;
+        let members = self.list_off(Side::Right, window, cx).map(|off| {
+            over(&t)
+                .debug_selector(|| "member-overlay".into())
+                .right(gap - off)
+                .on_scroll(cx.listener(Self::on_pan))
+                .on_back_gesture(cx.listener(Self::on_back))
+                .child(self.right_column(window, cx))
+                .into_any_element()
+        });
+        let sidebar = self.list_off(Side::Left, window, cx).map(|off| {
+            let width = t.layout.sidebar_width;
+            over(&t)
+                .debug_selector(|| "sidebar-overlay".into())
+                .left(gap - off)
+                .on_scroll(cx.listener(Self::on_pan))
+                .on_back_gesture(cx.listener(Self::on_back))
+                .child(CachedColumn::column(&self.sidebar_pane, width))
+                .into_any_element()
+        });
+        [members, sidebar]
+    }
+
     pub(crate) fn toggle_members(
         &mut self,
         _: &ToggleMembers,
@@ -15,24 +64,6 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.close_popout(cx);
-        // With the results open the toggle shows the member list instead,
-        // also one that was hidden before the search.
-        if self.search_panel.is_some() {
-            self.replace_search_panel(window, cx);
-            if Self::fold(window) != Fold::Wide {
-                self.members_overlay = true;
-                self.sidebar_overlay = false;
-            } else {
-                let navigator = self.models.read(cx).navigator.clone();
-                navigator.update(cx, |n, cx| {
-                    if n.show_members(true) {
-                        cx.notify();
-                    }
-                });
-            }
-            cx.notify();
-            return;
-        }
         if Self::fold(window) != Fold::Wide {
             self.members_overlay = !self.members_overlay;
             self.sidebar_overlay = false;
@@ -79,9 +110,12 @@ impl ServerShell {
             cx.stop_propagation();
             return;
         }
-        let search_overlay = self.search_panel.is_some() && Self::fold(window) != Fold::Wide;
         let sidebar = self.sidebar_overlay || Self::fold(window) != Fold::Narrow;
-        if self.close_skin_tones(window, cx)
+        if self.switcher.open || self.search_window.is_some() {
+            self.close_switcher(window, cx);
+            self.close_search(window, cx);
+            cx.stop_propagation();
+        } else if self.close_skin_tones(window, cx)
             || self.close_reaction_picker(window, cx)
             || self.close_volume_menu(window, cx)
             || self.cancel_room_status(window, cx)
@@ -89,11 +123,7 @@ impl ServerShell {
             || self.close_popout(cx)
         {
             cx.stop_propagation();
-        } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay
-        {
-            if search_overlay {
-                self.close_search_panel(window, cx);
-            }
+        } else if self.members_overlay || self.sidebar_overlay || self.status_menu {
             self.members_overlay = false;
             self.sidebar_overlay = false;
             self.status_menu = false;

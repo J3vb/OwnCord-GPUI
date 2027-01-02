@@ -178,8 +178,8 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 
 - Capture: `cpal` (WASAPI; PulseAudio protocol with ALSA fallback) -> 10 ms
   frames -> libwebrtc APM (echo cancellation, noise suppression, gain
-  control) -> RNNoise (`nnnoiseless`: the enhanced suppression, and the
-  gate's speech probability) -> input volume -> voice gate ->
+  control) -> RNNoise (`nnnoiseless`: the enhanced suppression) -> input volume -> voice gate,
+  which the speech models of `owncord-speech` open (D-710) ->
   `NativeAudioSource` (D-258). What the output plays reaches the echo
   canceller over a ring; no device callback calls libwebrtc.
 - Playout: one stream per remote audio track -> per-peer ring (prime 30 ms, cap
@@ -255,6 +255,7 @@ H.264 where the graphics card makes it. The screen pipeline: `docs/architecture/
   a voice message: the capture path of 9.5 on a stream of its own, encoded with
   `opus-pure` while it records (D-471).
 - Videos in messages: `owncord_client::videos` reads and decodes them (D-700),
-  by the clock of their sound (D-702).
+  by the clock of their sound (D-702). They play in their message or over the
+  whole screen, by the player of the audio clips (D-703, UI-250).
 - Animated GIF/WebP: lazy frame decoding a few frames ahead, caps per
   animation; plays while on screen, for ten seconds in a message (D-218).

@@ -8,9 +8,9 @@ keys! {
     /// "Yesterday at {time}".
     DateYesterday = "Yesterday at {time}";
     /// "Welcome to #{channel}" (an empty channel).
-    ChannelWelcome = "Welcome to #{channel}";
+    ChannelWelcome = "Welcome to #{channel}!";
     /// "This is the start of the channel. Say hi!".
-    ChannelWelcomeHint = "This is the start of the channel. Say hi!";
+    ChannelWelcomeHint = "This is the start of the #{channel} channel.";
     /// "Today" (a day divider).
     DayToday = "Today";
     /// "Yesterday" (a day divider).
@@ -20,16 +20,16 @@ keys! {
     /// "Message unpinned".
     ToastUnpinned = "Message unpinned";
     /// "Couldn't pin the message. Try again.".
-    ToastPinFailed = "Couldn't pin the message. Try again.";
+    ToastPinFailed = "Failed to pin/unpin message";
     /// "Couldn't unpin the message. It is still pinned. Try again.".
-    ToastUnpinFailed = "Couldn't unpin the message. It is still pinned. Try again.";
+    ToastUnpinFailed = "Failed to pin/unpin message";
     /// "Couldn't delete the message. It is still there. Try again.".
-    ToastDeleteFailed = "Couldn't delete the message. It is still there. Try again.";
+    ToastDeleteFailed = "Couldn't delete the message";
     /// Deleting, pinning or unpinning got no answer: nobody knows if it happened.
     ToastActionUnconfirmed =
         "No answer from the server. Look at the message before you try again.";
     /// "Couldn't edit the message. It is as it was. Try again.".
-    ToastEditFailed = "Couldn't edit the message. It is as it was. Try again.";
+    ToastEditFailed = "Couldn't edit the message";
     /// No save dialog can be opened.
     SaveUnavailable = "This system has no save dialog, so the file was not saved.";
     /// An edit got no answer and the reader has moved on.
@@ -39,29 +39,29 @@ keys! {
     /// The row of the message being edited was let go.
     ToastEditRowGone = "The message you were editing is no longer shown. Your text is kept.";
     /// "This message has reached the reaction limit (20).".
-    ReactionLimit = "This message has reached the reaction limit (20).";
+    ReactionLimit = "This message has reached the reaction limit (20)";
     /// "Slow down! Please wait before reacting again."
     ReactionSlowDown = "Slow down! Please wait before reacting again.";
     /// "Couldn't change your reaction. Try again.".
     ReactionFailed = "Couldn't change your reaction. Try again.";
     /// "You can't add reactions in this channel.".
-    ReactionChannelLocked = "You can't add reactions in this channel.";
+    ReactionChannelLocked = "You can't add reactions in this channel";
     /// "You can't add reactions until {time}.".
-    ReactionTimedOut = "You can't add reactions until {time}.";
+    ReactionTimedOut = "You can't add reactions until {time}";
     /// While the server's wait for new members runs.
-    ReactionNewMember = "New members can add reactions at {time}.";
+    ReactionNewMember = "New members can add reactions at {time}";
     /// "You're marking messages too fast. Try again in a moment."
-    MarkUnreadSlowDown = "You're marking messages too fast. Try again in a moment.";
+    MarkUnreadSlowDown = "Too many Mark Unread requests. Slow down.";
     /// "Couldn't mark it as unread. Try again."
-    MarkUnreadFailed = "Couldn't mark it as unread. Try again.";
+    MarkUnreadFailed = "Couldn't mark it unread.";
     /// "Couldn't mark it as unread. Check your connection and try again."
-    MarkUnreadNotSent = "Couldn't mark it as unread. Check your connection and try again.";
+    MarkUnreadNotSent = "Couldn't mark it unread. Check your connection.";
     /// A jump to a channel that is gone or hidden.
-    JumpChannelGone = "That channel isn't available.";
+    JumpChannelGone = "That channel isn't available";
     /// A jump to a message that was deleted.
-    JumpGone = "That message no longer exists.";
+    JumpGone = "That message no longer exists";
     /// A jump whose history could not be read.
-    JumpFailed = "Couldn't jump to that message. Try again.";
+    JumpFailed = "Couldn't jump to that message";
     /// "User ID copied".
     ToastUserIdCopied = "User ID copied";
     /// "Channel ID copied".
@@ -77,7 +77,7 @@ keys! {
     /// "Copied!" on a code block, just after the click.
     CodeCopied = "Copied!";
     /// "Go to {channel}": the tooltip of a channel mention.
-    ChannelGoTo = "Go to {channel}";
+    ChannelGoTo = "Go to #{channel}";
     /// "Jump to message in {channel}": the tooltip of a pasted message link.
     MessageJumpIn = "Jump to message in {channel}";
     /// "{channel} › Jump": a pasted message link.
@@ -115,7 +115,7 @@ keys! {
     /// A reply whose original is gone (UI-26).
     ReplyDeleted = "Original message was deleted";
     /// A reply whose original is not loaded; a click goes to it.
-    ReplyUnloaded = "Go to the original message";
+    ReplyUnloaded = "Jump to the replied-to message";
     /// The line of one blocked person's message (UI-85).
     BlockedRunOne = "1 blocked message";
     /// The line of several in a row: "{count} blocked messages".
@@ -147,13 +147,17 @@ keys! {
     /// Its tooltip.
     TagWebhookTitle = "Posted by a webhook";
     /// The label beside the name of an imported message's author.
-    TagImported = "IMPORTED";
+    TagImported = "Imported";
     /// Its tooltip.
     TagImportedTitle = "Imported from Discord";
     /// Drops the message that was not sent.
     SendDelete = "Delete";
     /// The label on the line above the first unread message (UI-51).
     NewLine = "NEW";
+    /// The key the NEW line names.
+    NewLineKey = "Esc";
+    /// What that key does.
+    NewLineHint = "mark read";
     /// The unread bar: "{count} new messages since {time}".
     UnreadSince = "{count} new messages since {time}";
     /// The same, for one message: "1 new message since {time}".
@@ -165,11 +169,11 @@ keys! {
     /// The round button back to the newest message.
     ToNewest = "Scroll to bottom";
     /// The pill over old history.
-    JumpToPresent = "Jump to present";
+    JumpToPresent = "Jump to Present \u{2193}";
     /// The hover bar's React button: "React".
     ActionReact = "React";
-    /// The menu's "Add reaction", also the + chip's name.
-    MenuAddReaction = "Add reaction";
+    /// The menu's "Add Reaction", also the + chip's name.
+    MenuAddReaction = "Add Reaction";
     /// A pin row: "{author} pinned {message} to this channel. See all {pins}."
     PinRow = "{author} pinned {message} to this channel. See all {pins}.";
     /// A pin row's "a message".
@@ -178,8 +182,8 @@ keys! {
     PinRowPins = "pinned messages";
     /// The hover bar's Edit (own messages).
     ActionEdit = "Edit";
-    /// The message menu's Edit message.
-    MenuEdit = "Edit message";
+    /// The message menu's Edit Message.
+    MenuEdit = "Edit Message";
     /// The edit field's label (UI-28).
     EditLabel = "Edit message";
     /// The edit hint: "escape to" before the cancel link.
@@ -191,9 +195,9 @@ keys! {
     /// The edit hint's save link.
     EditSave = "save";
     /// An edit over the length limit: "{max}".
-    EditTooLong = "A message can be at most {max} characters.";
+    EditTooLong = "Messages are limited to {max} characters";
     /// Under the edit field: the server did not take the edit.
-    EditFailed = "Couldn't edit the message. Your text is still here. Try again.";
+    EditFailed = "Couldn't edit the message";
     /// Under the edit field: no answer to the edit came.
     EditUnconfirmed = "No answer from the server. Your text is still here. Try again.";
     /// The hover bar's Pin.
@@ -206,24 +210,30 @@ keys! {
     ActionMore = "More";
     /// A quick reaction's tooltip.
     ActionReactWith = "React with {name}";
-    /// The message menu's Copy message ID (developer mode).
-    MenuCopyId = "Copy message ID";
-    /// The message menu's Copy text.
-    MenuCopyText = "Copy text";
+    /// The message menu's Copy Message ID (developer mode).
+    MenuCopyId = "Copy Message ID";
+    /// The message menu's Copy Text.
+    MenuCopyText = "Copy Text";
     /// Message menu: copies the selected part.
     MenuCopySelection = "Copy";
     /// Message menu: makes it and later messages unread again.
-    MenuMarkUnread = "Mark as unread";
+    MenuMarkUnread = "Mark Unread";
     /// Message menu: copies the message's link.
-    MenuCopyMessageLink = "Copy message link";
+    MenuCopyMessageLink = "Copy Message Link";
+    /// The message menu's bar: what it is for.
+    MenuMessage = "Message";
+    /// The heading over Delete and Report in the message menu.
+    MenuModerate = "Moderate";
+    /// The message menu's Report Message.
+    MenuReportMessage = "Report Message";
     /// The menu entry that copies the link under the pointer.
-    MenuCopyWebLink = "Copy link";
+    MenuCopyWebLink = "Copy Link";
     /// The menu entry that opens the link under the pointer.
-    MenuOpenLink = "Open link";
+    MenuOpenLink = "Open Link";
     /// The Delete key's name on a menu entry.
     MenuKeyDelete = "Del";
     /// The channel menu's entry that copies a link to it.
-    MenuCopyLink = "Copy link";
+    MenuCopyLink = "Copy Link";
     /// The delete dialog's title (UI-28).
     DeleteTitle = "Delete message?";
     /// The delete dialog's text.
@@ -257,7 +267,7 @@ keys! {
     /// What Escape does.
     PickBack = "back to typing";
     /// History that could not be read.
-    MessagesLoadFailed = "Couldn't load messages.";
+    MessagesLoadFailed = "Couldn't load messages";
     /// Reads it again.
     MessagesRetry = "Retry";
 }

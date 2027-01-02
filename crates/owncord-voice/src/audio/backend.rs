@@ -106,6 +106,12 @@ pub(crate) trait Backend {
         false
     }
 
+    /// Whether the user is being asked for the microphone: a capture stream
+    /// has to wait for the answer. Makes the system ask when nobody did.
+    fn asking(&mut self) -> bool {
+        false
+    }
+
     /// Opens a capture stream on `id` at the device's own rate (48 kHz when
     /// offered) and calls `data` with that rate for the callback. Stream
     /// errors are reported to `health`.

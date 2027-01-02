@@ -168,18 +168,21 @@ impl ProfilePage {
             false => ButtonKind::Primary,
         };
         let me = cx.entity().downgrade();
-        let edit = Button::new("profile-edit-toggle", kind, Text::new(Key::EditProfile)).on_click(
-            move |window, cx| {
-                me.update(cx, |p, cx| match p.open {
-                    true => {
-                        p.close_editor();
-                        cx.notify();
-                    }
-                    false => p.open_editor(window, cx),
-                })
-                .ok();
-            },
-        );
+        let edit = Button::new(
+            "profile-edit-toggle",
+            kind,
+            Text::new(Key::SettingsEditProfile),
+        )
+        .on_click(move |window, cx| {
+            me.update(cx, |p, cx| match p.open {
+                true => {
+                    p.close_editor();
+                    cx.notify();
+                }
+                false => p.open_editor(window, cx),
+            })
+            .ok();
+        });
         let edit = div().child(edit);
         edit.debug_selector(|| "profile-edit-toggle".into())
     }

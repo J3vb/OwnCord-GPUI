@@ -10,25 +10,37 @@ keys! {
     /// "Playing".
     PersonPlaying = "Playing";
     /// The voice row of somebody in no voice channel.
-    PersonNoVoice = "Not in a voice channel";
+    PersonNoVoice = "Not in a room";
     /// The playing row without a game.
     PersonNoGame = "Nothing right now";
     /// Closes the profile beside a direct message.
-    PersonPanelClose = "Close profile";
+    PersonPanelClose = "Close profile sidebar";
     /// The top bar's button for it.
-    PersonPanelToggle = "Show user profile";
+    PersonPanelToggle = "Show User Profile";
     /// "About me".
     PersonAbout = "About me";
     /// The heading of the viewer's own note about someone.
-    PersonNote = "Note, only you see this";
+    PersonNote = "NOTE";
+    /// The heading of that note on a profile card.
+    PersonNoteMine = "Note · only you see it";
+    /// The playing row of a profile with a game.
+    PersonPlayingGame = "Playing {game}";
+    /// The first line of a song on a profile.
+    PersonListeningTo = "Listening to {player}";
+    /// Under the song's title.
+    PersonListeningBy = "by {artist}";
+    /// The heading of when somebody joined, beside a direct message.
+    PersonMemberSince = "MEMBER SINCE";
+    /// Takes one role from somebody.
+    PersonRemoveRole = "Remove role {role}";
     /// The empty note.
     PersonNotePlaceholder = "Click to add a note";
     /// Under the note when the server did not give it.
     PersonNoteNotRead = "Couldn't load the note.";
     /// Under a note the server did not take.
-    PersonNoteNotSaved = "Couldn't save the note.";
+    PersonNoteNotSaved = "Note not saved";
     /// The same once the profile is closed.
-    PersonNoteLost = "Couldn't save your note about {name}. Your last change is lost.";
+    PersonNoteLost = "Note not saved";
     /// Under a note over the server's limit.
     PersonNoteTooLong = "A note can be at most {max} characters.";
     /// How long someone has been a member: "1 y 9 m".
@@ -57,14 +69,10 @@ keys! {
     PersonBlock = "Block";
     /// "Unblock".
     PersonUnblock = "Unblock";
-    /// The entry of a person's menu that changes their roles.
-    PersonRoles = "Roles";
     /// The button beside the roles on a profile.
-    PersonChangeRoles = "Change roles";
-    /// The button on a profile with what is done less often.
-    PersonMore = "More";
-    /// "Copy user ID".
-    PersonCopyId = "Copy user ID";
+    PersonChangeRoles = "Add a role";
+    /// "Copy User ID".
+    PersonCopyId = "Copy User ID";
     /// Why Message and Call are grey without a connection.
     PersonOffline = "You are not connected to the server right now.";
     /// Why Message and Call are grey for a blocked person.
@@ -79,7 +87,7 @@ keys! {
     /// "Unblocked {name}".
     PersonUnblocked = "Unblocked {name}";
     /// "Couldn't block this person. They can still message you. Try again.".
-    PersonBlockFailed = "Couldn't block this person. They can still message you. Try again.";
+    PersonBlockFailed = "Failed to block user";
     /// "Couldn't unblock this person. They are still blocked. Try again.".
-    PersonUnblockFailed = "Couldn't unblock this person. They are still blocked. Try again.";
+    PersonUnblockFailed = "Failed to unblock user";
 }

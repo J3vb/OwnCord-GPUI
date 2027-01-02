@@ -224,6 +224,7 @@ impl Render for OverlayHost {
             .absolute()
             .inset_0()
             .when(top.below_top_bar, |d| d.top(bar))
+            .child(crate::toast::under_dialog())
             .flex()
             .items_center()
             .justify_center()

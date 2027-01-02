@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Window, div,
 };
-use owncord_client::types::DeviceKind;
+use owncord_client::types::{DeviceInfo, DeviceKind};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, MenuItem, MenuSide, Text, Theme, UserText};
 
@@ -46,17 +46,29 @@ impl CameraPreview {
             return vec![MenuItem::new(Text::new(Key::CallCameraNone), |_, _| {}).disabled(true)];
         }
         std::iter::once(entry(None, ""))
-            .chain(self.cameras.iter().map(|d| entry(Some(&d.name), &d.id.0)))
+            .chain(self.cameras.iter().enumerate().map(|(at, d)| {
+                let name = named(d, at);
+                entry(Some(&name), &d.id.0)
+            }))
             .collect()
     }
 
     pub(super) fn camera_name(&self) -> SharedString {
         let now = self.actions.store().device(DeviceKind::Camera).0;
-        match self.cameras.iter().find(|d| *d.id.0 == *now) {
-            Some(d) => UserText::new(d.name.to_string()).0,
+        match self.cameras.iter().enumerate().find(|c| *c.1.id.0 == *now) {
+            Some((at, d)) => UserText::new(named(d, at)).0,
             None => Text::new(Key::CallCameraDefault).resolve(),
         }
     }
+}
+
+/// What the camera `at` this place in the list is called.
+fn named(camera: &DeviceInfo, at: usize) -> String {
+    if camera.name.trim().is_empty() {
+        let number = Text::new(Key::CallCameraNumber).arg("n", (at + 1).to_string());
+        return number.resolve().to_string();
+    }
+    camera.name.to_string()
 }
 
 /// The narrow button beside a camera button of `height`: lists the cameras

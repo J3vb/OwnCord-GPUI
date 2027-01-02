@@ -1,15 +1,17 @@
 //! `owncord-testutil` (dev).
 //!
 //! Owns: test helpers shared by the workspace: ways to wait for something without
-//! a fixed sleep, and what a machine may lack.
+//! a fixed sleep, recorded sounds, and what a machine may lack.
 //!
 //! Never: a normal dependency of a production crate. It is used through
 //! `[dev-dependencies]` only (`cargo xtask check-deps` enforces this).
 //!
 //! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 
+mod recording;
 mod wait;
 
+pub use recording::recording;
 pub use wait::{nap, until, until_and_stays, until_blocking};
 
 /// What a test cannot do without on this machine, such as a screen or an

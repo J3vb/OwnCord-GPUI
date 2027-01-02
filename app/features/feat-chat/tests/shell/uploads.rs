@@ -499,7 +499,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
         0,
         UploadState::Failed(UploadFailure::TooLarge { max }),
     );
-    let too_large = "backup.zip is too large. The limit on this server is 50 MB.";
+    let too_large = "File too large: backup.zip exceeds 50 MB limit";
     assert_eq!(r.error().as_deref(), Some(too_large));
     assert!(!r.drawn("upload-retry-0"), "trying again cannot help");
     click(&mut r.vcx, "upload-error-dismiss");
@@ -519,7 +519,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
     );
     assert_eq!(
         r.error().as_deref(),
-        Some("Couldn't upload the file. No connection to the server. Try again.")
+        Some("Upload failed: No connection to the server. Try again.")
     );
     click(&mut r.vcx, "upload-retry-0");
     assert_eq!(r.error(), None);
@@ -529,7 +529,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
     r.drop_on("composer", &["/tmp/run.exe"]);
     assert_eq!(
         r.error().as_deref(),
-        Some("run.exe can't be uploaded: this server doesn't allow .exe files.")
+        Some("run.exe can't be uploaded: this server doesn't allow .exe files")
     );
     click(&mut r.vcx, "upload-error-remove");
 
@@ -537,7 +537,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     r.drop_on("composer", &many);
     assert_eq!(r.up.names(1).len(), MAX_ATTACHMENTS, "as many as fit");
-    let too_many = "You can attach at most 10 files to a message.";
+    let too_many = "You can attach at most 10 files to a message";
     assert_eq!(r.error().as_deref(), Some(too_many));
     r.vcx.simulate_input("x");
     assert_eq!(r.error(), None, "typing acts on it");
@@ -832,7 +832,7 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
     r.drop_on("composer", &["/tmp/a.png", "/tmp/run.exe"]);
     r.vcx.simulate_input("hi");
     r.permission(2, false);
-    let forbidden = "You can't attach files in this channel.";
+    let forbidden = "You can't attach files in this channel";
     assert_eq!(r.error().as_deref(), Some(forbidden));
     assert!(!r.drawn("upload-error-dismiss"), "it stands");
     r.vcx.simulate_keystrokes("enter");
@@ -851,7 +851,7 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
 
     r.permission(3, true);
     r.policy(4, |p| p.max_upload_bytes = 0);
-    let disabled = "Uploads are turned off on this server.";
+    let disabled = "Uploads are disabled on this server";
     assert_eq!(r.error().as_deref(), Some(disabled));
     r.vcx.simulate_keystrokes("enter");
     assert!(r.up.sent().is_empty());
@@ -860,7 +860,7 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
     r.vcx.simulate_input("!");
     assert_eq!(
         r.error().as_deref(),
-        Some("run.exe can't be uploaded: this server doesn't allow .exe files.")
+        Some("run.exe can't be uploaded: this server doesn't allow .exe files")
     );
     r.vcx.simulate_keystrokes("enter");
     assert!(r.up.sent().is_empty());

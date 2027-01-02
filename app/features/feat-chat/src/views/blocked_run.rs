@@ -22,7 +22,7 @@ use super::messages::RowContext;
 pub(super) fn blocked_line(
     (ix, head): (usize, MessageKey),
     (count, open): (usize, bool),
-    (day, new_line, look): (Option<SharedString>, bool, RowLook),
+    (day, new_line, look): (Option<SharedString>, Option<SharedString>, RowLook),
     ctx: &Rc<RowContext>,
     cx: &App,
 ) -> AnyElement {
@@ -41,7 +41,7 @@ pub(super) fn blocked_line(
     // Not a margin: the list does not count an item's own (G-671).
     .pt(t.layout.message_group_spacing + px(4.))
     .pb(px(4.));
-    under_dividers(line, day, new_line, look, t)
+    under_dividers(line, day, new_line.as_deref(), look, cx)
 }
 
 /// What the line `at` says and its Show or Hide. With `avatars` its mark

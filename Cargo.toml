@@ -24,6 +24,7 @@ repository = "https://github.com/J3vb/OwnCord-GPUI"
 owncord-proto = { path = "crates/owncord-proto" }
 owncord-text = { path = "crates/owncord-text" }
 owncord-crypto = { path = "crates/owncord-crypto" }
+owncord-speech = { path = "crates/owncord-speech" }
 owncord-voice-api = { path = "crates/owncord-voice-api" }
 owncord-transport = { path = "crates/owncord-transport" }
 owncord-persist = { path = "crates/owncord-persist" }
@@ -105,8 +106,8 @@ livekit-net = { version = "=0.2.0", default-features = false }
 # Windows; on Linux the pure-Rust PulseAudio protocol host with ALSA as the
 # fallback (needs libasound2-dev to build). The current client's line.
 cpal = { version = "0.18.2", default-features = false, features = ["pulseaudio"] }
-# RNNoise in pure Rust (D-258): the enhanced suppression and the voice
-# gate's verdict. The current client's line; its command line tool stays off.
+# RNNoise in pure Rust (D-258): the enhanced suppression. The current client's
+# line; its command line tool stays off.
 nnnoiseless = { version = "0.5.2", default-features = false }
 # Wait-free SPSC rings for the audio callbacks (section 3.1, D-28).
 rtrb = "0.3.6"
@@ -116,9 +117,10 @@ opus-pure = "=0.2.6"
 # The pictures of a video in a message, one decoder per format (D-700).
 rusty_h264-decoder = "=1.0.0"
 rusty_h264-common = { version = "=1.0.0", default-features = false, features = ["std"] }
+rusty_h265 = "=1.0.0"
 rusty_vp9 = "=0.4.0"
 vp8-decoder = "=0.1.3"
-rav1d-safe = "=0.8.1"
+rav1d-safe = "=0.8.3"
 # Voice messages at 1.5x and 2x with the voice's own pitch (D-470).
 wsola = "=0.3.0"
 # Capture at the device's own rate, resampled to 48 kHz off the callback
@@ -228,11 +230,19 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.rusty_h264-common]
 opt-level = 3
+[profile.dev.package.rusty_h265]
+opt-level = 3
+[profile.dev.package.rusty_h265-accel]
+opt-level = 3
 [profile.dev.package.rusty_vp9]
 opt-level = 3
 [profile.dev.package.vp8-decoder]
 opt-level = 3
 [profile.dev.package.rav1d-safe]
+opt-level = 3
+
+# As debug code the speech models take most of the time they have.
+[profile.dev.package.owncord-speech]
 opt-level = 3
 
 # As debug code the signatures of the updater tests take a minute (D-593).
@@ -244,6 +254,7 @@ opt-level = 3
 # Patched upstream crates; see patches/README.md and decision D-70.
 [patch.crates-io]
 gpui = { path = "patches/gpui-0.3.0" }
+gpui_platform_ios = { path = "patches/gpui_platform_ios-0.3.0" }
 gpui_platform_linux = { path = "patches/gpui_platform_linux-0.3.0" }
 gpui_platform_windows = { path = "patches/gpui_platform_windows-0.3.0" }
 gpui-base = { path = "patches/gpui-base-1.0.0" }

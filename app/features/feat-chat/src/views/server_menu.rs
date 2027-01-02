@@ -285,6 +285,9 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The dialog hands the focus back on close. The menu that had it
+        // is closed by then, so the composer takes it first.
+        self.focus_composer(window, cx);
         let shell = cx.entity().downgrade();
         let dialog = ConfirmDialog::ask(
             &self.overlay,

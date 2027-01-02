@@ -25,6 +25,10 @@ struct Shell {
     /// A card in the corner over the bar.
     card: bool,
     bar: bool,
+    /// The box of the message being written.
+    composer: bool,
+    /// A dialog lies over the box.
+    covered: bool,
     /// The DM popup's width, while it is open.
     popup: Option<Pixels>,
     field: TextField,
@@ -55,6 +59,17 @@ impl Render for Shell {
                     .h(px(50.))
                     .child(toast::above_here())
             }))
+            .children(self.composer.then(|| {
+                div()
+                    .debug_selector(|| "composer".into())
+                    .absolute()
+                    .left(px(260.))
+                    .w(px(500.))
+                    .top(px(600.))
+                    .h(px(40.))
+                    .child(toast::over_here())
+            }))
+            .children(self.covered.then(toast::under_dialog))
             .children(self.popup.map(|width| {
                 div()
                     .debug_selector(|| "popup".into())
@@ -84,6 +99,8 @@ impl Rig {
                 cx.new(|_| Shell {
                     card: false,
                     bar: true,
+                    composer: false,
+                    covered: false,
                     popup: None,
                     field,
                 })
@@ -120,11 +137,11 @@ impl Rig {
         self.vcx.debug_bounds(selector)
     }
 
-    fn draw(&mut self, bar: bool, popup: Option<Pixels>) {
+    fn set(&mut self, change: impl FnOnce(&mut Shell)) {
         let shell = self.shell.clone();
         self.vcx.update(|_, cx| {
             shell.update(cx, |s, cx| {
-                (s.bar, s.popup) = (bar, popup);
+                change(s);
                 cx.notify();
             })
         });
@@ -245,7 +262,7 @@ fn a_pointer_that_left_the_window_holds_nothing(cx: &mut TestAppContext) {
         pressed_button: None,
         modifiers: Modifiers::default(),
     });
-    r.draw(true, None);
+    r.set(|_| {});
     r.wait(DEFAULT_DURATION);
     assert!(r.shown().is_empty());
 }
@@ -317,28 +334,42 @@ fn a_toast_asked_to_stay_outlives_the_server_on_screen(cx: &mut TestAppContext) 
 
 /// Edge case: what the toasts sit next to comes and goes while they show.
 #[gpui::test]
-fn toasts_sit_in_the_corner_clear_of_the_bar_and_the_popup(cx: &mut TestAppContext) {
+fn toasts_stand_centred_over_the_composer(cx: &mut TestAppContext) {
     let mut r = Rig::new(cx);
     r.info("a");
     r.info("b");
-    // The last one drawn is the newest, the lowest.
-    let corner = r.bounds("toast").unwrap();
-    assert_eq!(corner.bottom_right(), point(px(984.), px(700. - 50. - 16.)));
-    assert_eq!(corner.size.width, px(340.));
+    // The last one drawn is the newest, the lowest. Without a composer they
+    // keep to the column right of the sidebar.
+    let column = r.bounds("toast").unwrap();
+    assert_eq!(column.size.width, px(560.));
+    assert_eq!(column.center().x, px(630.));
+    assert_eq!(column.bottom(), px(700. - 50. - 8.));
 
-    r.draw(true, Some(px(380.)));
+    r.set(|s| s.composer = true);
+    let over = r.bounds("toast").unwrap();
+    assert_eq!(over.size.width, px(500. - 32.));
+    assert_eq!(over.center().x, px(510.));
+    assert_eq!(over.bottom(), px(600. - 8.));
+
+    r.set(|s| s.popup = Some(px(380.)));
     let popup = r.bounds("popup").unwrap();
     let beside = r.bounds("toast").unwrap();
     assert_eq!(beside.right(), popup.left() - px(8.));
-    assert_eq!(beside.bottom(), corner.bottom());
+    assert_eq!(beside.bottom(), over.bottom());
 
-    // No room left of it: the corner again, whole and in the window.
-    r.draw(true, Some(px(700.)));
-    assert_eq!(r.bounds("toast").unwrap(), corner);
+    // No room left of it: over the composer again, whole and in the window.
+    r.set(|s| s.popup = Some(px(700.)));
+    assert_eq!(r.bounds("toast").unwrap(), over);
 
-    r.draw(false, None);
+    r.set(|s| (s.popup, s.covered) = (None, true));
+    let under = r.bounds("toast").unwrap();
+    assert_eq!(under.center().x, px(500.));
+    assert_eq!(under.bottom(), px(700. - 16.));
+
+    r.set(|s| (s.covered, s.composer, s.bar) = (false, false, false));
     let bare = r.bounds("toast").unwrap();
-    assert_eq!(bare.bottom_right(), point(px(984.), px(684.)));
+    assert_eq!(bare.center().x, px(500.));
+    assert_eq!(bare.bottom(), px(700. - 8.));
 }
 
 /// A card in the corner over the bar stays in sight under them.
@@ -346,11 +377,7 @@ fn toasts_sit_in_the_corner_clear_of_the_bar_and_the_popup(cx: &mut TestAppConte
 fn toasts_sit_above_a_card_in_the_corner(cx: &mut TestAppContext) {
     let mut r = Rig::new(cx);
     r.info("a");
-    r.shell.clone().update(&mut r.vcx, |s, cx| {
-        s.card = true;
-        cx.notify();
-    });
-    r.vcx.run_until_parked();
+    r.set(|s| s.card = true);
     let (toast, card) = (r.bounds("toast").unwrap(), r.bounds("card").unwrap());
-    assert_eq!(toast.bottom(), card.top() - px(16.));
+    assert_eq!(toast.bottom(), card.top() - px(8.));
 }

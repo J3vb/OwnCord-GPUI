@@ -7,6 +7,8 @@ use owncord_client::types::{
     UnreadRow, UserId, UserStatus,
 };
 
+use std::cell::Cell;
+
 use super::*;
 
 const NONE: [bool; 3] = [false; 3];
@@ -48,16 +50,6 @@ impl Parts {
         self.vcx.run_until_parked();
         let now = draws(self);
         std::array::from_fn(|i| now[i] != before[i])
-    }
-
-    /// Whether `act` had the results of the search drawn again.
-    fn searched(&mut self, act: impl FnOnce(&mut Self)) -> bool {
-        let draws = |p: &Self| p.vcx.read(|cx| p.shell.read(cx).search_draws(cx));
-        self.vcx.run_until_parked();
-        let before = draws(self);
-        act(self);
-        self.vcx.run_until_parked();
-        draws(self) != before
     }
 
     /// Whether `act` had the messages of the thread and those of the DM
@@ -146,7 +138,7 @@ fn what_others_do_elsewhere_draws_none(cx: &mut TestAppContext) {
 }
 
 /// What the shell draws beside them: the list under the composer, the
-/// search field and its list, and the pointer over a bar.
+/// box of Ctrl+K and its list, and the pointer over a bar.
 #[gpui::test]
 fn what_the_user_does_beside_them_draws_none(cx: &mut TestAppContext) {
     let mut p = Parts::open(cx);
@@ -171,7 +163,7 @@ fn what_the_user_does_beside_them_draws_none(cx: &mut TestAppContext) {
 
     p.vcx.simulate_keystrokes("ctrl-k");
     let search = p.changed(|p| p.vcx.simulate_input("ga"));
-    assert_eq!(search, NONE, "the search field");
+    assert_eq!(search, NONE, "the box of Ctrl+K");
 }
 
 /// Each of them hears of what it shows.
@@ -268,22 +260,24 @@ fn the_member_search_draws_the_member_list(cx: &mut TestAppContext) {
     assert_eq!(ids, [false, true]);
 }
 
-/// "last 5m ago" on the chip of a thread goes on where nothing else happens.
+/// "last 5m ago" on the chip of a thread goes on where nothing else happens,
+/// and only when it says something else.
 #[gpui::test]
 fn the_time_on_a_thread_chip_moves_on(cx: &mut TestAppContext) {
     let mut p = Parts::open(cx);
-    let after = |p: &mut Parts, rev, ago: i64| {
+    let after = |p: &mut Parts, rev, ago: i64, wait| {
         let at = owncord_viewmodel::now_unix() - ago;
         let at = owncord_viewmodel::local_time(at, &owncord_viewmodel::TimeZone::UTC).unwrap();
         let mut thread = map_vote(true);
         thread.last_message_at = Some(format!("{at}Z").into());
         thread_delta(&p.models, &mut p.vcx, rev, vec![thread]);
         p.changed(|p| {
-            p.vcx.executor().advance_clock(Duration::from_secs(20));
+            p.vcx.executor().advance_clock(Duration::from_secs(wait));
         })
     };
-    assert_eq!(after(&mut p, 91, 3 * 86_400), NONE, "days ago");
-    assert_eq!(after(&mut p, 92, 5 * 60), MESSAGES, "minutes ago");
+    assert_eq!(after(&mut p, 91, 3 * 86_400, 61), NONE, "days ago");
+    assert_eq!(after(&mut p, 92, 5 * 60, 20), NONE, "the same minute");
+    assert_eq!(after(&mut p, 93, 5 * 60, 61), MESSAGES, "minutes ago");
 }
 
 /// The viewer's timeout ends by itself: the voice channels can be joined again,
@@ -358,51 +352,6 @@ fn presence_draws_the_member_list(cx: &mut TestAppContext) {
     assert_eq!(gone, [true, true, false], "one fewer online");
 }
 
-fn wheel(vcx: &mut VisualTestContext, over: &'static str) {
-    let at = bounds(vcx, over).center();
-    vcx.simulate_event(gpui::ScrollEvent {
-        position: at,
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-60.))),
-        ..Default::default()
-    });
-    vcx.run_until_parked();
-}
-
-/// The results of a search are a part of their own: scrolling them draws
-/// none of the others, and what happens beside them does not draw them.
-#[gpui::test]
-fn the_search_results_draw_for_themselves(cx: &mut TestAppContext) {
-    let mut p = Parts::open(cx);
-    let hits = (1..=30)
-        .map(|n| fixtures::search_hit(n, 1, "general", 3, "the harbour map"))
-        .collect();
-    script(&p.sent, 0, Ok(fixtures::search_page(hits, None)));
-    search_for(&mut p.vcx, "harbour");
-    let steps = |p: &mut Parts| p.vcx.simulate_keystrokes("down");
-    steps(&mut p);
-    assert!(p.searched(steps), "a step through them");
-    p.vcx.simulate_keystrokes("up up up");
-    assert!(
-        p.searched(|p| p.vcx.simulate_keystrokes("up")),
-        "a step at the first one, which scrolls back to it"
-    );
-    let name = person(3, "heron", "Grey heron");
-    assert!(p.searched(|p| p.apply(session(), name)), "a name in them");
-    let typing = |m: &Entity<ViewModels>, cx: &mut App| {
-        fixtures::set_typing(m, session(), 1, &[2], cx);
-        fixtures::set_unread(m, session(), 2, 3, 1, cx);
-    };
-    assert!(!p.searched(|p| p.models(typing)), "typing and a count");
-
-    // The first move after a key draws the window for the focus ring.
-    hover(&mut p.vcx, "search");
-    assert!(!p.searched(|p| hover(&mut p.vcx, "server-tab-0")), "a bar");
-    let mut drawn = false;
-    let others = p.changed(|p| drawn = p.searched(|p| wheel(&mut p.vcx, "search-body")));
-    assert!(drawn, "scrolling them");
-    assert_eq!(others, NONE, "scrolling the results");
-}
-
 /// "In 40 seconds" counts on in a reply's quote and in a search result, which
 /// are drawn for nothing else.
 #[gpui::test]
@@ -433,13 +382,22 @@ fn a_near_time_counts_on_in_a_quote_and_a_result(cx: &mut TestAppContext) {
     );
     assert_eq!(p.changed(second), MESSAGES);
 
+    // The search window is drawn with the shell, which is told to.
     for (ahead, moves) in [(40, true), (86_400 * 3, false)] {
         let hit = fixtures::search_hit(1, 1, "general", 3, &text(ahead));
         script(&p.sent, 0, Ok(fixtures::search_page(vec![hit], None)));
         search_for(&mut p.vcx, "harbour");
         // The redraw the results before these asked for.
         second(&mut p);
-        assert_eq!(p.searched(second), moves, "{ahead} s ahead");
+        let told = Rc::new(Cell::new(0));
+        let count = Rc::clone(&told);
+        let shell = p.shell.clone();
+        let heard =
+            (p.vcx).update(|_, cx| cx.observe(&shell, move |_, _| count.set(count.get() + 1)));
+        second(&mut p);
+        assert_eq!(told.get() > 0, moves, "{ahead} s ahead");
+        drop(heard);
+        p.vcx.simulate_keystrokes("escape");
     }
 }
 

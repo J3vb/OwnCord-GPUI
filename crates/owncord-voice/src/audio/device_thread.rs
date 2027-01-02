@@ -225,6 +225,8 @@ impl DeviceThread {
                     lane.open = None;
                     lane.left = Some(on);
                 }
+                // The speaker does not wait for the user's answer.
+                (true, None) if direction == Direction::Input && self.backend.asking() => {}
                 (true, None) => self.open(direction, now),
                 (true, Some(on))
                     if follow && self.target(direction).is_some_and(|(t, _)| t != on) =>
@@ -413,6 +415,9 @@ impl DeviceThread {
             let health = Arc::new(StreamHealth::default());
             match self.open_on(direction, &device, health.clone(), now) {
                 Ok(open) => {
+                    if direction == Direction::Input {
+                        self.shared.mic_opens.fetch_add(1, Ordering::Relaxed);
+                    }
                     let lane = self.lane(direction);
                     lane.open = Some(open);
                     lane.expire_at = None;

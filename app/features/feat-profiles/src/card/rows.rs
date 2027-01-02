@@ -1,17 +1,19 @@
-//! The rows of a profile: roles, joined, voice and game, with the words they
-//! are written in.
+//! The rows of a profile card: role, joined, voice and game, with the words
+//! they are written in.
 
 use gpui::{
     AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, div, px,
 };
-use owncord_ui::components::{status_color, status_label};
-use owncord_ui::theme::{ThemeTokens, parse_hex};
+use owncord_ui::theme::ThemeTokens;
 use owncord_ui::{Key, Text, UserText, streamer};
 use owncord_viewmodel::profile::Joined;
 use owncord_viewmodel::{Member, MemberList, now_unix_ms};
 
 use super::ProfileCard;
+
+/// The width of the rows' labels.
+const LABEL: f32 = 84.;
 
 impl ProfileCard {
     pub(super) fn rows(
@@ -28,27 +30,20 @@ impl ProfileCard {
             div()
                 .debug_selector(move || id.into())
                 .flex()
-                .items_start()
-                .child(
-                    eyebrow(label, t)
-                        .w(px(72.))
-                        .flex_none()
-                        .line_height(px(20.)),
-                )
+                .items_center()
+                .child(eyebrow(label, t).w(px(LABEL)).flex_none())
                 .child(div().flex_1().min_w_0().line_height(px(20.)).child(value))
         };
-        let joined = (member.row.created_at.as_deref())
-            .and_then(|at| Joined::of(at, m.times.read(cx), m.tz()))
-            .map(|j| {
-                let ago = format!("\u{00B7} {}", age(&j).resolve());
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_x(px(4.))
-                    .child(SharedString::from(j.date))
-                    .child(muted(ago.into()))
-                    .into_any_element()
-            });
+        let joined = self.joined(member, cx).map(|j| {
+            let ago = format!("\u{00B7} {}", age(&j).resolve());
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x(px(6.))
+                .child(SharedString::from(j.date))
+                .child(muted(ago.into()))
+                .into_any_element()
+        });
         let room = m.tree_of(self.person.session, cx).and_then(|tree| {
             let channel = *tree.voice_places().get(&member.user)?;
             Some(tree.channel(channel)?.name.to_string())
@@ -57,27 +52,22 @@ impl ProfileCard {
             || muted(Text::new(Key::PersonNoVoice).resolve()),
             |room| div().truncate().child(UserText::new(room).0),
         );
-        let p = &member.presence;
-        let playing = match (&p.activity, &p.listening) {
-            (Some(game), _) => {
+        let playing = member.presence.activity.as_ref().map_or_else(
+            || muted(Text::new(Key::PersonNoGame).resolve()),
+            |game| {
+                let name = streamer::line(&game.name, cx).0;
+                let line = Text::new(Key::PersonPlayingGame).arg("game", name);
                 let since = playing_for(game.started_at_ms, now_unix_ms()).resolve();
                 div()
-                    .flex()
-                    .gap_x(px(4.))
-                    .child(div().truncate().child(streamer::line(&game.name, cx).0))
-                    .child(muted(format!("\u{00B7} {since}").into()).flex_none())
-            }
-            (None, Some(song)) => {
-                let song = streamer::line(&song.title, cx).0;
-                let text = Text::new(Key::MemberListening).arg("song", song);
-                div().truncate().child(text.resolve())
-            }
-            (None, None) => muted(Text::new(Key::PersonNoGame).resolve()),
-        };
+                    .truncate()
+                    .child(format!("{} \u{00B7} {since}", line.resolve()))
+            },
+        );
         div()
+            .mx(px(14.))
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(6.))
             .children(
                 self.roles(member, list, t, cx)
                     .map(|roles| row("profile-role", Key::PersonRole, roles)),
@@ -94,12 +84,19 @@ impl ProfileCard {
                 playing.into_any_element(),
             ))
     }
+
+    /// When they joined, when the server says.
+    pub(super) fn joined(&self, member: &Member, cx: &App) -> Option<Joined> {
+        let m = self.models.read(cx);
+        let at = member.row.created_at.as_deref()?;
+        Joined::of(at, m.times.read(cx), m.tz())
+    }
 }
 
 /// A heading, which stands in capitals.
 pub(super) fn eyebrow(label: Key, t: &ThemeTokens) -> Div {
     div()
-        .text_size(t.text.xs)
+        .text_size(t.text.xxs)
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.text_muted)
         .child(Text::new(label).resolve().to_uppercase())
@@ -117,59 +114,9 @@ fn age(j: &Joined) -> Text {
     }
 }
 
-/// The roles of `member`, the highest first.
-pub(super) fn role_chips(member: &Member, list: &MemberList, t: &ThemeTokens) -> Vec<Div> {
-    let c = t.colors;
-    let mut roles: Vec<_> = (list.roles().iter())
-        .filter(|r| !r.is_default && member.row.role_ids.contains(&r.id))
-        .collect();
-    roles.sort_by_key(|r| std::cmp::Reverse(r.position));
-    roles
-        .iter()
-        .map(|r| {
-            let color = r.color.as_deref().and_then(parse_hex);
-            div()
-                .max_w_full()
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .rounded(t.radius.sm)
-                .bg(c.bg_tertiary)
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(9.))
-                        .rounded_full()
-                        .bg(color.unwrap_or(c.text_muted)),
-                )
-                .child(div().truncate().child(UserText::new(r.name.to_string()).0))
-        })
-        .collect()
-}
-
-/// The status in words, with its dot.
-pub(super) fn status_line(member: &Member, t: &ThemeTokens) -> Div {
-    let status = member.status();
-    div()
-        .debug_selector(|| "profile-status".into())
-        .pt(px(4.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .child(
-            div()
-                .flex_none()
-                .size(px(8.))
-                .rounded_full()
-                .bg(status_color(status, &t.colors)),
-        )
-        .child(Text::new(status_label(status)).resolve())
-}
-
 /// How long a game runs. The clocks of two computers differ, so a start in
 /// the future counts as just now.
-fn playing_for(started_at_ms: i64, now_ms: i64) -> Text {
+pub(super) fn playing_for(started_at_ms: i64, now_ms: i64) -> Text {
     let minutes = now_ms.saturating_sub(started_at_ms) / 60_000;
     let (hours, rest) = (minutes / 60, minutes % 60);
     match (hours, rest) {

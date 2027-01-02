@@ -12,7 +12,9 @@ use gpui::{App, Entity, Render, SharedString, WeakEntity, Window};
 use owncord_client::notify::Level;
 use owncord_client::notify_choices::MUTE_LENGTHS;
 use owncord_client::platform::{DeepLink, LinkHost};
-use owncord_client::types::{ActionOutcome, ChannelId, ChannelKind, SessionId, WsErrorCode};
+use owncord_client::types::{
+    ActionOutcome, ChannelId, ChannelKind, ChannelRow, SessionId, WsErrorCode,
+};
 use owncord_ui::dialog::present;
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, MenuItem};
@@ -60,6 +62,15 @@ const DM_PIN: PinWords = PinWords {
     full: Key::DmPinFull,
 };
 
+/// How a menu names a channel: "#general", or a voice channel's own name.
+pub(super) fn target_name(row: &ChannelRow) -> String {
+    if row.kind == ChannelKind::Voice {
+        row.name.to_string()
+    } else {
+        format!("#{}", row.name)
+    }
+}
+
 impl PinWords {
     /// What to say about `outcome`; `None` when the server did it.
     fn failure(&self, pinning: bool, outcome: Option<ActionOutcome>) -> Option<Key> {
@@ -87,7 +98,7 @@ fn level_label(level: Level) -> Key {
     }
 }
 
-/// "For 15 minutes", "For 1 hour", "For 3 hours".
+/// "For 15 Minutes", "For 1 Hour", "For 3 Hours".
 fn length_label(minutes: u64) -> Text {
     match (minutes / 60, minutes) {
         (0, m) => Text::new(Key::MenuMuteMinutes).arg("count", m.to_string()),
@@ -96,12 +107,12 @@ fn length_label(minutes: u64) -> Text {
     }
 }
 
-/// "Until 15:30", with the date when that is not today.
+/// "Muted until 15:30", with the date when that is not today.
 pub(super) fn until(models: &ViewModels, end: i64, cx: &App) -> Option<SharedString> {
     let (time, date) = models.times.read(cx).time_and_day(end, models.tz())?;
     Some(match date {
-        None => Text::new(Key::NotifyMutedUntil).arg("time", time).resolve(),
-        Some(date) => Text::new(Key::NotifyMutedUntilDate)
+        None => Text::new(Key::MenuMutedUntil).arg("time", time).resolve(),
+        Some(date) => Text::new(Key::MenuMutedUntilDate)
             .arg("date", date)
             .arg("time", time)
             .resolve(),
@@ -261,7 +272,7 @@ impl MenuSource {
             .and_then(|key| LinkHost::new(key));
         let link = DeepLink::Channel { channel, host }.format_shared();
         MenuItem::new(Text::new(Key::MenuCopyLink), move |_, cx| {
-            toast::copy(link.clone(), Key::ToastLinkCopied, cx);
+            toast::copy(link.clone(), Key::ToastChannelLinkCopied, cx);
         })
         .icon(IconName::Link)
     }
@@ -317,11 +328,7 @@ impl MenuSource {
         manage.extend(self.delete_channel_item(channel, cx));
         let invite = self.invite_item(cx);
         let chat = (voice.then(|| self.open_chat(channel, cx))).flatten();
-        let name = if voice {
-            row.name.to_string()
-        } else {
-            format!("#{}", row.name)
-        };
+        let name = target_name(row);
         let unread = if badge { vec![channel] } else { Vec::new() };
         let mut items = vec![MenuItem::header(
             Text::new(Key::MenuChannel),

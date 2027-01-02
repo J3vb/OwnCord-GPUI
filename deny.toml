@@ -6,11 +6,12 @@
 # on anything new. Stale exceptions are errors where cargo-deny supports it.
 
 [graph]
-# Check what Windows and Linux builds resolve, not only the host.
+# Check what the builds for Windows, Linux and the iPhone resolve, not only the host.
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
+    "aarch64-apple-ios",
 ]
 all-features = true
 # webrtc-sys-build is a build-time downloader of the prebuilt libwebrtc

@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, canvas, div,
-    fill, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, canvas, div, fill, point,
+    prelude::FluentBuilder as _, px, size,
 };
 use owncord_client::clips::{Speed, VoiceClip, loudest};
 use owncord_client::types::{Attachment, SessionId};
@@ -25,6 +25,7 @@ use owncord_viewmodel::media_layout::MAX_WIDTH;
 
 use super::files::download_button;
 use super::press_bar::press_bar;
+use owncord_ui::finger::finger_drags;
 
 const WAVE_H: f32 = 32.;
 
@@ -41,6 +42,41 @@ fn speed_text(speed: Speed) -> &'static str {
 fn time_left(length: Duration, at: f32) -> String {
     let left = length.as_secs_f32() * (1. - at.clamp(0., 1.));
     clip_time(Duration::from_secs(left.ceil() as u64))
+}
+
+/// How fast it plays; a press takes the next speed.
+fn speed_button(
+    session: SessionId,
+    clip_id: Arc<str>,
+    speed: Speed,
+    (row, ix): (usize, usize),
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    pressable(
+        div().id(ElementId::NamedInteger(
+            format!("voice-speed-{ix}").into(),
+            row as u64,
+        )),
+        cx,
+    )
+    .debug_selector(move || format!("voice-speed-{row}-{ix}"))
+    .px(px(6.))
+    .border_1()
+    .border_color(c.border_control)
+    .rounded(t.radius.sm)
+    .cursor_pointer()
+    .hover(move |s| s.bg(c.bg_hover))
+    .tooltip(tooltip(
+        Text::new(Key::VoiceMessageSpeed)
+            .arg("speed", speed_text(speed))
+            .resolve(),
+    ))
+    .on_click(move |_, _, cx| {
+        Clips::next_speed(session, &clip_id, cx);
+    })
+    .child(speed_text(speed))
 }
 
 /// The card of the voice message `a`, file `ix` of `row`.
@@ -129,21 +165,7 @@ pub(crate) fn card(
                                 .min_w(px(28.))
                                 .child(SharedString::from(time_left(clip.length, at))),
                         )
-                        .child(
-                            pressable(div().id(id("speed")), cx)
-                                .debug_selector(move || format!("voice-speed-{row}-{ix}"))
-                                .px(px(6.))
-                                .border_1()
-                                .border_color(c.border_control)
-                                .rounded(t.radius.sm)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(c.bg_hover))
-                                .tooltip(tooltip(Text::new(Key::VoiceMessageSpeed).resolve()))
-                                .on_click(move |_, _, cx| {
-                                    Clips::next_speed(session, &clip_id, cx);
-                                })
-                                .child(speed_text(speed)),
-                        )
+                        .child(speed_button(session, clip_id, speed, (row, ix), cx))
                         .children(problem.map(|p| {
                             div()
                                 .debug_selector(move || format!("voice-problem-{row}-{ix}"))
@@ -217,6 +239,7 @@ fn wave(
         .cursor_pointer()
         .child(bars.absolute().size_full())
         // A drag here moves through the message.
+        .child(finger_drags())
         .child(press_bar(move |at, cx| {
             Clips::seek_voice(session, &id, at, cx);
         }))

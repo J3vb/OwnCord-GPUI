@@ -179,7 +179,7 @@ fn the_part_in_the_circle_is_sent(cx: &mut TestAppContext) {
     assert_eq!(pixel(&sent, 50), [255, 0, 0], "blue");
     assert_eq!(pixel(&sent, 150), [0, 255, 0], "green");
     assert!(!r.drawn("picture-dialog"));
-    assert_eq!(r.toasts(), ["Profile picture updated"]);
+    assert_eq!(r.toasts(), ["Avatar updated"]);
 }
 
 #[gpui::test]
@@ -240,7 +240,7 @@ fn a_window_closed_while_it_sends_still_tells(cx: &mut TestAppContext) {
     r.answer();
     assert_eq!(
         r.toasts(),
-        ["Your storage is full. Delete files or ask a server admin."]
+        ["Your storage is full — delete files or ask a server admin."]
     );
 }
 
@@ -253,7 +253,7 @@ fn a_moving_picture_goes_up_as_it_is(cx: &mut TestAppContext) {
     let sent = r.server.got.lock().unwrap().last().cloned().unwrap();
     assert_eq!(sent.0, PicturePlace::Avatar);
     assert_eq!(sent.1.unwrap()[..], moving()[..]);
-    assert_eq!(r.toasts(), ["Profile picture updated"]);
+    assert_eq!(r.toasts(), ["Avatar updated"]);
 }
 
 #[gpui::test]

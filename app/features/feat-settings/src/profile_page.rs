@@ -33,7 +33,7 @@ pub(crate) struct ProfilePage {
     actions: Rc<dyn SettingsActions>,
     overlay: Entity<OverlayHost>,
     editor: ProfileEditor,
-    /// The banner swatches: "No colour", each swatch, then a current
+    /// The banner swatches: "Clear color", each swatch, then a current
     /// colour that is not a swatch.
     banner_focus: Vec<FocusHandle>,
     /// Edit profile is open under the card.
@@ -345,7 +345,7 @@ impl ProfilePage {
         let dirty = self.editor.dirty(cx);
         let saving = self.editor.state == SaveState::Saving;
         let status = match self.editor.state {
-            SaveState::Saving => Some((Key::ProfileSaving, c.text_muted)),
+            SaveState::Saving => None,
             SaveState::Saved => Some((Key::ProfileSaved, c.text_positive)),
             SaveState::Failed(k) => Some((k, c.text_danger)),
             SaveState::Idle => problem.map(|k| (k, c.text_danger)),
@@ -354,7 +354,7 @@ impl ProfilePage {
         let save = Button::new(
             "settings-profile-save",
             ButtonKind::Primary,
-            Text::new(Key::ProfileSave),
+            Text::new(Key::ProfileSave.or_busy(saving, Key::BusySaving)),
         )
         .loading(saving)
         .disabled(!dirty || problem.is_some() || saving)

@@ -21,7 +21,7 @@ use owncord_viewmodel::{Date, ShownAgain, local_time, now_unix, parse_rfc3339};
 use super::super::blocked_run::run_line;
 use super::super::messages::{EMOJI_DECODE, author_color, author_names, follow};
 use super::super::rich::{ChatResolve, physical};
-use super::{OpenThread, Starter, ThreadPanel, replies};
+use super::{OpenThread, Starter, ThreadPanel, count_label};
 
 /// The most height the starter's text takes above the replies; a longer one
 /// scrolls.
@@ -132,7 +132,7 @@ pub(super) fn starter_view(
                 .border_color(c.border)
                 .text_size(t.text.sm)
                 .text_color(c.text_muted)
-                .child(replies(thread.replies())),
+                .child(count_label(thread.replies())),
         )
         .into_any_element()
 }

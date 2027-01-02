@@ -13,7 +13,9 @@ use owncord_viewmodel::parse_server_time;
 
 use super::list::{Drafts, Line};
 use super::queue::Said;
-use super::words::{REPORT_FILTERS, listed_name, report_done, report_refused};
+use super::words::{
+    REPORT_FILTERS, listed_name, report_count, report_done, report_refused, row_state_key,
+};
 use super::{ModerationCenter, Tab};
 use crate::actions::ActRights;
 use crate::center::queue::{Load, Source};
@@ -181,30 +183,37 @@ fn running_timeout(report: &ReportDetail, now: i64) -> Option<&str> {
 
 impl Drafts for Reports {
     const FILTERS: &'static [(Self::Filter, Key)] = &REPORT_FILTERS;
+    const LIST_LOADING: Key = Key::ModReportsLoading;
     const LIST_FAILED: Key = Key::ModReportsFailed;
-    const LIST_EMPTY: Key = Key::ModReportsNone;
+    const INTRO: Key = Key::ModIntro;
+    const DETAIL_LOADING: Key = Key::ModReportLoading;
     const DETAIL_FAILED: Key = Key::ModReportFailed;
-    const PICK: Key = Key::ModPickReport;
+    const OUTSIDE_LIST: Key = Key::ModOutsideList;
+
+    fn count(filter: ReportFilter, count: usize) -> Text {
+        report_count(filter, count)
+    }
 
     fn line(center: &ModerationCenter, row: &Self::Row, cx: &App) -> Line {
         let who = Text::new(Key::ModReportWho)
             .arg("subject", listed_name(&row.subject_name))
             .arg("reporter", listed_name(&row.reporter_name));
+        let sent = center.names().time(&row.created_at.0, cx);
         Line {
             id: row.id.clone(),
             title: report_title(row.target_type, row.reason),
             who: Some(who.resolve()),
-            state: row.state,
-            time: center.names().time(&row.created_at.0, cx),
+            state: Text::new(row_state_key(row.state, row.outcome)).resolve(),
+            time: Text::new(Key::ModRowSent).arg("date", sent).resolve(),
         }
     }
 
-    fn say(said: &Said<Self>) -> Option<(Key, bool)> {
+    fn say(said: &Said<Self>) -> Option<(Text, bool)> {
         Some(match said {
             Said::Done(write, voice) => (report_done(write, *voice)?, true),
-            Said::Refused(write, e) => (report_refused(write, *e), false),
-            Said::Gone => (Key::ModReportGone, false),
-            Said::OwnCase => (Key::ModRefusedOwn, false),
+            Said::Refused(write, e) => (report_refused(write, *e).into(), false),
+            Said::Gone => (Key::ModReportGone.into(), false),
+            Said::OwnCase => (Key::ModRefusedOwn.into(), false),
         })
     }
 
@@ -222,6 +231,7 @@ impl Drafts for Reports {
         cx: &mut Context<ModerationCenter>,
     ) {
         center.show_note(Tab::Reports, window, cx);
+        center.act.clear(None, window, cx);
         center.outcome = None;
         center.missing = None;
     }
@@ -249,6 +259,9 @@ impl Drafts for Reports {
     ) {
         if Self::takes_note(write) {
             center.clear_note(Tab::Reports, window, cx);
+        }
+        if let ReportWrite::Act(act, _) = write {
+            center.act.clear(Some(*act), window, cx);
         }
     }
 }

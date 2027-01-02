@@ -9,6 +9,9 @@
 # will likely look very different (and much more reasonable).
 # See Cargo.toml.orig for the original contents.
 
+# Modified for OwnCord-GPUI: with `unicode-properties` and
+# `unicode-segmentation` (D-583).
+
 [package]
 edition = "2024"
 name = "gpui_platform_windows"
@@ -139,6 +142,12 @@ features = [
     "union",
     "const_new",
 ]
+
+[target.'cfg(target_os = "windows")'.dependencies.unicode-properties]
+version = "0.1.3"
+
+[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
+version = "1.12.0"
 
 [target.'cfg(target_os = "windows")'.dependencies.uuid]
 version = "1.1"

@@ -14,7 +14,7 @@ use owncord_ui::{
     ButtonKind, ConfirmDialog, Key, MenuItem, OverlayHost, Question, Text, Toast, ToastKind,
     UserText,
 };
-use owncord_viewmodel::{ConnectionBadge, Member, SettingsTab, ViewModels};
+use owncord_viewmodel::{ConnectionBadge, Member, ViewModels};
 
 use crate::card::{ProfileCard, Shape};
 use crate::note::{NoteField, NoteSaved};
@@ -202,7 +202,7 @@ impl Profiles {
         cx: &mut Context<Self>,
     ) -> Entity<ProfileCard> {
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-        let layer = (cx.entity().downgrade(), self.overlay.clone());
+        let layer = cx.entity().downgrade();
         let card = cx.new(|cx| ProfileCard::new(models, actions, layer, person, shape, window, cx));
         self.share_note(&card, window, cx);
         card
@@ -285,15 +285,10 @@ impl Profiles {
         });
     }
 
-    /// Settings > Account, where the viewer changes their own profile.
-    pub(crate) fn edit_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn report(&mut self, person: Person, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
-        let navigator = self.models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            n.open_settings(SettingsTab::Account);
-            n.request_profile_editor();
-            cx.notify();
-        });
+        let (actions, overlay) = (Rc::clone(&self.actions), self.overlay.clone());
+        actions.report(person, &overlay, window, cx);
     }
 
     /// Unblocks `person`, or asks first and blocks them.

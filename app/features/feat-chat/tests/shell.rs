@@ -1260,6 +1260,8 @@ mod external;
 mod file_preview;
 #[path = "shell/files.rs"]
 mod files;
+#[path = "shell/fingers.rs"]
+mod fingers;
 #[path = "shell/floating.rs"]
 mod floating;
 #[path = "shell/forward.rs"]
@@ -1355,6 +1357,8 @@ mod threads;
 mod under_settings;
 #[path = "shell/user_bar.rs"]
 mod user_bar;
+#[path = "shell/videos.rs"]
+mod videos;
 #[path = "shell/viewer.rs"]
 mod viewer;
 #[path = "shell/voice.rs"]

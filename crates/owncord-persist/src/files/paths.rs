@@ -168,6 +168,13 @@ impl AppPaths {
         self.config.join("games.json")
     }
 
+    /// `<config>/players.json`: what the user decided about their media
+    /// players.
+    #[must_use]
+    pub fn players_file(&self) -> PathBuf {
+        self.config.join("players.json")
+    }
+
     /// `<data>/themes`: the background pictures of the user's own themes.
     #[must_use]
     pub fn theme_pictures_dir(&self) -> PathBuf {
@@ -296,6 +303,7 @@ mod tests {
             (p.import_state_file(), "/r/config/import.json"),
             (p.themes_file(), "/r/config/themes.json"),
             (p.games_file(), "/r/config/games.json"),
+            (p.players_file(), "/r/config/players.json"),
             (p.peer_volumes_file(), "/r/config/peer_volumes.json"),
             (p.trusted_sites_file(), "/r/config/trusted_sites.json"),
             (p.pins_file(), "/r/data/pins.json"),

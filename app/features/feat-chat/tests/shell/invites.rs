@@ -1,4 +1,4 @@
-//! "Invite people" (UI-108).
+//! "Invite People" (UI-108).
 
 use owncord_client::platform::deep_link::InviteCode;
 use owncord_client::types::Timestamp;
@@ -61,7 +61,7 @@ fn inviting_is_offered_by_right(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let offered = |vcx: &mut VisualTestContext, id| {
         let items = shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-        labels(&items).contains(&"Invite people".into())
+        labels(&items).contains(&"Invite People".into())
     };
     assert!(!shown(&mut vcx, "server-invite"));
     assert!(!offered(&mut vcx, 1) && !offered(&mut vcx, 10));
@@ -217,9 +217,9 @@ fn many_links_build_the_rows_in_view(cx: &mut TestAppContext) {
         rows.collect::<Vec<_>>()
     };
     let rows = built(&mut vcx);
-    assert!((5..30).contains(&rows.len()), "{rows:?}");
+    assert!((3..30).contains(&rows.len()), "{rows:?}");
     let at = bounds(&mut vcx, format!("invite-{}", rows[0]).leak()).center();
-    for _ in 0..90 {
+    for _ in 0..150 {
         vcx.simulate_event(ScrollEvent {
             position: at,
             delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-150.))),

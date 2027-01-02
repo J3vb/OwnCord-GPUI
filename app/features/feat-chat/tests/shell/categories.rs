@@ -64,12 +64,12 @@ fn managing_shows_by_right(cx: &mut TestAppContext) {
         labels(&items[plain..]),
         [
             "",
-            "Create channel",
-            "Create category",
-            "Rename category",
-            "Move category up",
-            "Move category down",
-            "Delete category"
+            "Create Channel",
+            "Create Category",
+            "Rename Category",
+            "Move Category Up",
+            "Move Category Down",
+            "Delete Category"
         ]
     );
     let enabled =
@@ -98,13 +98,13 @@ fn a_category_is_managed_before_the_list_arrives(cx: &mut TestAppContext) {
         let at = labels(items).iter().position(|label| label == name);
         items[at.unwrap_or_else(|| panic!("no {name}"))].is_enabled()
     };
-    assert!(entry(&items, "Rename category") && entry(&items, "Delete category"));
-    assert!(!entry(&items, "Move category up") && !entry(&items, "Move category down"));
+    assert!(entry(&items, "Rename Category") && entry(&items, "Delete Category"));
+    assert!(!entry(&items, "Move Category Up") && !entry(&items, "Move Category Down"));
 
-    choose(&mut vcx, &items, &["Rename category"]);
+    choose(&mut vcx, &items, &["Rename Category"]);
     vcx.simulate_input("!");
     vcx.simulate_keystrokes("enter");
-    choose(&mut vcx, &items, &["Delete category"]);
+    choose(&mut vcx, &items, &["Delete Category"]);
     click(&mut vcx, "delete-category-confirm");
     let (category, name) = (cat(1), "Text Channels!".to_owned());
     let asked = [
@@ -115,7 +115,7 @@ fn a_category_is_managed_before_the_list_arrives(cx: &mut TestAppContext) {
 
     categories(&models, &mut vcx, 71, LIST);
     let items = menu(&shell, &mut vcx, 1);
-    assert!(entry(&items, "Move category down"));
+    assert!(entry(&items, "Move Category Down"));
 }
 
 /// A category is made and renamed in a dialog, which keeps what was typed
@@ -126,7 +126,7 @@ fn a_dialog_names_a_category(cx: &mut TestAppContext) {
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     categories(&models, &mut vcx, 71, LIST);
     let items = menu(&shell, &mut vcx, 1);
-    choose(&mut vcx, &items, &["Create category"]);
+    choose(&mut vcx, &items, &["Create Category"]);
     vcx.simulate_keystrokes("enter");
     assert!(shown(&mut vcx, "category-name-error"), "no name");
     vcx.simulate_input("  Empty ");
@@ -142,11 +142,11 @@ fn a_dialog_names_a_category(cx: &mut TestAppContext) {
     let asked = sent.managed.take();
     assert_eq!(asked, [create("Empty"), create("Empty 2")]);
 
-    choose(&mut vcx, &items, &["Rename category"]);
+    choose(&mut vcx, &items, &["Rename Category"]);
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert!(!shown(&mut vcx, "category-name-confirm"), "the same name");
-    choose(&mut vcx, &items, &["Rename category"]);
+    choose(&mut vcx, &items, &["Rename Category"]);
     vcx.simulate_input("!");
     vcx.simulate_keystrokes("enter");
     let (category, name) = (cat(1), "Text Channels!".to_owned());
@@ -163,8 +163,8 @@ fn categories_move_and_go(cx: &mut TestAppContext) {
     categories(&models, &mut vcx, 71, LIST);
     let items = menu(&shell, &mut vcx, 9);
     (sent.manage_answers.borrow_mut()).push_back(Err(ChannelError::Stale));
-    choose(&mut vcx, &items, &["Move category up"]);
-    choose(&mut vcx, &items, &["Move category down"]);
+    choose(&mut vcx, &items, &["Move Category Up"]);
+    choose(&mut vcx, &items, &["Move Category Down"]);
     let order = |ids: [i64; 3]| ChannelOp::OrderCategories {
         order: ids.map(cat).into(),
     };
@@ -172,13 +172,13 @@ fn categories_move_and_go(cx: &mut TestAppContext) {
     // The menu is still open when another manager's order arrives.
     let other = [LIST[2], LIST[0], LIST[1]];
     categories(&models, &mut vcx, 72, &other);
-    choose(&mut vcx, &items, &["Move category up"]);
+    choose(&mut vcx, &items, &["Move Category Up"]);
     assert_eq!(sent.managed.take(), [order([2, 9, 1])]);
 
-    choose(&mut vcx, &items, &["Delete category"]);
+    choose(&mut vcx, &items, &["Delete Category"]);
     click(&mut vcx, "delete-category-cancel");
     assert!(sent.managed.borrow().is_empty());
-    choose(&mut vcx, &items, &["Delete category"]);
+    choose(&mut vcx, &items, &["Delete Category"]);
     click(&mut vcx, "delete-category-confirm");
     let gone = ChannelOp::DeleteCategory { category: cat(9) };
     assert_eq!(sent.managed.take(), [gone]);

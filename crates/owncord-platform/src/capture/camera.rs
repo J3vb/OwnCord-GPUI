@@ -17,6 +17,10 @@ use linux as os;
 mod windows;
 #[cfg(windows)]
 use windows as os;
+#[cfg(not(any(windows, target_os = "linux")))]
+mod other;
+#[cfg(not(any(windows, target_os = "linux")))]
+use other as os;
 
 /// One camera, colour cameras first in a listing.
 #[derive(Debug, Clone, PartialEq, Eq)]

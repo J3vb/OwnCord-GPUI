@@ -4,16 +4,57 @@
 use gpui::{App, Entity, SharedString};
 use owncord_client::downloads::shown_file_name;
 use owncord_client::moderation::{
-    Act, ActionKind, AppealFilter, Decision, EvidenceFile, ModerationError, ReportFilter, VoiceHalf,
+    Act, ActionKind, AppealFilter, Decision, EvidenceFile, ModerationError, QueueState,
+    ReportFilter, ReportOutcome, VoiceHalf,
 };
 use owncord_client::types::{SessionId, UserId};
 use owncord_ui::components::label_text;
-use owncord_ui::{Key, Text, UserText, time_text};
-use owncord_viewmodel::{ViewModels, files, server_time_label};
+use owncord_ui::moderation_words::state_key;
+use owncord_ui::{Key, Text, UserText};
+use owncord_viewmodel::{ViewModels, files, local_time, parse_server_time};
 
 use crate::center::appeals::AppealWrite;
 use crate::center::reports::ReportWrite;
+use crate::member::timed_out;
 use crate::parts::both_names;
+
+/// "3 reports open or in review", for the filter in use.
+pub fn report_count(filter: ReportFilter, count: usize) -> Text {
+    let (many, one) = match filter {
+        ReportFilter::Active => (Key::ModCountActive, Key::ModCountActiveOne),
+        ReportFilter::Open => (Key::ModCountOpen, Key::ModCountOpenOne),
+        ReportFilter::Assigned => (Key::ModCountAssigned, Key::ModCountAssignedOne),
+        ReportFilter::Closed => (Key::ModCountClosed, Key::ModCountClosedOne),
+    };
+    counted(many, one, count)
+}
+
+/// The same for appeals.
+pub fn appeal_count(filter: AppealFilter, count: usize) -> Text {
+    let (many, one) = match filter {
+        AppealFilter::Active => (Key::ModAppealCountActive, Key::ModAppealCountActiveOne),
+        AppealFilter::Open => (Key::ModAppealCountOpen, Key::ModAppealCountOpenOne),
+        AppealFilter::Assigned => (Key::ModAppealCountAssigned, Key::ModAppealCountAssignedOne),
+        AppealFilter::Decided => (Key::ModAppealCountDecided, Key::ModAppealCountDecidedOne),
+    };
+    counted(many, one, count)
+}
+
+fn counted(many: Key, one: Key, count: usize) -> Text {
+    Text::new(if count == 1 { one } else { many }).arg("count", count.to_string())
+}
+
+/// Where a report stands, with how it ended.
+pub fn row_state_key(state: QueueState, outcome: ReportOutcome) -> Key {
+    match (state, outcome) {
+        (QueueState::Open | QueueState::Assigned, _) => state_key(state),
+        (_, ReportOutcome::Actioned) => Key::ModRowActioned,
+        (_, ReportOutcome::NoAction) => Key::ModRowNoAction,
+        (_, ReportOutcome::Duplicate) => Key::ModRowDuplicate,
+        (_, ReportOutcome::SubjectErased) => Key::ModRowErased,
+        (_, ReportOutcome::Unknown) => state_key(state),
+    }
+}
 
 /// What an overturn does to an action.
 pub fn overturn_key(kind: ActionKind) -> Option<Key> {
@@ -22,6 +63,17 @@ pub fn overturn_key(kind: ActionKind) -> Option<Key> {
         ActionKind::Timeout => Some(Key::ModOverturnTimeout),
         ActionKind::Removal => Some(Key::ModOverturnRemoval),
         ActionKind::Ban => Some(Key::ModOverturnBan),
+        ActionKind::Kick | ActionKind::Unknown => None,
+    }
+}
+
+/// What an overturn did to an action.
+pub fn overturned_key(kind: ActionKind) -> Option<Key> {
+    match kind {
+        ActionKind::Warning => Some(Key::ModOverturnedWarning),
+        ActionKind::Timeout => Some(Key::ModOverturnedTimeout),
+        ActionKind::Removal => Some(Key::ModOverturnedRemoval),
+        ActionKind::Ban => Some(Key::ModOverturnedBan),
         ActionKind::Kick | ActionKind::Unknown => None,
     }
 }
@@ -43,22 +95,21 @@ pub const APPEAL_FILTERS: [(AppealFilter, Key); 4] = [
 ];
 
 /// A change to a report worked; `None` when the screen shows it already.
-pub fn report_done(write: &ReportWrite, voice: Option<VoiceHalf>) -> Option<Key> {
-    Some(match write {
+pub fn report_done(write: &ReportWrite, voice: Option<VoiceHalf>) -> Option<Text> {
+    Some(Text::new(match write {
         ReportWrite::Take => Key::ModDoneTake,
         ReportWrite::Note(_) => Key::ModDoneNote,
         ReportWrite::Close(_) => Key::ModDoneClose,
         ReportWrite::Act(Act::Warn, _) => Key::ModDoneWarn,
-        ReportWrite::Act(Act::TimeOut(_), _) if voice == Some(VoiceHalf::Muted) => {
-            Key::ModDoneTimeoutVoice
+        ReportWrite::Act(Act::TimeOut(seconds), _) => {
+            return Some(timed_out(*seconds, voice.unwrap_or(VoiceHalf::NotMuted)));
         }
-        ReportWrite::Act(Act::TimeOut(_), _) => Key::ModDoneTimeout,
         ReportWrite::Act(Act::Remove, _) => Key::ModDoneRemove,
         ReportWrite::Act(Act::Kick, _) => Key::ModDoneKick,
         ReportWrite::Act(Act::Ban, _) => Key::ModDoneBan,
         ReportWrite::LiftTimeout(_) => Key::ModDoneLift,
         ReportWrite::Agree(_) => return None,
-    })
+    }))
 }
 
 /// A change to a report did not work.
@@ -76,7 +127,7 @@ pub fn report_refused(write: &ReportWrite, e: ModerationError) -> Key {
 /// A change to an appeal worked.
 pub fn appeal_done(write: &AppealWrite) -> Key {
     match write {
-        AppealWrite::Take => Key::ModDoneTake,
+        AppealWrite::Take => Key::ModAppealDoneTake,
         AppealWrite::Decide(..) => Key::ModDoneDecide,
     }
 }
@@ -84,7 +135,7 @@ pub fn appeal_done(write: &AppealWrite) -> Key {
 /// A change to an appeal did not work.
 pub fn appeal_refused(write: &AppealWrite, e: ModerationError) -> Key {
     match (write, e) {
-        (AppealWrite::Take, ModerationError::Changed) => Key::ModRefusedTaken,
+        (AppealWrite::Take, ModerationError::Changed) => Key::ModAppealRefusedTaken,
         (AppealWrite::Decide(..), ModerationError::Changed) => Key::ModRefusedDecide,
         _ => refused(e),
     }
@@ -157,11 +208,12 @@ impl Names<'_> {
         ))
     }
 
-    /// A time the server wrote ("Today at 14:34").
+    /// A time the server wrote ("14 Dec 2026, 14:34").
     pub fn time(&self, at: &str, cx: &App) -> SharedString {
         let models = self.models.read(cx);
-        server_time_label(at, models.times.read(cx), models.tz())
-            .map(time_text)
+        parse_server_time(at)
+            .and_then(|unix| local_time(unix, models.tz()))
+            .map(|local| models.times.read(cx).medium_date_time(local).into())
             .unwrap_or_default()
     }
 }

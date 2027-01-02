@@ -15,6 +15,7 @@ pub mod fake_phones;
 mod fake_standing;
 pub mod fake_updates;
 mod fake_uploads;
+pub mod shares;
 
 pub use fake_account::FakeAccount;
 pub use fake_keys::FakeKeys;

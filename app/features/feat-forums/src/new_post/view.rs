@@ -1,5 +1,6 @@
 //! The New Post window drawn: the guidelines, the fields, the tags and the
-//! foot with its buttons.
+//! foot with its buttons, with the look of the current client's
+//! (J3vb/OwnCord `Client/src/features/forums/NewPostDialog.ts`).
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -7,14 +8,14 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ForumTag, MAX_MESSAGE_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS};
-use owncord_ui::dialog::error_line;
+use owncord_ui::dialog::{error_line, footer, title};
 use owncord_ui::forum_tag::tag_chip;
 use owncord_ui::kit::Pasting;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 use super::NewPostDialog;
 
-const WIDTH: f32 = 540.;
+const WIDTH: f32 = 440.;
 /// What the window leaves free above and below, with its own head and foot.
 const AROUND: f32 = 200.;
 
@@ -29,11 +30,11 @@ impl NewPostDialog {
         Some(
             div()
                 .debug_selector(|| "new-post-guidelines".into())
-                .px(t.space.s3)
+                .px(px(10.))
                 .py(t.space.s2)
-                .rounded(t.radius.sm)
-                .bg(t.colors.bg_tertiary)
-                .text_size(t.text.sm)
+                .rounded(t.radius.md)
+                .bg(t.colors.bg_secondary)
+                .text_size(t.text.lg)
                 .child(
                     div()
                         .font_weight(FontWeight::BOLD)
@@ -45,20 +46,20 @@ impl NewPostDialog {
         )
     }
 
-    /// The name over a field, with a note on the right.
+    /// The name over a field, in capitals, with a note on the right.
     fn head(name: Key, note: Text, over: bool, cx: &App) -> gpui::Div {
         let t = *Theme::of(cx);
         div()
-            .mb(t.space.s1)
+            .mb(px(6.))
             .flex()
             .items_end()
             .justify_between()
-            .text_size(t.text.sm)
+            .text_size(t.text.xs)
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.colors.header_primary)
-                    .child(Text::new(name).resolve()),
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.colors.text_muted)
+                    .child(Text::new(name).resolve().to_uppercase()),
             )
             .child(
                 div()
@@ -94,6 +95,9 @@ impl NewPostDialog {
                 let name = format!("new-post-tag-{}", id.get());
                 let off = full && !on;
                 tag_chip(&t, name, tag, on, off)
+                    .rounded_full()
+                    .px(px(10.))
+                    .text_size(t.text.xs)
                     .when(at == 0, |d| d.track_focus(&self.first_tag))
                     .when(!off, |d| {
                         d.on_click(cx.listener(move |d, _, _, cx| d.toggle(id, cx)))
@@ -117,43 +121,26 @@ impl NewPostDialog {
         } else {
             Key::ForumPostSubmit
         };
-        div()
+        footer(&t)
+            .m_0()
             .flex_none()
-            .px(t.space.s5)
-            .py(t.space.s3)
-            .border_t_1()
-            .border_color(t.colors.border)
-            .children((self.error.clone()).map(|(_, text)| {
-                error_line(&t, "new-post-error", text)
-                    .mt(px(0.))
-                    .mb(t.space.s3)
-            }))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(t.space.s2)
-                    .child(
-                        div().debug_selector(|| "new-post-cancel".into()).child(
-                            Button::new(
-                                "new-post-cancel",
-                                ButtonKind::Secondary,
-                                Text::new(Key::Cancel),
-                            )
-                            .disabled(self.sending)
-                            .on_click(move |_, cx| drop(cancel.update(cx, |d, cx| d.close(cx)))),
-                        ),
-                    )
-                    .child(
-                        div().debug_selector(|| "new-post-submit".into()).child(
-                            Button::new("new-post-submit", ButtonKind::Primary, Text::new(submit))
-                                .disabled(self.sending)
-                                .loading(self.sending)
-                                .on_click(move |window, cx| {
-                                    drop(post.update(cx, |d, cx| d.submit(window, cx)));
-                                }),
-                        ),
-                    ),
+                div().debug_selector(|| "new-post-cancel".into()).child(
+                    Button::new("new-post-cancel", ButtonKind::Ghost, Text::new(Key::Cancel))
+                        .label_color(t.colors.text_muted)
+                        .disabled(self.sending)
+                        .on_click(move |_, cx| drop(cancel.update(cx, |d, cx| d.close(cx)))),
+                ),
+            )
+            .child(
+                div().debug_selector(|| "new-post-submit".into()).child(
+                    Button::new("new-post-submit", ButtonKind::Primary, Text::new(submit))
+                        .disabled(self.sending)
+                        .loading(self.sending)
+                        .on_click(move |window, cx| {
+                            drop(post.update(cx, |d, cx| d.submit(window, cx)));
+                        }),
+                ),
             )
             .into_any_element()
     }
@@ -171,7 +158,8 @@ impl Render for NewPostDialog {
             .id("new-post-body")
             .max_h(room.max(px(160.)))
             .overflow_y_scroll()
-            .p(t.space.s5)
+            .px(t.space.s6)
+            .py(t.space.s5)
             .flex()
             .flex_col()
             .gap(t.space.s4)
@@ -208,29 +196,26 @@ impl Render for NewPostDialog {
                         },
                     )),
             )
-            .children(self.file_part(cx));
+            .children(self.file_part(cx))
+            .children(
+                (self.error.clone())
+                    .map(|(_, text)| error_line(&t, "new-post-error", text).mt(px(0.))),
+            );
         div()
             .debug_selector(|| "new-post".into())
             .w(px(WIDTH))
             .max_w(window.viewport_size().width - px(24.))
             .flex()
             .flex_col()
-            .rounded(t.radius.lg)
+            .rounded(t.radius.md)
             .bg(t.colors.bg_primary)
-            .border_1()
-            .border_color(t.colors.border)
             .shadow_lg()
             .child(
                 div()
                     .flex_none()
-                    .px(t.space.s5)
-                    .py(t.space.s4)
-                    .border_b_1()
-                    .border_color(t.colors.border)
-                    .text_size(t.text.lg)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.header_primary)
-                    .child(Text::new(Key::ForumNewPost).resolve()),
+                    .px(t.space.s6)
+                    .pt(t.space.s5)
+                    .child(title(&t, Text::new(Key::ForumNewPost)).mb_0()),
             )
             .child(body)
             .child(self.foot(cx))

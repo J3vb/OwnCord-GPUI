@@ -11,8 +11,8 @@
 use owncord_core::{OwnVideo, VoiceFrame, new_request_id};
 use owncord_proto::{ChannelId, RequestId, SessionId, WsErrorCode};
 use owncord_voice_api::{
-    CameraState, ScreenShare, ScreenShareState, ScreenSource, SharedSound, SoundTarget, VideoRules,
-    VoiceDirective, VoiceOwner,
+    CameraState, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, SharedSound,
+    SoundTarget, VideoRules, VoiceDirective, VoiceOwner,
 };
 use tokio::time::Instant;
 
@@ -43,6 +43,8 @@ struct Shared {
     /// It ended by itself: a lost call goes on without it. One picked just
     /// then runs after that was said, so this may be taken back.
     ended: bool,
+    /// It goes on with a call that was lost, and nobody can see it yet.
+    returning: bool,
 }
 
 /// The user's own videos.
@@ -57,6 +59,9 @@ pub(super) struct OwnVideos {
     /// The camera goes on with the call being joined: it was on in it before
     /// the connection was lost, or the user joins with video.
     pub(super) camera_back: bool,
+    /// The user turned the camera off in the held call; the engine may not
+    /// have said yet that it is.
+    pub(super) camera_off: bool,
     /// A lost call is joined again.
     pub(super) back: bool,
     /// The engine was told that nobody watches in the held call.
@@ -107,7 +112,7 @@ impl OwnVideos {
 
     /// Another call is held: the server knows nothing of it.
     pub(super) fn another_call(&mut self) {
-        self.unwatched = false;
+        (self.unwatched, self.camera_off) = (false, false);
         for video in BOTH {
             let told = self.of(video);
             (told.on, told.frame, told.off_tries) = (None, None, 0);
@@ -131,6 +136,9 @@ impl VoiceOrchestrator {
         let mut st = self.lock();
         if let Some(owner) = st.held {
             self.submit(&mut st, VoiceDirective::SetCamera { owner, on });
+            st.videos.camera_off = !on;
+            // A call with video that is being joined starts without it too.
+            st.videos.camera_back &= on;
         } else if st.videos.back || st.videos.camera_back {
             st.videos.camera_back = on;
         }
@@ -150,6 +158,7 @@ impl VoiceOrchestrator {
         if joining {
             st.videos.camera_back = on;
         } else if let Some(owner) = held.filter(|_| on) {
+            st.videos.camera_off = false;
             self.submit(&mut st, VoiceDirective::SetCamera { owner, on: true });
         }
         self.release(st);
@@ -169,6 +178,7 @@ impl VoiceOrchestrator {
                 screen,
                 sound,
                 ended: false,
+                returning: false,
             }));
             st.media.share_kept = None;
             if let Some(owner) = st.held {
@@ -190,6 +200,36 @@ impl VoiceOrchestrator {
         share.ended = !runs;
         let sound = share.sound.clone().filter(|_| runs);
         self.set_shared(st, SharedSound::Stream, sound);
+    }
+
+    /// The engine said that the shared screen ended for `problem`: what the
+    /// user has to know of that.
+    pub(super) fn screen_ended(&self, st: &mut State, problem: ScreenShareProblem) {
+        self.screen_runs(st, false);
+        let share = st.videos.share.as_mut();
+        let returning = share.is_some_and(|s| std::mem::take(&mut s.returning));
+        self.notify_user(match problem {
+            // The user knows what they pressed.
+            ScreenShareProblem::Declined => return,
+            // Sharing again would not work either.
+            ScreenShareProblem::NotAllowed => VoiceNotice::ScreenShare(problem),
+            _ if returning => VoiceNotice::ScreenShareLost,
+            _ => VoiceNotice::ScreenShare(problem),
+        });
+    }
+
+    /// The engine said how far the shared screen is.
+    pub(super) fn screen_is(&self, st: &mut State, state: ScreenShareState) {
+        if state != ScreenShareState::Off {
+            self.screen_runs(st, true);
+        }
+        if state == ScreenShareState::On {
+            // The one before may be the one that is seen, and go on.
+            let videos = &mut st.videos;
+            for share in videos.share.iter_mut().chain(&mut videos.earlier) {
+                share.returning = false;
+            }
+        }
     }
 
     /// What the server of `session` says of the video in its calls, for the
@@ -242,7 +282,8 @@ impl VoiceOrchestrator {
         }
         let back = std::mem::take(&mut st.videos.back);
         st.videos.share.take_if(|s| !back || s.ended);
-        if let Some(share) = &st.videos.share {
+        if let Some(share) = &mut st.videos.share {
+            share.returning = true;
             let share = Some(share.screen);
             self.submit(st, VoiceDirective::ShareScreen { owner, share });
             self.tell_watched(st, owner);

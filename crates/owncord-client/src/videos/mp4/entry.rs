@@ -15,6 +15,10 @@ pub(super) fn pictures(kind: &[u8; 4], entry: &[u8]) -> Result<(Codec, Shape), V
             let config = find(parts, &[b"avcC"]).ok_or(VideoError::Corrupt)?;
             Codec::H264(config.into())
         }
+        b"hvc1" | b"hev1" => {
+            let config = find(parts, &[b"hvcC"]).ok_or(VideoError::Corrupt)?;
+            Codec::H265(config.into())
+        }
         b"vp08" => Codec::Vp8,
         b"vp09" => Codec::Vp9,
         b"av01" => Codec::Av1,
@@ -36,11 +40,13 @@ fn colors(body: &[u8]) -> Option<Colors> {
     if !matches!(&kind, b"nclx" | b"nclc") {
         return None;
     }
-    at.skip(4);
+    at.skip(2);
+    let transfer = at.u16()?;
     let matrix = at.u16()?;
     let full = kind == *b"nclx" && at.u8()? & 0x80 != 0;
     Some(Colors {
         matrix: u8::try_from(matrix).ok()?,
+        transfer: u8::try_from(transfer).ok()?,
         full,
     })
 }

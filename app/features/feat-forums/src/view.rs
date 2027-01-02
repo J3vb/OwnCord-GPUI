@@ -25,7 +25,7 @@ use crate::new_post::NewPostDialog;
 use crate::post::author;
 use crate::rows::{self, RowKey, Shape};
 
-/// How often "4 minutes ago" is written again.
+/// How often "4 min ago" is written again.
 const TICK: Duration = Duration::from_secs(30);
 
 /// The forum in the main pane.
@@ -359,8 +359,7 @@ impl Render for ForumView {
                 .w_full()
                 .h(px(0.)),
             )
-            .child(self.bar(choices, width, cx))
-            .children(self.guidelines(choices, cx))
+            .child(self.bar(choices, cx))
             .when(columns, |d| d.child(rows::columns(cx)))
             .child(if empty {
                 rows::empty(!self.pages.tags().is_empty(), self.may_post(cx), cx)
@@ -369,7 +368,7 @@ impl Render for ForumView {
                     .area(div().id("forum-posts"))
                     .flex_1()
                     .min_h_0()
-                    .when(choices.layout != ForumLayout::Reader, |d| d.px(t.space.s3))
+                    .when(choices.layout != ForumLayout::Reader, |d| d.px(t.space.s4))
                     .child(self.list(self.rows.list(), Rc::new(keys), posts, shape, cx))
                     .into_any_element()
             })

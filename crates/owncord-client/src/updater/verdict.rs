@@ -35,6 +35,9 @@ pub struct Offer {
     pub version: Version,
     /// Its page, with the notes and the files.
     pub notes_url: String,
+    /// Its notes as they stand in `CHANGELOG.md`; empty when its manifest has
+    /// none.
+    pub notes: String,
     /// The version in use is no longer supported.
     pub required: bool,
     /// What the app can install by itself; `None` when this install is
@@ -140,6 +143,7 @@ pub(super) fn judge(
     Verdict::Offer(Offer {
         version: manifest.version,
         notes_url: manifest.notes_url,
+        notes: manifest.notes,
         required,
         package: install.target.and_then(|t| platforms.remove(t)),
         until: manifest.expires.as_second(),
@@ -310,6 +314,20 @@ mod tests {
         let places: std::collections::BTreeSet<u8> =
             (0..500).map(|n| bucket(&n.to_string(), "1.2.0")).collect();
         assert!(places.len() > 90 && places.iter().all(|p| *p < 100));
+    }
+
+    #[test]
+    fn an_offer_carries_the_notes_when_there_are_any() {
+        let notes = |m| match judged(m, "1.0.0", &[], true) {
+            Verdict::Offer(offer) => offer.notes,
+            other => panic!("no offer: {other:?}"),
+        };
+        assert_eq!(notes(manifest()), "", "a manifest without the field");
+        let with = Manifest {
+            notes: "### Added\n- One".into(),
+            ..manifest()
+        };
+        assert_eq!(notes(with), "### Added\n- One");
     }
 
     #[test]

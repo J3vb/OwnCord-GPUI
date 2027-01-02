@@ -31,6 +31,7 @@ use owncord_ui::components::label_text;
 use owncord_ui::dialog::close_later;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
+use owncord_ui::tabs::TabLook;
 use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, LeftOut, MenuItem, OverlayHost, RowFocus, Text, TextField,
     Theme, UserText, VirtualRows, file_icon, left_out, pressable,
@@ -418,7 +419,7 @@ impl MediaWindow {
             .rounded(t.radius.sm)
             .border_1()
             .border_color(c.border_control)
-            .bg(c.bg_tertiary)
+            .bg(c.bg_input)
             .child(
                 icon(IconName::Search)
                     .size(px(14.))
@@ -433,32 +434,17 @@ impl MediaWindow {
 
     /// The two kinds, and the search at the right.
     fn tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
         let tab = |kind: MediaKind, id: &'static str, label: Key| {
             let on = self.pages.query().kind == kind;
-            pressable(div().id(id), cx)
-                .debug_selector(move || id.into())
-                .px(t.space.s3)
-                .py(t.space.s2)
-                .border_b_2()
-                .border_color(if on { c.accent } else { c.bg_tertiary })
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if on { c.header_primary } else { c.text_muted })
-                .cursor_pointer()
-                .hover(move |s| s.text_color(c.header_primary))
+            TabLook::Gallery
+                .tab(id, Text::new(label), on, cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
-                .child(Text::new(label).resolve())
         };
-        div()
-            .flex()
+        TabLook::Gallery
+            .strip(cx)
             .flex_none()
             .items_center()
-            .pl(t.space.s2)
             .pr(px(PAD))
-            .bg(c.bg_tertiary)
-            .border_b_1()
-            .border_color(c.border)
             .child(tab(MediaKind::Media, "media-tab-media", Key::MediaTabMedia))
             .child(tab(MediaKind::Files, "media-tab-files", Key::MediaTabFiles))
             .child(
@@ -467,6 +453,7 @@ impl MediaWindow {
                     .min_w_0()
                     .flex()
                     .justify_end()
+                    .py(px(4.))
                     .child(self.search_box(cx)),
             )
     }
@@ -522,7 +509,6 @@ impl MediaWindow {
             .pb(t.space.s3)
             .flex()
             .flex_col()
-            .bg(c.bg_tertiary)
             .border_r_1()
             .border_color(c.border)
             .child(label(Key::MediaPostedBy))
@@ -604,8 +590,9 @@ impl MediaWindow {
             Some(MediaRow::Month(month, _)) => row
                 .pt(t.space.s2)
                 .pb(t.space.s1)
+                .text_size(t.text.sm)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.colors.header_primary)
+                .text_color(t.colors.header_secondary)
                 .child(month_label(month, false).unwrap_or_default())
                 .into_any_element(),
             Some(&MediaRow::Items(from, to)) => {
@@ -648,7 +635,7 @@ impl MediaWindow {
             .h(px(self.tile.1))
             .rounded(t.radius.md)
             .overflow_hidden()
-            .bg(c.bg_tertiary)
+            .bg(c.bg_secondary)
             .flex()
             .flex_col()
             .items_center()
@@ -863,7 +850,7 @@ impl Render for MediaWindow {
             .flex_col()
             .overflow_hidden()
             .rounded(t.radius.lg)
-            .bg(c.bg_secondary)
+            .bg(c.bg_primary)
             .border_1()
             .border_color(c.border_strong)
             .shadow_lg()

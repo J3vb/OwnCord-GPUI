@@ -17,6 +17,7 @@ use gpui::{
     WindowOptions, point, px, size,
 };
 use owncord_client::types::VideoSource;
+use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{StreamEnded, ViewModels};
 
 use crate::Own;
@@ -220,6 +221,7 @@ impl PopOuts {
         let Some(window) = window else {
             self.windows.remove(&of);
             self.back(of, cx);
+            Toast::new(ToastKind::Error, Text::new(Key::PopOutFailed)).show(cx);
             return;
         };
         if self.wanted(cx).contains(&of) {

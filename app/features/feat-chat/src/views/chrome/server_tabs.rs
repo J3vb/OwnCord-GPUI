@@ -17,7 +17,7 @@ use owncord_viewmodel::{ServerEntry, TabItem, TabSlot};
 
 use super::more_tabs::more_tabs;
 use super::open_server;
-use crate::views::dm_bar::width_probe;
+use crate::views::probes::width_probe;
 use crate::views::server_away;
 use crate::views::server_folders::{
     FolderLook, all_mentions, folder_extra, folder_name, folder_row, folder_tab, movable, tab_slots,

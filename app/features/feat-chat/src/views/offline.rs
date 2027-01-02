@@ -38,12 +38,11 @@ pub fn seconds_left(at: Instant, now: Instant) -> u64 {
 /// the server it was for.
 pub fn banner_text(lost: Lost, missed: Option<(Unreached, &str)>, now: Instant) -> BannerText {
     let after = |(why, server): (Unreached, &str), next: Text| {
-        let named = |key| Text::new(key).arg("server", server.to_owned());
         let why = match why {
             Unreached::Offline => Text::new(Key::LostOffline),
-            Unreached::Down => named(Key::LostDown),
-            Unreached::Slow => named(Key::LostSlow),
-            Unreached::Filtered => named(Key::LostFiltered),
+            Unreached::Down => Text::new(Key::LostDown),
+            Unreached::Slow => Text::new(Key::LostSlow),
+            Unreached::Filtered => Text::new(Key::LostFiltered).arg("server", server.to_owned()),
         };
         SharedString::from(format!("{} {}", why.resolve(), next.resolve()))
     };
@@ -64,22 +63,10 @@ pub fn banner_text(lost: Lost, missed: Option<(Unreached, &str)>, now: Instant) 
             text: after(missed, Text::new(Key::TryingAgain)),
             retry_now: false,
         },
-        Lost::Waiting { at, can_retry_now } => {
-            let secs = seconds_left(at, now);
-            let key = if can_retry_now {
-                Key::OfflineRetryIn
-            } else {
-                Key::OfflineRestart
-            };
-            BannerText {
-                text: if secs == 0 {
-                    Text::new(Key::OfflineReconnecting).resolve()
-                } else {
-                    Text::new(key).arg("seconds", secs.to_string()).resolve()
-                },
-                retry_now: can_retry_now && secs > 0,
-            }
-        }
+        Lost::Waiting { at, can_retry_now } => BannerText {
+            text: Text::new(Key::OfflineReconnecting).resolve(),
+            retry_now: can_retry_now && seconds_left(at, now) > 0,
+        },
         Lost::Restarting { at } => {
             let secs = seconds_left(at, now);
             BannerText {
@@ -97,15 +84,10 @@ pub fn banner_text(lost: Lost, missed: Option<(Unreached, &str)>, now: Instant) 
             text: Text::new(Key::OfflineReconnecting).resolve(),
             retry_now: false,
         },
-        Lost::Unreadable { at } => {
-            let secs = seconds_left(at, now);
-            BannerText {
-                text: Text::new(Key::OfflineUnreadable)
-                    .arg("seconds", secs.to_string())
-                    .resolve(),
-                retry_now: secs > 0,
-            }
-        }
+        Lost::Unreadable { at } => BannerText {
+            text: Text::new(Key::OfflineUnreadable).resolve(),
+            retry_now: seconds_left(at, now) > 0,
+        },
         Lost::Busy => BannerText {
             text: Text::new(Key::OfflineBusy).resolve(),
             retry_now: false,
@@ -270,16 +252,13 @@ mod tests {
         assert_eq!(seconds_left(now + Duration::from_secs(4), now), 4);
         assert_eq!(seconds_left(now, now + Duration::from_secs(1)), 0);
         let b = banner_text(lost(3_200, true), None, now);
-        assert_eq!(b.text.as_ref(), "Connection lost. Retrying in 4 s.");
+        assert_eq!(b.text.as_ref(), "Reconnecting...");
         assert!(b.retry_now);
         let b = banner_text(lost(3_200, false), None, now);
-        assert_eq!(
-            b.text.as_ref(),
-            "The server is restarting. Retrying in 4 s."
-        );
+        assert_eq!(b.text.as_ref(), "Reconnecting...");
         assert!(!b.retry_now, "a restart wait cannot be cut short");
         let b = banner_text(lost(0, true), None, now);
-        assert_eq!(b.text.as_ref(), "Connection lost. Reconnecting…");
+        assert_eq!(b.text.as_ref(), "Reconnecting...");
         assert!(!b.retry_now);
     }
 
@@ -294,9 +273,18 @@ mod tests {
             can_retry_now: true,
         };
         for (why, words) in [
-            (Unreached::Offline, "This PC looks offline."),
-            (Unreached::Down, "Can't reach Friends."),
-            (Unreached::Slow, "Friends does not answer."),
+            (
+                Unreached::Offline,
+                "Your device reports no network connection. If your server is on a local network, try again.",
+            ),
+            (
+                Unreached::Down,
+                "Can't reach this server right now. It may be down or blocked on this network.",
+            ),
+            (
+                Unreached::Slow,
+                "Can't reach this server right now. It may be down or blocked on this network.",
+            ),
             (
                 Unreached::Filtered,
                 "The security filter of Friends is blocking the app.",
@@ -307,7 +295,7 @@ mod tests {
             assert_eq!(b.text.as_ref(), format!("{words} Trying again in 8 s."));
             assert!(b.retry_now);
             let b = banner_text(Lost::Dialling, missed, now);
-            assert_eq!(b.text.as_ref(), format!("{words} Trying again…"));
+            assert_eq!(b.text.as_ref(), format!("{words} Reconnecting..."));
             assert!(!b.retry_now);
         }
     }
@@ -317,10 +305,10 @@ mod tests {
         let now = Instant::now();
         let at = now + Duration::from_secs(5);
         let b = banner_text(Lost::Restarting { at }, None, now);
-        assert_eq!(b.text.as_ref(), "Server restarting in 5 s…");
+        assert_eq!(b.text.as_ref(), "Server restarting in 5 seconds...");
         assert!(!b.retry_now);
         let b = banner_text(Lost::Restarting { at }, None, at);
-        assert_eq!(b.text.as_ref(), "Server restarting…");
+        assert_eq!(b.text.as_ref(), "Reconnecting...");
     }
 
     #[test]
@@ -328,11 +316,7 @@ mod tests {
         let now = Instant::now();
         let at = now + Duration::from_secs(8);
         let b = banner_text(Lost::Unreadable { at }, None, now);
-        assert!(
-            b.text.contains("cannot read") && b.text.contains("8 s"),
-            "{}",
-            b.text
-        );
+        assert!(b.text.contains("cannot read"), "{}", b.text);
         assert!(b.retry_now);
         assert!(!banner_text(Lost::Unreadable { at: now }, None, now).retry_now);
     }

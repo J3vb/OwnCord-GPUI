@@ -9,13 +9,15 @@ keys! {
     /// The card: the app can install {version}.
     UpdateReady = "OwnCord {version} is ready to install";
     /// The card where the app cannot install it by itself.
-    UpdateAvailable = "OwnCord {version} is available";
+    UpdateAvailable = "Update v{version} available";
     /// Opens the notes of the new version.
     UpdateSeeNew = "See what's new";
     /// Closes the card.
     UpdateLater = "Later";
-    /// Installs the new version.
-    UpdateNow = "Update now";
+    /// Installs the new version (the title bar).
+    UpdateNow = "Update Now";
+    /// The same in Settings.
+    AboutUpdateNow = "Update now";
     /// Installs it although a server does not work with it yet.
     UpdateAnyway = "Update anyway";
     /// The card and About: the saved server the new version does not work with.
@@ -27,13 +29,15 @@ keys! {
     /// Megabytes so far.
     UpdateProgress = "{received} of {total} MB";
     /// While it downloads.
-    UpdateDownloading = "Downloading OwnCord {version}\u{2026}";
+    UpdateDownloading = "Downloading update…";
+    /// The same, with how far it is.
+    UpdateDownloadingPercent = "Downloading update… {percent}%";
     /// It is in place.
-    UpdateRestarting = "Update installed. Restarting\u{2026}";
+    UpdateRestarting = "Update installed. Restarting…";
     /// Downloaded, but the app had to ask something before it quits.
-    UpdateWaiting = "OwnCord {version} is downloaded. Update now to restart.";
+    UpdateWaiting = "OwnCord {version} is ready to install";
     /// It did not work; a reason follows.
-    UpdateFailed = "The update didn't work";
+    UpdateFailed = "Update failed. Please try again later.";
     /// Tries again.
     UpdateRetry = "Retry";
     /// Closes the card after a failure.
@@ -54,6 +58,10 @@ keys! {
     AboutUpdateDesc = "You have {current}. The app restarts to finish the update.";
     /// About: under it, where the app cannot install it.
     AboutUpdateByHand = "You have {current}. Update it the way you installed it.";
+    /// About: over the notes of the offer.
+    AboutUpdateNotesFor = "What's coming in {version}";
+    /// About: in place of them, when the offer has none.
+    AboutUpdateNotesMissing = "See the release notes on GitHub.";
     /// About: nothing was heard for weeks.
     AboutUpdateOverdue =
         "OwnCord couldn't check for updates for a long time. See the releases on GitHub.";
@@ -66,7 +74,7 @@ keys! {
     /// The button.
     UpdatesCheck = "Check for updates";
     /// While it runs.
-    UpdatesChecking = "Checking for updates\u{2026}";
+    UpdatesChecking = "Checking for updates…";
     /// Nothing newer.
     UpdatesUpToDate = "You're up to date.";
     /// It is not known.
@@ -82,7 +90,7 @@ keys! {
     /// Leaves it on.
     UpdateChecksOk = "OK";
     /// About: the app and its version.
-    AboutAppName = "OwnCord {version}";
+    AboutAppName = "OwnCord v{version}";
     /// About section.
     AboutAppSection = "Application";
     /// About: the kind of app.
@@ -90,7 +98,7 @@ keys! {
     /// Link to the source.
     AboutGithub = "OwnCord on GitHub";
     /// Section with this version's notes.
-    AboutNotesFor = "What's new in this version";
+    AboutNotesFor = "What's new in {version}";
     /// No notes in this build.
     AboutNotesMissing = "This build has no release notes. See the releases on GitHub.";
     /// Section with the versions before.

@@ -2,6 +2,7 @@
 # licence with a blank in it, and no authors in their manifest. `cargo xtask
 # notices` fails on a new one, and on a line here that nothing needs.
 harfrust = "HarfBuzz developers; 2020 Yevhenii Reizner"
+objc2-foundation = "Mads Marquart"
 pbjson = "Raphael Taylor-Davies and the pbjson contributors"
 pbjson-types = "Raphael Taylor-Davies and the pbjson contributors"
 rust-i18n-macro = "2021 Longbridge"

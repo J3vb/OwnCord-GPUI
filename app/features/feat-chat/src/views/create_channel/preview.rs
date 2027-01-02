@@ -117,6 +117,17 @@ impl CreateChannel {
                     .text_color(t.colors.text_muted)
                     .child(Text::new(Key::ChannelPreviewLands).resolve()),
             )
+            .child(
+                div()
+                    .mt_auto()
+                    .mx(t.space.s2)
+                    .pt(t.space.s2)
+                    .border_t_1()
+                    .border_color(t.colors.border)
+                    .text_size(t.text.sm)
+                    .text_color(t.colors.text_muted)
+                    .child(Text::new(Key::ChannelSlowLater).resolve()),
+            )
             .into_any_element()
     }
 }

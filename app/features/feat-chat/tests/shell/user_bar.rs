@@ -2,10 +2,18 @@
 
 use gpui::Modifiers;
 
+use super::server_menu::pick_in_tab_menu;
 use super::*;
 
-/// UI-17: Log out in the status menu asks first, with Cancel focused;
-/// Cancel and Escape both cancel; only the red button logs out, once.
+/// Picks Log out in the menu of the only server tab; its row follows Mark
+/// as read, Copy address and Close tab.
+pub(crate) fn ask_to_log_out(vcx: &mut VisualTestContext) {
+    pick_in_tab_menu(vcx, "server-tab-0", 4);
+}
+
+/// UI-17: Log out in the server tab's menu asks first, with Cancel
+/// focused; Cancel and Escape both cancel; only the red button logs out,
+/// once.
 #[gpui::test]
 fn log_out_asks_first_with_cancel_focused(cx: &mut TestAppContext) {
     use owncord_client::types::UserId;
@@ -23,9 +31,7 @@ fn log_out_asks_first_with_cancel_focused(cx: &mut TestAppContext) {
         vcx.run_until_parked();
     };
     let ask = |vcx: &mut VisualTestContext| {
-        click(vcx, "user-identity");
-        click(vcx, "log-out");
-        assert!(vcx.debug_bounds("status-menu").is_none());
+        ask_to_log_out(vcx);
         bounds(vcx, "log-out-confirm");
     };
     let depth =
@@ -72,12 +78,8 @@ fn the_focus_comes_back_after_the_log_out_dialog(cx: &mut TestAppContext) {
         vcx.update(|w, cx| shell.read(cx).composer().is_focused(w, cx))
     };
     assert!(focused(&mut vcx), "a fresh session focuses the composer");
-    let b = bounds(&mut vcx, "user-identity");
-    vcx.simulate_click(b.center(), gpui::Modifiers::none());
-    vcx.run_until_parked();
-    let b = bounds(&mut vcx, "log-out");
-    vcx.simulate_click(b.center(), gpui::Modifiers::none());
-    vcx.run_until_parked();
+    ask_to_log_out(&mut vcx);
+    bounds(&mut vcx, "log-out-confirm");
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(focused(&mut vcx));
@@ -94,7 +96,7 @@ fn the_user_bar_gear_opens_settings(cx: &mut TestAppContext) {
     assert!(open.is_some());
 }
 
-/// The status menu's Edit profile opens Settings on Account (UI-16).
+/// The status menu's Edit Profile opens Settings on Account (UI-16).
 #[gpui::test]
 fn edit_profile_in_the_status_menu_opens_account(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
@@ -280,18 +282,36 @@ fn the_user_bar_follows_the_own_name_and_says_a_cut_one(cx: &mut TestAppContext)
 
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     assert!(!says_the_whole_name(&mut vcx, "user-identity"));
-    let row = MemberRow::new(UserId::new(1).unwrap(), "owl")
-        .with_display_name(Some("Owl of the northern lights"));
-    vcx.update(|_, cx| {
-        let kinds = vec![DeltaKind::MemberChanged {
-            row: std::sync::Arc::new(row),
-        }];
-        models.update(cx, |m, cx| {
-            m.apply_group(DeltaGroup::new(session(), Rev(2), kinds), cx);
+    let call = |vcx: &mut VisualTestContext, rev, name: &str| {
+        let row = MemberRow::new(UserId::new(1).unwrap(), "owl").with_display_name(Some(name));
+        vcx.update(|_, cx| {
+            let kinds = vec![DeltaKind::MemberChanged {
+                row: std::sync::Arc::new(row),
+            }];
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), kinds), cx);
+            });
         });
-    });
-    vcx.run_until_parked();
+        vcx.run_until_parked();
+    };
+    call(&mut vcx, 2, "Owl of the northern lights");
     assert!(says_the_whole_name(&mut vcx, "user-identity"));
+
+    // Up to the letter: the name is measured as it is drawn.
+    let mut cut = Vec::new();
+    for letters in 8..20 {
+        let name = "n".repeat(letters);
+        call(&mut vcx, letters as u64, &name);
+        let room = bounds(&mut vcx, "own-name").size.width;
+        let wide = vcx.update(|window, cx| {
+            let size = owncord_ui::Theme::of(cx).text.sm;
+            owncord_ui::name_width(&name.into(), size, gpui::FontWeight::SEMIBOLD, window)
+        });
+        let says = says_the_whole_name(&mut vcx, "user-identity");
+        assert_eq!(says, wide > room, "{letters}: {wide} in {room}");
+        cut.push(says);
+    }
+    assert!(cut.contains(&true) && cut.contains(&false), "{cut:?}");
 }
 
 /// A server tab whose name does not fit shows it whole on hover; one that

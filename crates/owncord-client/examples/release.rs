@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! release has-key
-//! release announce <folder> --version 1.2.3 [--percent 10] [--days 180] [--min-supported 1.1.0]
+//! release announce <folder> --version 1.2.3 --changelog <file> [--percent 10] [--days 180] [--min-supported 1.1.0]
 //! release check-packages <folder> --version 1.2.3 [--key <public key>]
 //! release check-channel  <folder> [--key <public key>]
 //! release rehearse <folder> --key <public key> --from 1.1.0 [--appimage <file>]
@@ -49,6 +49,9 @@ async fn main() -> Result<(), Problem> {
                 version: version("--version")?,
                 percent: number("--percent", 100)?.try_into()?,
                 days: number("--days", 180)?,
+                changelog: std::fs::read_to_string(
+                    given.get("--changelog").ok_or("--changelog is missing")?,
+                )?,
                 min_supported: min.then(|| version("--min-supported")).transpose()?,
             };
             release::announce(folder, &what)?;

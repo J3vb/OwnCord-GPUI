@@ -63,7 +63,8 @@ fn a_call_ends_the_test() {
     });
     a.end_call();
     until_blocking("no speakers", || open_output(&rig).is_none());
-    assert!(open_input(&rig).is_some(), "the level goes on");
+    // The microphone closes with the call and opens again after the speakers.
+    until_blocking("the level goes on", || open_input(&rig).is_some());
 }
 
 /// Edge case: the engine starts over without a call. The test that ran says

@@ -1,5 +1,6 @@
 //! The audio path against a scripted device host (no audio device in CI).
 
+mod asked_for_the_microphone;
 mod hear_self;
 mod lost_microphone;
 
@@ -381,6 +382,8 @@ struct Rig {
     refuse: HashSet<DeviceId>,
     /// The system keeps every microphone away from the app.
     kept_away: bool,
+    /// The user has not answered yet whether the app may record.
+    asking: bool,
     /// The capture rate the host opens at (`None`: 48 kHz).
     input_rate: Option<u32>,
     /// The sound server restarted: every stream open before is dead.
@@ -456,6 +459,10 @@ impl Backend for FakeHost {
 
     fn renewed(&mut self) -> bool {
         std::mem::take(&mut self.0.lock().unwrap().renewed)
+    }
+
+    fn asking(&mut self) -> bool {
+        self.0.lock().unwrap().asking
     }
 
     fn open_input(

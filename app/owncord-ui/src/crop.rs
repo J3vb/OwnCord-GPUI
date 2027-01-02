@@ -318,6 +318,7 @@ impl CropView {
             )
             .child(shade)
             .child(line)
+            .child(crate::finger::finger_drags())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {

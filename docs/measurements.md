@@ -432,3 +432,16 @@ threads, with no `oc-audio` thread and none of libwebrtc's: nothing starts
 media before the first call (section 9.2). The lane G figure of 21 MB above
 (194 MB) was measured on CI runners, not here, so the two are not
 comparable.
+
+### Speech models of the voice gate, agent container (2026-12-30)
+
+**Environment.** Agent cloud container: Ubuntu 24.04, 4 vCPU (Intel Xeon at
+2.1 GHz). **Build.** `owncord-speech` at `opt-level = 3`, 200 verdicts in a row.
+
+| What | Time |
+| --- | --- |
+| Both models over 32 ms of sound (one verdict) | 0.21 ms |
+| Reading both models, once for each opened microphone | 8 ms |
+
+**Reading.** The gate takes 0.7 % of one core while the microphone is open. The
+models are read on the sender thread, within the 100 ms its ring holds.

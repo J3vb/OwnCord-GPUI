@@ -44,7 +44,7 @@ pub struct NewMessageView {
     pub busy: bool,
 }
 
-/// "New DM": search, pick up to nine people, Create.
+/// "New Direct Message": search, pick up to nine people, Create.
 pub(crate) struct NewMessageDialog {
     chat: Rc<dyn ChatActions>,
     models: Entity<ViewModels>,

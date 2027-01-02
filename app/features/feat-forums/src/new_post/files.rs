@@ -183,11 +183,10 @@ impl NewPostDialog {
             div().debug_selector(|| "new-post-attach".into()).child(
                 Button::new(
                     "new-post-attach",
-                    ButtonKind::Secondary,
+                    ButtonKind::Ghost,
                     Text::new(Key::ForumPostAttach),
                 )
-                .leading_icon(IconName::Paperclip)
-                .small()
+                .label_color(t.colors.text_muted)
                 .disabled(self.sending)
                 .on_click(move |_, cx| drop(me.update(cx, |d, cx| d.pick_files(cx)))),
             )

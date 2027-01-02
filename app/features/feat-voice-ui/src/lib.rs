@@ -31,7 +31,9 @@ pub use actions::{CallActions, EachPreview};
 pub use call_ui::{Build, BuildVolumes, CallUi, KeepChoice, KeepLength, OnPress};
 pub(crate) use call_ui::{Own, Pickers, above_buttons, keep_choice, keep_length};
 use follow::{camera_on, follow_choices, follow_watching};
-pub use key_bindings::{CALL_CONTEXT, ToggleCamera, ToggleFullScreen, bind_keys, rebind};
+pub use key_bindings::{
+    CALL_CONTEXT, ShareAgain, ToggleCamera, ToggleFullScreen, bind_keys, rebind,
+};
 pub use music::Music;
 use noise::NoiseButton;
 use people::shared_volumes::PersonVolumes;

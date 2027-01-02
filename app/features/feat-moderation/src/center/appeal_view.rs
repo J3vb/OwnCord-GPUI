@@ -15,11 +15,9 @@ use owncord_ui::{ButtonKind, Key, Text, Theme};
 
 use crate::center::appeals::{AppealWrite, Standing, standing};
 use crate::center::queue::Load;
-use crate::center::words::{decision_key, overturn_key};
+use crate::center::words::{decision_key, overturn_key, overturned_key};
 use crate::center::{Missing, ModerationCenter};
-use crate::parts::{
-    button, choices, facts, heading, hint, hint_key, title, unsent, written, wrong,
-};
+use crate::parts::{button, choices, facts, heading, hint_key, title, unsent, written, wrong};
 
 /// The decisions, in the order they are drawn.
 const DECISIONS: [(Decision, Key); 2] = [
@@ -61,6 +59,8 @@ impl ModerationCenter {
                 this.open_report(&report, window, cx);
             });
             let t = *Theme::of(cx);
+            out.push(heading(Key::ModAppealReport, cx));
+            out.push(hint_key(Key::ModAppealReportHint, cx));
             out.push(
                 div()
                     .mt(t.space.s2)
@@ -195,11 +195,12 @@ impl ModerationCenter {
         let missing = match self.missing {
             Some(Missing::Decision) => Some(Text::new(Key::ModDecidePick)),
             Some(Missing::DecisionNote) => {
-                Some(Text::new(Key::ModTooLong).arg("max", MAX_DECISION_CHARS.to_string()))
+                Some(Text::new(Key::ModNoteTooLong).arg("max", MAX_DECISION_CHARS.to_string()))
             }
             _ => None,
         };
         div()
+            .child(hint_key(Key::ModAppealMine, cx))
             .child(choices(
                 "mod-decision",
                 &DECISIONS.map(|(_, label)| label),
@@ -216,6 +217,7 @@ impl ModerationCenter {
                     .my(t.space.s2)
                     .child(self.decision_note.render_area("mod-decision-field".into())),
             )
+            .child(hint_key(Key::ModDecisionNoteHint, cx))
             .children(missing.map(|text| wrong("mod-decide-error", text, cx)))
             .child(
                 div()
@@ -255,14 +257,12 @@ impl ModerationCenter {
 fn decided(a: &AppealDetail, decision: Decision, cx: &App) -> AnyElement {
     let t = *Theme::of(cx);
     let note = a.decision_note.as_deref().unwrap_or_default();
-    let told = if note.is_empty() {
-        Text::new(Key::ModDecisionNoNote).resolve()
+    let (told, note) = if note.is_empty() {
+        (Key::ModDecisionNoNote, None)
     } else {
-        Text::new(Key::ModDecisionSent)
-            .arg("note", body_text(note))
-            .resolve()
+        (Key::ModDecisionSent, Some(body_text(note)))
     };
-    let effect = overturn_key(a.action.kind).filter(|_| decision == Decision::Overturn);
+    let effect = overturned_key(a.action.kind).filter(|_| decision == Decision::Overturn);
     div()
         .debug_selector(|| "mod-decided".into())
         .flex()
@@ -270,6 +270,8 @@ fn decided(a: &AppealDetail, decision: Decision, cx: &App) -> AnyElement {
         .gap(t.space.s1)
         .child(written(&Text::new(decision_key(decision)).resolve(), cx))
         .when_some(effect, |d, key| d.child(hint_key(key, cx)))
-        .child(hint(told, cx))
+        .child(hint_key(told, cx))
+        .children(note.map(|note| written(&note, cx)))
+        .child(hint_key(Key::ModDecisionSeen, cx))
         .into_any_element()
 }

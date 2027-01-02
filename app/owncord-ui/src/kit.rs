@@ -9,6 +9,8 @@ mod calling;
 mod menu_entries;
 mod menu_head;
 mod menu_mark;
+#[cfg(target_os = "ios")]
+mod phone;
 mod short_placeholder;
 mod slider_line;
 mod switch;
@@ -37,8 +39,10 @@ mod paste;
 mod popover;
 
 pub use calling::calling;
-use menu_entries::{browser_entry, detailed_row, header_row, keyed_entry, red_entry, server_entry};
-pub use menu_head::MenuTile;
+#[cfg(not(target_os = "ios"))]
+use gpui_kit::application as platform_application;
+use menu_entries::{browser_entry, detailed_row, keyed_entry, red_entry, server_entry};
+pub use menu_head::{MenuTile, TileInk};
 pub use menu_mark::MenuMark;
 pub(crate) use popover::swatch_popover;
 
@@ -48,6 +52,8 @@ pub use gpui_kit::base::{FocusTrapElement, Root};
 pub use menu_wrap::MenuWrap;
 pub use over_picture::{on_dark_fill, scrim, scrim_strong};
 pub use paste::Pasting;
+#[cfg(target_os = "ios")]
+use phone::application as platform_application;
 pub use switch::Toggle;
 
 mod menu_slider;
@@ -107,6 +113,7 @@ gpui_kit::assets::icon_assets!(
         MapPin,
         Pin,
         PinOff,
+        MapPinOff,
         Trash,
         Ellipsis,
         Copy,
@@ -137,6 +144,7 @@ gpui_kit::assets::icon_assets!(
         Plus,
         Link,
         UserPlus,
+        UserX,
         CheckCheck,
         Timer,
         Funnel,
@@ -144,8 +152,6 @@ gpui_kit::assets::icon_assets!(
         ZoomOut,
         LayoutGrid,
         List,
-        Columns2,
-        GalleryVertical,
         Tag,
         Maximize,
         Minimize,
@@ -214,7 +220,7 @@ impl AssetSource for AppAssets {
 
 /// The application with the platform and bundled icons.
 pub fn application() -> gpui::Application {
-    gpui_kit::application().with_assets(AppAssets)
+    platform_application().with_assets(AppAssets)
 }
 
 /// Initialises the kit and installs the default theme (Gunmetal).
@@ -315,8 +321,8 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.window_border = c.bg_tertiary.blend(c.border_strong);
     k.radius = t.radius.sm;
     k.radius_lg = t.radius.lg;
-    k.font_family = crate::fonts::UI_FONT.into();
-    k.mono_font_family = crate::fonts::MONO_FONT.into();
+    k.font_family = crate::fonts::ui_font().into();
+    k.mono_font_family = crate::fonts::mono_font().into();
     k.font_size = t.text.lg;
     k.shadow = false;
     k.cursor_blink = gpui_kit::component::input::CursorBlink::blinking(CARET_BLINK)
@@ -396,11 +402,14 @@ pub struct TextField {
 impl TextField {
     /// A field with `placeholder`; `masked` hides the text (passwords).
     pub fn new(placeholder: Text, masked: bool, window: &mut Window, cx: &mut App) -> Self {
-        let state = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(placeholder.resolve())
-                .masked(masked)
-        });
+        let field = Self::plain(masked, window, cx);
+        field.set_placeholder(placeholder, window, cx);
+        field
+    }
+
+    /// A field that shows nothing while it is empty: its label says it all.
+    pub fn plain(masked: bool, window: &mut Window, cx: &mut App) -> Self {
+        let state = cx.new(|cx| InputState::new(window, cx).masked(masked));
         Self {
             state,
             locked: Rc::default(),
@@ -587,6 +596,11 @@ impl TextField {
         let muted = Theme::of(cx).colors.text_muted;
         self.input(id)
             .prefix(icon(IconName::Search).size(gpui::px(14.)).text_color(muted))
+    }
+
+    /// The field with `lead` before the text.
+    pub fn render_led(&self, id: ElementId, lead: gpui::Div) -> impl IntoElement + use<> {
+        self.input(id).large().prefix(lead)
     }
 
     /// A masked field with an eye button that shows the text.
@@ -1264,8 +1278,8 @@ enum EntryKind {
     /// What the menu is about, above the entries: its kind ("CHANNEL"), with
     /// the name in the label.
     Header(SharedString),
-    /// Whose thing the menu is for: a note after the name in the label.
-    About(SharedString),
+    /// A small heading over the entries after it.
+    Heading,
     /// A row of buttons.
     Tiles(Rc<[MenuTile]>),
     Separator,
@@ -1287,16 +1301,15 @@ impl MenuItem {
         Self::labelled(label.resolve(), EntryKind::Submenu(items))
     }
 
-    /// The menu's heading: what it is about, as "CHANNEL #games".
+    /// The bar at the top of the menu: what it is about, as "CHANNEL" at the
+    /// left and "#games" at the right.
     pub fn header(kind: Text, name: UserText) -> Self {
-        let kind = kind.resolve().to_uppercase().into();
-        Self::labelled(name.0, EntryKind::Header(kind))
+        Self::labelled(name.0, EntryKind::Header(kind.resolve()))
     }
 
-    /// The line at the top that says whose thing the menu is for, with a
-    /// `note` after the `name` (when they wrote it).
-    pub fn about(name: UserText, note: SharedString) -> Self {
-        Self::labelled(name.0, EntryKind::About(note))
+    /// A small heading over the entries after it.
+    pub fn heading(label: Text) -> Self {
+        Self::labelled(label.resolve(), EntryKind::Heading)
     }
 
     /// A row of buttons, with a line under it.
@@ -1374,11 +1387,6 @@ impl MenuItem {
     pub fn checked(mut self, on: bool) -> Self {
         self.checked = Some(on);
         self
-    }
-
-    /// Whether the entry's choice is on; `None` for one that is no choice.
-    pub fn is_checked(&self) -> Option<bool> {
-        self.checked
     }
 
     /// Draws `icon` before the label.
@@ -1566,14 +1574,8 @@ fn fill_menu(
         menu = match &item.kind {
             EntryKind::Separator => menu.separator(),
             EntryKind::Slider(s) => menu.item(s.entry(label, item.icon, icons, window, cx)),
-            EntryKind::Header(kind) => {
-                let kind = kind.clone();
-                let row = PopupMenuItem::element(move |_, cx| {
-                    header_row(kind.clone(), label.clone(), icons, cx)
-                });
-                menu.item(row.disabled(true)).separator()
-            }
-            EntryKind::About(note) => menu.item(menu_head::about(label, note.clone(), icons)),
+            EntryKind::Header(kind) => menu.item(menu_head::head(kind.clone(), label, icons)),
+            EntryKind::Heading => menu.item(menu_head::heading(label, icons)),
             EntryKind::Tiles(tiles) => {
                 let row = menu_head::row(tiles, icons, window, cx);
                 menu.item(row).separator()

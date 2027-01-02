@@ -2,9 +2,9 @@
 
 keys! {
     /// Why there is no camera.
-    CameraNoCamera = "No camera is connected.";
+    CameraNoCamera = "No camera found";
     /// Why there is no camera.
-    CameraDenied = "Your system keeps OwnCord from the camera. Allow it in the privacy settings.";
+    CameraDenied = "Camera blocked. Allow it in your system settings, then try again.";
     /// Why there is no camera.
     CameraBusy = "Another app is using the camera.";
     /// Why there is no camera.
@@ -14,21 +14,21 @@ keys! {
     /// Why there is no camera.
     CameraStopped = "The camera was unplugged or stopped.";
     /// Why there is no camera.
-    CameraFailed = "Couldn't open the camera. Check that it is plugged in, then try again.";
+    CameraFailed = "Failed to start camera";
     /// Why there is no camera; the camera button without the right.
-    CameraNotAllowed = "You don't have permission to use video here.";
+    CameraNotAllowed = "You don't have permission to use video here";
     /// Why there is no camera.
     CameraNotSent = "Couldn't send your camera to the call. Turn it on again.";
     /// The camera picked during a call does not work.
     CameraKept = "Couldn't use that camera. Still using the previous one.";
     /// The preview until its first picture.
-    CameraOpening = "Opening the camera\u{2026}";
+    CameraOpening = "Opening the camera…";
     /// The channel shows as many videos as it takes.
-    CameraLimit = "This channel has reached its video limit.";
+    CameraLimit = "This channel has reached its video limit";
     /// The server did not take the camera: a timeout runs.
-    CameraTimedOut = "You're timed out and can't turn on your camera right now.";
+    CameraTimedOut = "You're timed out";
     /// The server did not take the camera: the new-member wait runs.
-    CameraNewMember = "New members can't turn on their camera yet.";
+    CameraNewMember = "New members wait a few minutes before they can do this.";
     /// The server did not take the camera.
     CameraRefused = "The server did not turn your camera on.";
     /// Camera section of Voice & video.
@@ -44,7 +44,7 @@ keys! {
     /// Row.
     CameraMirror = "Mirror my camera preview";
     /// Its note.
-    CameraMirrorDesc = "Only your own view. Others see you as you are.";
+    CameraMirrorDesc = "Flips only your own preview, like a mirror. Off, it shows you exactly as others see you. Others always see you the right way round.";
     /// Row.
     CameraQuality = "Camera quality";
     /// A camera quality.
@@ -66,19 +66,19 @@ keys! {
     /// Row.
     CameraAutoPlay = "Automatically play cameras";
     /// Its note.
-    CameraAutoPlayDesc = "Off: each camera waits for a click";
+    CameraAutoPlayDesc = "Others' cameras play as soon as they turn them on. Off, each camera waits for you to click Watch stream.";
     /// Row.
-    VideoFormat = "Video format";
+    VideoFormat = "Video codec";
     /// Its note.
     VideoFormatDesc = "How your video is packed for the call. Automatic suits most PCs.";
     /// Row.
     GraphicsCard = "Graphics card for video";
     /// Its note.
-    GraphicsCardDesc = "Restart OwnCord to apply";
+    GraphicsCardDesc = "Restart to apply";
     /// Its note: the picked card is not in this PC.
-    GraphicsCardMissing = "The card you picked is not in this PC, so Auto is used.";
+    GraphicsCardMissing = "Saved card not found, using Auto.";
     /// Its note: the app did not start on the picked card.
-    GraphicsCardFailed = "OwnCord did not start on the card you picked, so it is back on Auto.";
+    GraphicsCardFailed = "OwnCord could not start on that card, so Windows picks the card for now.";
     /// The system chooses.
     GraphicsCardAuto = "Auto";
     /// A choice made by the app.

@@ -1,7 +1,7 @@
 //! The switches of the sounds in Settings (UI-37).
 
 use super::AppSound;
-use crate::settings::registry;
+use crate::settings::{GroupValues, registry};
 
 /// The sounds that share one switch in Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,6 +24,48 @@ pub enum SoundSwitch {
     Stream,
     /// The call dropping, and coming back.
     Connection,
+}
+
+/// The sounds one main switch in Settings turns off together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SoundGroup {
+    /// The chimes of messages.
+    Messages,
+    /// A call that rings, either way.
+    Calls,
+    /// The sounds of the call the user is in.
+    Voice,
+}
+
+impl SoundGroup {
+    /// Every group, in the order Settings shows them.
+    pub const ALL: [Self; 3] = [Self::Messages, Self::Calls, Self::Voice];
+
+    /// The setting of its main switch.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Messages => registry::SOUNDS_MESSAGES,
+            Self::Calls => registry::SOUNDS_CALLS,
+            Self::Voice => registry::SOUNDS_VOICE,
+        }
+    }
+
+    /// The switches under it, in the order Settings shows them.
+    pub fn switches(self) -> impl Iterator<Item = SoundSwitch> {
+        SoundSwitch::ALL
+            .into_iter()
+            .filter(move |s| s.group() == self)
+    }
+
+    /// The current client's preference for it.
+    pub(crate) const fn in_current_client(self) -> &'static str {
+        match self {
+            Self::Messages => "notificationSounds",
+            Self::Calls => "callSounds",
+            Self::Voice => "voiceSounds",
+        }
+    }
 }
 
 impl AppSound {
@@ -56,10 +98,29 @@ impl SoundSwitch {
         Self::Ringback,
         Self::JoinLeave,
         Self::MuteDeafen,
-        Self::Talk,
         Self::Stream,
         Self::Connection,
+        Self::Talk,
     ];
+
+    /// The group whose main switch turns it off too.
+    #[must_use]
+    pub const fn group(self) -> SoundGroup {
+        match self {
+            Self::Message | Self::Mention => SoundGroup::Messages,
+            Self::Ring | Self::Ringback => SoundGroup::Calls,
+            Self::JoinLeave | Self::MuteDeafen | Self::Talk | Self::Stream | Self::Connection => {
+                SoundGroup::Voice
+            }
+        }
+    }
+
+    /// Whether its sounds play as `set`, the notification settings, says:
+    /// its own switch and the main one of its group are both on.
+    #[must_use]
+    pub fn on(self, set: &GroupValues) -> bool {
+        set.bool(self.group().key()) && set.bool(self.key())
+    }
 
     /// Its setting.
     #[must_use]
@@ -77,19 +138,18 @@ impl SoundSwitch {
         }
     }
 
-    /// The current client's preferences for it: the one of its group, off
-    /// silences it too, and its own.
-    pub(crate) const fn in_current_client(self) -> (&'static str, &'static str) {
+    /// The current client's preference for it.
+    pub(crate) const fn in_current_client(self) -> &'static str {
         match self {
-            Self::Message => ("notificationSounds", "soundMessage"),
-            Self::Mention => ("notificationSounds", "soundMention"),
-            Self::Ring => ("callSounds", "soundRing"),
-            Self::Ringback => ("callSounds", "soundRingback"),
-            Self::JoinLeave => ("voiceSounds", "soundJoinLeave"),
-            Self::MuteDeafen => ("voiceSounds", "soundMuteDeafen"),
-            Self::Talk => ("voiceSounds", "soundPtt"),
-            Self::Stream => ("voiceSounds", "soundStream"),
-            Self::Connection => ("voiceSounds", "soundConnection"),
+            Self::Message => "soundMessage",
+            Self::Mention => "soundMention",
+            Self::Ring => "soundRing",
+            Self::Ringback => "soundRingback",
+            Self::JoinLeave => "soundJoinLeave",
+            Self::MuteDeafen => "soundMuteDeafen",
+            Self::Talk => "soundPtt",
+            Self::Stream => "soundStream",
+            Self::Connection => "soundConnection",
         }
     }
 

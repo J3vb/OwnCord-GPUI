@@ -117,8 +117,9 @@ pub struct ReadTracker {
     /// The messages counted as unread last, a few of each channel.
     arrived: BTreeMap<ChannelId, VecDeque<MessageId>>,
     /// Messages of each channel that only a read showed so far, all newer
-    /// than what its row knows ([`found`]).
-    found: BTreeMap<ChannelId, BTreeSet<MessageId>>,
+    /// than what its row knows, and whether that row may count them
+    /// ([`found`]).
+    found: BTreeMap<ChannelId, BTreeMap<MessageId, found::Counted>>,
     /// Mentions the server's total counted for a channel not live, before
     /// the message itself was heard of.
     ahead: BTreeMap<ChannelId, u32>,
@@ -174,7 +175,7 @@ impl ReadTracker {
         self.rows.insert(channel, row);
         if let Some(found) = self.found.get_mut(&channel) {
             let known = row.last_message.max(row.last_read);
-            found.retain(|id| Some(*id) > known);
+            found.retain(|id, _| Some(*id) > known);
         }
         let row = self.with_found(channel, row);
         (old != Some(row)).then(|| delta(channel, row))
@@ -315,9 +316,9 @@ impl ReadTracker {
             ..row
         };
         if !self.reads(c) {
-            next.unread = next.unread.saturating_add(1).min(UNREAD_CAP);
+            next.unread = self.with_one_more(c, row, m.id);
             self.note_arrived(c, m.id);
-            if mention {
+            if mention && !self.mention_told(c, m.id) {
                 match self.ahead.get_mut(&c) {
                     Some(n) if *n > 0 => *n -= 1,
                     _ => next.mentions = next.mentions.saturating_add(1),
@@ -338,6 +339,8 @@ impl ReadTracker {
         }
         self.held.remove(&channel);
         self.ahead.remove(&channel);
+        // The counters start again here: newer ones are not among them.
+        self.found_may_count(channel, false, false);
         let last_message = Some(id);
         let row = UnreadRow {
             last_message,
@@ -352,9 +355,7 @@ impl ReadTracker {
         let c = r.channel_id;
         // Counters with something unread may count what was found. Without
         // anything they are from before that.
-        if r.unread_count > 0 {
-            self.settle_found(c, None);
-        }
+        self.found_may_count(c, r.unread_count > 0, r.mention_count > 0);
         let Some(row) = self.rows.get(&c).copied() else {
             if let Some(row) = self.before_follow.get_mut(&c) {
                 *row = UnreadRow {
@@ -411,11 +412,9 @@ impl ReadTracker {
         }
         self.counted.remove(&channel);
         let rise = count.saturating_sub(row.mentions);
-        // A total that rose says it all, also about what was found.
         if rise > 0 {
-            self.settle_found(channel, None);
+            self.found_may_mention(channel);
         }
-        let row = self.rows.get(&channel).copied().unwrap_or(row);
         if rise > 0 && !self.panes.is_live(channel) {
             let ahead = self.ahead.entry(channel).or_default();
             *ahead = ahead.saturating_add(rise);
@@ -428,7 +427,7 @@ impl ReadTracker {
         };
         // The message came before its thread was followed, and the total
         // after it: nothing else says that it is unread.
-        if row.unread == 0 && row.last_message > row.last_read {
+        if self.with_found(channel, row).unread == 0 && row.last_message > row.last_read {
             next.unread = count.min(UNREAD_CAP);
         }
         self.set(channel, next).into_iter().collect()
@@ -457,7 +456,7 @@ impl ReadTracker {
             }
             self.ahead.remove(&c);
             let next = UnreadRow {
-                unread: row.unread.saturating_add(1).min(UNREAD_CAP),
+                unread: self.with_one_more(c, row, e.message_id),
                 last_message: Some(e.message_id),
                 ..row
             };

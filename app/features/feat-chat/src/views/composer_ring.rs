@@ -15,7 +15,6 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::slash::SlashCommand;
 
-use super::edit_channel::slow_label;
 use super::offline::seconds_left;
 use crate::SendRejected;
 
@@ -107,11 +106,9 @@ fn room_left(n: i64) -> Text {
     }
 }
 
-/// How long slow mode makes everybody wait, in the words the channel's own
-/// settings use.
+/// How long slow mode makes everybody wait.
 fn slow_hint(every: Duration) -> Text {
-    let seconds = u32::try_from(every.as_secs()).unwrap_or(u32::MAX);
-    Text::new(Key::ComposerSlowMode).arg("time", slow_label(seconds).resolve())
+    Text::new(Key::ComposerSlowMode).arg("seconds", every.as_secs().to_string())
 }
 
 impl ComposerRing {
@@ -290,13 +287,11 @@ impl ComposerRing {
                 Text::new(Key::ComposerNotSentNoText),
             ),
             Refusal::Slow => {
-                let now = Instant::now();
-                let (left, _) = self.slow(now, cx)?;
+                self.slow(Instant::now(), cx)?;
                 (
                     "composer-refused",
                     IconName::CircleAlert,
-                    Text::new(Key::ComposerSlowModeWait)
-                        .arg("seconds", seconds_left(now + left, now).to_string()),
+                    Text::new(Key::ComposerSlowModeWait),
                 )
             }
         })
@@ -443,8 +438,8 @@ mod tests {
     #[test]
     fn the_hints_read_as_words() {
         let every = |s| slow_hint(Duration::from_secs(s)).resolve().to_string();
-        assert_eq!(every(21_600), "Slow mode is on: 6 hours between messages.");
-        assert_eq!(every(1), "Slow mode is on: 1 second between messages.");
+        assert_eq!(every(21_600), "Slow mode is on: one message every 21600s");
+        assert_eq!(every(1), "Slow mode is on: one message every 1s");
         assert_eq!(room_left(1).resolve(), "1 character left");
         assert_eq!(room_left(2).resolve(), "2 characters left");
     }

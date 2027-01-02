@@ -15,19 +15,20 @@ use gpui::{
 use owncord_client::invites::{Invite, InviteCall};
 use owncord_client::moderation::ModerationError;
 use owncord_ui::dialog::{card, close_later, title};
-use owncord_ui::fonts::MONO_FONT;
-use owncord_ui::kit::{IconName, MenuItem};
+use owncord_ui::fonts::mono_font;
+use owncord_ui::kit::{IconName, MenuItem, icon};
 use owncord_ui::streamer;
+use owncord_ui::theme::ThemeTokens;
 use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme, Toast, ToastKind, UserText};
 use owncord_viewmodel::Right;
 use owncord_viewmodel::invites::{InviteState, invite_to_share};
 use owncord_viewmodel::time::now_unix;
 
-use super::channel_fields::label;
 use super::channel_menu::MenuSource;
 use super::refused::{close_without, invite_change};
 use words::{about, hours_label, uses_label};
 
+mod row;
 mod words;
 
 mod others;
@@ -52,7 +53,7 @@ fn short_code(code: &str) -> String {
 }
 
 impl MenuSource {
-    /// "Invite people", for those who may.
+    /// "Invite People", for those who may.
     pub(super) fn invite_item(&self, cx: &App) -> Option<MenuItem> {
         let rights = self.models.read(cx).rights(self.session, cx);
         let source = self.clone();
@@ -307,6 +308,7 @@ impl Invites {
 
     /// "Anyone with this link can join Friends."
     fn lead(&self, cx: &App) -> StyledText {
+        let header = Theme::of(cx).colors.header_primary;
         let m = self.source.models.read(cx);
         let entry = m.servers.read(cx).entry(self.source.session);
         let name = entry.map(|e| streamer::server_text(&e.key, &e.name, cx));
@@ -316,6 +318,7 @@ impl Invites {
         let at = text.rfind(name.as_ref()).unwrap_or_default();
         let bold = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
+            color: Some(header),
             ..HighlightStyle::default()
         };
         let named = (!name.is_empty()).then_some((at..at + name.len(), bold));
@@ -341,15 +344,25 @@ impl Invites {
                             .min_w_0()
                             .px(t.space.s3)
                             .py(t.space.s2)
-                            .rounded(t.radius.md)
+                            .flex()
+                            .items_center()
+                            .gap(t.space.s2)
+                            .rounded(t.radius.sm)
                             .border_1()
                             .border_color(c.border_control)
-                            .bg(c.bg_tertiary)
-                            .font_family(MONO_FONT)
-                            .text_size(t.text.sm)
-                            .text_color(c.text_normal)
-                            .truncate()
-                            .child(streamer::cover(SharedString::from(link.clone()), cx)),
+                            .bg(c.bg_input)
+                            .text_color(c.text_muted)
+                            .child(icon(IconName::Link).flex_none().size(px(16.)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_family(mono_font())
+                                    .text_size(t.text.sm)
+                                    .text_color(c.header_primary)
+                                    .child(streamer::cover(SharedString::from(link.clone()), cx)),
+                            ),
                     )
                     .child(
                         div()
@@ -401,7 +414,6 @@ impl Invites {
             .debug_selector(move || id.into())
             .child(
                 Button::user(id, ButtonKind::Secondary, name(now))
-                    .full_width()
                     .caret()
                     .with_menu(items.to_vec()),
             )
@@ -428,31 +440,39 @@ impl Invites {
             cx,
         );
         let choice = |text, button| {
-            let label = label(&t, text, None);
-            div().flex_1().min_w_0().child(label).child(button)
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space.s2)
+                .text_size(t.text.sm)
+                .text_color(t.colors.text_muted)
+                .child(Text::new(text).resolve())
+                .child(button)
         };
         div()
             .mt(t.space.s4)
-            .pt(t.space.s4)
-            .border_t_1()
-            .border_color(t.colors.border)
-            .child(label(&t, Key::InviteNewLink, None).mb(t.space.s2))
+            .child(section_title(&t, Text::new(Key::InviteNewLink)))
             .child(
                 div()
                     .flex()
-                    .items_end()
-                    .gap(t.space.s3)
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(t.space.s4)
+                    .gap_y(t.space.s2)
                     .child(choice(Key::InviteExpiresAfter, hours))
                     .child(choice(Key::InviteMaxUses, uses))
                     .child(
                         div()
                             .flex_none()
+                            .ml_auto()
                             .debug_selector(|| "invite-create".into())
                             .child(
                                 Button::new(
                                     "invite-create",
                                     ButtonKind::Secondary,
-                                    Text::new(Key::InviteCreate),
+                                    Text::new(
+                                        Key::InviteCreate.or_busy(self.creating, Key::BusyCreating),
+                                    ),
                                 )
                                 .loading(self.creating)
                                 .on_click(move |_, cx| {
@@ -461,97 +481,6 @@ impl Invites {
                             ),
                     ),
             )
-    }
-
-    fn row(&self, invite: &Invite, first: bool, now: i64, cx: &Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let id = invite.id;
-        let key = id.unsigned_abs();
-        let state = InviteState::of(invite, now);
-        let code = invite.code.as_str();
-        let short = short_code(code);
-        let mark = match state {
-            InviteState::UsedUp => Some(Key::InviteUsedUp),
-            InviteState::Expired => Some(Key::InviteExpired),
-            _ => None,
-        };
-        let sure = self.sure.as_ref().is_some_and(|(asked, _)| *asked == id);
-        let revoke = if sure {
-            let sure = Text::new(Key::InviteRevokeSure);
-            Button::new(("invite-revoke", key), ButtonKind::Danger, sure)
-        } else {
-            let revoke = Text::new(Key::InviteRevoke);
-            Button::new(("invite-revoke", key), ButtonKind::Ghost, revoke)
-                .label_color(c.text_danger)
-        };
-        let (me, link) = (cx.entity().downgrade(), invite.link.clone());
-        let part = |name: &str| {
-            let name = format!("{name}-{id}");
-            div().flex_none().debug_selector(move || name)
-        };
-        part("invite")
-            .py(t.space.s2)
-            .flex()
-            .items_center()
-            .gap(t.space.s2)
-            .when(!first, |d| d.border_t_1().border_color(c.border))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.space.s2)
-                            .font_family(MONO_FONT)
-                            .text_size(t.text.sm)
-                            .text_color(if state.works() {
-                                c.text_normal
-                            } else {
-                                c.text_muted
-                            })
-                            .child(streamer::cover(short, cx))
-                            .children(mark.map(|m| {
-                                div()
-                                    .px(px(7.))
-                                    .border_1()
-                                    .border_color(c.border_strong)
-                                    .rounded_full()
-                                    .text_size(t.text.xs)
-                                    .text_color(c.text_muted)
-                                    .child(Text::new(m).resolve())
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_size(t.text.sm)
-                            .text_color(c.text_muted)
-                            .child(about(invite, state, true)),
-                    ),
-            )
-            .when(state.works(), |d| {
-                let text = Text::new(Key::InviteCopy);
-                d.child(
-                    part("invite-copy").child(
-                        Button::new(("invite-copy", key), ButtonKind::Secondary, text)
-                            .small()
-                            .on_click(move |_, cx| copy(&link, cx)),
-                    ),
-                )
-            })
-            .child(
-                part("invite-revoke").child(
-                    revoke
-                        .small()
-                        .loading(self.revoking.contains(&id))
-                        .on_click(move |_, cx| {
-                            me.update(cx, |d, cx| d.revoke(id, cx)).ok();
-                        }),
-                ),
-            )
-            .into_any_element()
     }
 
     /// What is there: the link on top, a new one, the others.
@@ -573,7 +502,8 @@ impl Invites {
                 d.child(
                     div()
                         .debug_selector(|| "invite-empty".into())
-                        .mt(t.space.s2)
+                        .py(px(32.))
+                        .text_center()
                         .text_color(t.colors.text_muted)
                         .child(Text::new(Key::InviteEmpty).resolve()),
                 )
@@ -634,6 +564,16 @@ impl Render for Invites {
             )
             .child(body)
     }
+}
+
+/// The heading over a part of the window.
+fn section_title(t: &ThemeTokens, text: Text) -> gpui::Div {
+    div()
+        .mb(t.space.s2)
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.header_secondary)
+        .child(text.resolve())
 }
 
 #[cfg(test)]

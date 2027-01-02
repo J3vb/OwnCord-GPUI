@@ -75,19 +75,33 @@ impl Volume {
             )
     }
 
-    /// The slider with its sign and percentage.
+    /// The slider with its sign and percentage. The sign of music mutes it.
     pub(crate) fn line(&self, music: &Entity<Music>, cx: &App) -> Div {
         let t = Theme::of(cx);
-        let percent = music.read(cx).volume(self.of, cx);
-        let percent = Text::new(Key::Percent).arg("percent", percent.to_string());
-        let glyph = icon(IconName::Volume2).size(px(16.));
+        let (of, now) = (self.of, music.read(cx).volume(self.of, cx));
+        let percent = Text::new(Key::Percent).arg("percent", now.to_string());
+        let (glyph, mute) = if now == 0 {
+            (IconName::VolumeX, Key::MusicUnmute)
+        } else {
+            (IconName::Volume2, Key::MusicMute)
+        };
+        let sign = match of.sound {
+            SharedSound::Music => {
+                let music = music.clone();
+                Button::icon("music-mute", glyph, Text::new(mute))
+                    .small()
+                    .on_click(move |_, cx| music.update(cx, |m, cx| m.set_muted(of, now != 0, cx)))
+                    .into_any_element()
+            }
+            SharedSound::Stream => icon(glyph).size(px(16.)).into_any_element(),
+        };
         div()
             .max_w_full()
             .flex()
             .items_center()
             .gap(t.space.s2)
             .text_size(t.text.sm)
-            .child(div().flex_none().child(glyph))
+            .child(div().flex_none().child(sign))
             .child(
                 div()
                     .flex_1()

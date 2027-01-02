@@ -203,9 +203,10 @@ impl StatsMeter {
         }
     }
 
-    /// The microphone is muted: what comes after it is judged anew.
-    pub(crate) fn muted(&mut self) {
-        self.pauses.muted();
+    /// The microphone sent nothing for a while: what comes after it is judged
+    /// anew.
+    pub(crate) fn paused(&mut self) {
+        self.pauses.paused();
     }
 
     /// The statistics at `now`.

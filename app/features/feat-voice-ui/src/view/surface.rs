@@ -388,11 +388,13 @@ impl Render for Surface {
             .overflow_hidden()
             .when_some(self.cursor(), gpui::Styled::cursor)
             .on_scroll(cx.listener(Self::wheel))
+            .on_pinch(cx.listener(Self::pinch))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, ev, _, cx| this.press(ev, cx)),
+                cx.listener(|this, ev, window, cx| this.press(ev, window, cx)),
             )
             .child(picture.size_full())
+            .children(self.fingers())
             .children(map)
     }
 }

@@ -135,5 +135,5 @@ fn a_note_typed_during_a_drop_is_saved_after_it(cx: &mut TestAppContext) {
     b.vcx.run_until_parked();
     let toasts = b.vcx.update(|_, cx| owncord_ui::toast::shown(cx));
     let said = toasts.last().expect("a toast").message.to_string();
-    assert!(said.starts_with("Couldn't save your note about "), "{said}");
+    assert_eq!(said, "Note not saved");
 }

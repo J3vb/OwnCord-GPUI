@@ -88,6 +88,7 @@ fn the_page_says_how_the_check_went(cx: &mut TestAppContext) {
     *host.next.borrow_mut() = Some(Verdict::Offer(Offer {
         version: Version::new(2, 0, 0),
         notes_url: PAGE.into(),
+        notes: String::new(),
         required: false,
         package: None,
         until: 0,
@@ -113,6 +114,7 @@ fn a_server_that_wants_a_newer_app_leads_to_it(cx: &mut TestAppContext) {
     *host.next.borrow_mut() = Some(Verdict::Offer(Offer {
         version: Version::new(2, 0, 0),
         notes_url: String::new(),
+        notes: String::new(),
         required: false,
         package: Some(Package {
             url: String::new(),

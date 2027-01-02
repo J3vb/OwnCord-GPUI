@@ -21,8 +21,8 @@ use gpui::{
 };
 use owncord_client::PrivacyError;
 use owncord_client::types::{
-    AttemptId, ChannelId, ConnectionState, DeltaGroup, DeltaKind, GameActivity, MemberRow,
-    PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId, UserStatus,
+    AttemptId, ChannelId, ConnectionState, DeltaGroup, DeltaKind, GameActivity, ListeningActivity,
+    MemberRow, PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId, UserStatus,
 };
 use owncord_services::{
     HidePanel, PeopleChat, Person, open_profile, person_menu, profile_panel, set_people_chat,
@@ -41,6 +41,7 @@ enum Asked {
     Call(Person),
     Warn(Person),
     Role(Person),
+    Report(Person),
     Mute(Person),
     Main,
 }
@@ -128,8 +129,16 @@ impl ProfileActions for Actions {
     fn moderate(&self, person: Person, _: &Entity<OverlayHost>, _: &App) -> Vec<MenuItem> {
         self.entry(Key::ModWarn, Asked::Warn(person))
     }
-    fn roles(&self, person: Person, _: &App) -> Vec<MenuItem> {
-        self.entry(Key::ModBan, Asked::Role(person))
+    fn report(&self, person: Person, _: &Entity<OverlayHost>, _: &mut Window, _: &mut App) {
+        self.0.asked.borrow_mut().push(Asked::Report(person));
+    }
+    fn roles(&self, person: Person, _: &App) -> Vec<(RoleId, bool, MenuItem)> {
+        let role = RoleId::new(4).unwrap();
+        let entries = self.entry(Key::ModBan, Asked::Role(person));
+        entries
+            .into_iter()
+            .map(|item| (role, false, item))
+            .collect()
     }
     fn developer_mode(&self) -> bool {
         self.0.developer.get()
@@ -431,20 +440,46 @@ fn the_card_closes(cx: &mut TestAppContext) {
     assert_eq!(b.shown(), None, "nobody to show");
 }
 
-/// The viewer's own card has no note and no buttons for talking.
+/// The viewer's own card has no note and no row of actions.
 #[gpui::test]
-fn the_own_card_offers_to_edit(cx: &mut TestAppContext) {
+fn the_own_card_has_no_actions(cx: &mut TestAppContext) {
     let mut b = Bench::new(cx);
     b.open(1);
-    assert!(b.drawn("profile-edit"));
-    assert!(!b.drawn("profile-note") && !b.drawn("profile-message") && !b.drawn("profile-block"));
-    b.click("profile-edit");
+    assert!(b.drawn("profile-card"));
+    for part in [
+        "profile-note",
+        "profile-message",
+        "profile-call",
+        "profile-mention",
+        "profile-report",
+        "profile-block",
+    ] {
+        assert!(!b.drawn(part), "{part}");
+    }
+}
+
+/// Report closes the card and asks about that person.
+#[gpui::test]
+fn report_is_on_the_card(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    b.click("profile-report");
+    assert_eq!(b.asked(), [Asked::Report(person(2))]);
     assert_eq!(b.shown(), None);
-    let tab = b.vcx.update(|_, cx| {
-        let n = b.models.read(cx).navigator.read(cx);
-        n.settings()
-    });
-    assert_eq!(tab, Some(owncord_viewmodel::SettingsTab::Account));
+}
+
+/// A song stands on the card with its progress.
+#[gpui::test]
+fn a_song_shows_how_far_it_is(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.open(2);
+    assert!(!b.drawn("profile-song"));
+    b.vcx.simulate_keystrokes("escape");
+    let mut listening = PresenceRow::new(UserStatus::Online);
+    listening.listening = ListeningActivity::new("Song", "Band", "Player", now_unix_ms(), 60_000);
+    b.member(MemberRow::new(person(2).user, "birb"), listening);
+    b.open(2);
+    assert!(b.drawn("profile-song") && b.drawn("progress-line"));
 }
 
 /// Message and Call go to the person of the card, and close it.
@@ -632,11 +667,7 @@ fn a_note_lost_at_closing_is_told(cx: &mut TestAppContext) {
     b.vcx.run_until_parked();
     let told = b.vcx.update(|_, cx| owncord_ui::toast::shown(cx));
     assert_eq!(told.len(), 1);
-    assert!(
-        told[0]
-            .message
-            .starts_with("Couldn't save your note about ")
-    );
+    assert_eq!(told[0].message, "Note not saved");
 }
 
 /// "for 23 min" goes on while the card stands there.
@@ -675,14 +706,14 @@ fn the_menu_fits_the_person(cx: &mut TestAppContext) {
         assert!(other.iter().any(|l| l == label), "{label} in {other:?}");
     }
     let own = b.menu(1);
-    assert!(own.iter().any(|l| l == "Edit profile"), "{own:?}");
+    assert!(own.iter().any(|l| l == "Mention"), "{own:?}");
     assert!(!own.iter().any(|l| l == "Block" || l == "Message"));
     assert!(!other.iter().any(|l| l.contains("ID")));
     b.fake.developer.set(true);
     assert!(b.menu(2).iter().any(|l| l.contains("ID")));
     b.vcx.update(|window, cx| {
         let menu = person_menu(person(2), cx);
-        let copy = menu.iter().find(|i| i.label() == "Copy user ID").unwrap();
+        let copy = menu.iter().find(|i| i.label() == "Copy User ID").unwrap();
         copy.activate(window, cx);
         let copied = cx.read_from_clipboard().and_then(|c| c.text());
         assert_eq!(copied.as_deref(), Some("2"));
@@ -691,48 +722,46 @@ fn the_menu_fits_the_person(cx: &mut TestAppContext) {
     assert_eq!(b.menu(99), Vec::<String>::new());
 }
 
-/// What a moderator may do is in the menu and behind the card's own buttons.
-/// The card stays for a change of roles and closes for a window.
+/// What a moderator may do is in the menu. Roles are given on the card,
+/// which stays for it.
 #[gpui::test]
 fn a_moderator_acts_from_the_menu_and_the_card(cx: &mut TestAppContext) {
     let mut b = Bench::new(cx);
     b.open(2);
-    assert!(!b.drawn("profile-more") && !b.drawn("profile-roles"));
-    assert!(!b.menu(2).iter().any(|l| l == "Roles"));
+    assert!(!b.drawn("profile-role-add"));
+    assert!(!b.menu(2).iter().any(|l| l == "Warn"));
     b.fake.moderator.set(true);
     let menu = b.menu(2);
-    assert!(menu.iter().any(|l| l == "Roles") && menu.iter().any(|l| l == "Warn"));
+    assert!(menu.iter().any(|l| l == "Warn"), "{menu:?}");
     assert!(!b.menu(1).iter().any(|l| l == "Warn"), "not oneself");
 
     b.vcx.simulate_keystrokes("escape");
     b.open(2);
-    let (more, card) = (b.at("profile-more"), b.at("profile-card"));
-    assert!(more.right() < card.right(), "{more:?} in {card:?}");
-    b.pick("profile-roles");
+    let (add, card) = (b.at("profile-role-add"), b.at("profile-card"));
+    assert!(add.right() < card.right(), "{add:?} in {card:?}");
+    b.pick("profile-role-add");
     assert_eq!(b.asked(), [Asked::Role(person(2))]);
     assert_eq!(b.shown(), Some(person(2)));
-    b.pick("profile-more");
-    assert_eq!(b.asked().last(), Some(&Asked::Warn(person(2))));
-    assert_eq!(b.shown(), None);
 }
 
-/// The acts in a voice channel are a group of their own in the menu, and
-/// behind the card's "…" also for somebody with no other right. They open no
-/// window, so the card stays.
+/// The acts in a voice channel are a group of their own in the menu, also
+/// for somebody with no other right.
 #[gpui::test]
 fn a_person_in_voice_is_moderated_there_too(cx: &mut TestAppContext) {
     let mut b = Bench::new(cx);
     let chat = Rc::new(VoiceChat(Rc::clone(&b.fake)));
     b.vcx.update(|_, cx| set_people_chat(chat, cx));
-    b.open(2);
-    b.pick("profile-more");
+    b.vcx.update(|window, cx| {
+        let menu = person_menu(person(2), cx);
+        let mute = menu.iter().find(|i| i.label() == "Server Mute").unwrap();
+        mute.activate(window, cx);
+    });
     assert_eq!(b.asked(), [Asked::Mute(person(2))]);
-    assert_eq!(b.shown(), Some(person(2)));
 
     b.fake.moderator.set(true);
     b.vcx.update(|_, cx| {
         let menu = person_menu(person(2), cx);
-        let at = menu.iter().position(|i| i.label() == "Server mute");
+        let at = menu.iter().position(|i| i.label() == "Server Mute");
         let at = at.unwrap();
         assert!(menu[at - 1].is_separator() && menu[at + 1].is_separator());
     });
@@ -792,7 +821,7 @@ fn a_press_beside_the_menu_keeps_the_card(cx: &mut TestAppContext) {
     let mut b = Bench::new(cx);
     b.fake.moderator.set(true);
     b.open(2);
-    b.click("profile-more");
+    b.click("profile-role-add");
     let beside = point(px(20.), px(700.));
     b.vcx.simulate_click(beside, Modifiers::none());
     b.vcx.run_until_parked();
@@ -809,14 +838,14 @@ fn a_menu_that_went_does_not_hold_the_card(cx: &mut TestAppContext) {
     let mut b = Bench::new(cx);
     b.fake.moderator.set(true);
     b.open(2);
-    b.click("profile-roles");
+    b.click("profile-role-add");
     b.fake.moderator.set(false);
     b.apply(vec![DeltaKind::TimeoutsChanged {
         timeouts: Vec::new().into(),
     }]);
     b.vcx.update(|w, _| w.refresh());
     b.vcx.run_until_parked();
-    assert!(!b.drawn("profile-roles"));
+    assert!(!b.drawn("profile-role-add"));
     let beside = point(px(20.), px(700.));
     b.vcx.simulate_click(beside, Modifiers::none());
     b.vcx.run_until_parked();
@@ -835,6 +864,7 @@ fn the_panel_beside_a_dm(cx: &mut TestAppContext) {
         "profile-panel",
         "profile-status",
         "profile-note",
+        "profile-report",
         "profile-block",
     ] {
         assert!(b.drawn(part), "{part}");
@@ -844,8 +874,7 @@ fn the_panel_beside_a_dm(cx: &mut TestAppContext) {
         "profile-message",
         "profile-call",
         "profile-mention",
-        "profile-more",
-        "profile-roles",
+        "profile-role-add",
     ] {
         assert!(!b.drawn(part), "{part}");
     }

@@ -5,6 +5,8 @@ keys! {
     ServerOnline = "{count} online";
     /// A saved server's answer time: "{ms} ms".
     ServerLatency = "{ms} ms";
+    /// What that number is.
+    ServerLatencyIs = "{ms}ms response time";
     /// A saved server that did not answer.
     ServerUnreachable = "Unreachable";
     /// A saved server that answered that something is failing.
@@ -13,14 +15,14 @@ keys! {
     /// tick box of the form (`Key::AutoConnect`).
     ServersAutoLogin = "Auto connect";
     /// Row menu: sign in to this server at launch.
-    ServersAutoLoginOn = "Turn on Auto connect";
+    ServersAutoLoginOn = "Enable auto-login";
     /// Toast: a server of the launch waits for a code, a password or a
     /// certificate. Argument: server.
     LaunchNeedsUser = "{server} needs you to sign in again.";
     /// Row menu: stop signing in to this server at launch.
-    ServersAutoLoginOff = "Turn off Auto connect";
+    ServersAutoLoginOff = "Disable auto-login";
     /// The title of the message about a start that failed.
-    StartFailedTitle = "OwnCord couldn't start";
+    StartFailedTitle = "OwnCord failed to start";
     /// Where the log of a failed start is.
     StartFailedLog = "The log is in {path}";
     /// Another instance holds the lock and does not answer.
@@ -33,7 +35,7 @@ keys! {
     /// "Servers" (saved-server list heading, UI-01).
     ServersHeading = "Servers";
     /// The saved-server list is empty.
-    ServersEmpty = "No saved servers yet. Add one below.";
+    ServersEmpty = "No saved servers yet — add one below.";
     /// The same where Add server stands beside it.
     ServersNone = "No saved servers yet";
     /// The folded list: how many servers it has besides the one it names.
@@ -45,7 +47,7 @@ keys! {
     /// Folds the opened list again.
     ServersHide = "Hide";
     /// "Add server".
-    ServersAdd = "Add server";
+    ServersAdd = "Add Server";
     /// Row menu and dialog title: change a saved server's name or address.
     ServersEdit = "Edit server";
     /// The Edit Server dialog's button.
@@ -76,9 +78,9 @@ keys! {
     /// The rename dialog's field.
     FolderNameLabel = "Folder name";
     /// The rename dialog's button.
-    FolderRenameSave = "Rename";
+    FolderRenameSave = "Save";
     /// Colours a folder.
-    FolderColor = "Folder colour";
+    FolderColor = "Folder color";
     /// A folder's servers become tabs of their own.
     FolderUngroup = "Ungroup";
     /// The colours of a folder.
@@ -96,11 +98,11 @@ keys! {
     /// The + button after the server tabs (UI-47).
     AddMenu = "Add or join a server";
     /// Its row for a new server.
-    AddMenuAdd = "Add server";
+    AddMenuAdd = "Add a server";
     /// Its row for an invite, and that dialog's title.
     AddMenuJoin = "Join with an invite link";
     /// The join dialog's field.
-    JoinLabel = "Paste an invite link or code";
+    JoinLabel = "Paste an invite link";
     /// The join dialog's example.
     JoinPlaceholder = "owncord://invite/…";
     /// The join dialog's button.
@@ -117,11 +119,11 @@ keys! {
     /// A saved server never connected to.
     ServerNever = "Never";
     /// Server menu (UI-48): opens Settings on Notifications.
-    ServerNotifications = "Notification settings";
+    ServerNotifications = "Notification Settings";
     /// Server menu: leaves muted channels out of the sidebar.
-    ServerHideMuted = "Hide muted channels";
+    ServerHideMuted = "Hide Muted Channels";
     /// Server menu: opens the admin panel in the browser.
-    ServerSettings = "Admin panel";
+    ServerSettings = "Server Settings";
     /// The button under the server's name that opens the audit log (UI-150).
     ServerAuditLog = "Open the audit log in the admin panel (opens in your browser)";
     /// The button under the server's name that opens the Moderation centre.
@@ -135,11 +137,11 @@ keys! {
     /// Closes that bar.
     WelcomeClose = "Close this message";
     /// Server tab menu (UI-49).
-    ServerMarkRead = "Mark as read";
+    ServerMarkRead = "Mark as Read";
     /// Server tab menu.
     ServerCopyAddress = "Copy server address";
     /// Server tab menu; asks first.
-    ServerRemoveAsk = "Remove server…";
+    ServerRemoveAsk = "Remove server";
     /// The first-run import card's title (UI-34).
     ImportTitle = "Bring over your servers?";
     /// "We found the OwnCord app on this PC with {count} servers."
@@ -192,13 +194,13 @@ keys! {
     ImportDesc =
         "Bring over the saved servers, trusted certificates and settings of the OwnCord app on this PC.";
     /// Advanced: the button that opens the import card.
-    ImportOpen = "Import\u{2026}";
+    ImportOpen = "Import…";
     /// The row menu's tooltip.
     ServersMenu = "Server options";
     /// "Remove server" (row menu).
     ServersRemove = "Remove server";
     /// The remove confirmation's title.
-    ServersRemoveTitle = "Remove server?";
+    ServersRemoveTitle = "Remove saved server?";
     /// The remove confirmation; `{name}` is the server.
     ServersRemoveBody =
         "Remove {name} from this app? Your account on the server is not touched. You can add it again, but the saved sign-in is deleted.";
@@ -227,14 +229,14 @@ keys! {
         "Couldn't read the saved voice security keys from {path}. Voice calls are off this run. Fix that file, then restart OwnCord.";
     /// The settings file did not load; defaults this run (`{path}`).
     SavedSettingsUnreadable =
-        "Couldn't read the settings from {path}. OwnCord uses its defaults this run, you start muted, no game is shown to others, and changes are not saved until the file is fixed or removed.";
+        "Couldn't read the settings from {path}. OwnCord uses its defaults this run, you start muted, no game or song is shown to others, and changes are not saved until the file is fixed or removed.";
     /// A saved file from a newer version (`{path}`).
     SavedFileNewer =
         "{path} was saved by a newer version of OwnCord. Changes are not saved this run.";
     /// "Server name".
-    ServersAddNameLabel = "Server name";
+    ServersAddNameLabel = "Server Name";
     /// "My server".
-    ServersAddNamePlaceholder = "My server";
+    ServersAddNamePlaceholder = "My Server";
     /// The typed name of a server does not fit in the list.
     ServersAddLongName = "This name is too long. Use a shorter one.";
     /// The server being edited was removed in the meantime.
@@ -244,7 +246,7 @@ keys! {
     /// The list holds the most servers it can.
     ServersAddFull = "The saved-server list is full. Remove a server first.";
     /// The tagline under the logo.
-    BrandTagline = "Self-hosted chat \u{2014} Your server, your rules";
+    BrandTagline = "Self-hosted chat — Your server, your rules";
     /// The server-tab overflow button, "+{count}" (UI-08).
     TabsMore = "+{count}";
     /// On the tab of a server in the background without a connection.

@@ -37,6 +37,7 @@ use crate::SettingsActions;
 use crate::about::AboutPage;
 use crate::account::{AccountPage, Hold};
 use crate::actions::{CloseSettings, FindSetting, SETTINGS_CONTEXT};
+use crate::activity::ActivityLists;
 use crate::advanced::AdvancedState;
 use crate::controls::slider_place;
 use crate::devices::Devices;
@@ -58,7 +59,6 @@ use crate::standing::Standing;
 use crate::trusted_servers::TrustedServersList;
 use crate::trusted_sites::TrustedSitesList;
 use crate::voice_keys::VoiceKeys;
-use crate::your_games::YourGames;
 use crate::{accessibility, appearance, text_images};
 use sliders::page_sliders;
 
@@ -141,8 +141,8 @@ pub struct SettingsWindow {
     pub(crate) accent_focus: Vec<FocusHandle>,
     /// Appearance > Your themes.
     pub(crate) own_themes: Entity<OwnThemes>,
-    /// Advanced > Your games.
-    pub(crate) your_games: Entity<YourGames>,
+    /// Advanced > Your games and Your players.
+    pub(crate) activity: ActivityLists,
     /// The accent as text and sliders.
     pub(crate) accent_field: ColorField,
     /// The consent for other sites was taken back since the window opened.
@@ -233,9 +233,7 @@ impl SettingsWindow {
         };
         let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), cx));
         let trusted_servers = cx.new(|cx| TrustedServersList::new(overlay.clone(), cx));
-        let your_games = cx.new(|_| YourGames::new());
         let mut subs = vec![
-            cx.observe(&your_games, |_, _, cx| cx.notify()),
             cx.observe(&own_themes, |_, _, cx| cx.notify()),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.observe(&standing, |_, _, cx| cx.notify()),
@@ -346,7 +344,7 @@ impl SettingsWindow {
                 .collect(),
             accent_field,
             own_themes,
-            your_games,
+            activity: ActivityLists::new(cx),
             consent_reset: false,
             trusted_sites: cx.new(|cx| TrustedSitesList::new(cx)),
             trusted_servers,
@@ -429,7 +427,7 @@ impl SettingsWindow {
         self.profile.update(cx, |p, cx| p.discard(window, cx));
         self.privacy.update(cx, |p, _| p.forget());
         self.own_themes.update(cx, OwnThemes::close_editor);
-        self.your_games.update(cx, YourGames::close);
+        self.activity.close(cx);
         self.close_import(cx);
         self.lost = None;
         self.menu_open = false;
@@ -641,7 +639,7 @@ impl SettingsWindow {
             self.uncover(window, cx);
         } else if self.search.is_focused(window, cx) && !self.search.value(cx).is_empty() {
             self.clear_search(window, cx);
-        } else if self.your_games.update(cx, YourGames::close) {
+        } else if self.activity.close(cx) {
             window.focus(&self.focus, cx);
         } else {
             self.close(window, cx);
@@ -747,7 +745,7 @@ impl SettingsWindow {
 
     fn go(&mut self, to: Leave, cx: &mut Context<Self>) {
         self.own_themes.update(cx, OwnThemes::close_editor);
-        self.your_games.update(cx, YourGames::close);
+        self.activity.close(cx);
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
             let changed = match to {
@@ -1130,7 +1128,7 @@ impl SettingsWindow {
                 if self.active_session_id(cx).is_some() {
                     page = self.privacy.update(cx, |p, cx| p.sections(window, cx));
                 }
-                page.extend(self.standing.update(cx, |s, cx| s.sections(cx)));
+                page.extend(self.standing.update(cx, |s, cx| s.sections(window, cx)));
                 page.push(self.trusted_servers.clone().into_any_element());
                 page
             }

@@ -13,7 +13,8 @@
   and at OwnCord's `dev` head, advisories against an unlocked lockfile, fuzzing
   and the measurements. Voice
   interop is its own workflow (`interop.yml`); packaging and the update
-  rehearsal are `packages.yml` (weekly and on PRs that touch them). A red run on
+  rehearsal are `packages.yml` (weekly and on PRs that touch them), and the file
+  for the iPhone is `ios.yml` (the same, D-716). A red run on
   main or on a schedule opens an issue.
 - **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools through
   `taiki-e/install-action`, `go install` and `cargo install`; Dependabot weekly
@@ -27,8 +28,8 @@
   phase 5 work.
 - **Updater (UPD-1..6, D-362).** Our own updater on `minisign-verify`:
   - signed `update-manifest.json` per channel with `version`, `sequence`,
-    `expires`, `min_supported_version`, `protocol_epoch`, per-target URL, size,
-    SHA-256; each artifact signed with version and target bound;
+    `expires`, `min_supported_version`, `protocol_epoch`, the release `notes`
+    (D-712), per-target URL, size, SHA-256; each artifact signed with version and target bound;
   - checks in order: manifest signature (compiled-in key list, a key distinct
     from all other OwnCord keys), channel, expiry, strictly newer version and
     non-decreasing sequence (from `update_state.json`), size, hash and artifact
@@ -43,5 +44,6 @@
     (`offer-update.yml`).
 - **Signing.** Build and sign are separate jobs; the build job has no secrets;
   secrets only in a `release` environment restricted to `v*` tags with a
-  required reviewer. Authenticode per O-11; minisign on every asset; signed
+  required reviewer. Authenticode per O-11; minisign on every package the app
+  installs by itself; signed
   tags.

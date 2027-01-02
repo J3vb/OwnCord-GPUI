@@ -280,8 +280,8 @@ impl DomainState {
 
     /// A read of `w` landed. When it reached the end, what the window shows
     /// is what there is: the newest message heard of before it and not in it
-    /// was deleted, and one in it that nobody told of is new. In a DM every
-    /// message is told.
+    /// was deleted, and one in it that nobody told of is new. In a DM, in
+    /// the popup or in the main pane, every message is told: `me` is `None`.
     pub(super) fn end_was_read(
         read: &mut ReadTracker,
         me: Option<&Me>,
@@ -296,9 +296,9 @@ impl DomainState {
         if let Some(heard) = heard
             && newest_fetched.is_none_or(|n| heard > n)
         {
-            read.gone(w.0, heard);
+            read.missing(w.0, heard);
         }
-        let me = me.filter(|_| !win.dm)?.id;
+        let me = me?.id;
         let rows = win.rows.iter().map(|(id, row)| (*id, row.author == me));
         read.found(w.0, rows)
     }

@@ -8,8 +8,10 @@ keys! {
     /// What a log out forgets on this PC.
     LogOutForgets =
         "This also forgets the saved password and turns off Auto connect for this account on this PC.";
-    /// "Edit profile".
-    EditProfile = "Edit profile";
+    /// "Edit Profile" (the menu under your own name).
+    EditProfile = "Edit Profile";
+    /// The same in Settings.
+    SettingsEditProfile = "Edit profile";
     /// "Profile".
     ProfileHeading = "Profile";
     /// "Display name".
@@ -23,15 +25,13 @@ keys! {
     /// "Banner color".
     ProfileBannerColour = "Banner color";
     /// "No colour".
-    ProfileBannerNone = "No colour";
+    ProfileBannerNone = "Clear color";
     /// "Save profile".
     ProfileSave = "Save profile";
-    /// "Saving…".
-    ProfileSaving = "Saving…";
     /// "Profile saved.".
     ProfileSaved = "Profile saved.";
     /// "Couldn't save your profile. Your changes are still here. Try again.".
-    ProfileSaveFailed = "Couldn't save your profile. Your changes are still here. Try again.";
+    ProfileSaveFailed = "Failed to save profile.";
     /// "You can't change your display name while you are timed out.".
     ProfileTimedOut = "You can't change your display name while you are timed out.";
     /// "Too many changes. Try again in a minute.".
@@ -41,7 +41,7 @@ keys! {
     /// "Your profile can't be saved until the connection is back.".
     ProfileUnavailable = "Your profile can't be saved until the connection is back.";
     /// "A display name can be at most 32 characters.".
-    ProfileNameTooLong = "A display name can be at most 32 characters.";
+    ProfileNameTooLong = "Display name must be at most 32 characters.";
     /// "This display name has characters that aren't allowed.".
     ProfileNameBadChars = "This display name has characters that aren't allowed.";
     /// "About me can be at most 300 characters.".
@@ -65,7 +65,7 @@ keys! {
     /// That window's main button.
     PictureUse = "Use picture";
     /// The file could not be read.
-    PictureUnreadable = "That file can't be read. Pick another picture.";
+    PictureUnreadable = "That file could not be read as an image.";
     /// The file is no picture this client opens.
     PictureNotImage = "Choose a PNG, JPEG, WebP or GIF picture.";
     /// The picture is over what this client opens.
@@ -80,9 +80,9 @@ keys! {
     /// Any other refusal of a removal.
     PictureRemoveFailed = "Couldn't remove the picture. It is still there. Try again.";
     /// The new profile picture is up.
-    AvatarUpdated = "Profile picture updated";
+    AvatarUpdated = "Avatar updated";
     /// The profile picture is gone.
-    AvatarRemoved = "Profile picture removed";
+    AvatarRemoved = "Avatar removed";
     /// The new banner is up.
     BannerUpdated = "Banner updated";
     /// The banner is gone.
@@ -94,7 +94,7 @@ keys! {
     /// "Unsaved changes".
     UnsavedTitle = "Unsaved changes";
     /// "Your profile has changes that are not saved yet.".
-    UnsavedBody = "Your profile has changes that are not saved yet.";
+    UnsavedBody = "Your profile changes have not been saved. Discard them?";
     /// "Keep editing".
     KeepEditing = "Keep editing";
     /// "Discard".
@@ -106,9 +106,9 @@ keys! {
     /// "New username".
     AccountNameNew = "New username";
     /// "2 to 32 characters: letters, digits, '_', '.' and '-'.".
-    AccountNameHint = "2 to 32 characters: letters, digits, '_', '.' and '-'.";
+    AccountNameHint = "2\u{2013}32 characters: letters, digits, _ . and -. Start with a letter or digit.";
     /// "Username must be 2 to 32 characters.".
-    AccountNameLength = "Username must be 2 to 32 characters.";
+    AccountNameLength = "Username must be 2\u{2013}32 characters.";
     /// "Username is reserved.".
     AccountNameReserved = "Username is reserved.";
     /// "Username must not contain invisible characters.".
@@ -124,7 +124,7 @@ keys! {
     /// "That username is already taken.".
     AccountNameTaken = "That username is already taken.";
     /// "The server did not accept that username.".
-    AccountNameRefused = "The server did not accept that username.";
+    AccountNameRefused = "Failed to update username.";
     /// "Username changed. Sign in with it from now on.".
     AccountNameChanged = "Username changed. Sign in with it from now on.";
     /// "Security".
@@ -149,14 +149,16 @@ keys! {
     AccountSecurityDone = "Done";
     /// "Copied".
     AccountSecurityCopied = "Copied";
+    /// The same under codes and a recovery kit, which show once.
+    AccountSecretCopied = "Copied!";
     /// "That password is not right.".
     AccountSecurityWrongPassword = "That password is not right.";
     /// "Password is required.".
     AccountSecurityPasswordNeeded = "Password is required.";
     /// "Too many attempts. Wait a while, then try again.".
-    AccountSecurityTooMany = "Too many attempts. Wait a while, then try again.";
+    AccountSecurityTooMany = "Too many failed attempts. Try again later.";
     /// A change got no answer.
-    AccountUnconfirmed = "The server did not confirm. The change may have been made.";
+    AccountUnconfirmed = "The server's reply could not be read, but your change may have been saved. Check before trying again.";
     /// The password change got no answer.
     AccountPasswordUnconfirmed =
         "The server did not confirm. Your password may have changed: if the old one stops \
@@ -176,17 +178,34 @@ keys! {
         "The server did not confirm. Your old recovery kit may have stopped working: make a \
              new one again.";
     /// "That did not work. Check your connection and try again.".
-    AccountSecurityFailed = "That did not work. Check your connection and try again.";
+    AccountSecurityFailed = "Request failed.";
+    /// This sign-in may not change it.
+    AccountPasswordSignIn = "Sign in with your password to change this.";
+    /// Two-factor was not turned on.
+    AccountTwoFactorOnFailed = "Failed to enable 2FA.";
+    /// The code was not taken.
+    AccountTwoFactorConfirmFailed = "Failed to confirm 2FA";
+    /// Two-factor was not turned off.
+    AccountTwoFactorOffFailed = "Failed to disable 2FA.";
+    /// No new recovery codes.
+    AccountCodesFailed = "Could not create new recovery codes. Try again.";
+    /// No new recovery kit.
+    AccountKitFailed = "Could not create a recovery kit. Try again.";
+    /// Whether there is a recovery kit did not come.
+    AccountKitLoadFailed = "Could not load the recovery kit status.";
+    /// The other devices were not signed out.
+    AccountEndAllFailed = "Failed to sign out everywhere.";
+    /// The account was not deleted.
+    AccountDeleteFailed = "Failed to delete account.";
     /// Settings > Account text.
     AccountSecurityOthersStay =
         "Changed, but your other devices or API tokens are still signed in. Sign them out under Signed-in devices.";
     /// "Close without saving it?".
-    AccountSecretTitle = "Close without saving it?";
+    AccountSecretTitle = "Unsaved changes";
     /// Settings > Account text.
-    AccountSecretBody =
-        "The recovery secret on screen is shown only once and cannot be shown again.";
+    AccountSecretBody = "The recovery secret on screen is shown only once and cannot be shown again. Close without saving it?";
     /// "Close anyway".
-    AccountSecretClose = "Close anyway";
+    AccountSecretClose = "Discard";
     /// "Go back".
     AccountSecretStay = "Go back";
     /// Leaving while the server makes codes.
@@ -201,7 +220,7 @@ keys! {
     /// "Enabled".
     AccountTwoFactorOn = "Enabled";
     /// "Disabled: anyone with your password can sign in".
-    AccountTwoFactorOff = "Disabled: anyone with your password can sign in";
+    AccountTwoFactorOff = "Disabled — anyone with your password can sign in";
     /// "Enable 2FA".
     AccountTwoFactorEnable = "Enable 2FA";
     /// "Manage".
@@ -217,7 +236,7 @@ keys! {
     /// "Show setup link".
     AccountTwoFactorShowLink = "Show setup link";
     /// "Save these recovery codes now. You won't see them again:".
-    AccountTwoFactorBackup = "Save these recovery codes now. You won't see them again:";
+    AccountTwoFactorBackup = "Save these backup codes now — you won't see them again:";
     /// "Copy codes".
     AccountTwoFactorCopyCodes = "Copy codes";
     /// "6-digit code".
@@ -239,30 +258,29 @@ keys! {
     /// "Disable 2FA".
     AccountTwoFactorDisable = "Disable 2FA";
     /// "2FA is required by this server and cannot be disabled.".
-    AccountTwoFactorRequired = "2FA is required by this server and cannot be disabled.";
+    AccountTwoFactorRequired = "2FA is required by this server and cannot be disabled";
     /// "Two-factor authentication enabled.".
-    AccountTwoFactorNowOn = "Two-factor authentication enabled.";
+    AccountTwoFactorNowOn = "Two-factor authentication enabled";
     /// "Two-factor authentication disabled.".
-    AccountTwoFactorNowOff = "Two-factor authentication disabled.";
+    AccountTwoFactorNowOff = "Two-factor authentication disabled";
     /// Settings > Account text.
-    AccountCodesAbout =
-        "Recovery codes let you sign in without your authenticator app. Making new ones ends the old ones.";
+    AccountCodesAbout = "Emergency recovery codes let you sign in without your authenticator app. Generating a new set invalidates the old one.";
     /// "Make new recovery codes".
-    AccountCodesNew = "Make new recovery codes";
+    AccountCodesNew = "Regenerate recovery codes";
     /// "Recovery codes": the title over codes that still have to be saved.
     AccountCodesTitle = "Recovery codes";
     /// "Show": the hidden secret that still has to be saved.
     AccountSecretShow = "Show";
     /// "Save these recovery codes now. You won't see them again:".
-    AccountCodesSave = "Save these recovery codes now. You won't see them again:";
+    AccountCodesSave = "Save these recovery codes now — you won't see them again:";
     /// "Recovery kit".
     AccountKitTitle = "Recovery kit";
     /// "Set up".
-    AccountKitReady = "Set up";
+    AccountKitReady = "Enrolled";
     /// "Used: you could be locked out if you lose your password".
-    AccountKitUsed = "Used: you could be locked out if you lose your password";
+    AccountKitUsed = "Used — you could be locked out if you lose your password";
     /// Settings > Account text.
-    AccountKitMissing = "Not set up: you could be locked out if you lose your password";
+    AccountKitMissing = "Not set up — you could be locked out if you lose your password";
     /// Settings > Account text.
     AccountKitAbout =
         "A recovery kit signs you back in if you lose your password and your two-factor device. Keep it offline: anyone with it and your username can take over this account. Creating a new kit replaces the old one, and a kit works once.";
@@ -271,8 +289,7 @@ keys! {
     /// "Replace recovery kit".
     AccountKitReplace = "Replace recovery kit";
     /// Settings > Account text.
-    AccountKitSave =
-        "Save this recovery kit secret now. You won't see it again. Store it somewhere safe and offline:";
+    AccountKitSave = "Save this recovery kit secret now — you won't see it again. Store it somewhere safe and offline:";
     /// "Copy secret".
     AccountKitCopy = "Copy secret";
     /// "Password".
@@ -296,10 +313,9 @@ keys! {
     /// "Passwords do not match.".
     AccountPasswordMismatch = "Passwords do not match.";
     /// Settings > Account text.
-    AccountPasswordRefused =
-        "The server did not accept the new password. Pick a different, stronger one.";
+    AccountPasswordRefused = "Failed to change password.";
     /// "Password changed. Your other devices were signed out.".
-    AccountPasswordChanged = "Password changed. Your other devices were signed out.";
+    AccountPasswordChanged = "Password changed successfully.";
     /// Settings > Account text.
     AccountPasswordTokens =
         "Also revoke my API tokens. Bots and scripts that use them stop working.";
@@ -310,10 +326,9 @@ keys! {
     /// "{count} devices".
     AccountSignedInCount = "{count} devices";
     /// Settings > Account text.
-    AccountSignedInAbout =
-        "Every device signed in to your account. To keep a device out for good, change your password too.";
+    AccountSignedInAbout = "Every device signed in to your account. A device you sign out can no longer connect.";
     /// "Couldn't load your devices.".
-    AccountSignedInFailed = "Couldn't load your devices.";
+    AccountSignedInFailed = "Could not load your devices.";
     /// "This device".
     AccountSignedInThis = "This device";
     /// "This device".
@@ -335,9 +350,9 @@ keys! {
     /// "Sign out".
     AccountSignedInEnd = "Sign out";
     /// "Device signed out. Change your password if it must stay out.".
-    AccountSignedInEnded = "Device signed out. Change your password if it must stay out.";
+    AccountSignedInEnded = "Device signed out. It can no longer connect.";
     /// "Couldn't sign out the device. It is still signed in. Try again.".
-    AccountSignedInEndFailed = "Couldn't sign out the device. It is still signed in. Try again.";
+    AccountSignedInEndFailed = "Failed to sign out the device.";
     /// "Sign out everywhere".
     AccountSignedInAll = "Sign out everywhere";
     /// Settings > Account text.
@@ -357,7 +372,7 @@ keys! {
     /// "API token revoked. It can no longer be used.".
     AccountTokensRevoked = "API token revoked. It can no longer be used.";
     /// "Couldn't revoke the API token. It still works. Try again.".
-    AccountTokensRevokeFailed = "Couldn't revoke the API token. It still works. Try again.";
+    AccountTokensRevokeFailed = "Failed to revoke the API token.";
     /// "Danger zone".
     AccountDeleteHeading = "Danger zone";
     /// "Permanently delete your account and all associated data.".
@@ -365,15 +380,14 @@ keys! {
     /// "Delete account".
     AccountDeleteTitle = "Delete account";
     /// Settings > Account text.
-    AccountDeleteWarning =
-        "Deletion is immediate and permanent: your account, messages and attachments are erased now and cannot be recovered. Server backups made before you delete keep a copy until they rotate out. If one is restored, your deletion is applied again. Images you shared may stay cached on other people's devices. Enter your password to confirm.";
+    AccountDeleteWarning = "Deletion is immediate and permanent: your account, messages and attachments are erased now and cannot be recovered. Server backups made before you delete keep a copy until they rotate out; if one is restored, your deletion is applied again. Images you shared may stay cached on other people's devices. Enter your password to confirm.";
     /// "Delete account".
     AccountDeleteConfirm = "Delete account";
     /// Settings > Account text.
     AccountDeleteLastAdmin =
         "You are the last admin of this server, so this account cannot be deleted.";
     /// "Account deleted.".
-    AccountDeleteDone = "Account deleted.";
+    AccountDeleteDone = "Account deleted successfully";
     /// "Unreviewed sign-in to your account".
     AccountSignInNoticeTitle = "Unreviewed sign-in to your account";
     /// "{detail}, and {count} more".
@@ -392,7 +406,7 @@ keys! {
     /// Privacy & safety text.
     PrivacyRetry = "Retry";
     /// Privacy & safety text.
-    PrivacySaveFailed = "Couldn't save that change. Your settings are as they were. Try again.";
+    PrivacySaveFailed = "Couldn't save that change. Your settings are unchanged.";
     /// Privacy & safety text.
     PrivacyRateLimited = "Too many changes in a minute. Try again shortly.";
     /// Privacy & safety text.

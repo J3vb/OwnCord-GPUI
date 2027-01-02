@@ -357,7 +357,15 @@ impl UpdateButton {
                 ],
             },
             Progress::Downloading(_) => Shown {
-                title: titled(Key::UpdateDownloading),
+                title: (progress.received().zip(offer.package.as_ref())).map_or_else(
+                    || Text::new(Key::UpdateDownloading).resolve(),
+                    |(received, package)| {
+                        let percent = (share(received, package.size) * 100.).round();
+                        Text::new(Key::UpdateDownloadingPercent)
+                            .arg("percent", percent.to_string())
+                            .resolve()
+                    },
+                ),
                 link: false,
                 detail: progress
                     .received()

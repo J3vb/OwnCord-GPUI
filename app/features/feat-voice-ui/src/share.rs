@@ -26,7 +26,9 @@ use owncord_client::types::{
     ShareMode, ShareQuality,
 };
 use owncord_client::{SettingGroup, SettingValue};
-use owncord_ui::{CardButton, Key, Text, Theme};
+use owncord_ui::toast::withdraw;
+use owncord_ui::voice::extra_text;
+use owncord_ui::{CardButton, Key, Text, Theme, Toast, ToastKind};
 use owncord_viewmodel::{CallExtra, ViewModels};
 
 use crate::actions::CallActions;
@@ -88,6 +90,8 @@ pub struct ScreenShares {
     buttons: [Entity<CardButton>; 3],
     /// The call: its server and channel.
     place: Option<(SessionId, ChannelId)>,
+    /// Whether a screen was shared at the last change.
+    was_on: bool,
     /// When a click outside closed the card.
     left: Option<Instant>,
     _follows: Task<()>,
@@ -121,8 +125,14 @@ impl ScreenShares {
                 if let Some((picked, kept)) = kept {
                     this.go_back(picked, kept, cx);
                 }
-                if std::mem::replace(&mut this.place, place) != place {
+                let elsewhere = std::mem::replace(&mut this.place, place) != place;
+                if elsewhere {
                     this.close_picker(cx);
+                }
+                let started = !std::mem::replace(&mut this.was_on, on) && on;
+                if elsewhere || started {
+                    // Nothing to share again.
+                    withdraw(Text::new(Key::ShareLost), cx);
                 }
                 if !on {
                     this.close_card(cx);
@@ -150,6 +160,7 @@ impl ScreenShares {
             buttons: std::array::from_fn(|_| CardButton::new(cx)),
             left: None,
             place: voice.read(cx).place(),
+            was_on: false,
             _follows: follows,
             _subscriptions: subs,
         }
@@ -208,6 +219,25 @@ impl ScreenShares {
     pub(crate) fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.on(cx) {
             self.stop(cx);
+        } else {
+            self.pick_new(window, cx);
+        }
+    }
+
+    /// "Share again": opens the picker, or says why that is not possible.
+    pub(crate) fn pick_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let why = self.models.read(cx).voice.read(cx);
+        if let Some(why) = why.why_off(CallExtra::Screen) {
+            let text = Text::new(extra_text(CallExtra::Screen, false, Some(why)));
+            Toast::new(ToastKind::Error, text).show_in_call(cx);
+            return;
+        }
+        self.pick_new(window, cx);
+    }
+
+    /// Opens the picker in `window` when nothing is shared.
+    fn pick_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on(cx) {
             return;
         }
         let voice = self.models.read(cx).voice.read(cx);

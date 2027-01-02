@@ -58,11 +58,12 @@ crates/                    no crate here depends on GPUI
   owncord-proto/           L0  wire types: generated constants + payload shapes + fixtures
   owncord-text/            L0  message markup parser -> RichText AST, link and unicode policy
   owncord-crypto/          L0  voice E2EE primitives, identity pins, safety numbers, sealing
+  owncord-speech/          L0  whether a microphone hears a voice (Silero VAD)
   owncord-voice-api/       L1  VoiceEngine trait, VoiceDirective/VoiceInbound/VoiceOutput, VoiceOwner
   owncord-transport/       L1  the only crate that opens network connections
   owncord-persist/         L1  atomic files, versioned documents, paths
   owncord-platform/        L1  thin OS adapters: the only crate with unsafe and OS API crates
-  owncord-desktop/         L2  safe logic over platform adapters (notifications, tray, games, idle, ...)
+  owncord-desktop/         L2  safe logic over platform adapters (notifications, tray, games, music, idle, ...)
   owncord-core/            L2  session engine, REST API, domain state, outbox, subscriptions
   owncord-voice/           L2  implements VoiceEngine: LiveKit room, audio, video mailbox, E2EE
   owncord-client/          L3  facade: server sessions, settings store, voice orchestration, images
@@ -190,3 +191,7 @@ Enforcement:
     name no work package, lane or phase (D-554).
 10. `cargo xtask check-unused`: no `pub` item or UI text that nothing uses
     (D-556).
+11. `cargo xtask check-words`: every text on screen is one of the current
+    client, letter by letter. The ones that are not are on a list that only
+    shrinks, apart from texts for things the current client does not have
+    (D-713).

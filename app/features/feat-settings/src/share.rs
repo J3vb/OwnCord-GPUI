@@ -23,7 +23,8 @@ pub(crate) const QUALITY: Setting = Setting::noted(
     Key::ShareSetQuality,
     Key::ShareSetQualityDesc,
 );
-pub(crate) const FPS: Setting = Setting::new(registry::SHARE_FPS, Key::ShareSetFps);
+pub(crate) const FPS: Setting =
+    Setting::noted(registry::SHARE_FPS, Key::ShareSetFps, Key::ShareSetFpsDesc);
 pub(crate) const CURSOR: Setting = Setting::noted(
     registry::SHARE_CURSOR,
     Key::ShareSetCursor,

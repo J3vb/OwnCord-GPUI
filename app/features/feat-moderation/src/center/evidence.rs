@@ -66,6 +66,7 @@ impl ModerationCenter {
             }
             (None, _) => {}
         }
+        let files = r.evidence.iter().any(|e| !e.attachments.is_empty());
         let rows: Vec<_> = r
             .evidence
             .iter()
@@ -80,7 +81,15 @@ impl ModerationCenter {
                         .child(hint_key(Key::ModEvidenceUnread, cx)),
                 )
             })
-            .child(hint_key(Key::ModEvidenceHint, cx))
+            .child(hint(
+                Text::new(Key::ModEvidenceHint)
+                    .arg("date", self.names().time(&r.created_at.0, cx))
+                    .resolve(),
+                cx,
+            ))
+            .when(files, |d| {
+                d.child(hint_key(Key::ModEvidenceByReference, cx))
+            })
             .into_any_element()
     }
 

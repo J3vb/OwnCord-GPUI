@@ -85,7 +85,8 @@ pub(super) fn cards_in_view(
             }
         };
         let row = row.unwrap_or_else(|| div().into_any_element());
-        spaced(line, line + 1 == count, edge, row, cx).into_any_element()
+        let gap = Theme::of(cx).space.s2;
+        spaced(line, line + 1 == count, edge, gap, row).into_any_element()
     });
     Body::in_view(list, &drawn.list())
 }

@@ -21,8 +21,10 @@ pub(super) fn of(
         return Some(body_text(&link.target));
     }
     let to = |key, id| {
+        // The words have the sign.
+        let name = |label: SharedString| label.trim_start_matches('#').to_owned();
         r.channel_label(id)
-            .map(|label| Text::new(key).arg("channel", label).resolve())
+            .map(|label| Text::new(key).arg("channel", name(label)).resolve())
     };
     match (&run.kind, action) {
         (RunKind::Timestamp { unix, .. }, _) => {

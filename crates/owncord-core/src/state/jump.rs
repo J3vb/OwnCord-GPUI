@@ -224,7 +224,8 @@ impl DomainState {
         let edges = win.edges(w);
         let mut new = None;
         if live && !revalidate {
-            let (read, me, last) = (&mut self.read, self.me.as_ref(), win.newest());
+            let me = (self.me.as_ref()).filter(|_| !win.dm && !self.dms.contains(w.0));
+            let (read, last) = (&mut self.read, win.newest());
             new = Self::end_was_read(read, me, w, win, ticket.heard, last);
         }
         let mut deltas = vec![self.snapshot(w, rev), edges];

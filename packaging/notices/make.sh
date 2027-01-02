@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes the licences of everything in the app, for Windows and Linux alike:
+# Writes the licences of everything in the app, for every system alike:
 #
 #   make.sh <file.html>
 #
@@ -45,6 +45,7 @@ HTML
     for font in Inter JetBrainsMono; do
         part "The font $font" "$fonts/$font-OFL.txt"
     done
+    part "The Silero speech models" "$here/../../crates/owncord-speech/models/LICENSE.txt"
     part "On Windows: the WebView2 loader" "$here/webview2-loader.txt"
     part "In the AppImage: its start program" "$here/appimage-runtime.txt"
     printf '%s\n' "$libraries"

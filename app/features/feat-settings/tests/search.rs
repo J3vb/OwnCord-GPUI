@@ -22,7 +22,9 @@ use gpui::{
 };
 use owncord_client::games::{GameStore, ListedProgram, PlayedGame, RunningGame};
 use owncord_client::graphics::{CardLuid, GraphicsCard};
+use owncord_client::players::{PlayedSong, PlayerStore};
 use owncord_services::games::Playground;
+use owncord_services::music::{Heard, Jukebox, init_music_with};
 use owncord_services::programs::{Seen, set_program_look};
 use owncord_services::updates::init_updates;
 use owncord_ui::Text;
@@ -76,6 +78,7 @@ fn catalog() -> Vec<String> {
 
 /// Notes that read so only in some state: the search may miss them.
 const SOMETIMES: &[&str] = &[
+    "Ready to test.",
     "Follow your system setting. It is not asking for less motion right now.",
     "Medium is 720p",
     "This build has no release notes. See the releases on GitHub.",
@@ -139,6 +142,14 @@ fn settings_this_pc_has_not_are_not_found(cx: &mut TestAppContext) {
 }
 
 struct NoGames;
+struct NoMusic;
+
+impl Jukebox for NoMusic {
+    fn listen(&self, _: &std::sync::Arc<PlayerStore>, _: &App) -> Task<Heard> {
+        Task::ready(None)
+    }
+    fn share(&self, _: Option<&PlayedSong>) {}
+}
 
 impl Playground for NoGames {
     fn find(&self, _: Seen, _: &GameStore, _: &App) -> Task<Option<RunningGame>> {
@@ -159,11 +170,15 @@ fn every_text_is_marked(tab: SettingsTab, cx: &mut TestAppContext) {
         set_program_look(|_| Task::ready(None), cx);
         let (games, settings) = (std::sync::Arc::default(), fake.store.clone());
         owncord_services::games::init_games_with(games, settings, &models, Rc::new(NoGames), cx);
+        let (players, settings) = (std::sync::Arc::default(), fake.store.clone());
+        init_music_with(players, settings, &models, Rc::new(NoMusic), cx);
     });
     vcx.simulate_resize(size(px(1400.), px(2400.)));
     open_tab(&mut vcx, &models, tab);
     for key in pages::page_texts(tab) {
-        let text = Text::new(key).resolve();
+        let text = Text::new(key)
+            .arg("version", fake.version.borrow().clone())
+            .resolve();
         paste(&mut vcx, &text);
         open_tab(&mut vcx, &models, tab);
         assert!(

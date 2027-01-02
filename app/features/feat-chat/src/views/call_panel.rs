@@ -23,6 +23,7 @@ use owncord_ui::theme::DM_TILES_H;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::{DmCallView, ViewModels, format_call_timer, now_unix_ms};
 
+pub(super) use self::header::{HeaderCall, call_header_button};
 use self::height::Edge;
 use super::shell::ServerShell;
 use super::voice::secured_chip;
@@ -32,11 +33,11 @@ use crate::ChatActions;
 mod button;
 mod controls;
 mod face;
+mod header;
 mod height;
 mod row;
 mod shown;
 
-pub(super) use button::call_header_button;
 use shown::{Person, Presence, Shown, caption, shown, status};
 
 /// The least height that shows the pictures and the buttons, and what the two
@@ -133,7 +134,8 @@ pub(super) fn panel_shows(
     cx: &App,
 ) -> bool {
     let nav = m.navigator.read(cx);
-    if nav.session() != Some(session) || nav.settings().is_some() {
+    let covered = nav.settings().is_some() || m.call_grid.read(cx).covers();
+    if nav.session() != Some(session) || covered {
         return false;
     }
     let popup = nav.open_dm() == Some(channel) && !super::direct::DirectDock::narrow(window);

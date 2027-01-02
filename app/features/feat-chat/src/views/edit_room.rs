@@ -1,4 +1,4 @@
-//! "Edit room" (UI-114): the owner of a temporary voice room changes its
+//! "Edit Room" (UI-114): the owner of a temporary voice room changes its
 //! name and its user limit. Everything else about the room follows the
 //! channel it was made from. Ported from J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/channels/editRoomDialog.ts`.
@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::types::{ChannelId, ChannelOp};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, tell_if_closed};
+use owncord_ui::dialog::{buttons, card, closable_title, close_later, error_line, tell_if_closed};
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 
@@ -17,7 +17,7 @@ use super::channel_menu::MenuSource;
 use super::refused::{channel_change, keep_changed};
 
 impl MenuSource {
-    /// "Edit room" for the user's own temporary room `channel`.
+    /// "Edit Room" for the user's own temporary room `channel`.
     pub(super) fn edit_room_item(&self, channel: ChannelId, cx: &App) -> Option<MenuItem> {
         let m = self.models.read(cx);
         let row = m.channel(self.session, channel)?;
@@ -161,8 +161,17 @@ impl Render for EditRoom {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let count = self.name.value(cx).trim().chars().count();
-        let (cancel, save) = (cx.entity().downgrade(), cx.entity().downgrade());
-        frame(&t, Text::new(Key::RoomEditTitle))
+        let (shut, cancel, save) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+        );
+        let title = Text::new(Key::RoomEditTitle);
+        let head = closable_title(&t, title, "edit-room-close", move |_, cx| {
+            shut.update(cx, |d, cx| d.close(cx)).ok();
+        });
+        card(&t)
+            .child(head)
             .debug_selector(|| "edit-room".into())
             .child(label(&t, Key::ChannelName, Some((count, MAX_NAME_CHARS))))
             .child(
@@ -188,7 +197,7 @@ impl Render for EditRoom {
             .child(buttons(
                 &t,
                 "edit-room",
-                Text::new(Key::ChannelSave),
+                Text::new(Key::ChannelSave.or_busy(self.busy, Key::BusySaving)),
                 true,
                 self.busy,
                 move |_, cx| {

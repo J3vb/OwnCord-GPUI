@@ -4,35 +4,39 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div,
 };
 use owncord_client::moderation::ModerationError;
-use owncord_ui::dialog::{buttons, close_later, error_line, footer, frame, help, present_form};
+use owncord_ui::dialog::{buttons, error_line, footer, frame, help, present_form};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::{
-    Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
+    Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, ToastKind,
 };
 
 use crate::MemberActions;
 use crate::member::{Member, call, refused};
 use crate::parts::field_label;
+use crate::sending::{Sending, Sends, told};
 
 /// Longest nickname, in characters.
 const MAX_NICKNAME_CHARS: usize = 32;
 
 /// The window.
 pub struct NicknameDialog {
-    host: WeakEntity<OverlayHost>,
-    window: AnyWindowHandle,
     actions: Rc<dyn MemberActions>,
     member: Member,
     /// There is a nickname to take away.
     has_one: bool,
     name: TextField,
-    busy: bool,
-    error: Option<Text>,
+    sending: Sending,
     _field: Subscription,
+}
+
+impl Sends for NicknameDialog {
+    fn sending(&mut self) -> &mut Sending {
+        &mut self.sending
+    }
 }
 
 impl NicknameDialog {
@@ -47,25 +51,18 @@ impl NicknameDialog {
     ) {
         let name = TextField::new(Text::new(Key::ModNicknameNone), false, window, cx);
         name.set_value(now.unwrap_or_default().to_owned(), window, cx);
-        let handle = window.window_handle();
+        let sending = Sending::new(host, window);
         let dialog = cx.new(|cx| {
             let _field = name.subscribe(window, cx, |this: &mut Self, ev, _, cx| match ev {
                 FieldEvent::Submit => this.submit(cx),
-                FieldEvent::Changed => {
-                    if this.error.take().is_some() {
-                        cx.notify();
-                    }
-                }
+                FieldEvent::Changed => this.typed(cx),
             });
             Self {
-                host: host.downgrade(),
-                window: handle,
                 actions,
                 member,
                 has_one: now.is_some(),
                 name,
-                busy: false,
-                error: None,
+                sending,
                 _field,
             }
         });
@@ -78,7 +75,7 @@ impl NicknameDialog {
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         if name.chars().count() > MAX_NICKNAME_CHARS {
             let max = MAX_NICKNAME_CHARS.to_string();
-            self.error = Some(Text::new(Key::ModNicknameTooLong).arg("max", max));
+            self.sending.error = Some(Text::new(Key::ModNicknameTooLong).arg("max", max));
             cx.notify();
             return;
         }
@@ -87,12 +84,11 @@ impl NicknameDialog {
     }
 
     fn send(&mut self, name: Option<String>, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.sending.busy {
             return;
         }
         cx.notify();
-        self.busy = true;
-        self.error = None;
+        self.sending.start();
         let (user, done) = (
             self.member.user,
             if name.is_some() {
@@ -101,6 +97,7 @@ impl NicknameDialog {
                 Key::ModNicknameRemoved
             },
         );
+        let who = self.member.name.clone();
         let answer = call(
             &self.actions,
             self.member.session,
@@ -109,24 +106,16 @@ impl NicknameDialog {
         );
         cx.spawn(async move |this, cx| {
             let (kind, said) = match answer.await {
-                Ok(()) => (ToastKind::Success, done),
-                Err(ModerationError::Invalid) => (ToastKind::Error, Key::ModNicknameInvalid),
-                Err(e) => (ToastKind::Error, refused(e)),
-            };
-            let in_window = this.update(cx, |this, cx| {
-                this.busy = false;
-                cx.notify();
-                if kind == ToastKind::Success {
-                    close_later(&this.host, cx.entity_id(), this.window, cx);
-                    return false;
+                Ok(()) => (ToastKind::Success, Text::new(done).arg("username", who)),
+                Err(ModerationError::Invalid) => {
+                    (ToastKind::Error, Text::new(Key::ModNicknameInvalid))
                 }
-                this.error = Some(Text::new(said));
-                true
-            });
-            // The window may be closed already: how it ended is told anyway.
-            if !in_window.unwrap_or(false) {
-                cx.update(|cx| Toast::new(kind, Text::new(said)).show(cx));
-            }
+                Err(e) => (
+                    ToastKind::Error,
+                    Text::new(refused(e, Key::ModNicknameFailed)),
+                ),
+            };
+            told(&this, kind, said, cx);
         })
         .detach();
     }
@@ -144,7 +133,7 @@ impl Render for NicknameDialog {
                     ButtonKind::Ghost,
                     Text::new(Key::ModNicknameReset),
                 )
-                .disabled(self.busy)
+                .disabled(self.sending.busy)
                 .on_click(move |_, cx| {
                     reset.update(cx, |d, cx| d.send(None, cx)).ok();
                 }),
@@ -159,11 +148,7 @@ impl Render for NicknameDialog {
                     .debug_selector(|| "mod-nickname-name".into())
                     .child(self.name.render("mod-nickname-field".into())),
             )
-            .children(
-                self.error
-                    .clone()
-                    .map(|e| error_line(&t, "mod-nickname-error", e)),
-            )
+            .children((self.sending.error.clone()).map(|e| error_line(&t, "mod-nickname-error", e)))
             .child(
                 footer(&t)
                     .justify_between()
@@ -172,15 +157,13 @@ impl Render for NicknameDialog {
                         buttons(
                             &t,
                             "mod-nickname",
-                            Text::new(Key::ModNicknameSave),
+                            Text::new(
+                                Key::ModNicknameSave.or_busy(self.sending.busy, Key::BusySaving),
+                            ),
                             true,
-                            self.busy,
+                            self.sending.busy,
                             move |_, cx| {
-                                cancel
-                                    .update(cx, |d, cx| {
-                                        close_later(&d.host.clone(), cx.entity_id(), d.window, cx);
-                                    })
-                                    .ok();
+                                cancel.update(cx, |d, cx| d.close(cx)).ok();
                             },
                             move |_, cx| {
                                 save.update(cx, |d, cx| d.submit(cx)).ok();

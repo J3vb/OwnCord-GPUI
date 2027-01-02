@@ -1,11 +1,10 @@
-//! What stands above a DM's messages (design UI-54): the picture and two
-//! lines, the name and below it the presence and activity, or a group's
-//! members. The main pane and the popup show the same one.
+//! What stands above a DM's messages (design UI-54): the picture and the
+//! name; in the main pane also the status, or a group's members.
 
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_services::{Person, opens_profile};
@@ -23,8 +22,7 @@ use crate::actions::ToggleMembers;
 
 pub(crate) struct DmHeading {
     line: ChatLine,
-    /// The lower line without the activity: a presence, or a group's
-    /// "3 members: You, ann, bo".
+    /// The status line: a presence, or a group's "3 members: You, ann, bo".
     below: SharedString,
     /// Who a 1:1 DM is with.
     person: Option<Person>,
@@ -47,19 +45,17 @@ impl DmHeading {
         let below = group_view(m, session, channel, cx).map_or_else(
             || status_name(line.status),
             |group| {
-                let you = Text::new(Key::GroupYou).resolve();
-                let people: Vec<&str> = group
-                    .members
-                    .iter()
-                    .map(|p| if p.me { &*you } else { &*p.name })
+                let others: Vec<&str> = (group.members.iter())
+                    .filter(|p| !p.me)
+                    .map(|p| &*p.name)
                     .collect();
-                let words = match people.len() {
+                let words = match group.members.len() {
                     1 => Key::DmHeadingMember,
                     _ => Key::DmHeadingMembers,
                 };
                 Text::new(words)
-                    .arg("n", people.len().to_string())
-                    .arg("names", people.join(", "))
+                    .arg("n", group.members.len().to_string())
+                    .arg("names", others.join(", "))
                     .resolve()
             },
         );
@@ -77,37 +73,33 @@ impl DmHeading {
         })
     }
 
+    pub(super) fn is_group(&self) -> bool {
+        self.line.members.is_some()
+    }
+
     pub(super) fn title(&self) -> SharedString {
         self.line.title.clone()
     }
 
-    /// The lower line as words.
+    /// The status line, or a group's members.
     pub(super) fn below(&self) -> String {
-        match &self.line.activity {
-            Some(activity) => format!("{} · {activity}", self.below),
-            None => self.below.to_string(),
-        }
+        self.below.to_string()
     }
 
-    /// The picture and the two lines. `name` is the title's selector; a
-    /// click on a group's title renames the group, one on a person's shows
-    /// their profile.
-    pub(super) fn render(
+    fn title_element(
         &self,
         name: &'static str,
         shell: WeakEntity<ServerShell>,
         cx: &App,
     ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
+        let c = Theme::of(cx).colors;
         let channel = self.line.id;
         let (rename, beside) = (shell.clone(), self.beside);
-        let title = div()
+        div()
             .id(name)
             .debug_selector(move || name.into())
+            .min_w_0()
             .truncate()
-            .text_size(t.text.lg)
-            .line_height(px(20.))
             .font_weight(FontWeight::BOLD)
             .text_color(c.header_primary)
             .child(self.title())
@@ -132,49 +124,62 @@ impl DmHeading {
                 } else {
                     opens_person(d, opens_profile(person))
                 }
-            });
+            })
+            .into_any_element()
+    }
+
+    /// The main pane's heading: the picture and name, a line, the status.
+    pub(super) fn parts(
+        &self,
+        name: &'static str,
+        shell: WeakEntity<ServerShell>,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let pictures = DmPictures::of(&self.line, [name, "dm-heading-2"]);
+        let who = play_on_hover(div().id("dm-heading"), pictures.all())
+            .min_w_0()
+            .max_w(relative(0.7))
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .text_size(t.text.lg)
+            .child(dm_face(&self.line, pictures, px(28.), c.bg_primary))
+            .child(self.title_element(name, shell, cx));
+        let line = div().flex_none().w(px(1.)).h(px(24.)).bg(c.border);
+        let below = div()
+            .debug_selector(move || format!("{name}-below"))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(self.below.clone());
+        vec![
+            who.into_any_element(),
+            line.into_any_element(),
+            below.into_any_element(),
+        ]
+    }
+
+    /// The popup's heading: a small picture and the name.
+    pub(super) fn compact(
+        &self,
+        name: &'static str,
+        shell: WeakEntity<ServerShell>,
+        cx: &App,
+    ) -> AnyElement {
+        let surface = Theme::of(cx).colors.bg_secondary;
         let pictures = DmPictures::of(&self.line, [name, "dm-heading-2"]);
         play_on_hover(div().id("dm-heading"), pictures.all())
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
-            .gap(t.space.s3)
-            .child(dm_face(&self.line, pictures, px(34.), c.bg_primary))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .child(title.max_w_full())
-                    .child(
-                        div()
-                            .debug_selector(move || format!("{name}-below"))
-                            .max_w_full()
-                            .flex()
-                            .text_size(t.text.xs)
-                            .line_height(px(15.))
-                            .text_color(c.text_muted)
-                            .child(
-                                div()
-                                    .when(self.line.activity.is_some(), gpui::Styled::flex_none)
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(self.below.clone()),
-                            )
-                            .when_some(self.line.activity.clone(), |d, activity| {
-                                d.child(div().flex_none().px(px(4.)).child("·")).child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(c.text_positive)
-                                        .child(activity),
-                                )
-                            }),
-                    ),
-            )
+            .gap(px(6.))
+            .child(dm_face(&self.line, pictures, px(24.), surface))
+            .child(self.title_element(name, shell, cx))
             .into_any_element()
     }
 }

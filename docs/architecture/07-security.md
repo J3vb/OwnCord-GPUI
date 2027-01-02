@@ -22,7 +22,9 @@ Requirements with stable IDs; PRs and tests cite them.
   new, uses warning styling, defaults to Cancel and needs a deliberate second
   action.
 - **TLS-6** TLS 1.2/1.3 with rustls safe defaults; one `CryptoProvider`
-  (aws-lc-rs) installed once; no OpenSSL or native-tls.
+  (aws-lc-rs) installed once; no OpenSSL or native-tls. It asks for the
+  X25519MLKEM768 key exchange first and takes a classical one from a server
+  that does not know it.
 - **TLS-7** LiveKit signalling uses the server pin (section 9.3); `direct_url`
   is used only when both the server host and `direct_url` are loopback
   (`owncord_parse::voice::validate_voice_url`).

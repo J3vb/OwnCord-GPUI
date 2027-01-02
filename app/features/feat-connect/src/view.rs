@@ -23,7 +23,7 @@ use owncord_client::platform::server_key_of;
 use owncord_client::types::{ChannelId, SecretString, SessionId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::import_card::{self, ImportCard};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
@@ -167,8 +167,8 @@ impl ConnectView {
     ) -> Self {
         let host = TextField::new(Text::new(Key::HostPlaceholder), false, window, cx)
             .sensitive(window, cx);
-        let username = TextField::new(Text::new(Key::UsernameLabel), false, window, cx);
-        let password = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
+        let username = TextField::plain(false, window, cx);
+        let password = TextField::plain(true, window, cx);
         // A recovery code is typed here too.
         let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx)
             .sensitive(window, cx);
@@ -1415,7 +1415,7 @@ impl ConnectView {
             )
             .child(
                 div()
-                    .font_family(MONO_FONT)
+                    .font_family(mono_font())
                     .child(self.code.render("totp".into())),
             )
             .child(
@@ -1488,7 +1488,7 @@ impl ConnectView {
             .collect()
     }
 
-    /// "Account deleted.", after the user deleted theirs.
+    /// "Account deleted successfully", after the user deleted theirs.
     fn deleted_banner(&self, cx: &App) -> Option<AnyElement> {
         let t = Theme::of(cx);
         self.backend.account_deleted().then(|| {

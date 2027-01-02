@@ -47,18 +47,40 @@ impl ModerationCenter {
         }
         out.push(heading(Key::ModEvidence, cx));
         out.push(self.evidence(&r, busy, cx));
-        out.extend(self.act_buttons(&r, mine, busy, cx));
         out.push(heading(Key::ModNotes, cx));
         out.extend(self.notes(&r, mine, cx));
+        out.push(heading(Key::ModHistory, cx));
+        out.push(self.history(&r, cx));
+        out.push(heading(Key::ModReview, cx));
+        out.extend(self.review(mine, busy, window, cx));
+        out.extend(self.actions_form(&r, mine, busy, cx));
+        out
+    }
+
+    /// Taking the report, adding a note to it and closing it.
+    fn review(&self, mine: Holder, busy: bool, window: &Window, cx: &mut Cx) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        match mine {
+            Holder::Nobody => {
+                out.push(hint_key(Key::ModTakeHint, cx));
+                let take = Self::on_use(cx, |this, _, cx| this.send_report(ReportWrite::Take, cx));
+                let kind = ButtonKind::Primary;
+                let take = button("mod-take", kind, Key::ModTake, None, busy, take);
+                out.push(row(cx).child(take).into_any_element());
+            }
+            Holder::Other => out.push(hint_key(Key::ModTakenHint, cx)),
+            Holder::OwnReport => out.push(hint_key(Key::ModOwnReport, cx)),
+            Holder::Closed => out.push(hint_key(Key::ModCloseHint, cx)),
+            Holder::Me => {}
+        }
         if mine == Holder::Me {
+            out.push(hint_key(Key::ModReportMine, cx));
             out.push(self.note_field(busy, cx));
             out.push(heading(Key::ModClose, cx));
             out.push(self.close_form(busy, window, cx));
         } else if !self.note.value(cx).trim().is_empty() {
             out.push(unsent("mod-note", &self.note, Key::ModUnsentNote, cx));
         }
-        out.push(heading(Key::ModHistory, cx));
-        out.push(self.history(&r, cx));
         out
     }
 
@@ -140,8 +162,8 @@ impl ModerationCenter {
         let t = *Theme::of(cx);
         let add = Self::on_use(cx, |this, _, cx| this.add_note(cx));
         let missing = match self.missing {
-            Some(Missing::Note(Key::ModTooLong)) => {
-                Some(Text::new(Key::ModTooLong).arg("max", MAX_NOTE_CHARS.to_string()))
+            Some(Missing::Note(Key::ModNoteTooLong)) => {
+                Some(Text::new(Key::ModNoteTooLong).arg("max", MAX_NOTE_CHARS.to_string()))
             }
             Some(Missing::Note(key)) => Some(Text::new(key)),
             _ => None,
@@ -170,7 +192,7 @@ impl ModerationCenter {
         self.missing = if text.is_empty() {
             Some(Missing::Note(Key::ModNoteEmpty))
         } else if text.chars().count() > MAX_NOTE_CHARS {
-            Some(Missing::Note(Key::ModTooLong))
+            Some(Missing::Note(Key::ModNoteTooLong))
         } else {
             self.send_report(ReportWrite::Note(text), cx);
             None

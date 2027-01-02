@@ -140,16 +140,13 @@ pub fn now_unix_ms() -> i64 {
     Timestamp::now().as_millisecond()
 }
 
-/// A day divider's day, split so the UI layer words "Today" and
-/// "Yesterday".
+/// A day of a day divider that has a word, which the UI layer writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DayLabel {
     /// Today.
     Today,
     /// Yesterday.
     Yesterday,
-    /// Another day, written out ("Monday, 14 December 2026").
-    Other(String),
 }
 
 #[cfg(test)]

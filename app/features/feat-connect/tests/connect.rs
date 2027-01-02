@@ -1976,7 +1976,11 @@ fn a_sign_in_note_stays_until_it_is_closed(cx: &mut TestAppContext) {
     let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
     let said: Vec<_> = said.iter().map(|t| t.message.clone()).collect();
     assert_eq!(said.len(), 2, "{said:?}");
-    assert!(said.iter().all(|t| t.contains("chat.example")), "{said:?}");
+    assert!(said[0].contains("chat.example"), "{said:?}");
+    assert_eq!(
+        said[1],
+        "Could not save credentials — auto-login won't work"
+    );
 }
 
 /// UI-02: typing replaces a refused code, so the next one is sent.

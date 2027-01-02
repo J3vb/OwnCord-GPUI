@@ -2,12 +2,12 @@
 
 keys! {
     /// The heading of the list.
-    OwnThemes = "Your themes";
+    OwnThemes = "Custom themes";
     /// What an own theme is.
     OwnThemesDesc =
         "Your own colours in place of the theme above. A theme file changes colours only. Ctrl+Shift+Backspace turns your theme off.";
     /// The empty list.
-    OwnThemesEmpty = "No themes of your own yet.";
+    OwnThemesEmpty = "No custom themes yet.";
     /// Makes a theme.
     ThemeNew = "New theme";
     /// Changes one.
@@ -58,9 +58,9 @@ keys! {
     /// Too large (`{limit}`).
     ThemePictureTooBig = "That picture is too big. The limit is {limit} MB.";
     /// Not read or not copied.
-    ThemePictureUnreadable = "That picture can't be read. Pick another one.";
+    ThemePictureUnreadable = "Could not read that picture.";
     /// Leaving the editor with changes.
-    ThemeUnsavedBody = "Your theme has changes that are not saved yet.";
+    ThemeUnsavedBody = "Your custom theme has not been saved. Discard it?";
     /// The sample's server.
     ThemeSampleServer = "Friends";
     /// Its open channel.
@@ -92,14 +92,13 @@ keys! {
     /// Saves the theme as a file.
     ThemeExport = "Export";
     /// The file was not written.
-    ThemeExportFailed =
-        "Couldn't save the theme file. Try another folder, or free up disk space.";
+    ThemeExportFailed = "Could not save the theme file";
     /// Deletes a theme.
     ThemeDelete = "Delete";
     /// Asks first (`{name}`).
     ThemeDeleteTitle = "Delete {name}?";
     /// What deleting does.
-    ThemeDeleteBody = "The theme is removed from this PC. Export it first to keep a copy.";
+    ThemeDeleteBody = "The theme is removed from this device. Export it first to keep a copy.";
     /// The name of an imported file without one.
     ThemeUntitled = "Untitled theme";
     /// After an import (`{name}`).
@@ -107,13 +106,13 @@ keys! {
     /// Save without a name.
     ThemeNoName = "Give the theme a name.";
     /// No more fit (`{limit}`).
-    ThemesFull = "You can keep up to {limit} themes. Delete one first.";
+    ThemesFull = "You can keep up to {limit} custom themes. Delete one first.";
     /// Deleted while it was edited or picked.
-    ThemeGone = "This theme was deleted.";
+    ThemeGone = "This theme was deleted. Cancel and make a new one.";
     /// Too long a file (`{limit}`).
     ThemeTooBig = "The theme is too big. The limit is {limit} characters.";
     /// Not a readable text file.
-    ThemeUnreadable = "That file can't be read. Pick another one.";
+    ThemeUnreadable = "Could not read that file.";
     /// A file without a colour of the app.
     ThemeNoColors = "That file has no theme colours in it.";
     /// The bar after switching a theme on (`{seconds}`).

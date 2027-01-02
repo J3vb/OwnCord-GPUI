@@ -24,18 +24,19 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use owncord_client::moderation::{Decision, ModerationApi, Outcome};
 use owncord_client::types::{ModerationChanges, SessionId, UserId};
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::IconName;
+use owncord_ui::tabs::TabLook;
 use owncord_ui::{
-    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, OverlayHost, RowFocus, Text, Theme,
-    VirtualRows,
+    Button, ComposerEditor, ComposerEvent, Key, OverlayHost, RowFocus, Text, Theme, VirtualRows,
 };
 use owncord_viewmodel::ViewModels;
 
+use self::acts::ActForm;
 use self::list::Drafts;
 use crate::ModerationActions;
 use crate::center::appeals::Appeals;
@@ -87,6 +88,7 @@ pub struct ModerationCenter {
     pub(crate) decision: Option<Decision>,
     pub(crate) decision_note: ComposerEditor,
     pub(crate) missing: Option<Missing>,
+    pub(crate) act: ActForm,
     pub(crate) outcome_focus: Vec<FocusHandle>,
     pub(crate) decision_focus: Vec<FocusHandle>,
     focus: FocusHandle,
@@ -153,9 +155,11 @@ impl ModerationCenter {
             );
         }
         let seen = queues.read(cx).changes(session);
+        let act = ActForm::new(window, cx);
         let stops = |n| (0..n).map(|_| cx.focus_handle().tab_stop(true)).collect();
         let focus = cx.focus_handle();
         Self {
+            act,
             outcome_focus: stops(3),
             decision_focus: stops(2),
             keys: RowFocus::within(focus.clone()),
@@ -283,11 +287,10 @@ impl ModerationCenter {
             .gap(t.space.s2)
             .border_b_1()
             .border_color(t.colors.border)
-            .child(icon(IconName::Shield).text_color(t.colors.text_muted))
             .child(
                 div()
                     .flex_1()
-                    .text_size(t.text.md)
+                    .text_size(t.text.lg)
                     .font_weight(FontWeight::BOLD)
                     .text_color(t.colors.header_primary)
                     .child(Text::new(Key::ModTitle).resolve()),
@@ -308,30 +311,14 @@ impl ModerationCenter {
             (Tab::Reports, "mod-tab-reports", Key::ModReports),
             (Tab::Appeals, "mod-tab-appeals", Key::ModAppeals),
         ];
-        div()
+        let look = TabLook::Queue;
+        look.strip(cx)
             .flex_none()
             .px(t.space.s3)
-            .flex()
-            .gap(t.space.s1)
-            .border_b_1()
-            .border_color(t.colors.border)
             .children(tabs.map(|(tab, id, label)| {
-                let on = self.tab == tab;
                 let run = Self::on_use(cx, move |this, window, cx| this.show_tab(tab, window, cx));
-                div()
-                    .debug_selector(move || id.into())
-                    .py(t.space.s1)
-                    .border_b_2()
-                    .border_color(if on {
-                        t.colors.accent
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .child(
-                        Button::new(id, ButtonKind::Ghost, Text::new(label))
-                            .small()
-                            .on_click(move |window, cx| run(window, cx)),
-                    )
+                look.tab(id, Text::new(label), self.tab == tab, cx)
+                    .on_click(move |_, window, cx| run(window, cx))
             }))
             .into_any_element()
     }

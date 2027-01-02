@@ -364,6 +364,8 @@ impl ViewModels {
                 }
                 cx.notify();
             });
+            // A channel list can turn the channel on screen into a forum.
+            self.refresh_chat_shown(cx);
         }
         if changed.members {
             self.shown_members.update(cx, |m, cx| {

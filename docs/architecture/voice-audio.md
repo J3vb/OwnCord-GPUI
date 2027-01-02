@@ -33,14 +33,15 @@
   and the app's own sounds played on their streams (`audio/beside.rs`),
   then the frame goes
   through the APM, RNNoise, the input volume (a ramp over one frame) and
-  the gate. RNNoise always runs while a gate does, because the gate wants
-  its speech probability; its output is used only with the enhanced
-  suppression on. The gate opens on 3 voiced frames, closes after 50 quiet
-  ones and lets the first half second through; the voice runs 5 frames
-  behind it, or what the user set for the enhanced suppression (D-641), so the
-  attack does not clip a word. After a pause 10 frames longer than that
-  in an open gate it catches up and goes on without that delay, which
-  comes back when the gate closes (`audio/lookahead.rs`). A closed gate sends
+  the gate. RNNoise runs only with the enhanced suppression on. While a gate
+  runs, the speech models of `owncord-speech` judge every 32 ms of the sound
+  from before RNNoise (D-710). The gate starts closed, opens on two verdicts
+  in a row that hear a voice, and closes after 13 that do not; the voice runs
+  10 frames behind it, or what the user set for the enhanced suppression
+  (D-641), so the attack does not clip a word. After a pause 10 frames
+  longer than that in an open gate it catches up and goes on without that
+  delay, which comes back when the gate closes (`audio/lookahead.rs`); behind
+  a buffer of about 290 ms or more the gate closes first. A closed gate sends
   digital silence. Automatic sensitivity places the threshold between the
   learned noise floor and the voice; the last value survives a device
   change, a mute and the next call. A manual sensitivity of 100 runs no

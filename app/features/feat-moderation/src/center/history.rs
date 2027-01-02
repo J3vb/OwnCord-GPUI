@@ -1,7 +1,9 @@
 //! The history of the open report: its steps and the actions taken.
 
-use gpui::InteractiveElement as _;
-use gpui::{AnyElement, App, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui::{
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
+};
 use owncord_client::moderation::{ActionRow, ReportDetail, ReportEvent, ReportStep};
 use owncord_ui::components::body_text;
 use owncord_ui::moderation_words::{kind_key, outcome_key, reason_key};
@@ -9,7 +11,7 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::parse_server_time;
 
 use crate::center::ModerationCenter;
-use crate::parts::hint;
+use crate::parts::{hint, hint_key};
 
 impl ModerationCenter {
     pub(super) fn history(&self, r: &ReportDetail, cx: &App) -> AnyElement {
@@ -29,6 +31,10 @@ impl ModerationCenter {
             .flex()
             .flex_col()
             .gap(t.space.s1)
+            .child(hint_key(Key::ModHistoryHint, cx))
+            .when(all.is_empty(), |d| {
+                d.child(hint_key(Key::ModHistoryNone, cx))
+            })
             .children(all.into_iter().map(|(_, line)| line))
             .into_any_element()
     }

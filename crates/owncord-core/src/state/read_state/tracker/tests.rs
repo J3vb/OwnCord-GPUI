@@ -783,3 +783,122 @@ fn what_the_socket_says_late_does_not_undo_what_a_read_found() {
     t.read_state(&told(12, 1));
     assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(13)));
 }
+
+/// Edge case: the read overtakes counters that count an older message only.
+/// The next ones, with nothing unread, are from before the new message too.
+#[test]
+fn counters_with_something_unread_may_be_from_before_what_a_read_found() {
+    let told = |last_read, unread_count| ReadState {
+        channel_id: c(1),
+        last_read_message_id: last_read,
+        unread_count,
+        mention_count: 0,
+    };
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 4, 4)]);
+    t.set_panes(panes(Some(1), false));
+    found(&mut t, 1, &[4, 5], &[]);
+    // Message 4 was marked unread, and read again on another device.
+    t.read_state(&told(3, 1));
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(5)));
+    t.read_state(&told(4, 0));
+    assert_eq!(row(&t, 1).unread, 1);
+    assert!((t.message(&message(5, 1, 2, json!({})), Some(me()), false)).is_none());
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(5)));
+    // Counters that may count it do not count it twice.
+    found(&mut t, 1, &[5, 6], &[]);
+    t.read_state(&told(4, 2));
+    assert!((t.message(&message(6, 1, 2, json!({})), Some(me()), false)).is_none());
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (2, mid(6)));
+}
+
+/// Edge case: the read of a channel finds an own message of another device
+/// and newer ones, and the counters from before it come late.
+#[test]
+fn what_comes_after_an_own_message_counts_from_there() {
+    let told = |last_read, unread_count| ReadState {
+        channel_id: c(1),
+        last_read_message_id: last_read,
+        unread_count,
+        mention_count: 0,
+    };
+    let chat = |t: &mut ReadTracker, id, user| {
+        t.message(&message(id, 1, user, json!({})), Some(me()), false);
+        row(t, 1).unread
+    };
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    t.set_panes(panes(Some(1), false));
+    found(&mut t, 1, &[10, 11, 12, 13], &[11]);
+    t.read_state(&told(8, 2));
+    assert_eq!(
+        [(11, 1), (12, 2), (13, 2)].map(|(id, u)| chat(&mut t, id, u)),
+        [2; 3]
+    );
+
+    // The number does not go down as the messages it may count come in.
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 4, 4)]);
+    t.set_panes(panes(Some(1), false));
+    found(&mut t, 1, &[5, 6, 7], &[]);
+    t.read_state(&told(3, 1));
+    assert_eq!([5, 6, 7].map(|id| chat(&mut t, id, 2)), [3; 3]);
+}
+
+/// Edge case: a total of mentions, or a read that misses a message, comes
+/// before counters that are older than what an earlier read found.
+#[test]
+fn a_total_of_mentions_or_a_later_read_does_not_hide_what_a_read_found() {
+    let old = ReadState {
+        channel_id: c(1),
+        last_read_message_id: 4,
+        unread_count: 0,
+        mention_count: 0,
+    };
+    for reads in [false, true] {
+        let mut t = ReadTracker::new();
+        t.ready(&[channel(1, 1, 0, 3, 4)]);
+        t.set_panes(panes(Some(1), false));
+        if reads {
+            found(&mut t, 1, &[4, 5, 6], &[]);
+            t.missing(c(1), mid(6).unwrap());
+            found(&mut t, 1, &[4, 5], &[]);
+        } else {
+            found(&mut t, 1, &[4, 5], &[]);
+            t.mention_count(c(1), 1);
+        }
+        assert_eq!(row(&t, 1).unread, 2);
+        t.read_state(&old);
+        t.message(&message(5, 1, 2, json!({})), Some(me()), false);
+        assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(5)));
+    }
+}
+
+/// Edge case: the newest message the counters know is deleted, a read finds
+/// a mention that no frame tells of, and the server says its total.
+#[test]
+fn a_mention_that_only_a_read_shows_counts_once() {
+    let told = |unread_count| ReadState {
+        channel_id: c(1),
+        last_read_message_id: 3,
+        unread_count,
+        mention_count: 0,
+    };
+    let counts = |t: &ReadTracker| (row(t, 1).unread, row(t, 1).mentions);
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 1, 0, 3, 4)]);
+    t.gone(c(1), mid(4).unwrap());
+    t.read_state(&told(0));
+    found(&mut t, 1, &[3, 5], &[]);
+    t.mention_count(c(1), 1);
+    assert_eq!(counts(&t), (1, 1));
+
+    // Counters without a mention do not count the one that is replayed.
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 4, 4)]);
+    found(&mut t, 1, &[4, 5], &[]);
+    t.read_state(&told(1));
+    let replayed = message(5, 1, 2, json!({"mentions": [1]}));
+    t.message(&replayed, Some(me()), true);
+    assert_eq!(counts(&t), (1, 1));
+}

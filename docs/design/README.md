@@ -18,11 +18,11 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
 | UI-02 | Two-factor step | One field takes a code or a recovery code |
 | UI-03 | Certificate prompts | Grouped fingerprint, copy, optional paste-to-compare |
 | UI-04 | Icons | Lucide |
-| UI-05 | Fonts | Inter and JetBrains Mono, bundled |
+| UI-05 | Fonts | Segoe UI on Windows, bundled Inter and JetBrains Mono on Linux |
 | UI-06 | Times and dates | Follow the OS region, as the current client does |
 | UI-07 | Loading, empty, offline | Placeholder rows, welcome line, offline banner |
 | UI-08 | Server tabs | Shrink to icons, then a +N menu |
-| UI-09 | Search field | One field for jumping (Ctrl+K) and message search (Ctrl+F) |
+| UI-09 | Search and quick switcher | A button for message search (Ctrl+F), Ctrl+K in a box of its own |
 | UI-10 | Narrow windows | Member list overlay, then channels behind a menu button |
 | UI-11 | Voice panel | Three rows, as drawn in layout D |
 | UI-12 | DM tabs and Direct | The current client's tabs and popup |
@@ -54,6 +54,6 @@ time, so the current client is also the reference for any state not drawn.
 | UI-29 | Pins | A pop-out over the member list (UI-80) |
 | UI-30 | Autocomplete | Wide list above the message box |
 | UI-31 | Threads | A column beside the member list (UI-80) |
-| UI-32 | Search results | Right panel, grouped by channel |
-| UI-33 | Search filters | Typed in the field with suggestions |
+| UI-32 | Search window | Over the chat, grouped by channel, one line a hit |
+| UI-33 | Search filters | Buttons and typing, with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |

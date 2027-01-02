@@ -159,7 +159,7 @@ fn an_invite_hides_its_server_while_streaming(cx: &mut TestAppContext) {
     assert_eq!(line(&mut r), "Join with an invite link");
 }
 
-/// Accept and Ignore go at once; Delete and Block ask first, and Cancel
+/// Accept and Decline go at once; Delete and Block ask first, and Cancel
 /// sends nothing. Each calls its own decision for its own request (the
 /// second row's, so a wrong row would show).
 #[gpui::test]
@@ -430,7 +430,9 @@ fn the_tab_says_where_its_list_stands(cx: &mut TestAppContext) {
     r.set_inbox(InboxState::Failed);
     assert_eq!(
         r.lines().0.as_deref(),
-        Some("Couldn't load message requests. They load again when you reconnect.")
+        Some(
+            "Message requests couldn't be loaded. Try again, or they load again when you reconnect."
+        )
     );
     assert!(!r.drawn("requests-empty"));
     r.click("requests-retry");
@@ -462,7 +464,7 @@ fn the_tab_says_where_its_list_stands(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_decision_says_what_it_did(cx: &mut TestAppContext) {
     let table = [
-        ("request-ignore-0", false, "Ignored sender2's request."),
+        ("request-ignore-0", false, "Declined sender2's request."),
         ("request-delete-0", true, "Deleted sender2's request."),
         (
             "request-block-0",

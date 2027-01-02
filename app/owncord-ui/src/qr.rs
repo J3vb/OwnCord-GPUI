@@ -132,7 +132,7 @@ pub fn covered(text: Key, side: Pixels, cx: &App) -> impl IntoElement + use<> {
 /// out.
 pub fn steps(key: Key, cx: &App) -> StyledText {
     let button = Text::new(Key::QrScanButton).resolve();
-    let text = Text::new(key).arg("button", button.clone()).resolve();
+    let text = Text::new(key).resolve();
     let named = text.find(&*button).map(|at| at..at + button.len());
     let style = HighlightStyle {
         color: Some(Theme::of(cx).colors.header_primary),

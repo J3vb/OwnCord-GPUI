@@ -6,11 +6,12 @@ use owncord_client::moderation::{
     QueueState,
 };
 use owncord_client::types::UserId;
+use owncord_ui::moderation_words::state_key;
 use owncord_ui::{Key, Text};
 
 use super::list::{Drafts, Line};
 use super::queue::Said;
-use super::words::{APPEAL_FILTERS, appeal_done, appeal_refused};
+use super::words::{APPEAL_FILTERS, appeal_count, appeal_done, appeal_refused};
 use super::{ModerationCenter, Tab};
 use crate::center::queue::{Load, Source};
 
@@ -94,10 +95,16 @@ pub fn standing(appeal: &AppealDetail, me: UserId) -> Standing {
 
 impl Drafts for Appeals {
     const FILTERS: &'static [(Self::Filter, Key)] = &APPEAL_FILTERS;
+    const LIST_LOADING: Key = Key::ModAppealsLoading;
     const LIST_FAILED: Key = Key::ModAppealsFailed;
-    const LIST_EMPTY: Key = Key::ModAppealsNone;
+    const INTRO: Key = Key::ModAppealIntro;
+    const DETAIL_LOADING: Key = Key::ModAppealLoading;
     const DETAIL_FAILED: Key = Key::ModAppealFailed;
-    const PICK: Key = Key::ModPickAppeal;
+    const OUTSIDE_LIST: Key = Key::ModOutsideAppeals;
+
+    fn count(filter: AppealFilter, count: usize) -> Text {
+        appeal_count(filter, count)
+    }
 
     fn line(center: &ModerationCenter, row: &Self::Row, cx: &App) -> Line {
         let names = center.names();
@@ -107,17 +114,19 @@ impl Drafts for Appeals {
             id: row.id.clone(),
             title: from.resolve(),
             who: None,
-            state: row.state,
-            time: names.time(&row.created_at.0, cx),
+            state: Text::new(state_key(row.state)).resolve(),
+            time: Text::new(Key::ModRowFiled)
+                .arg("date", names.time(&row.created_at.0, cx))
+                .resolve(),
         }
     }
 
-    fn say(said: &Said<Self>) -> Option<(Key, bool)> {
+    fn say(said: &Said<Self>) -> Option<(Text, bool)> {
         Some(match said {
-            Said::Done(write, ()) => (appeal_done(write), true),
-            Said::Refused(write, e) => (appeal_refused(write, *e), false),
-            Said::Gone => (Key::ModAppealGone, false),
-            Said::OwnCase => (Key::ModAppealOwn, false),
+            Said::Done(write, ()) => (appeal_done(write).into(), true),
+            Said::Refused(write, e) => (appeal_refused(write, *e).into(), false),
+            Said::Gone => (Key::ModAppealGone.into(), false),
+            Said::OwnCase => (Key::ModAppealOwn.into(), false),
         })
     }
 

@@ -13,6 +13,7 @@ mod common;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use feat_chat::ServerShell;
 use gpui::{
@@ -21,9 +22,11 @@ use gpui::{
     Window, div, point, px, size,
 };
 use owncord_app::process::metrics;
+use owncord_app::voice::notices::show;
+use owncord_app::window::main::opened;
 use owncord_app::window::shell::AppShell;
 use owncord_bridge::{RuntimeSlot, Tokio};
-use owncord_client::types::SessionId;
+use owncord_client::types::{CallStatus, ChannelId, Resumes, SessionId, VoiceNotice};
 use owncord_ui::{DestinationRegistry, Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{Navigator, RouteKind, ViewModels, fixtures};
 
@@ -147,11 +150,53 @@ fn the_settings_draw_without_the_screen_behind(cx: &mut TestAppContext) {
     let (frames, parts) = s.draws(|s| s.vcx.update(|_, cx| page.update(cx, |_, cx| cx.notify())));
     assert!(frames > 0);
     assert_eq!(parts, [0; 3], "a step in the settings");
-    let (toast, bar) = (s.at("toast").unwrap(), s.at("user-bar").unwrap());
-    assert!(toast.bottom() < bar.top(), "a toast stays above the bar");
+    let toast = s.at("toast").unwrap();
+    assert_eq!(toast.bottom(), px(720. - 16.), "at the foot of the window");
 
     s.models(|m, cx| fixtures::set_typing(m, session(), GENERAL, &[], cx));
     assert!(s.at("typing-dots").is_none(), "a change of its own");
     s.navigate(Navigator::close_settings);
     assert_eq!(s.at("message-row-38"), Some(place));
+}
+
+/// The picker of a lost share would open under the settings: they close
+/// first. While the call is lost once more the notice stays.
+#[gpui::test]
+fn share_again_waits_for_the_settings_and_for_the_call(cx: &mut TestAppContext) {
+    let mut s = Screen::open(cx);
+    let asked = Rc::new(std::cell::Cell::new(0));
+    let count = Rc::clone(&asked);
+    s.vcx.update(|w, cx| {
+        opened(Some(w.window_handle()), cx);
+        cx.on_action(move |_: &feat_voice_ui::ShareAgain, _| count.set(count.get() + 1));
+    });
+    s.models(|m, cx| {
+        fixtures::call(m, session(), Duration::ZERO, cx);
+        show(&VoiceNotice::ScreenShareLost, m, cx);
+    });
+    let press = |s: &mut Screen| {
+        let at = s.at("toast-action").unwrap().center();
+        s.vcx.simulate_click(at, gpui::Modifiers::none());
+        s.vcx.run_until_parked();
+    };
+    s.navigate(|n| n.open_settings(owncord_viewmodel::SettingsTab::Account));
+    press(&mut s);
+    assert_eq!(asked.get(), 0, "the settings are still there");
+    s.navigate(Navigator::close_settings);
+    assert_eq!(asked.get(), 1);
+
+    s.models(|m, cx| {
+        show(&VoiceNotice::ScreenShareLost, m, cx);
+        let status = CallStatus::Joining {
+            session: session(),
+            channel: ChannelId::new(fixtures::LOUNGE).unwrap(),
+            moved: false,
+            resumes: Resumes::default(),
+        };
+        m.update(cx, |m, cx| m.set_call_status(status, Instant::now(), cx));
+    });
+    press(&mut s);
+    assert_eq!(asked.get(), 1);
+    let said = s.vcx.update(|_, cx| owncord_ui::toast::shown(cx).len());
+    assert_eq!(said, 1, "for when the call is back");
 }

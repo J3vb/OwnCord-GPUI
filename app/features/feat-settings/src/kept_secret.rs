@@ -13,7 +13,7 @@ use gpui::{
 };
 use owncord_client::types::{ExposeSecret as _, SecretString};
 use owncord_ui::dialog::modal;
-use owncord_ui::fonts::MONO_FONT;
+use owncord_ui::fonts::mono_font;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, streamer};
 
 use crate::account::{AccountPage, Hold};
@@ -159,7 +159,7 @@ pub(crate) fn code_box(name: &'static str, value: &str, cx: &App) -> AnyElement 
         .py(px(8.))
         .rounded(t.radius.sm)
         .bg(t.colors.bg_active)
-        .font_family(MONO_FONT)
+        .font_family(mono_font())
         .text_size(t.text.sm)
         .text_color(t.colors.text_normal)
         .child(streamer::cover(
@@ -196,7 +196,7 @@ impl Render for KeptSecret {
             ),
         };
         let copy = if self.copied {
-            Key::AccountSecurityCopied
+            Key::AccountSecretCopied
         } else {
             copy
         };

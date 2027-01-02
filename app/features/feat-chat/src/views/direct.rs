@@ -25,16 +25,17 @@ use owncord_viewmodel::{Date, Navigator, OnScreen, ViewModels, now_unix};
 
 use super::call_panel::CallPanel;
 use super::conversation::PaneShared;
-use super::dm_bar::width_probe;
 use super::dm_data::{
-    ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, PANEL_H, chat_line, direct_width, tab_right, tabs_fit,
+    ChatLine, DIRECT_GAP, DIRECT_ICON_W, GAP, chat_line, direct_width, tab_right, tabs_fit,
 };
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
 use super::dm_waiting::WaitingNotice;
+use super::keys::pane_has_keyboard;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::{Names, TypingLine};
+use super::probes::width_probe;
 use super::rich::SeenNames;
 use super::shell::ServerShell;
 use super::upload_tray::UploadTray;
@@ -269,9 +270,10 @@ impl DirectDock {
     }
 
     /// The box a letter typed with the popup focused goes to.
-    pub(super) fn typing_box(&self, window: &Window) -> Option<Entity<MessageBox>> {
+    pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
         let writes = self.popup.is_some() && !self.posting.locked();
-        (self.popup_focus.is_focused(window) && writes).then(|| self.message_box.clone())
+        (pane_has_keyboard(&self.popup_focus, window, cx) && writes)
+            .then(|| self.message_box.clone())
     }
 
     /// The popup's composer (tests).
@@ -323,7 +325,7 @@ impl DirectDock {
     }
 
     /// What `channel`'s tab shows besides its title: the second line
-    /// ("typing…" or the last line) and the badge count (tests).
+    /// ("typing..." or the last line) and the badge count (tests).
     pub fn tab_text(&self, channel: ChannelId, cx: &App) -> Option<(String, u32)> {
         let session = self.models.read(cx).navigator.read(cx).session()?;
         let line = self.line(session, channel, now_unix(), cx)?;
@@ -657,8 +659,7 @@ impl Render for DirectDock {
         let button = session.map(|_| self.direct_button((direct_w, small), number, ringing, cx));
         let panel = session.filter(|_| direct_open).map(|session| {
             // A low or zoomed window has less room than the panel's height.
-            let height = self.popup_room(0., window, cx).h.min(PANEL_H);
-            let place = (bottom, px(height));
+            let place = (bottom, px(self.popup_room(0., window, cx).h));
             self.panel(session, now, waiting, place, window, cx)
         });
         if let Some(right) = popup_right {

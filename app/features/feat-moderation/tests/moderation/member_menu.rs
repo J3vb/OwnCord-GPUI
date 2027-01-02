@@ -3,13 +3,13 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use feat_moderation::{MemberActions, member_items, role_items};
+use feat_moderation::{MemberActions, member_items, report_member, role_items};
 use gpui::{App, AppContext as _, Entity, TestAppContext};
 use owncord_client::types::{
     DeltaGroup, DeltaKind, MemberRow, MemberTimeout, PresenceRow, Rev, RoleId, RoleRow, UserId,
     UserStatus,
 };
-use owncord_ui::OverlayHost;
+use owncord_ui::{MenuItem, OverlayHost};
 use owncord_viewmodel::{Right, ViewModels, fixtures};
 
 use super::common::members::FakeMembers;
@@ -89,7 +89,11 @@ fn labels(rights: &[Right], timed_out: bool, user: i64, cx: &mut TestAppContext)
         let m = models(rights, timed_out, cx);
         let who = (session(1), UserId::new(user).unwrap());
         let items = member_items(m.read(cx), &actions, &overlay, who, cx);
-        items.iter().map(|i| i.label().to_owned()).collect()
+        let shown = |i: &MenuItem| {
+            let line = i.is_separator().then(|| "-".to_owned());
+            line.unwrap_or_else(|| i.label().to_owned())
+        };
+        items.iter().map(shown).collect()
     })
 }
 
@@ -105,23 +109,20 @@ fn each_right_adds_its_own_entries(cx: &mut TestAppContext) {
     let nothing: [&str; 0] = [];
     assert_eq!(labels(&ALL, false, ME, cx), nothing, "not about oneself");
     assert_eq!(labels(&ALL, false, 99, cx), nothing, "nor a stranger");
-    assert_eq!(labels(&[], false, 2, cx), ["Report"]);
+    assert_eq!(labels(&[], false, 2, cx), nothing);
     assert_eq!(
         labels(&ALL, false, 2, cx),
         [
-            "Report",
-            "Change nickname",
+            "Change Nickname",
             "Warn",
-            "Time out",
-            "Sign out everywhere",
+            "Timeout",
+            "-",
+            "Force Logout",
             "Ban"
         ]
     );
     let few = [Right::MODERATE_MEMBERS];
-    assert_eq!(
-        labels(&few, true, 2, cx),
-        ["Report", "Warn", "End the timeout"]
-    );
+    assert_eq!(labels(&few, true, 2, cx), ["Warn", "Remove Timeout"]);
 }
 
 /// Edge case: the right alone is not enough against an equal or somebody
@@ -129,7 +130,22 @@ fn each_right_adds_its_own_entries(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_is_offered_against_an_equal(cx: &mut TestAppContext) {
     for user in [3, 4] {
-        assert_eq!(labels(&ALL, false, user, cx), ["Report"]);
+        assert_eq!(labels(&ALL, false, user, cx), [] as [&str; 0]);
+    }
+}
+
+/// Anybody but oneself can be reported, whatever their rank.
+#[gpui::test]
+fn a_report_opens_its_window(cx: &mut TestAppContext) {
+    init(cx);
+    let actions: Rc<dyn MemberActions> = Rc::new(One::<FakeMembers>(Some(Arc::default())));
+    let (overlay, m) = cx.update(|cx| (cx.new(OverlayHost::new), models(&[], false, cx)));
+    let window = cx.add_empty_window();
+    for (user, open) in [(ME, 0), (3, 1)] {
+        let who = (session(1), UserId::new(user).unwrap());
+        window.update(|window, cx| report_member(&m, &actions, &overlay, who, window, cx));
+        window.run_until_parked();
+        assert_eq!(overlay.read_with(window, |o, _| o.depth()), open, "{user}");
     }
 }
 
@@ -153,17 +169,14 @@ fn only_roles_below_the_viewers_own_can_change(cx: &mut TestAppContext) {
     assert!(of(&[Right::MANAGE_ROLES], 3, cx).is_empty(), "an equal");
     let items = of(&[Right::MANAGE_ROLES], 2, cx);
     let shown: Vec<_> = (items.iter())
-        .map(|i| (i.label().to_owned(), i.is_checked()))
+        .map(|(_, held, i)| (i.label().to_owned(), *held))
         .collect();
     assert_eq!(
         shown,
-        [
-            ("Helper".to_owned(), Some(true)),
-            ("Member".to_owned(), Some(true))
-        ]
+        [("Helper".to_owned(), true), ("Member".to_owned(), true)]
     );
     let window = cx.add_empty_window();
-    window.update(|window, cx| items[0].activate(window, cx));
+    window.update(|window, cx| items[0].2.activate(window, cx));
     window.run_until_parked();
     assert_eq!(api.calls(), ["role 2 2 false"]);
 }
@@ -181,7 +194,7 @@ fn a_role_with_more_rights_is_not_offered(cx: &mut TestAppContext) {
             let items = role_items(m.read(cx), &actions, who, cx);
             items
                 .iter()
-                .map(|i| i.label().to_owned())
+                .map(|(_, _, i)| i.label().to_owned())
                 .collect::<Vec<_>>()
         })
     };

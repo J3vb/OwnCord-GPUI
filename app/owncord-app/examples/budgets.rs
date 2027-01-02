@@ -47,7 +47,7 @@ const ROWS: u64 = 10_000;
 /// How many messages the client keeps of a channel that is read at its end.
 const LIVE_ROWS: u64 = 500;
 /// A real screenshot of the app.
-const PICTURE: &[u8] = include_bytes!("../../../docs/design/110-edit-channel.png");
+const PICTURE: &[u8] = include_bytes!("budgets-picture.png");
 const PICTURE_SIZE: (u32, u32) = (3880, 1904);
 
 /// Every picture is [`PICTURE`]; counts the different ones asked for.

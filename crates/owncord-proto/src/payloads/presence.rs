@@ -285,6 +285,44 @@ impl fmt::Debug for SharedGame {
     }
 }
 
+/// `listening_update` (client to server): the song the viewer listens to;
+/// `null` clears it. Setting one is allowed once every 10 s, apart from the
+/// game's (protocol.md "listening_update").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ListeningUpdate {
+    /// The song, or none.
+    pub listening: Option<SharedSong>,
+}
+
+/// The song in a [`ListeningUpdate`]. Content-bearing: `Debug` prints sizes.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct SharedSong {
+    /// Its title, 1 to 128 characters.
+    pub title: String,
+    /// Who made it, at most 128 characters; may be empty.
+    pub artist: String,
+    /// The app that plays it, 1 to 64 characters.
+    pub player: String,
+    /// Now less the position, Unix ms; the server keeps it within the last 24
+    /// hours.
+    pub started_at: i64,
+    /// Its length, 0 when unknown.
+    pub duration_ms: i64,
+}
+
+impl ClientPayload for ListeningUpdate {
+    const TYPE: ClientMsgType = ClientMsgType::ListeningUpdate;
+}
+
+impl fmt::Debug for SharedSong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedSong")
+            .field("title_len", &self.title.len())
+            .field("started_at", &self.started_at)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +344,32 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&clear).unwrap(),
             serde_json::json!({"activity": null})
+        );
+    }
+
+    #[test]
+    fn listening_update_carries_every_field_or_says_null() {
+        let song = ListeningUpdate {
+            listening: Some(SharedSong {
+                title: "Song".into(),
+                artist: String::new(),
+                player: "Spotify".into(),
+                started_at: 7,
+                duration_ms: 0,
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(&song).unwrap(),
+            serde_json::json!({"listening": {
+                "title": "Song", "artist": "", "player": "Spotify",
+                "started_at": 7, "duration_ms": 0
+            }})
+        );
+        assert!(!format!("{song:?}").contains("Spotify"));
+        let clear = ListeningUpdate { listening: None };
+        assert_eq!(
+            serde_json::to_value(&clear).unwrap(),
+            serde_json::json!({"listening": null})
         );
     }
 

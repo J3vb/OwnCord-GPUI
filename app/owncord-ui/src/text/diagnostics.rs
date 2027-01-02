@@ -4,10 +4,11 @@ keys! {
     /// The connection test's heading.
     DiagTitle = "Connection test";
     /// What the test does.
-    DiagIntro =
-        "Checks this client's connection. To check incoming voice, join a call with someone speaking before you start. The test does not join a call or send microphone audio.";
+    DiagIntro = "Checks this client's connection. To check incoming voice or video, join a call with someone speaking or sharing video before starting. The test does not join a call or send microphone audio.";
+    /// Before the first test.
+    DiagReady = "Ready to test.";
     /// The tick box for the microphone step.
-    DiagMicrophone = "Include a brief microphone check";
+    DiagMicrophone = "Include a brief microphone permission check";
     /// Starts the test.
     DiagStart = "Start connection test";
     /// Starts it again.
@@ -19,9 +20,9 @@ keys! {
     /// The user stopped it.
     DiagCancelled = "Test cancelled.";
     /// It ended before its last step.
-    DiagUnfinished = "Couldn't finish the test. Try again.";
+    DiagUnfinished = "The test could not finish. Try again.";
     /// The server changed while it ran.
-    DiagServerChanged = "You changed to another server. Run a new test for this one.";
+    DiagServerChanged = "The signed-in session changed. Run a new test for the current server.";
     /// No step failed.
     DiagAllWell = "Test complete. Everything tested is working.";
     /// One step failed.
@@ -37,7 +38,7 @@ keys! {
     /// How many had nothing to test.
     DiagCountNotTested = "{count} not tested";
     /// One step in words.
-    DiagStepLine = "{step}: {status}. {detail}";
+    DiagStepLine = "{step}: {status}";
     /// A step works.
     DiagPassed = "Passed";
     /// A step runs.
@@ -49,8 +50,7 @@ keys! {
     /// Unfolds the test's limits.
     DiagLimits = "What this test does not check";
     /// The test's limits.
-    DiagLimitsText =
-        "Results describe this PC and this moment. The incoming voice check does not verify your speakers, what others hear from you or anyone's encryption identity. Other networks may behave differently.";
+    DiagLimitsText = "Results describe this device and this moment. Incoming media checks do not verify speaker output, outgoing delivery or anyone's encryption identity. Other networks may behave differently.";
     /// The first step.
     DiagStepServer = "Server";
     /// The second.
@@ -77,68 +77,55 @@ keys! {
     DiagServerTimeout =
         "The server did not respond in time. Check your connection and server address, then retry.";
     /// The server could not be reached.
-    DiagServerRefused =
-        "Couldn't reach the server through the normal certificate-checked connection. Check the server address and any certificate prompt, then run the test again.";
+    DiagServerRefused = "The server could not be reached through the normal certificate-checked connection. Check the server address and any certificate prompt, then retry.";
     /// The sign-in works.
     DiagSignInAccepted = "The server accepted a fresh request for your signed-in account.";
     /// It does not.
-    DiagSignInRefused =
-        "Couldn't ask the server for your account. Reconnect or sign in again, then run the test again.";
+    DiagSignInRefused = "The account request failed. Reconnect or sign in again, then retry.";
     /// Nobody is signed in.
-    DiagSignInFirst = "Sign in, then run this test again.";
+    DiagSignInFirst = "Sign in to test access to your account.";
     /// The live connection answered.
-    DiagMessagesAnswered = "A fresh reply arrived on your live message connection.";
+    DiagMessagesAnswered = "A fresh heartbeat response arrived on your authenticated message connection.";
     /// It did not.
-    DiagMessagesSilent =
-        "No reply arrived on the live message connection. Wait until it reconnects, or check whether your network allows WebSocket connections.";
+    DiagMessagesSilent = "No live heartbeat response arrived. Wait for reconnection or check whether your network allows WebSocket connections.";
     /// The microphone works.
-    DiagMicrophoneHeard =
-        "Your microphone opened and reported audio. Nothing was recorded or sent.";
+    DiagMicrophoneHeard = "Your microphone opened and reported audio. The test capture has stopped; nothing was recorded or sent.";
     /// The default one works.
-    DiagMicrophoneDefaultHeard =
-        "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio. Nothing was recorded or sent.";
+    DiagMicrophoneDefaultHeard = "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio; nothing was recorded or sent.";
     /// It sent nothing.
-    DiagMicrophoneSilent =
-        "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Settings > Voice & video.";
+    DiagMicrophoneSilent = "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Voice & video settings.";
     /// There is no microphone.
     DiagMicrophoneMissing = "No input device was found. Plug one in and run the test again.";
     /// It did not open.
-    DiagMicrophoneFailed =
-        "Couldn't open the microphone. Allow it in your system's privacy settings, check Settings > Voice & video and reconnect your device.";
+    DiagMicrophoneFailed = "The selected microphone could not open. Check Voice & video settings and reconnect your device.";
     /// It took too long.
     DiagMicrophoneTimeout = "The microphone did not open in time. Reconnect it, then retry.";
     /// A call uses it.
-    DiagMicrophoneInCall =
-        "You are in a call that already uses your microphone, so it was not opened again.";
+    DiagMicrophoneInCall = "You are in a call, so its capture already holds your microphone and it was not opened again. The level bar in Voice & video settings shows it live.";
     /// The user left it out.
-    DiagMicrophoneSkipped = "The microphone check was not selected.";
+    DiagMicrophoneSkipped = "Microphone check was not selected.";
     /// The call is connected.
-    DiagVoiceConnected = "Your current call is connected.";
+    DiagVoiceConnected = "Your current call has an open voice signaling connection.";
     /// It is not.
-    DiagVoiceDisconnected =
-        "Your current call is not connected. Wait until it recovers, or leave and join the channel again.";
+    DiagVoiceDisconnected = "The current voice signaling connection is not open. Wait for voice recovery or leave and rejoin the channel.";
     /// The user is in no call.
     DiagVoiceNoCall = "Join a voice channel yourself, then run this test again.";
     /// Sound arrived, and no video.
-    DiagMediaHeard =
-        "Sound from the call arrived during this check, video did not. That is right while you watch no camera or screen. This does not test your speakers, what you send, or the other person's identity.";
-    /// Video arrived, and no sound.
-    DiagMediaSeen =
-        "Video from the call arrived during this check, sound did not. Ask someone in it to speak and retry. If they already are, check voice permissions and your network.";
-    /// Both arrived.
-    DiagMediaHeardAndSeen =
-        "Sound and video from the call arrived during this check. This does not test your speakers, what you send, or the other person's identity.";
+    DiagMediaPassed = "Incoming {kinds} decoded during this check. This does not test your speakers, outgoing media, or the other person's identity.";
+    /// Their sound.
+    DiagKindAudio = "audio";
+    /// Their picture.
+    DiagKindVideo = "video";
+    /// Both.
+    DiagKindBoth = "audio and video";
     /// None arrived.
-    DiagMediaQuiet =
-        "No sound or video arrived from the call. Ask someone in it to speak and retry. If they already are, check voice permissions, encryption warnings and your network.";
+    DiagMediaQuiet = "No advancing decoded media was observed. Ask someone to speak or share video and retry. If they are already sending, check voice permissions, encryption warnings and the media network path.";
     /// The call changed meanwhile.
     DiagMediaCallChanged = "The call changed during the check. Run it again in your current call.";
     /// The user is in no call.
-    DiagMediaNoCall =
-        "Join a call with another person speaking to test incoming sound and video.";
+    DiagMediaNoCall = "Join a call with another person speaking or sharing video to test incoming media.";
     /// The call has to connect first.
-    DiagMediaNoVoice =
-        "The voice connection has to work before incoming sound and video can be checked.";
+    DiagMediaNoVoice = "Restore the voice connection before checking incoming media.";
     /// The heading over what to send when asking for help.
     HelpTitle = "Get help";
     /// Copies a report about the app.
@@ -146,18 +133,17 @@ keys! {
     /// Shows the log files.
     HelpFolder = "Open log folder";
     /// What the buttons do.
-    HelpNote =
-        "Nothing is sent anywhere. Save the report and share it yourself. Read it first: a log line can name your server.";
+    HelpNote = "Nothing is sent anywhere. Save the report and share it yourself. Read it first: a log line can name your server.";
     /// It could not be shown.
-    HelpFolderFailed = "Couldn't open the log folder. Use Save report instead.";
+    HelpFolderFailed = "Could not open the log folder. Use Export support bundle instead.";
     /// Saves the report in a file.
-    HelpSave = "Save report";
+    HelpSave = "Export support bundle";
     /// The report is being made.
     HelpSaving = "Saving…";
     /// The report is on the disk.
-    HelpSaved = "Report saved. Share it only with someone who helps you.";
+    HelpSaved = "Support bundle saved.";
     /// It is not.
-    HelpSaveFailed = "Couldn't save the report. Try another folder.";
+    HelpSaveFailed = "Export failed. Try another folder.";
     /// The last run crashed.
     LastRunCrashed = "OwnCord closed unexpectedly";
     /// The last run was ended while its window hung.
@@ -176,8 +162,7 @@ keys! {
     /// The event log's switch.
     EventLogLabel = "Keep a diagnostic event log";
     /// What the event log holds.
-    EventLogDesc =
-        "Records what calls, devices and the server connection did, without names, messages or addresses. It stays on this PC and is part of Copy diagnostics. Turning it off deletes it.";
+    EventLogDesc = "Records what calls, devices and the server connection did, without names, messages or addresses. It stays on this device and goes into the support bundle. Turning it off deletes it.";
     /// The heading over the folded parts.
     LogsTechnical = "Technical details";
     /// Unfolds the log's lines.
@@ -207,7 +192,7 @@ keys! {
     /// Errors.
     LogsError = "Errors";
     /// The least serious level the log takes.
-    LogsLevel = "Record from";
+    LogsLevel = "Min level:";
     /// Copies the listed lines.
     LogsCopyAll = "Copy all";
     /// Empties the list.
