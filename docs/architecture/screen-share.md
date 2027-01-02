@@ -17,8 +17,8 @@ estimate and the media server.
 ```
 
 - **Fast lane:** pictures stay on the graphics card until they are H.264. Used
-  when the card can encode, everybody in the call shows H.264 and the backup
-  copy is off (its default).
+  when the card can encode, everybody in the call shows H.264, and the backup
+  copy and the test modes are off (their default).
 - **General lane:** the same scaled pictures are read back and go through
   libwebrtc's software encoders, as the camera does. Used in every other case.
 
@@ -200,6 +200,9 @@ Quality levels, their rates and sizes are the current client's
 stands for its number of pixels (D-295): at 1080p an ultrawide 5120x1440 screen
 goes out as 2714x762, and an upright 1080x1920 one as it is. H.264 encoders stop
 at about 4096 pixels wide, so at full size that ultrawide goes out as 3840x1080.
+
+The test modes (D-721) reach libwebrtc's own encoders: whether the track is a
+screen cast, and what gives way. So a share with one takes the general lane.
 
 ## 6. When something fails
 

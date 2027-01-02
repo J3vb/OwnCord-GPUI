@@ -3,6 +3,7 @@
 //! may do what are core's (`affordances`); the server decides again.
 
 mod act;
+mod send_edit;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -264,7 +265,7 @@ impl ServerShell {
     pub(super) fn shown(&self, channel: ChannelId, cx: &App) -> Option<Shown> {
         if let Some(open) = self.open.as_ref().filter(|o| o.channel == channel) {
             return Some(Shown {
-                message_box: self.message_box.clone(),
+                message_box: self.input.message_box.clone(),
                 list: open.list.clone(),
             });
         }
@@ -274,7 +275,7 @@ impl ServerShell {
     /// Every message box.
     fn boxes(&self, cx: &App) -> [Entity<MessageBox>; 3] {
         [
-            self.message_box.clone(),
+            self.input.message_box.clone(),
             self.thread_panel.read(cx).message_box().clone(),
             self.dock.read(cx).message_box().clone(),
         ]
@@ -299,12 +300,12 @@ impl ServerShell {
 
     /// The reply being written in the main message box, if any.
     pub fn replying(&self, cx: &App) -> Option<Replying> {
-        self.message_box.read(cx).replying().cloned()
+        self.input.message_box.read(cx).replying().cloned()
     }
 
     /// The main pane's message box (its list and reply).
     pub fn message_box(&self) -> &Entity<MessageBox> {
-        &self.message_box
+        &self.input.message_box
     }
 
     /// Whether the reply being written is to `row`.
@@ -566,96 +567,6 @@ impl ServerShell {
         } else if text != row.content.trim() {
             self.send_edit(row, message, text, window, cx);
         }
-    }
-
-    /// Sends an edit. When the server does not take it, the field opens
-    /// again with the text, unless the reader has moved on (another
-    /// channel, another edit, the message is gone).
-    fn send_edit(
-        &mut self,
-        row: Arc<MessageRow>,
-        message: MessageId,
-        content: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(session) = self.session(cx) else {
-            return;
-        };
-        self.edits_sent = self.edits_sent.wrapping_add(1);
-        let this_edit = Some((self.edits_sent, row.channel));
-        self.sent_edit = this_edit;
-        let answer = self.chat.message_action(
-            session,
-            row.channel,
-            message,
-            MessageAction::Edit {
-                content: content.clone(),
-            },
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            let unconfirmed = match answer.await {
-                Some(ActionOutcome::Unconfirmed) => true,
-                Some(ActionOutcome::Refused(_) | ActionOutcome::NotSent) => false,
-                _ => return,
-            };
-            let done = this.update_in(cx, |s, window, cx| {
-                let shown = s
-                    .shown(row.channel, cx)
-                    .filter(|_| s.session(cx) == Some(session))
-                    .filter(|p| {
-                        let window = p.list.read(cx).window();
-                        window.read(cx).row_by_id(message).is_some()
-                    });
-                // An unconfirmed edit may have arrived all the same.
-                let arrived = shown.as_ref().is_some_and(|p| {
-                    let window = p.list.read(cx).window().read(cx);
-                    window
-                        .row_by_id(message)
-                        .is_some_and(|r| *r.row.content == content)
-                });
-                if unconfirmed && arrived {
-                    return;
-                }
-                let Some(shown) = shown.filter(|_| s.sent_edit == this_edit) else {
-                    // The reader moved on: the field stays closed.
-                    if s.session(cx) == Some(session) {
-                        let base = row.content.to_string();
-                        let drafts = s.models.read(cx).drafts.clone();
-                        drafts.update(cx, |d, _| d.keep_edit(session, message, base, content));
-                        let key = if unconfirmed {
-                            Key::ToastEditUnconfirmed
-                        } else {
-                            Key::ToastEditFailed
-                        };
-                        Toast::new(ToastKind::Error, Text::new(key)).show(cx);
-                    }
-                    return;
-                };
-                // Text being written keeps the focus, and so do the settings.
-                let composer = shown.message_box.read(cx).composer.clone();
-                let writing = !composer.value(cx).is_empty();
-                let settings = s.under_settings(cx).then(|| window.focused(cx)).flatten();
-                s.open_edit(&row, &content, window, cx);
-                if let Some(e) = s.editing.as_mut() {
-                    e.error = Some(Text::new(if unconfirmed {
-                        Key::EditUnconfirmed
-                    } else {
-                        Key::EditFailed
-                    }));
-                }
-                if let Some(focus) = settings {
-                    window.focus(&focus, cx);
-                } else if writing {
-                    (shown.message_box).update(cx, |b, cx| b.focus_box(window, cx));
-                }
-                s.remeasure_edited(cx);
-                cx.notify();
-            });
-            drop(done);
-        })
-        .detach();
     }
 
     /// Drops the edit of a message in `channel`, which is no longer shown.

@@ -6,12 +6,10 @@
 //! server's key.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 
 /// Most servers with choices.
 pub const MAX_NOTIFY_SERVERS: usize = 256;
@@ -50,12 +48,9 @@ impl Document for NotifyChoicesFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl NotifyChoicesFile {
     /// Whether the file is within its caps.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         self.servers.len() <= MAX_NOTIFY_SERVERS
             && self.servers.iter().all(|(key, s)| {
                 !key.is_empty()
@@ -68,28 +63,19 @@ impl NotifyChoicesFile {
                         .all(|l| l.len() <= MAX_NOTIFY_FIELD_BYTES)
             })
     }
-
-    /// Loads the file, treating an out-of-bounds file as corrupt; a missing
-    /// file holds no choices.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     #[test]
     fn round_trips_and_an_oversized_file_is_corrupt() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("notifications.json");
-        let mut doc = NotifyChoicesFile::load(&file).unwrap();
+        let mut doc = DocFile::<NotifyChoicesFile>::load(&file).unwrap();
         assert!(doc.value.servers.is_empty());
         let entry = NotifyServerEntry {
             level: Some("mentions".into()),
@@ -98,13 +84,16 @@ mod tests {
         };
         doc.value.servers.insert("chat.example".into(), entry);
         doc.save().unwrap();
-        assert_eq!(NotifyChoicesFile::load(&file).unwrap().value, doc.value);
+        assert_eq!(
+            DocFile::<NotifyChoicesFile>::load(&file).unwrap().value,
+            doc.value
+        );
 
         let long = "k".repeat(MAX_NOTIFY_FIELD_BYTES + 1);
         doc.value.servers.insert(long, NotifyServerEntry::default());
         doc.save().unwrap();
         assert!(matches!(
-            NotifyChoicesFile::load(&file),
+            DocFile::<NotifyChoicesFile>::load(&file),
             Err(PersistError::Corrupt { .. })
         ));
     }

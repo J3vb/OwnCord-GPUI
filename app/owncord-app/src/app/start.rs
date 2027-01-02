@@ -246,10 +246,10 @@ pub(super) fn notices(
         models,
         cx,
     );
+    SignInNotice::start(models.clone(), Rc::clone(settings), cx);
     let mut notices = vec![
         call_card.into(),
         profiles.into(),
-        SignInNotice::start(models.clone(), Rc::clone(settings), cx).into(),
         Shortcuts::start(models, Rc::clone(settings), cx).into(),
         WhatsNew::start(
             env!("CARGO_PKG_VERSION"),

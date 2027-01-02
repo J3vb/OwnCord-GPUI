@@ -8,7 +8,9 @@
 //! one-time import from the current client maps onto. Never reuse a key for
 //! a different meaning; add a new key (and a migration if old values move).
 
+mod app;
 mod keys;
+mod logs;
 mod shared;
 mod unlisted;
 
@@ -452,6 +454,8 @@ pub const UPDATE_NOTICE: &str = "app.update_notice";
 pub const SEEN_VERSION: &str = "app.seen_version";
 /// `app.feedback`: whether the card that asks for feedback is due.
 pub const FEEDBACK: &str = "app.feedback";
+/// Whether the sign-in page shows the public servers.
+pub const SERVER_DISCOVERY: &str = "app.server_discovery";
 /// Whether menus offer to copy ids.
 pub const DEVELOPER_MODE: &str = "app.developer_mode";
 /// `app.streamer_mode`: the user switched streamer mode on.
@@ -478,6 +482,9 @@ pub const LOG_MIN_LEVEL: &str = "logs.min_level";
 pub const LOG_SHOW: &str = "logs.show";
 /// `logs.events`: keep the diagnostic event log.
 pub const EVENT_LOG: &str = "logs.events";
+/// `logs.share_test`: a test mode for the next shared screen; `legacy` is
+/// none.
+pub const SHARE_TEST: &str = "logs.share_test";
 
 /// The widths of the chat beside a call.
 const CHAT_WIDTHS: SettingKind = SettingKind::Int {
@@ -535,7 +542,7 @@ fn device(key: &'static str, keywords: &'static [&'static str]) -> SettingDef {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{App, Appearance, Logs, Notifications, TextImages, Voice};
+    use SettingGroup::{Appearance, Notifications, TextImages, Voice};
     use SettingKind::{Bool, Choice, Color, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -1013,79 +1020,11 @@ pub fn all() -> &'static [SettingDef] {
                 &["voice", "call", "share", "screen", "viewers"],
             ),
             sound(SOUND_CONNECTION, true, &["voice", "call"]),
-            def(
-                LOG_MIN_LEVEL,
-                Logs,
-                Choice(&["debug", "info", "warn", "error"]),
-                text("info"),
-                &["debug", "verbose", "troubleshoot"],
-            ),
-            def(
-                LOG_SHOW,
-                Logs,
-                Choice(&["all", "info", "warn", "error"]),
-                text("all"),
-                &["filter", "errors", "warnings"],
-            ),
-            def(
-                EVENT_LOG,
-                Logs,
-                Bool,
-                SettingValue::Bool(true),
-                &["diagnostics", "record", "history"],
-            ),
-            def(
-                CLOSE_TO_TRAY,
-                App,
-                Bool,
-                SettingValue::Bool(true),
-                &["minimize", "quit", "background"],
-            ),
-            def(
-                START_MINIMIZED,
-                App,
-                Bool,
-                SettingValue::Bool(false),
-                &["hidden", "startup", "login", "background"],
-            ),
-            def(
-                UPDATE_CHECKS,
-                App,
-                Bool,
-                SettingValue::Bool(true),
-                &["update", "upgrade", "version", "github"],
-            ),
-            def(
-                DEVELOPER_MODE,
-                App,
-                Bool,
-                SettingValue::Bool(false),
-                &["copy id", "debug"],
-            ),
-            def(
-                STREAMER_MODE,
-                App,
-                Bool,
-                SettingValue::Bool(false),
-                &["stream", "hide", "privacy", "address"],
-            ),
-            def(
-                STREAMER_ON_SHARE,
-                App,
-                Bool,
-                SettingValue::Bool(true),
-                &["stream", "screen share", "automatic"],
-            ),
-            def(
-                STREAMER_ON_OBS,
-                App,
-                Bool,
-                SettingValue::Bool(true),
-                &["stream", "streamlabs", "xsplit", "record", "automatic"],
-            ),
         ];
+        all.extend(app::app());
         all.extend(keys::keys());
         all.extend(shared::shared());
+        all.extend(logs::logs());
         all.extend(unlisted::unlisted());
         all
     })

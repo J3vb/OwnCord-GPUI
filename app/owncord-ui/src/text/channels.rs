@@ -164,13 +164,13 @@ keys! {
     ThreadMessages = "{n} messages";
     /// Past the count a thread is told exactly: "{n}+ messages".
     ThreadMessagesCapped = "{n}+ messages";
-    /// A thread's last message, under a minute ago.
+    /// The last message of a thread or a post, under a minute ago.
     ThreadAgoNow = "just now";
-    /// A thread's last message: "{n} min ago".
+    /// The same: "{n} min ago".
     ThreadAgoMinutes = "{n} min ago";
-    /// A thread's last message: "{n} h ago".
+    /// The same: "{n} h ago".
     ThreadAgoHours = "{n} h ago";
-    /// A thread's last message: "{n} d ago".
+    /// The same: "{n} d ago".
     ThreadAgoDays = "{n} d ago";
     /// The thread composer's placeholder.
     ThreadPlaceholder = "Reply in thread";

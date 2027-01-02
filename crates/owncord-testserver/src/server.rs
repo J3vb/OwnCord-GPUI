@@ -30,6 +30,7 @@ mod device;
 mod dms;
 mod faults;
 mod forums;
+mod gate;
 mod groups;
 mod history;
 mod inject;
@@ -58,6 +59,7 @@ pub use uploads::UploadFault;
 
 use conn::serve;
 use dms::FakeDms;
+use gate::Gate;
 use wire::frame;
 
 /// Events kept for replay (the server's in-memory ring).
@@ -139,18 +141,12 @@ struct State {
     groups: BTreeMap<i64, groups::Group>,
     /// Summary-bearing group routes still to answer with a 204.
     group_204: u32,
-    /// Group route replies waiting on the hold.
-    group_waiting: u32,
     /// DM message requests by id.
     dm_requests: BTreeMap<i64, requests::Request>,
     /// The next request id.
     next_request: i64,
-    /// Inbox reads still to park on the hold.
-    request_hold: u32,
     /// How many of the next inbox reads fail.
     request_fail: u32,
-    /// Inbox reads parked on the hold now.
-    request_parked: u32,
     /// Inbox reads so far.
     request_reads: u32,
     /// Decision calls so far, as `action id`.
@@ -170,9 +166,6 @@ struct State {
     dm_privacy: DmPrivacy,
     /// The blocked user ids, in the order the server lists them.
     blocked: Vec<i64>,
-    /// How many block list reads to park, and how many are parked.
-    block_hold: u32,
-    block_parked: u32,
     /// The viewer's own notes, by the user they are about, and the HTTP
     /// statuses of the next note calls to refuse.
     notes: BTreeMap<i64, String>,
@@ -220,12 +213,10 @@ struct Inner {
     st: Mutex<State>,
     tasks: Mutex<JoinSet<()>>,
     changed: Notify,
-    /// `true` while group route replies are held.
-    gate: tokio::sync::watch::Sender<bool>,
-    /// `true` while inbox reads are held.
-    request_gate: tokio::sync::watch::Sender<bool>,
-    /// True while parked block list reads must wait.
-    block_gate: tokio::sync::watch::Sender<bool>,
+    /// Group route replies, inbox reads and block list reads a test holds.
+    group_gate: Gate,
+    request_gate: Gate,
+    block_gate: Gate,
     /// Counts the releases of held uploads.
     upload_gate: tokio::sync::watch::Sender<u64>,
     /// Where the first client connected.
@@ -284,12 +275,9 @@ impl FakeServer {
                     dm_list_failures: 0,
                     groups: BTreeMap::new(),
                     group_204: 0,
-                    group_waiting: 0,
                     dm_requests: BTreeMap::new(),
                     next_request: 5_000,
-                    request_hold: 0,
                     request_fail: 0,
-                    request_parked: 0,
                     request_reads: 0,
                     request_calls: Vec::new(),
                     request_frames_off: false,
@@ -302,8 +290,6 @@ impl FakeServer {
                         message_requests: true,
                     },
                     blocked: Vec::new(),
-                    block_hold: 0,
-                    block_parked: 0,
                     notes: BTreeMap::new(),
                     note_failures: VecDeque::new(),
                     privacy_failures: VecDeque::new(),
@@ -328,9 +314,9 @@ impl FakeServer {
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
-                gate: tokio::sync::watch::channel(false).0,
-                request_gate: tokio::sync::watch::channel(false).0,
-                block_gate: tokio::sync::watch::channel(false).0,
+                group_gate: Gate::default(),
+                request_gate: Gate::default(),
+                block_gate: Gate::default(),
                 upload_gate: tokio::sync::watch::channel(0).0,
                 runtime: OnceLock::new(),
             }),

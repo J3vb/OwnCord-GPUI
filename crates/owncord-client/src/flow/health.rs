@@ -50,7 +50,7 @@ impl SignInFlow {
 
 /// Which side is too old, from the epoch the server says it speaks. Servers
 /// that do not say it pass.
-fn needs_update(server: Option<u32>) -> Option<ServerHealth> {
+pub(crate) fn needs_update(server: Option<u32>) -> Option<ServerHealth> {
     match server?.cmp(&PROTOCOL_EPOCH) {
         Ordering::Greater => Some(ServerHealth::NeedsAppUpdate),
         Ordering::Less => Some(ServerHealth::NeedsServerUpdate),

@@ -253,7 +253,10 @@ pub(super) fn paint(
     ) else {
         return Err(VideoError::Corrupt);
     };
-    let colors = planes.colors.or(shape.colors);
+    let colors = match (planes.colors, shape.colors) {
+        (Some(own), Some(file)) => Some(own.or_from(file)),
+        (own, file) => own.or(file),
+    };
     let brush = Brush {
         light,
         colors: [u, v],
@@ -486,5 +489,28 @@ mod tests {
             );
         }
         assert_eq!(picture.bgra.len(), width * height * 4);
+    }
+    /// What the pictures leave unknown is taken from the file: HDR whose
+    /// pictures name only their matrix looks as the file says.
+    #[test]
+    fn the_file_fills_in_what_the_pictures_leave_unknown() {
+        const HDR10: u8 = 16;
+        let light: Vec<u16> = (0..64 * 64).map(|at| (at % 64) as u16 * 13 + 64).collect();
+        let half = vec![512; 32 * 32];
+        let colors = |transfer| Colors {
+            matrix: 9,
+            transfer,
+            full: false,
+        };
+        let painted = |said, file| {
+            let data = [&light, &half, &half].map(|plane| Plane::Words(plane));
+            let mut planes = Planes::packed((64, 64), data).deep(10);
+            planes.colors = Some(colors(said));
+            let shape = Shape::new(64, 64, Some(colors(file)));
+            paint(&planes, &shape, (64, 64)).unwrap().bgra
+        };
+        let known = painted(HDR10, HDR10);
+        assert_eq!(painted(2, HDR10), known);
+        assert_ne!(painted(1, HDR10), known, "what they do say counts");
     }
 }

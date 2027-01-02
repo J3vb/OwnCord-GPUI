@@ -6,14 +6,14 @@
 
 mod view;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, SharedString, Task, WeakEntity,
     Window,
 };
 use owncord_ui::Key;
-use owncord_ui::qr::QrCode;
+use owncord_ui::qr::{self, QrCode};
 
 use crate::backend::{PhoneNumber, PhoneStep};
 use crate::flow::{Job, Stage};
@@ -66,20 +66,9 @@ impl QrSignIn {
     }
 
     fn show(&mut self, shows: Shows, cx: &mut Context<Self>) {
-        self.tick = matches!(shows, Shows::Code { .. }).then(|| Self::count_down(cx));
+        self.tick = matches!(shows, Shows::Code { .. }).then(|| qr::count_down(cx));
         self.shows = shows;
         cx.notify();
-    }
-
-    fn count_down(cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
-                }
-            }
-        })
     }
 
     /// The number shown, if any (tests).

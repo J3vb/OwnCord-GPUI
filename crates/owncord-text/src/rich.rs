@@ -344,11 +344,6 @@ impl RichText {
         &self.0.links
     }
 
-    /// The innermost link a run is part of, if any.
-    pub fn run_link(&self, run: &Run) -> Option<&Link> {
-        run.link.and_then(|l| self.0.links.get(l as usize))
-    }
-
     /// How many spoilers the message has (ids `0..spoiler_count`).
     pub fn spoiler_count(&self) -> u32 {
         self.0.spoiler_count
@@ -525,10 +520,8 @@ mod tests {
             ..parts("ab", vec![linked.clone()], vec![para(0, 1)])
         };
         let r = RichText::new(one).expect("valid");
-        assert_eq!(
-            r.run_link(&r.runs()[0]).map(|l| l.form),
-            Some(LinkForm::Masked)
-        );
+        assert_eq!(r.runs()[0].link, Some(0));
+        assert_eq!(r.links()[0].form, LinkForm::Masked);
         let unused = RichTextParts {
             links: vec![link(None), link(None)],
             ..parts("ab", vec![linked], vec![para(0, 1)])

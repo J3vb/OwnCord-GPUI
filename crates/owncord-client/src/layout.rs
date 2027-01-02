@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use owncord_persist::{
-    LayoutFile, MAX_FOLDER_NAME_CHARS, MAX_LAYOUT_STICKERS, MAX_WINDOW_SIDE, TabFolder, TabPlace,
-    WindowPlace,
+    Document, LayoutFile, MAX_FOLDER_NAME_CHARS, MAX_LAYOUT_STICKERS, MAX_WINDOW_SIDE, TabFolder,
+    TabPlace, WindowPlace,
 };
 
 /// How the current client was arranged, which an import takes over. Servers

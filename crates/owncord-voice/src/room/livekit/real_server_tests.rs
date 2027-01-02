@@ -120,19 +120,21 @@ const CAMERA: PictureSize = PictureSize {
     height: 360,
 };
 
+const SPEC: VideoSpec = VideoSpec {
+    screen: None,
+    test: None,
+    format: VideoFormat::Vp8,
+    maker: Maker::Software,
+    size: CAMERA,
+    fps: 15,
+    bitrate: 600_000,
+    copies: Copies::Off,
+};
+
 /// Publishes a microphone, a camera and music, and feeds them until dropped.
 async fn send_everything(room: &LiveKitRoom) -> JoinSet<()> {
     let mic = room.publish_microphone(None).await.unwrap();
-    let spec = VideoSpec {
-        screen: None,
-        format: VideoFormat::Vp8,
-        maker: Maker::Software,
-        size: CAMERA,
-        fps: 15,
-        bitrate: 600_000,
-        copies: Copies::Off,
-    };
-    let camera = room.publish_video(spec).await.unwrap();
+    let camera = room.publish_video(SPEC).await.unwrap();
     let music = room.publish_sound(SharedSound::Music).await.unwrap();
     let mut feeding = JoinSet::new();
     feeding.spawn(async move {
@@ -253,11 +255,7 @@ async fn a_video_published_beside_a_sound_goes_out_in_its_own_format() {
         let spec = VideoSpec {
             screen: Some(ShareMode::Motion),
             format: VideoFormat::H264,
-            maker: Maker::Software,
-            size: CAMERA,
-            fps: 15,
-            bitrate: 600_000,
-            copies: Copies::Off,
+            ..SPEC
         };
         let sound = room.publish_sound(SharedSound::Stream);
         let (sound, video) = tokio::join!(sound, room.publish_video(spec));
@@ -294,9 +292,9 @@ async fn a_video_after_one_in_another_format_goes_out_in_its_own() {
                 width: 1600,
                 height: 900,
             },
-            fps: 15,
             bitrate: 3_000_000,
             copies,
+            ..SPEC
         };
         let video = room.publish_video(spec).await.unwrap();
         formats.push(format_of(&*video).await);

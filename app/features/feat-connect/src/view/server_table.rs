@@ -111,7 +111,6 @@ impl ConnectView {
         let c = t.colors;
         let all = f32::from(window.viewport_size().width) >= ALL_COLUMNS;
         let card = self.import_part(cx);
-        let empty = self.servers.is_empty() && card.is_none();
         let head = columns(div(), cx)
             .min_h(px(30.))
             .child(div().flex_none().w(px(ICON)))
@@ -128,10 +127,11 @@ impl ConnectView {
                     .child(share(1.).child(caption(Key::DeckLastConnected, cx)))
             })
             .child(div().flex_none().w(px(MENU)));
-        let rows = self.servers.iter().map(|s| self.table_row(s, all, cx));
-        let picked = (self.servers.iter())
+        let listed = self.listed();
+        let rows = listed.iter().map(|s| self.table_row(s, all, cx));
+        let picked = (listed.iter())
             .find(|s| self.selected.as_deref() == Some(s.key.as_str()))
-            .or_else(|| self.servers.first());
+            .or_else(|| listed.first());
         let list = div()
             .id("server-list")
             .flex_1()
@@ -139,21 +139,11 @@ impl ConnectView {
             .overflow_y_scroll()
             .children(card)
             .children(rows)
-            .when(empty, |d| {
-                d.child(
-                    div()
-                        .px(px(12.))
-                        .py(px(8.))
-                        .text_size(t.text.sm)
-                        .text_color(c.text_muted)
-                        .child(Text::new(Key::ServersEmpty).resolve()),
-                )
-            })
             .children(picked.map(|s| self.facts(s, cx)))
             .with_bar(Bar::List);
         let add = {
             let me = cx.entity().downgrade();
-            let busy = self.flow.is_busy();
+            let busy = self.is_busy();
             pressable(div().id("add-server"), cx)
                 .debug_selector(|| "add-server".into())
                 .h(px(40.))
@@ -172,6 +162,20 @@ impl ConnectView {
                 })
                 .child(Text::new(Key::ServersAddRow).resolve())
         };
+        let foot = div()
+            .border_t_1()
+            .border_color(c.border)
+            .child(add)
+            .children(self.import_link(cx));
+        let parts = if self.browsing() {
+            self.listed_panel(cx)
+        } else {
+            [
+                head.into_any_element(),
+                list.into_any_element(),
+                foot.into_any_element(),
+            ]
+        };
         div()
             .debug_selector(|| "server-panel".into())
             .flex_1()
@@ -184,28 +188,8 @@ impl ConnectView {
             .border_color(c.border)
             .bg(c.bg_secondary)
             .children(self.way_back_button(cx))
-            .child(
-                div()
-                    .min_h(px(40.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(c.border)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(c.text_muted)
-                    .child(Text::new(Key::ServersHeading).resolve().to_uppercase()),
-            )
-            .child(head)
-            .child(list)
-            .child(
-                div()
-                    .border_t_1()
-                    .border_color(c.border)
-                    .child(add)
-                    .children(self.import_link(cx)),
-            )
+            .child(self.panel_head(cx))
+            .children(parts)
     }
 
     /// The name, and under it the online count and whether the server signs
@@ -366,7 +350,7 @@ impl ConnectView {
                     .w(px(MENU))
                     .flex()
                     .justify_end()
-                    .child(self.row_menu(server, cx)),
+                    .children((!self.is_local(&server.key)).then(|| self.row_menu(server, cx))),
             )
             .into_any_element()
     }
@@ -390,8 +374,10 @@ impl ConnectView {
             Text::new(compatibility(health)).resolve(),
         ));
         let remembered = server.remembered.is_some() && !server.session_only;
-        facts.push((Key::RememberPassword, on_off(remembered)));
-        facts.push((Key::AutoConnect, on_off(server.auto_login)));
+        if !self.is_local(&server.key) {
+            facts.push((Key::RememberPassword, on_off(remembered)));
+            facts.push((Key::AutoConnect, on_off(server.auto_login)));
+        }
         let mark = self.row_health(server, cx).0;
         let pairs = facts.into_iter().map(move |(name, value)| {
             div()
@@ -441,7 +427,7 @@ impl ConnectView {
     pub(super) fn status_bar(&self, cx: &Context<Self>) -> Div {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let known: Vec<bool> = (self.servers.iter())
+        let known: Vec<bool> = (self.listed().iter())
             .filter_map(|s| answered(self.health.get(&s.key)))
             .collect();
         let count = Text::new(Key::DeckReachableCount)

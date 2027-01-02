@@ -157,6 +157,7 @@ gpui_kit::assets::icon_assets!(
         Minimize,
         EyeOff,
         CameraOff,
+        SwitchCamera,
         TriangleAlert,
         CircleCheck,
         CircleX,

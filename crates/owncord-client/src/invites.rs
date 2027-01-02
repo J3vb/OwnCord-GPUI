@@ -8,12 +8,11 @@ use std::sync::Arc;
 
 use owncord_proto::payloads::Timestamp;
 use owncord_text::deep_link::{DeepLink, InviteCode, LinkCert, LinkHost};
-use owncord_transport::Transport;
-use secrecy::SecretString;
+use owncord_transport::{RestCalls, Transport, read_reply};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::moderation::{Moderation, ModerationError, decode};
+use crate::moderation::{Moderation, ModerationError};
 
 const INVITES: &str = "/api/v1/invites";
 
@@ -97,12 +96,12 @@ pub struct Invites {
 }
 
 impl Invites {
-    /// The calls of the account `token` signs in.
+    /// The calls of the account `calls` are signed in to.
     #[must_use]
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
+    pub fn new(calls: RestCalls) -> Self {
         Self {
-            rest: Moderation::new(Arc::clone(&transport), token),
-            transport,
+            transport: Arc::clone(calls.transport()),
+            rest: Moderation::new(calls),
         }
     }
 
@@ -141,7 +140,7 @@ impl Invites {
             InviteCall::Create { hours, max_uses } => {
                 let body = json!({ "expires_in_hours": hours, "max_uses": max_uses });
                 let made = self.rest.post(INVITES, &body).await?;
-                let made = decode("invite", &made).and_then(|r| self.invite(r));
+                let made = (read_reply("invite", &made).ok()).and_then(|r| self.invite(r));
                 made.map(|i| vec![i]).ok_or(ModerationError::Unconfirmed)
             }
             InviteCall::Revoke { id, code } => {

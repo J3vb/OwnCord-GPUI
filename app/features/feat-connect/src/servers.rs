@@ -3,13 +3,13 @@
 //! client (J3vb/OwnCord `Client/src/i18n/connect.ts`, `servers.*`).
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::platform::server_key_of;
 use owncord_client::{ProfileError, SavedServer};
-use owncord_ui::dialog::{card, title};
+use owncord_ui::dialog::{card, field_label, title};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Reveal, Text, TextField, Theme};
 
@@ -17,13 +17,7 @@ use crate::view::ConnectView;
 
 pub(crate) fn label(key: Key, cx: &App) -> impl IntoElement + use<> {
     let t = Theme::of(cx);
-    div()
-        .mt(t.space.s3)
-        .mb(px(6.))
-        .text_size(t.text.xs)
-        .font_weight(FontWeight::BOLD)
-        .text_color(t.colors.text_muted)
-        .child(Text::new(key).resolve().to_uppercase())
+    field_label(t, key, None).mt(t.space.s3).mb(px(6.))
 }
 
 /// A dialog with a form longer than a small window may show: the title and

@@ -3,19 +3,20 @@
 //!
 //! The initials and their colour follow J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/lib/prefs/serverRailLayout.ts` (`serverInitials`) and
-//! `Client/src/app/connectProfiles.ts`.
+//! `Client/src/app/connectProfiles.ts`; the tile of the public list
+//! `Client/src/features/connection/serverIcon.ts`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    App, FontWeight, Global, IntoElement, ObjectFit, ParentElement as _, Pixels, RenderImage,
+    App, Div, FontWeight, Global, IntoElement, ObjectFit, ParentElement as _, Pixels, RenderImage,
     RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _,
 };
 
 use crate::kit::{IconName, icon};
-use crate::theme::{Theme, folder_color};
+use crate::theme::{Theme, avatar_initial, folder_color, listed_color};
 
 /// The first letters of the first two words of `name` ("Game Night Crew" is
 /// "GN"), or the first two letters of a single word.
@@ -160,6 +161,24 @@ impl RenderOnce for ServerIcon {
                 }),
         }
     }
+}
+
+/// The tile of a server of the public list: the first letter of its name. The
+/// list brings no pictures, and none is asked of a server nobody picked.
+#[must_use]
+pub fn listed_tile(name: &str, size: Pixels, letter: Pixels, cx: &App) -> Div {
+    div()
+        .flex_none()
+        .size(size)
+        .rounded(Theme::of(cx).radius.sm)
+        .bg(listed_color(name))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(letter)
+        .font_weight(FontWeight::BOLD)
+        .text_color(gpui::white())
+        .child(avatar_initial(name))
 }
 
 #[cfg(test)]

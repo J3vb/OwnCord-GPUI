@@ -309,7 +309,7 @@ impl Updater {
 
     async fn load_state(&self) -> Result<DocFile<UpdateStateFile>, UpdateError> {
         let path = self.setup.state.clone();
-        blocking(move || UpdateStateFile::load(&path).map_err(state_error)).await
+        blocking(move || DocFile::<UpdateStateFile>::load(&path).map_err(state_error)).await
     }
 
     /// Where the package goes until it is put in place.

@@ -166,9 +166,6 @@ impl DmSource for Dms {
     fn transfer_owner(&self, channel: ChannelId, user: UserId) -> Reply<Option<DmSummary>> {
         NoDms.transfer_owner(channel, user)
     }
-    fn remove_icon(&self, channel: ChannelId) -> Reply<Option<DmSummary>> {
-        NoDms.remove_icon(channel)
-    }
     fn list_requests(&self) -> Reply<DmRequestList> {
         NoDms.list_requests()
     }

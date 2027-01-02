@@ -115,11 +115,6 @@ impl PlatformEvents {
     pub async fn next(&mut self) -> Option<PlatformEvent> {
         self.rx.recv().await
     }
-
-    /// The next event if one is waiting.
-    pub fn try_next(&mut self) -> Option<PlatformEvent> {
-        self.rx.try_recv().ok()
-    }
 }
 
 /// A new platform event queue of [`PLATFORM_EVENT_QUEUE`] events.
@@ -146,7 +141,7 @@ mod tests {
         }
         assert!(!tx.offer(PlatformEvent::Tray(TrayCommand::Quit)));
         assert_eq!(tx.dropped(), 1);
-        assert_eq!(rx.try_next(), Some(PlatformEvent::Activate));
+        assert_eq!(rx.rx.try_recv(), Ok(PlatformEvent::Activate));
         assert!(tx.offer(PlatformEvent::Tray(TrayCommand::Open)));
     }
 

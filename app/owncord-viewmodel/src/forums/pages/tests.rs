@@ -106,6 +106,22 @@ fn a_reopened_post_shows_with_its_page() {
     assert_eq!(shown(&p, &set).0, [1, 2, 9]);
 }
 
+/// Edge case: a server that names the same page as the next one is not asked
+/// for ever.
+#[test]
+fn a_cursor_that_stands_still_ends_its_half() {
+    let mut p = ForumPages::new();
+    for archived in [false, true] {
+        let first = p.start().unwrap();
+        assert_eq!((first.archived, first.before), (archived, None));
+        assert!(!p.land(Some(&page(&[post(2, 20, archived, &[])], "c"))));
+        assert_eq!(p.start().unwrap().before.as_deref(), Some("c"));
+        let on = p.land(Some(&page(&[post(1, 10, archived, &[])], "c")));
+        assert_eq!(on, !archived, "the archived posts follow the open ones");
+    }
+    assert_eq!((p.foot(), p.start()), (ForumFoot::End, None));
+}
+
 #[test]
 fn a_failed_page_waits_for_retry() {
     let mut p = ForumPages::new();

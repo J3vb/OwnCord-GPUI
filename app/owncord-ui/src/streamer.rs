@@ -48,6 +48,14 @@ pub fn observe<V: 'static>(
     cx.observe_global_in::<Streaming>(window, on_change)
 }
 
+/// [`observe`] for what lives without a window.
+pub fn observe_anywhere<V: 'static>(
+    cx: &mut Context<V>,
+    on_change: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Streaming>(on_change)
+}
+
 /// `content`, under a solid bar of its size while streamer mode is on. A bar
 /// and no blur: nothing can be read back from a recording.
 #[must_use]

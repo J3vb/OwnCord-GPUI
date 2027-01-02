@@ -9,7 +9,8 @@
 use std::time::Duration;
 
 use owncord_proto::payloads::{Entries, Timestamp};
-use owncord_proto::{ChannelId, RoleId, UserId, decode_json};
+use owncord_proto::{ChannelId, RoleId, UserId};
+use owncord_transport::read_reply;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -149,8 +150,7 @@ fn purge(answer: &[u8]) -> Option<Purge> {
         #[serde(default)]
         purge: Option<Purge>,
     }
-    let text = std::str::from_utf8(answer).ok()?;
-    decode_json::<Reply>("ban", text).ok()?.purge
+    read_reply::<Reply>("ban", answer).ok()?.purge
 }
 
 /// How many messages went; `None` for an answer this build cannot read.
@@ -159,8 +159,7 @@ fn purged(answer: &[u8]) -> Option<u64> {
     struct Reply {
         count: u64,
     }
-    let text = std::str::from_utf8(answer).ok()?;
-    Some(decode_json::<Reply>("purge", text).ok()?.count)
+    Some(read_reply::<Reply>("purge", answer).ok()?.count)
 }
 
 fn act_path(user: UserId, act: &str) -> String {

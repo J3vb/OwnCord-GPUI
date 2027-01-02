@@ -5,7 +5,7 @@
 ```
 Client
  ├─ SettingsStore (authoritative settings, watch per key group)       owncord-client
- ├─ VoiceOrchestrator (CallOwnership, routes VoiceInbound/Output)       owncord-client
+ ├─ VoiceOrchestrator (CallOwnership, routes VoiceSignal/Output)        owncord-client
  └─ ServerSession (SessionId; one per signed-in (server, account))      owncord-core
      ├─ Connection: attempts, seq epoch + applied watermark, cseq, liveness, capabilities, clock
      ├─ DomainState (authoritative, tokio side): channels+categories, members+roles,

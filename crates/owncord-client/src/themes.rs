@@ -10,11 +10,12 @@
 mod css;
 mod pictures;
 
-use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use tokio::sync::watch;
+
+use crate::saved_choices::{ChoicesSink, SavedChoices};
 
 pub use pictures::{MAX_PICTURE_MB, PictureError, ThemePictures};
 
@@ -95,73 +96,30 @@ pub enum ThemeError {
     NoColors,
 }
 
-/// Receives every change as the whole document, to queue a disk write.
-/// Called with the store's lock held; it must not block or call back into
-/// the store.
-pub trait ThemesSink: Send + Sync + 'static {
-    /// The themes changed.
-    fn themes_changed(&self, file: &ThemesFile);
-}
-
 /// The themes, and which one is on.
+#[derive(Debug, Default)]
 pub struct ThemeStore {
-    file: Mutex<ThemesFile>,
-    changed: watch::Sender<()>,
-    sink: Option<Arc<dyn ThemesSink>>,
+    saved: SavedChoices<ThemesFile>,
     pictures: Option<ThemePictures>,
-}
-
-impl fmt::Debug for ThemeStore {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ThemeStore")
-            .field("themes", &self.read().themes.len())
-            .field("saved", &self.sink.is_some())
-            .finish()
-    }
-}
-
-impl Default for ThemeStore {
-    fn default() -> Self {
-        Self::new(ThemesFile::default(), None)
-    }
 }
 
 impl ThemeStore {
     /// The themes in `file`, saved through `sink`. A trial the last run left
     /// goes back to what was there before it.
     #[must_use]
-    pub fn new(file: ThemesFile, sink: Option<Arc<dyn ThemesSink>>) -> Self {
+    pub fn new(file: ThemesFile, sink: Option<Arc<dyn ChoicesSink<ThemesFile>>>) -> Self {
         let this = Self {
-            file: Mutex::new(file),
-            changed: watch::Sender::new(()),
-            sink,
+            saved: SavedChoices::new(file, sink),
             pictures: None,
         };
         this.go_back();
         this
     }
 
-    fn read(&self) -> MutexGuard<'_, ThemesFile> {
-        self.file.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn change<R>(&self, f: impl FnOnce(&mut ThemesFile) -> R) -> R {
-        let mut file = self.read();
-        let before = file.clone();
-        let out = f(&mut file);
-        if *file != before {
-            if let Some(sink) = &self.sink {
-                sink.themes_changed(&file);
-            }
-            self.changed.send_replace(());
-        }
-        out
-    }
-
     /// Hears of every change.
     #[must_use]
     pub fn subscribe(&self) -> watch::Receiver<()> {
-        self.changed.subscribe()
+        self.saved.subscribe()
     }
 
     /// The store with its background pictures in `pictures`.
@@ -180,13 +138,13 @@ impl ThemeStore {
     /// The themes, oldest first.
     #[must_use]
     pub fn list(&self) -> Vec<SavedTheme> {
-        self.read().themes.clone()
+        self.saved.read().themes.clone()
     }
 
     /// The theme in use, if it is one of the user's own.
     #[must_use]
     pub fn active(&self) -> Option<SavedTheme> {
-        let file = self.read();
+        let file = self.saved.read();
         let id = file.active.as_deref()?;
         file.themes.iter().find(|t| t.id == id).cloned()
     }
@@ -194,30 +152,31 @@ impl ThemeStore {
     /// Whether the theme in use still waits for the user to keep it.
     #[must_use]
     pub fn on_trial(&self) -> bool {
-        self.read().trial.is_some()
+        self.saved.read().trial.is_some()
     }
 
     /// Switches `id` on, as a trial. One that runs already keeps what it
     /// goes back to. `false` when the theme is gone.
     pub fn start(&self, id: &str) -> bool {
-        self.change(|f| {
+        let started = self.saved.change(true, |f| {
             if !f.themes.iter().any(|t| t.id == id) {
                 return false;
             }
             let previous = f.active.replace(id.to_owned());
             f.trial.get_or_insert(ThemeTrial { previous });
             true
-        })
+        });
+        started.unwrap_or_default()
     }
 
     /// The user keeps the theme in use.
     pub fn keep(&self) {
-        self.change(|f| f.trial = None);
+        self.saved.change(true, |f| f.trial = None);
     }
 
     /// Ends a trial with the theme it started from.
     pub fn go_back(&self) {
-        self.change(|f| {
+        self.saved.change(true, |f| {
             if let Some(trial) = f.trial.take() {
                 f.active = trial
                     .previous
@@ -228,7 +187,7 @@ impl ThemeStore {
 
     /// Back to the built-in theme, for good.
     pub fn turn_off(&self) {
-        self.change(|f| {
+        self.saved.change(true, |f| {
             f.active = None;
             f.trial = None;
         });
@@ -246,7 +205,7 @@ impl ThemeStore {
         if theme.name.is_empty() {
             return Err(ThemeError::NoName);
         }
-        self.change(|f| {
+        let id = self.saved.change(true, |f| {
             if theme.id.is_empty() {
                 if f.themes.len() >= MAX_THEMES {
                     return Err(ThemeError::Full);
@@ -260,12 +219,13 @@ impl ThemeStore {
             let old = old.ok_or(ThemeError::Gone)?;
             *old = theme;
             Ok(old.id.clone())
-        })
+        });
+        id.unwrap_or(Err(ThemeError::Full))
     }
 
     /// Deletes `id`; the built-in theme is back when it was in use.
     pub fn delete(&self, id: &str) {
-        self.change(|f| {
+        self.saved.change(true, |f| {
             f.themes.retain(|t| t.id != id);
             if f.active.as_deref() == Some(id) {
                 f.active = None;
@@ -321,7 +281,7 @@ impl ThemeStore {
     /// returns how many. With `switch_on` the one in use there is on here
     /// too, unless one of the user's own is on already.
     pub fn take(&self, from: &ThemesFile, switch_on: bool) -> usize {
-        self.change(|f| {
+        let taken = self.saved.change(true, |f| {
             let mut taken = 0;
             for theme in &from.themes {
                 if f.themes.len() < MAX_THEMES && !f.themes.iter().any(|t| t.id == theme.id) {
@@ -333,7 +293,8 @@ impl ThemeStore {
                 }
             }
             taken
-        })
+        });
+        taken.unwrap_or_default()
     }
 }
 
@@ -438,6 +399,8 @@ pub fn to_css<'a>(name: &str, colors: impl Iterator<Item = (&'a str, &'a str)>) 
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
     fn named(name: &str) -> SavedTheme {
@@ -451,8 +414,8 @@ mod tests {
     #[derive(Default)]
     struct Saved(Mutex<Vec<ThemesFile>>);
 
-    impl ThemesSink for Saved {
-        fn themes_changed(&self, file: &ThemesFile) {
+    impl ChoicesSink<ThemesFile> for Saved {
+        fn choices_changed(&self, file: &ThemesFile) {
             self.0.lock().unwrap().push(file.clone());
         }
     }

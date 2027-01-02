@@ -70,6 +70,7 @@ impl CallScreen {
         };
         VideoSpec {
             screen: Some(share.mode),
+            test: share.test,
             format,
             maker,
             size,
@@ -229,8 +230,8 @@ impl EngineTask {
             return Output::Pictures;
         };
         // A copy beside it is one more picture to encode, which libwebrtc
-        // does only for its own encoders.
-        let ready = video && !share.copy;
+        // does only for its own encoders. Only those know the test modes too.
+        let ready = video && !share.copy && share.test.is_none();
         let chosen = self.camera.settings.format;
         let way = call.video.format(&mut call.screen.pick, chosen, ready, now);
         call.screen.way = Some(way);

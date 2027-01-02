@@ -3,8 +3,7 @@
 //! the forum that is not sent is taken off its posts.
 
 use owncord_proto::{ChannelId, TagId};
-use owncord_transport::{Transport, TransportError};
-use secrecy::SecretString;
+use owncord_transport::{RestCalls, TransportError};
 use serde::Serialize;
 
 /// The most tags of one forum.
@@ -85,15 +84,12 @@ impl From<TransportError> for ForumSettingsError {
 }
 
 pub(crate) async fn save_settings(
-    transport: &Transport,
-    token: &SecretString,
+    calls: &RestCalls,
     forum: ChannelId,
     settings: &ForumSettings,
 ) -> Result<(), ForumSettingsError> {
     let path = format!("/api/v1/moderation/channels/{forum}/forum");
-    transport
-        .put_json(&path, settings, Some(token), None)
-        .await?;
+    calls.put(path, settings, None).await?;
     Ok(())
 }
 

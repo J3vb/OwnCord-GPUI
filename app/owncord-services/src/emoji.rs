@@ -37,7 +37,7 @@ pub fn emoji_picture(session: SessionId, id: i64, side: u32, cx: &App) -> Option
             height: side,
         },
     };
-    match Pictures::get(Some(key.clone()), cx) {
+    match Pictures::of(Some(&key), cx) {
         ImageState::Loading => Some(EmojiPicture::Loading),
         ImageState::Ready(still) if Pictures::moves(&key, cx) => {
             Some(EmojiPicture::Moving(still, frames(id, key)))

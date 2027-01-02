@@ -9,6 +9,7 @@
 //! `owncord-viewmodel`'s `CallGrid` and `owncord-client`).
 
 pub mod actions;
+mod background;
 mod call_ui;
 mod follow;
 mod key_bindings;
@@ -28,6 +29,7 @@ use owncord_client::settings::registry;
 use owncord_viewmodel::ViewModels;
 
 pub use actions::{CallActions, EachPreview};
+pub use background::CameraAway;
 pub use call_ui::{Build, BuildVolumes, CallUi, KeepChoice, KeepLength, OnPress};
 pub(crate) use call_ui::{Own, Pickers, above_buttons, keep_choice, keep_length};
 use follow::{camera_on, follow_choices, follow_watching};
@@ -50,6 +52,7 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
     view::surface::awake::init(Rc::clone(&actions), cx);
     follow_choices(&actions.store(), models, cx);
     follow_watching(models, Rc::clone(&actions), cx);
+    CameraAway::start(models, &actions, cx);
     let store = actions.store();
     let preview = cx.new(|cx| CameraPreview::new(models.clone(), Rc::clone(&actions), cx));
     let shares = cx.new(|cx| ScreenShares::new(models.clone(), Rc::clone(&actions), cx));

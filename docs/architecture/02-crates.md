@@ -59,7 +59,7 @@ crates/                    no crate here depends on GPUI
   owncord-text/            L0  message markup parser -> RichText AST, link and unicode policy
   owncord-crypto/          L0  voice E2EE primitives, identity pins, safety numbers, sealing
   owncord-speech/          L0  whether a microphone hears a voice (Silero VAD)
-  owncord-voice-api/       L1  VoiceEngine trait, VoiceDirective/VoiceInbound/VoiceOutput, VoiceOwner
+  owncord-voice-api/       L1  VoiceEngine trait, VoiceDirective/VoiceInboundEvent/VoiceOutput, VoiceOwner
   owncord-transport/       L1  the only crate that opens network connections
   owncord-persist/         L1  atomic files, versioned documents, paths
   owncord-platform/        L1  thin OS adapters: the only crate with unsafe and OS API crates

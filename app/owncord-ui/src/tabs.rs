@@ -1,6 +1,7 @@
 //! Tabs with a line under the chosen one, as the current client draws them
 //! (J3vb/OwnCord `Client/src/styles/app/chat-area.css` `.mod-tabs` and
-//! `media-gallery.css` `.media-gallery__tabs`).
+//! `media-gallery.css` `.media-gallery__tabs`, `discover.css`
+//! `.discover-tabs`).
 
 use gpui::{
     App, Div, FontWeight, InteractiveElement as _, ParentElement as _, Stateful, Styled as _, div,
@@ -15,14 +16,19 @@ use crate::theme::Theme;
 const QUEUE: (f32, f32) = (24., 3.);
 /// The line of a gallery's tab.
 const GALLERY_LINE: f32 = 2.;
+/// The height of a tab of the sign-in screen at least, and its line.
+const SIGN_IN: (f32, f32) = (32., 2.);
 
-/// Which of the current client's two strips: they differ in size.
+/// Which of the current client's strips: they differ in size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabLook {
     /// Over a queue (moderation).
     Queue,
     /// Over a gallery (the media window).
     Gallery,
+    /// In the head of the list of servers (the sign-in screen), which has the
+    /// line under them.
+    SignIn,
 }
 
 impl TabLook {
@@ -33,6 +39,7 @@ impl TabLook {
         match self {
             Self::Queue => strip.flex_wrap(),
             Self::Gallery => strip.gap(t.space.s1).px(t.space.s4),
+            Self::SignIn => div().flex().gap(px(2.)),
         }
     }
 
@@ -57,6 +64,12 @@ impl TabLook {
                 let tab = tab.px(t.space.s3).py(t.space.s2);
                 let tab = tab.font_weight(FontWeight::MEDIUM);
                 (tab.border_b(px(GALLERY_LINE)), c.text_normal)
+            }
+            Self::SignIn => {
+                let (height, line) = SIGN_IN;
+                let tab = tab.min_h(px(height)).px(t.space.s3).flex().items_center();
+                let tab = tab.text_size(t.text.sm).font_weight(FontWeight::SEMIBOLD);
+                (tab.border_b(px(line)), c.header_primary)
             }
         };
         tab.text_color(if on { chosen } else { c.text_muted })

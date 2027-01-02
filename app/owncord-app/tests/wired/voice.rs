@@ -223,6 +223,7 @@ fn what_is_shared_and_heard_reaches_the_engine(cx: &mut TestAppContext) {
         fps: 30,
         cursor: true,
         copy: false,
+        test: None,
     };
     rig.directs(
         "the screen",

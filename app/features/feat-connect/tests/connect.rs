@@ -29,9 +29,11 @@ use owncord_client::types::{
     RegistrationMode, Rev, SavedDraft, SecretString, SessionId, Unreached, UnreadRow, UserId,
 };
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
-use owncord_ui::{DestinationRegistry, Key};
-use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, ViewModels, fixtures};
+use owncord_ui::{DestinationRegistry, Key, testing};
+use owncord_viewmodel::{ComeBack, DraftKey, Navigator, OnConnect, Route, ViewModels, fixtures};
 
+#[path = "connect/discover.rs"]
+mod discover;
 #[path = "connect/kept.rs"]
 mod kept;
 
@@ -51,6 +53,7 @@ struct Fake {
     servers: RefCell<Vec<SavedServer>>,
     notices: Vec<SavedFileNotice>,
     health: RefCell<HashMap<String, ServerHealth>>,
+    health_after: RefCell<HashMap<String, Duration>>,
     /// Addresses that never answer the question how they are.
     silent: RefCell<Vec<String>>,
     /// (use_saved, remember, auto_login) of each sign-in.
@@ -73,6 +76,9 @@ struct Fake {
     /// Where remembered sign-ins are kept, and whether a file can be made.
     store: Cell<Option<SecretStore>>,
     no_files: Cell<bool>,
+    list: Option<Rc<discover::List>>,
+    /// The addresses that were asked how they are.
+    health_asked: RefCell<Vec<String>>,
 }
 
 impl Fake {
@@ -263,18 +269,24 @@ impl ConnectBackend for Shared {
     fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
         self.0.notices.clone()
     }
+    fn discovery(&self) -> Option<Rc<dyn feat_connect::Discovery>> {
+        (self.0.list.clone().filter(|l| !l.off.get())).map(|list| list as _)
+    }
     fn check_health(&self, address: &str, cx: &mut App) -> Task<ServerHealth> {
+        self.0.health_asked.borrow_mut().push(address.to_owned());
         if self.0.silent.borrow().iter().any(|a| a == address) {
             return cx.spawn(async |_| std::future::pending().await);
         }
-        Task::ready(
-            self.0
-                .health
-                .borrow()
-                .get(address)
-                .copied()
-                .unwrap_or(ServerHealth::Untrusted),
-        )
+        let health = self.0.health.borrow().get(address).copied();
+        let health = health.unwrap_or(ServerHealth::Untrusted);
+        let Some(wait) = self.0.health_after.borrow().get(address).copied() else {
+            return Task::ready(health);
+        };
+        let timer = cx.background_executor().timer(wait);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            health
+        })
     }
     fn set_auto_login(&self, key: &str, on: bool, _cx: &mut App) -> Task<bool> {
         let mut servers = self.0.servers.borrow_mut();
@@ -348,6 +360,9 @@ impl ConnectBackend for Shared {
         if self.0.servers.borrow().iter().any(|s| s.key == key) {
             return Err(ProfileError::Duplicate);
         }
+        if self.0.list.as_ref().is_some_and(|l| l.full.get()) {
+            return Err(ProfileError::Full);
+        }
         self.0.servers.borrow_mut().push(saved(&key, name, ""));
         Ok(key)
     }
@@ -390,7 +405,7 @@ fn connected() -> BackendStep {
 
 /// The app without a window: the launch signs in to its servers.
 fn launch(cx: &mut TestAppContext, fake: Rc<Fake>) -> (Entity<ViewModels>, Rc<dyn ConnectBackend>) {
-    owncord_ui::testing::init(cx);
+    testing::init(cx);
     let models = cx.update(fixtures::models);
     let backend: Rc<dyn ConnectBackend> = Rc::new(Shared(fake));
     cx.update(|cx| {
@@ -406,10 +421,9 @@ fn open(
 ) -> (Entity<ConnectView>, Entity<ViewModels>, VisualTestContext) {
     let (models, backend) = launch(cx, fake);
     let m = models.clone();
-    let (view, _, vcx) =
-        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
-            cx.new(|cx| ConnectView::new(backend, m, w, cx))
-        });
+    let (view, _, vcx) = testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
+        cx.new(|cx| ConnectView::new(backend, m, w, cx))
+    });
     (view, models, vcx)
 }
 
@@ -457,6 +471,7 @@ fn the_keyboard_path_signs_in_through_the_code_step_and_a_sign_out_wait(cx: &mut
     vcx.executor().advance_clock(Duration::from_secs(1));
     vcx.run_until_parked();
     assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    greeting::server_ready(&models, &mut vcx);
     let (route, user) = vcx.read_entity(&models, |m, cx| {
         (
             m.navigator.read(cx).main(),
@@ -582,18 +597,6 @@ fn sign_in_by_keyboard(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
-/// Enter as a key press and release: the kit's buttons activate on the
-/// release.
-fn press_enter(vcx: &mut VisualTestContext) {
-    let keystroke = gpui::Keystroke::parse("enter").unwrap();
-    vcx.simulate_event(gpui::KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
-}
-
 fn totp_calls(fake: &Fake) -> usize {
     fake.calls
         .borrow()
@@ -672,7 +675,7 @@ fn a_changed_certificate_needs_the_tick_box(cx: &mut TestAppContext) {
         .read_entity(&view, |v, _| v.certificate_card())
         .expect("prompt shown");
     assert!(vcx.update(|w, cx| card.read(cx).safe_button_focused(w)));
-    press_enter(&mut vcx);
+    testing::press(&mut vcx, "enter");
     vcx.run_until_parked();
     assert_eq!(stage(&view, &mut vcx), Stage::Form);
     assert_eq!(
@@ -1032,7 +1035,7 @@ fn kept_drafts_are_there_when_the_server_opens(cx: &mut TestAppContext) {
         })
     });
     sign_in_by_keyboard(&mut vcx);
-    vcx.run_until_parked();
+    greeting::server_ready(&models, &mut vcx);
     assert_eq!(seen.borrow().as_deref(), Some("half a thought"));
 }
 
@@ -1245,6 +1248,7 @@ fn registering_with_a_pasted_invite_link_signs_in(cx: &mut TestAppContext) {
         ["register chat.example alice long enough abcdef0123456789"]
     );
     assert!(!dialog_open(&view, &mut vcx));
+    greeting::server_ready(&models, &mut vcx);
     let route = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).main());
     assert_eq!(route, Route::Server { session: session() });
 }
@@ -1744,10 +1748,19 @@ fn coming_back_to_a_server_signs_in_once(cx: &mut TestAppContext) {
 }
 
 fn go_to(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, to: OnConnect) {
+    navigate(models, vcx, |n| n.go_to_connect(to));
+}
+
+/// The user goes elsewhere.
+fn navigate<T>(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    go: impl FnOnce(&mut Navigator) -> T,
+) {
     vcx.update(|_, cx| {
         let navigator = models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
-            n.go_to_connect(to);
+            go(n);
             cx.notify();
         });
     });
@@ -2019,11 +2032,8 @@ fn a_late_question_waits_for_the_sign_in_screen(cx: &mut TestAppContext) {
         .push_back(Ok(BackendStep::NeedsTotp));
     let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
     sign_in_by_keyboard(&mut vcx);
-    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
-    navigator.update(&mut vcx, |n, cx| {
-        n.open_server(SessionId::new(9).unwrap());
-        cx.notify();
-    });
+    let other = SessionId::new(9).unwrap();
+    navigate(&models, &mut vcx, |n| n.open_server(other));
     vcx.executor().advance_clock(Duration::from_secs(2));
     vcx.run_until_parked();
     assert_eq!(stage(&view, &mut vcx), Stage::Totp);
@@ -2032,11 +2042,7 @@ fn a_late_question_waits_for_the_sign_in_screen(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(totp_calls(&fake), 0, "the keyboard was left alone");
 
-    navigator.update(&mut vcx, |n, cx| {
-        n.show_connect();
-        cx.notify();
-    });
-    vcx.run_until_parked();
+    navigate(&models, &mut vcx, |n| n.show_connect());
     vcx.simulate_input("222222");
     vcx.executor().advance_clock(Duration::from_millis(500));
     vcx.run_until_parked();
@@ -2055,17 +2061,13 @@ fn a_late_sign_in_leaves_the_shown_server_alone(cx: &mut TestAppContext) {
     fake.replies.borrow_mut().push_back(Ok(connected()));
     let (_view, models, mut vcx) = open(cx, Rc::clone(&fake));
     sign_in_by_keyboard(&mut vcx);
-    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
     let other = SessionId::new(9).unwrap();
     let servers = vcx.read_entity(&models, |m, _| m.servers.clone());
     servers.update(&mut vcx, |s, _| s.signed_in("home:8443", "Home", other));
-    navigator.update(&mut vcx, |n, cx| {
-        n.open_server(other);
-        cx.notify();
-    });
+    navigate(&models, &mut vcx, |n| n.open_server(other));
     vcx.executor().advance_clock(Duration::from_secs(2));
     vcx.run_until_parked();
-    let shown = vcx.read_entity(&navigator, |n, _| n.session());
+    let shown = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).session());
     assert_eq!(shown, Some(other));
     let (active, tabs) = vcx.read_entity(&servers, |s, _| {
         let tabs: Vec<_> = s.entries().iter().map(|e| e.session).collect();
@@ -2482,6 +2484,8 @@ mod certificate;
 mod code_step;
 #[path = "connect/form.rs"]
 mod form;
+#[path = "connect/greeting.rs"]
+mod greeting;
 #[path = "connect/login_choices.rs"]
 mod login_choices;
 #[path = "connect/narrow.rs"]

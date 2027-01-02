@@ -1,7 +1,7 @@
 //! The user's own notification choices per server: how much the server may
 //! interrupt, a level per channel, and mutes with or without an end (D-232).
-//! In memory, read without I/O, saved through an injected
-//! [`NotifyChoicesSink`] as the other small documents are.
+//! In memory, read without I/O, saved as the other
+//! small documents are.
 //!
 //! Ported from J3vb/OwnCord (AGPL-3.0): `Client/src/lib/prefs/channelMutes.ts`,
 //! `channelMuteExpiry.ts` and `notificationLevel.ts`. The level in force,
@@ -17,7 +17,7 @@
 //! nothing else.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
 
 use owncord_persist::{
@@ -28,6 +28,7 @@ use owncord_proto::ChannelId;
 use owncord_proto::payloads::NotificationLevel;
 
 use crate::notify::Level;
+use crate::saved_choices::{ChoicesSink, SavedChoices};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -95,37 +96,21 @@ pub fn default_level(global: Level, admin: AdminLevels) -> Level {
     admin.in_force().map_or(global, |a| a.min(global))
 }
 
-/// Receives every change as the whole document, to queue a disk write.
-/// Called with the store's write lock held; it must not block or call back
-/// into the store.
-pub trait NotifyChoicesSink: Send + Sync + 'static {
-    /// The choices changed.
-    fn choices_changed(&self, file: &NotifyChoicesFile);
-}
-
 /// The choices of every server.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct NotifyChoices {
-    file: RwLock<NotifyChoicesFile>,
-    sink: Option<Arc<dyn NotifyChoicesSink>>,
-}
-
-impl std::fmt::Debug for NotifyChoices {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NotifyChoices")
-            .field("servers", &self.read().servers.len())
-            .field("saved", &self.sink.is_some())
-            .finish()
-    }
+    saved: SavedChoices<NotifyChoicesFile>,
 }
 
 impl NotifyChoices {
     /// The choices in `file`, saved through `sink`.
     #[must_use]
-    pub fn new(file: NotifyChoicesFile, sink: Option<Arc<dyn NotifyChoicesSink>>) -> Self {
+    pub fn new(
+        file: NotifyChoicesFile,
+        sink: Option<Arc<dyn ChoicesSink<NotifyChoicesFile>>>,
+    ) -> Self {
         Self {
-            file: RwLock::new(file),
-            sink,
+            saved: SavedChoices::new(file, sink),
         }
     }
 
@@ -283,8 +268,8 @@ impl NotifyChoices {
     /// Takes over choices where the user made none here: a server's level,
     /// and each channel level and mute. Returns how many were taken.
     pub fn import(&self, from: &NotifyChoicesFile) -> usize {
-        let mut taken = 0;
-        let kept = self.write(|file| {
+        let taken = self.write(|file| {
+            let mut taken = 0;
             for (key, theirs) in &from.servers {
                 let ours = file.servers.entry(key.clone()).or_default();
                 if ours.level.is_none() && theirs.level.is_some() {
@@ -304,8 +289,9 @@ impl NotifyChoices {
                     });
                 }
             }
+            taken
         });
-        if kept { taken } else { 0 }
+        taken.unwrap_or_default()
     }
 
     fn change(&self, server: &str, f: impl FnOnce(&mut NotifyServerEntry)) {
@@ -314,30 +300,19 @@ impl NotifyChoices {
         });
     }
 
-    /// Changes the document and saves it. What would not fit the file (a
-    /// server or a channel too many) is refused as a whole: `false`.
-    fn write(&self, f: impl FnOnce(&mut NotifyChoicesFile)) -> bool {
-        let mut file = self.file.write().unwrap_or_else(PoisonError::into_inner);
-        let mut next = file.clone();
-        f(&mut next);
-        next.servers
-            .retain(|_, s| *s != NotifyServerEntry::default());
-        if next == *file {
-            return true;
-        }
-        if !next.within_bounds() {
-            tracing::warn!("too many notification choices; the change is not kept");
-            return false;
-        }
-        *file = next;
-        if let Some(sink) = &self.sink {
-            sink.choices_changed(&file);
-        }
-        true
+    /// Changes the document and saves it, without the servers nothing is
+    /// chosen for. `None` when it was refused.
+    fn write<R>(&self, f: impl FnOnce(&mut NotifyChoicesFile) -> R) -> Option<R> {
+        self.saved.change(true, |file| {
+            let out = f(file);
+            file.servers
+                .retain(|_, s| *s != NotifyServerEntry::default());
+            out
+        })
     }
 
-    fn read(&self) -> RwLockReadGuard<'_, NotifyChoicesFile> {
-        self.file.read().unwrap_or_else(PoisonError::into_inner)
+    fn read(&self) -> MutexGuard<'_, NotifyChoicesFile> {
+        self.saved.read()
     }
 }
 
@@ -487,7 +462,7 @@ mod tests {
     fn only_a_change_is_saved_and_one_too_many_is_refused() {
         #[derive(Default)]
         struct Saved(Mutex<Vec<NotifyChoicesFile>>);
-        impl NotifyChoicesSink for Saved {
+        impl ChoicesSink<NotifyChoicesFile> for Saved {
             fn choices_changed(&self, file: &NotifyChoicesFile) {
                 self.0.lock().unwrap().push(file.clone());
             }

@@ -1,7 +1,7 @@
 //! `owncord-voice-api` (L1).
 //!
 //! Owns: The `VoiceEngine` trait and its value types: `VoiceDirective`,
-//! `VoiceInbound`, `VoiceOutput`, `VoiceOwner`, `CallOwnership`, device and
+//! `VoiceInboundEvent`, `VoiceOutput`, `VoiceOwner`, `CallOwnership`, device and
 //! stats types; the views that carry pictures to the screen; a
 //! `FakeVoiceEngine` behind a `test-support` feature.
 //!
@@ -16,7 +16,7 @@
 //! Data flow (section 9.2):
 //!
 //! ```text
-//! core   -> client: VoiceInbound { session_id, event }       (ordered, lossless)
+//! core   -> client: VoiceSignal of owncord-core               (ordered, lossless)
 //! client -> engine: VoiceDirective (VoiceEngine::submit)     (bounded, Busy when full)
 //! engine -> client: VoiceOutput { owner, kind }              (bounded, lossless)
 //! engine -> screen: Picture per VideoView                    (newest only, section 9.6)
@@ -38,6 +38,7 @@ mod output;
 mod rights;
 mod screen;
 mod security;
+mod share_test;
 mod sound;
 mod video;
 
@@ -51,9 +52,9 @@ pub use camera::{
 };
 pub use devices::{
     AudioProcessing, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    MicLevel, MicPreview, Sensitivity, TalkGate,
+    Facing, MicLevel, MicPreview, Sensitivity, TalkGate,
 };
-pub use directive::{VoiceDirective, VoiceInbound, VoiceInboundEvent};
+pub use directive::{VoiceDirective, VoiceInboundEvent};
 pub use engine::{
     EngineBusy, OutputClosed, VOICE_QUEUE_CAPACITY, VoiceEngine, VoiceOutputReceiver,
     VoiceOutputSender, output_channel,
@@ -72,6 +73,7 @@ pub use security::{
     CallSecurity, E2eeFailure, IdentitySecret, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust,
     PinBook, PinRead, PinWrite,
 };
+pub use share_test::{GivesWay, ShareTest};
 pub use sound::{
     AppIcon, PeerVolume, SharedSound, SoundApp, SoundAppId, SoundShareProblem, SoundShareState,
     SoundSource, SoundTarget,

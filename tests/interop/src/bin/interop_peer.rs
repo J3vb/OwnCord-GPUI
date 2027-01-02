@@ -187,6 +187,7 @@ const SHARP: ScreenShare = ScreenShare {
     fps: 30,
     cursor: true,
     copy: false,
+    test: None,
 };
 
 const SMOOTH: ScreenShare = ScreenShare {

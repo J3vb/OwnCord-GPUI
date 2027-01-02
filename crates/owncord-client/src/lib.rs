@@ -58,6 +58,7 @@ pub mod recorder;
 mod saved_choices;
 mod sealed_secrets;
 pub mod server_icons;
+pub mod server_list;
 pub mod servers;
 pub mod settings;
 pub mod signin;
@@ -107,7 +108,7 @@ pub use owncord_core::{DmPrivacy, MAX_NOTE_CHARS, OutboxError, ProfileChanges, S
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
 pub use owncord_text::{link, profile_input, username_input};
-pub use peer_volumes::{PeerSound, PeerVolumeSink, PeerVolumeStore, ServerVolumes};
+pub use peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{
     ExternalChoice, ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer,

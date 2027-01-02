@@ -4,19 +4,19 @@
 //! tests use the fake server's store. The server owns the values; the
 //! session keeps only the block list ([`crate::state::BlockState`]).
 
-use std::sync::Arc;
-
 use owncord_proto::UserId;
-use owncord_transport::Transport;
-use secrecy::SecretString;
+use owncord_transport::RestCalls;
 use serde_json::{Value, json};
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
 use crate::reply;
 
+/// The route of both switches.
+const PRIVACY: &str = "/api/v1/users/me/privacy";
+
 /// Cap for every reply body (two flags, or a list of user ids).
-const PRIVACY_BODY_CAP: u64 = 1024 * 1024;
+const PRIVACY_BODY_CAP: Option<u64> = Some(1024 * 1024);
 
 /// The two per-member direct message switches the server stores and
 /// enforces. Both default to `true` on the server.
@@ -150,97 +150,43 @@ impl PrivacySource for NoPrivacy {
 }
 
 /// The privacy routes over the pinned transport.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct RestPrivacy {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for RestPrivacy {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestPrivacy").finish_non_exhaustive()
-    }
+    calls: RestCalls,
 }
 
 impl RestPrivacy {
-    /// The privacy routes of the server of `transport`, authorised by
-    /// `token`.
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    /// The privacy routes, called with `calls`.
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 }
 
 impl PrivacySource for RestPrivacy {
     fn get_dm_privacy(&self) -> BoxFuture<'static, Result<DmPrivacy, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .get(
-                    "/api/v1/users/me/privacy",
-                    Some(&this.token),
-                    Some(PRIVACY_BODY_CAP),
-                )
-                .await?;
-            DmPrivacy::from_body(&body)
-        })
+        let sent = self.calls.get(PRIVACY, PRIVACY_BODY_CAP);
+        reply::answer(sent, DmPrivacy::from_body)
     }
 
     fn set_dm_privacy(&self, value: DmPrivacy) -> BoxFuture<'static, Result<DmPrivacy, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .put_json(
-                    "/api/v1/users/me/privacy",
-                    &value.body(),
-                    Some(&this.token),
-                    Some(PRIVACY_BODY_CAP),
-                )
-                .await?;
-            DmPrivacy::from_body(&body)
-        })
+        let sent = self.calls.put(PRIVACY, value.body(), PRIVACY_BODY_CAP);
+        reply::answer(sent, DmPrivacy::from_body)
     }
 
     fn list_blocks(&self) -> BoxFuture<'static, Result<Vec<UserId>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let body = this
-                .transport
-                .get("/api/v1/blocks", Some(&this.token), Some(PRIVACY_BODY_CAP))
-                .await?;
-            blocks_from_body(&body)
-        })
+        let sent = self.calls.get("/api/v1/blocks", PRIVACY_BODY_CAP);
+        reply::answer(sent, blocks_from_body)
     }
 
     fn block(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            // The route takes no fields.
-            this.transport
-                .put_json(
-                    &format!("/api/v1/blocks/{user}"),
-                    &json!({}),
-                    Some(&this.token),
-                    Some(PRIVACY_BODY_CAP),
-                )
-                .await?;
-            Ok(())
-        })
+        let path = format!("/api/v1/blocks/{user}");
+        // The route takes no fields.
+        reply::done(self.calls.put(path, json!({}), PRIVACY_BODY_CAP))
     }
 
     fn unblock(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            this.transport
-                .delete(
-                    &format!("/api/v1/blocks/{user}"),
-                    Some(&this.token),
-                    Some(PRIVACY_BODY_CAP),
-                )
-                .await?;
-            Ok(())
-        })
+        let path = format!("/api/v1/blocks/{user}");
+        reply::done(self.calls.delete(path, PRIVACY_BODY_CAP))
     }
 }
 

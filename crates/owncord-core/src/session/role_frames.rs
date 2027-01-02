@@ -8,7 +8,7 @@ use std::sync::Arc;
 use owncord_proto::payloads::{MemberUpdate, MemberUpdateBatch, RolesUpdate, WireCategory};
 use owncord_proto::{DecodeError, Envelope, ServerMsgType};
 
-use super::server_frames::with_retries;
+use super::retry::with_retries;
 use super::{DmDone, Task, decode};
 use crate::error::ApiError;
 

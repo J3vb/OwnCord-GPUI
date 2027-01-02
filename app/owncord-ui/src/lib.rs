@@ -25,6 +25,7 @@ pub mod crop;
 pub mod cut_name;
 pub mod destinations;
 pub mod dialog;
+mod drag;
 mod edge;
 pub mod errors;
 pub mod finger;
@@ -62,6 +63,7 @@ pub mod testing;
 pub mod text;
 pub mod theme;
 pub mod toast;
+pub mod turning_ring;
 pub mod virtual_rows;
 pub mod voice;
 
@@ -75,6 +77,7 @@ pub use confirm::{ConfirmDialog, OnChoice, Question, Quote, ask_remove_server};
 pub use crop::{CropFrame, CropView};
 pub use cut_name::{name_tooltip, name_width};
 pub use destinations::DestinationRegistry;
+pub use drag::{DragStep, follow_drag};
 pub use edge::edge;
 pub use kept_text::KeptAs;
 pub use kit::{
@@ -101,10 +104,11 @@ pub use rich_text::{
 pub use row_focus::{
     RowFocus, RowHandle, focus_ring, focus_ring_in, pressable, pressable_on, stops, with_stops,
 };
-pub use server_icon::{ServerIcon, ServerPictures};
+pub use server_icon::{ServerIcon, ServerPictures, listed_tile};
 pub use server_marks::{AwaySign, Ground, ServerFace, away_mark, dimmed, unread_mark};
 pub use text::{
-    Key, Text, UserText, device_text, relative_text, retention_text, time_text, timestamp_text,
+    Key, Text, UserText, ago_text, device_text, language_name, region_text, relative_text,
+    retention_text, tag_text, time_text, timestamp_text,
 };
 pub use theme::{Theme, ThemeTokens, over_picture, over_picture_button, parse_hex};
 pub use toast::{Toast, ToastKind, dismiss as dismiss_toast};

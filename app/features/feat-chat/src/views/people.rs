@@ -17,15 +17,18 @@ pub(crate) struct ShellPeople(pub(crate) WeakEntity<ServerShell>);
 
 impl PeopleChat for ShellPeople {
     fn can_mention(&self, person: Person, cx: &App) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|s| s.read(cx).message_box.read(cx).can_mention(person, cx))
+        self.0.upgrade().is_some_and(|s| {
+            s.read(cx)
+                .input
+                .message_box
+                .read(cx)
+                .can_mention(person, cx)
+        })
     }
 
     fn mention(&self, person: Person, window: &mut Window, cx: &mut App) {
         drop(self.0.update(cx, |s, cx| {
-            s.message_box
-                .update(cx, |b, cx| b.mention(person, window, cx));
+            (s.input.message_box).update(cx, |b, cx| b.mention(person, window, cx));
         }));
     }
 

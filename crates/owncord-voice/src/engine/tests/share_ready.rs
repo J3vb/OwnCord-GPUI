@@ -5,7 +5,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use owncord_voice_api::{ScreenShare, ScreenSource, VideoFormat, VideoRules, VideoSettings};
+use owncord_voice_api::{
+    ScreenShare, ScreenSource, ShareTest, VideoFormat, VideoRules, VideoSettings,
+};
 
 use super::super::video_format::DOWN_AFTER;
 use super::share_screen::{
@@ -47,16 +49,33 @@ fn harness() -> Harness {
     h
 }
 
-/// A call in which the graphics card's video of the first screen goes out.
-async fn on_air() -> (Harness, VoiceOwner) {
-    let mut h = harness();
+/// What the client is told of a share that goes on the air.
+const STARTS: [&str; 2] = ["ScreenShare(Starting)", "ScreenShare(On)"];
+
+/// A call in which `what` was just shared.
+async fn sharing(h: Harness, what: ScreenShare) -> (Harness, VoiceOwner) {
     let a = owner(1);
     h.start(a, KeyRole::Holder);
-    share(&h, a, Some(SHARE));
+    share(&h, a, Some(what));
     h.settle().await;
+    (h, a)
+}
+
+/// The pictures of libwebrtc's own encoders follow the card's video.
+async fn pictures_follow(h: &Harness) {
+    h.screens.picture(1920, 1080);
+    h.settle().await;
+    tokio::time::advance(Duration::from_millis(500)).await;
+    h.settle().await;
+    let want = [publish(1, READY), withdraw(1), publish(1, SPEC)];
+    assert_eq!(asked(&h.script), want);
+}
+
+/// A call in which the graphics card's video of the first screen goes out.
+async fn on_air() -> (Harness, VoiceOwner) {
+    let (mut h, a) = sharing(harness(), SHARE).await;
     h.screens.ready_of(0, true, FULL_HD);
-    let started = ["ScreenShare(Starting)", "ScreenShare(On)"];
-    assert_eq!(told(&mut h, a).await, started);
+    assert_eq!(told(&mut h, a).await, STARTS);
     assert_eq!(asked(&h.script), [publish(1, READY)]);
     assert_eq!(h.screens.outputs(), [(Output::Video, true)]);
     (h, a)
@@ -125,18 +144,13 @@ async fn what_the_call_asks_reaches_the_encoder() {
 /// The user sees nothing of it, and the share goes on in the other way.
 #[tokio::test(start_paused = true)]
 async fn a_card_that_makes_no_video_gives_pictures_instead() {
-    let mut h = harness();
-    let a = owner(1);
-    h.start(a, KeyRole::Holder);
-    share(&h, a, Some(SHARE));
-    h.settle().await;
+    let (mut h, a) = sharing(harness(), SHARE).await;
     h.screens.tell(Event::Ended(ScreenProblem::NoEncoder));
     h.settle().await;
     let both = [(Output::Video, false), (Output::Pictures, true)];
     assert_eq!(h.screens.outputs(), both);
     h.screens.picture(1920, 1080);
-    let started = ["ScreenShare(Starting)", "ScreenShare(On)"];
-    assert_eq!(told(&mut h, a).await, started);
+    assert_eq!(told(&mut h, a).await, STARTS);
     assert_eq!(asked(&h.script), [publish(1, SPEC)]);
 
     // Another screen of this share does not try it again; the next share does.
@@ -158,17 +172,13 @@ async fn a_card_that_makes_no_video_gives_pictures_instead() {
 /// The engine is still at it when the card says so.
 #[tokio::test(start_paused = true)]
 async fn a_card_that_says_so_at_once_gives_pictures_too() {
-    let mut h = harness();
+    let h = harness();
     h.screens.no_encoder.store(true, Ordering::SeqCst);
-    let a = owner(1);
-    h.start(a, KeyRole::Holder);
-    share(&h, a, Some(SHARE));
-    h.settle().await;
+    let (mut h, a) = sharing(h, SHARE).await;
     let both = [(Output::Video, false), (Output::Pictures, true)];
     assert_eq!(h.screens.outputs(), both);
     h.screens.picture(1920, 1080);
-    let started = ["ScreenShare(Starting)", "ScreenShare(On)"];
-    assert_eq!(told(&mut h, a).await, started, "no error");
+    assert_eq!(told(&mut h, a).await, STARTS, "no error");
     h.engine.close().await;
 }
 
@@ -186,14 +196,8 @@ async fn another_source_the_card_cannot_do_is_shared_all_the_same() {
     let last = h.screens.captures().last().map(|(source, _)| *source);
     assert_eq!(last, Some(SourceId::Screen { monitor: 2 }));
     assert_eq!(h.screens.outputs().last(), Some(&(Output::Pictures, true)));
-    h.screens.picture(1920, 1080);
-    h.settle().await;
-    tokio::time::advance(Duration::from_secs(1)).await;
-    h.settle().await;
-    let want = [publish(1, READY), withdraw(1), publish(1, SPEC)];
-    assert_eq!(asked(&h.script), want);
-    let again = ["ScreenShare(Starting)", "ScreenShare(On)"];
-    assert_eq!(told(&mut h, a).await, again, "no error");
+    pictures_follow(&h).await;
+    assert_eq!(told(&mut h, a).await, STARTS, "no error");
     h.engine.close().await;
 }
 
@@ -204,14 +208,8 @@ async fn an_encoder_that_breaks_is_replaced_while_the_share_goes_on() {
     h.screens.tell(Event::Ended(ScreenProblem::NoEncoder));
     h.settle().await;
     assert_eq!(asked(&h.script), [publish(1, READY), withdraw(1)]);
-    h.screens.picture(1920, 1080);
-    h.settle().await;
-    tokio::time::advance(Duration::from_millis(500)).await;
-    h.settle().await;
-    let want = [publish(1, READY), withdraw(1), publish(1, SPEC)];
-    assert_eq!(asked(&h.script), want);
-    let again = ["ScreenShare(Starting)", "ScreenShare(On)"];
-    assert_eq!(told(&mut h, a).await, again, "no error");
+    pictures_follow(&h).await;
+    assert_eq!(told(&mut h, a).await, STARTS, "no error");
     h.screens.picture(1920, 1080);
     assert!(sent(&h.script, 1) > 0);
     h.engine.close().await;
@@ -252,6 +250,20 @@ async fn a_viewer_without_the_format_or_a_copy_takes_the_other_way() {
     assert_eq!(h.screens.outputs(), both, "at once");
     assert_eq!(asked(&h.script), [publish(1, READY), withdraw(1)]);
     h.engine.close().await;
+}
+
+/// What a test mode sets is read by libwebrtc's own encoders only.
+#[tokio::test(start_paused = true)]
+async fn every_test_mode_is_made_by_libwebrtc() {
+    for (word, test) in ShareTest::MODES {
+        let tested = ScreenShare {
+            test: Some(test),
+            ..SHARE
+        };
+        let (h, _) = sharing(harness(), tested).await;
+        assert_eq!(h.screens.outputs(), [(Output::Pictures, true)], "{word}");
+        h.engine.close().await;
+    }
 }
 
 /// The user picks the format of their video themselves.
@@ -433,14 +445,9 @@ async fn a_connection_made_anew_gets_time_before_the_picture_shrinks() {
 /// user a second time.
 #[tokio::test(start_paused = true)]
 async fn what_the_user_picks_in_the_systems_dialog_is_asked_for_once() {
-    let mut h = harness();
-    let a = owner(1);
-    h.start(a, KeyRole::Holder);
-    share(&h, a, Some(desktop(1)));
-    h.settle().await;
+    let (mut h, a) = sharing(harness(), desktop(1)).await;
     h.screens.picture(1920, 1080);
-    let started = ["ScreenShare(Starting)", "ScreenShare(On)"];
-    assert_eq!(told(&mut h, a).await, started);
+    assert_eq!(told(&mut h, a).await, STARTS);
     let copy = ScreenShare {
         copy: true,
         ..desktop(1)
@@ -474,12 +481,7 @@ async fn the_cards_video_goes_on_while_the_system_asks_for_another_source() {
     h.settle().await;
     h.screens.tell(Event::Picked { window: false });
     h.settle().await;
-    h.screens.picture(1920, 1080);
-    h.settle().await;
-    tokio::time::advance(Duration::from_secs(1)).await;
-    h.settle().await;
-    let want = [publish(1, READY), withdraw(1), publish(1, SPEC)];
-    assert_eq!(asked(&h.script), want);
+    pictures_follow(&h).await;
     assert_eq!(h.screens.outputs().last(), Some(&(Output::Pictures, true)));
     assert_eq!(h.screens.outputs()[0], (Output::Video, false));
     h.engine.close().await;

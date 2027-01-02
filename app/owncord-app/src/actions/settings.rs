@@ -18,7 +18,7 @@ use owncord_client::connection_test::{MicrophoneProbe, StageResult, StageStatus}
 use owncord_client::diagnostics::{self, AppFacts};
 use owncord_client::event_log::Event;
 use owncord_client::graphics::{CardProblem, GraphicsCard};
-use owncord_client::images::ImageState;
+use owncord_client::images::{ImageSource, ImageState};
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::platform::{System, can_open_folders, memory_mib};
@@ -238,7 +238,7 @@ impl SettingsActions for ClientSettings {
         size: (u32, u32),
         cx: &App,
     ) -> Option<Arc<RenderImage>> {
-        match Pictures::attachment(session, id, preview, size, cx) {
+        match Pictures::get(session, ImageSource::attachment(id, preview), size, cx) {
             ImageState::Ready(picture) => Some(picture),
             ImageState::Loading | ImageState::Failed(_) => None,
         }

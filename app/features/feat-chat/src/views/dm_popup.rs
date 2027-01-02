@@ -2,26 +2,21 @@
 //! user can resize it, `super::dm_resize`) above the bottom bar with the conversation's header, the same message list and composer
 //! the main pane uses, and the typing line. One popup at a time.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Styled as _, Subscription, Window, div, px,
 };
-use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::IconName;
-use owncord_ui::message_row::RowLook;
-use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
-use owncord_viewmodel::DraftKey;
+use owncord_ui::{Button, Key, MessageList, Text, Theme};
 
 use super::call_panel::{HeaderCall, call_header_button};
-use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
+use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::direct::DirectDock;
 use super::dm_heading::DmHeading;
-use super::message_box::MessageBox;
-use super::messages::{Revealed, RowContext, row_renderer, start_view};
-use super::opened_focus::focus_opened;
+use super::upload_tray::Pane;
 
 /// The open conversation of the popup.
 pub(crate) struct PopupWindow {
@@ -30,8 +25,8 @@ pub(crate) struct PopupWindow {
     pub(crate) list: Entity<MessageList>,
     pub(crate) pane: Entity<Conversation>,
     _reading: Subscription,
-    _events: Subscription,
-    _media: Vec<Subscription>,
+    _reply: Subscription,
+    _refused: Subscription,
 }
 
 /// A button of the popup's header.
@@ -73,36 +68,8 @@ impl DirectDock {
         // where no listener sees it any more.
         self.drag = None;
         self.live_size = None;
-        if let Some(open) = &self.popup {
-            open.pane.clone().update(cx, |c, cx| c.leave(cx));
-        }
-        self.message_box.update(cx, |b, cx| b.park(window, cx));
-        self.own_typing.put("");
-        if let Some(open) = self.popup.take() {
-            let shell = self.shell.clone();
-            cx.defer(move |cx| {
-                drop(shell.update(cx, |s, cx| s.drop_edit_in(open.channel, cx)));
-            });
-        }
-        self.tray.update(cx, |t, cx| t.show(None, window, cx));
-    }
-
-    /// The composer's text changed. An edit by the viewer is kept as the
-    /// draft and tells the others the viewer types.
-    pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
-        let text = self.composer.value(cx);
-        if self.message_box.read(cx).restored(&text) {
-            self.own_typing.put(&text);
-        }
-        if self.own_typing.edited(&text)
-            && let Some(open) = &self.popup
-        {
-            let (session, channel) = (open.session, open.channel);
-            if !text.is_empty() {
-                self.chat.typing(session, channel, cx);
-            }
-            self.message_box.update(cx, |b, cx| b.keep_draft(cx));
-        }
+        let old = self.popup.take();
+        self.input.leave(old.as_ref().map(|p| &p.pane), window, cx);
     }
 
     fn show_popup(
@@ -124,74 +91,13 @@ impl DirectDock {
             }
             return;
         };
-        let entity = self
-            .models
-            .update(cx, |m, cx| m.window(WindowKey(channel), cx));
-        let line = NewLine::default();
-        let look: Rc<Cell<RowLook>> = Rc::default();
-        let render_row = row_renderer(RowContext {
-            today: Rc::clone(&self.today),
-            models: self.models.clone(),
-            shell: self.shell.clone(),
-            revealed: Revealed::default(),
-            names: Rc::clone(&self.names),
-            line: Rc::clone(&line),
-            clock: super::rich::RelativeClock::default(),
-            session,
-            look: Rc::clone(&look),
-            quotes: Default::default(),
-            plans: Default::default(),
-            window: entity.clone(),
-            pressed_link: Rc::default(),
-        });
-        let padding = Theme::of(cx).space.s3;
-        let models = self.models.clone();
-        let list = cx.new(|cx| {
-            let mut l = MessageList::new(entity.clone(), render_row, cx);
-            l.follow_density(look, false, cx);
-            l.set_bottom_padding(padding, cx);
-            l.set_start_view(Rc::new(start_view(models, channel)), cx);
-            l
-        });
-        let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
-            this.on_list(session, channel, *ev, cx);
-        });
-        // A picture that finished loading, a download's progress or a
-        // playing clip redraws the rows on screen.
-        let redraw = list.downgrade();
-        // The server refused a DM, or took one again.
-        let mut media = vec![cx.observe_in(&entity, window, |this, _, window, cx| {
-            let target = this.popup.as_ref().map(|o| (o.session, o.channel));
-            if this.posting.moved(&this.models, target, cx) {
-                this.update_placeholder(window, cx);
-                cx.notify();
-            }
-        })];
-        if let Some(tick) = owncord_services::Pictures::tick(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&tick, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&jobs, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        media.extend(owncord_services::Clips::follow_rows(
-            &list,
-            (session, channel),
-            cx,
-        ));
         let pane = {
             let parts = ConversationParts {
                 models: self.models.clone(),
                 chat: Rc::clone(&self.chat),
                 session,
                 channel,
-                list: list.clone(),
-                line,
+                pane: Pane::Dm,
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today),
                 shell: self.shell.clone(),
@@ -203,48 +109,26 @@ impl DirectDock {
             this.set_dm_at_bottom(*on, cx);
         });
         self.set_dm_at_bottom(pane.read(cx).reading(), cx);
-        media.extend(owncord_services::uploads::follow_rows(&list, cx));
-        let reply = super::cached::follow_reply(&self.message_box, list.entity_id(), cx);
-        media.push(reply);
+        let list = pane.read(cx).list().clone();
+        let reply = super::cached::follow_reply(&self.input.message_box, list.entity_id(), cx);
+        // The server refused a DM, or took one again.
+        let rows = list.read(cx).window().clone();
+        let refused = cx.observe_in(&rows, window, |this, _, window, cx| {
+            if this.input.lock_moved(cx) {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }
+        });
         self.popup = Some(PopupWindow {
             session,
             channel,
             list,
             pane,
             _reading: reading,
-            _events: events,
-            _media: media,
+            _reply: reply,
+            _refused: refused,
         });
-        let key = DraftKey { session, channel };
-        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
-        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
-        self.own_typing.put(&draft);
-        focus_opened(&self.tray, &self.models, &self.overlay, window, cx);
-    }
-
-    /// Turns the list's paging asks into client commands, and keeps the
-    /// navigator's read-state flag.
-    fn on_list(
-        &mut self,
-        session: SessionId,
-        channel: ChannelId,
-        ev: MessageListEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let w = WindowKey(channel);
-        match ev {
-            MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
-            MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
-            MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            MessageListEvent::Jumped { message, landing } => {
-                let done = self
-                    .shell
-                    .update(cx, |s, cx| s.jumped(channel, message, landing, cx));
-                drop(done);
-            }
-            // The conversation's own view follows the rest.
-            _ => {}
-        }
+        self.input.enter(session, channel, window, cx);
     }
 
     fn set_dm_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
@@ -277,49 +161,21 @@ impl DirectDock {
 
     /// "Message @name" for the popup's conversation.
     pub(super) fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.popup.as_ref().map(|p| (p.session, p.channel));
-        let was_locked = self.posting.locked();
-        let moved = self.posting.moved(&self.models, target, cx);
-        let reason = self.posting.refresh(
-            &self.models,
-            target,
-            &self.composer,
-            Self::update_placeholder,
-            window,
-            cx,
-        );
-        // What the messages take, such as a reaction, changes with it.
-        if let Some(open) = self.popup.as_ref().filter(|_| moved) {
-            open.list.update(cx, |_, cx| cx.notify());
-        }
-        if let Some(reason) = reason {
-            if !was_locked {
-                self.message_box.update(cx, MessageBox::close_list);
-            }
-            self.tray
-                .update(cx, |t, cx| t.set_placeholder(reason, window, cx));
+        let pane = self.popup.as_ref().map(|p| &p.pane);
+        if (self.input).lock(pane, Self::update_placeholder, window, cx) {
             return;
         }
-        let Some((session, channel)) = target else {
+        let Some((session, channel)) = self.popup.as_ref().map(|p| (p.session, p.channel)) else {
             return;
         };
         let text = super::dm_data::dm_placeholder(&self.models, session, channel, cx);
-        self.tray
-            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
+        self.input.set_placeholder(text, window, cx);
     }
 
     /// Sends the composer's text (Enter), as the main pane does.
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.posting.locked() {
-            return;
-        }
-        let tray = self.tray.clone();
-        if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
-            if let Some(p) = &self.popup {
-                p.pane.clone().update(cx, Conversation::show_sent);
-            }
-            self.own_typing.put("");
-        }
+        let pane = self.popup.as_ref().map(|p| &p.pane);
+        self.input.send(pane, window, cx);
     }
 
     /// The popup's top row: who it is with and its buttons.
@@ -443,12 +299,12 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
-                        .child(self.message_box.clone())
-                        .children(self.posting.line(&self.composer, cx))
-                        .child(self.tray.clone())
-                        .children(super::message_pick::hint(&self.message_box, cx)),
+                        .child(self.input.message_box.clone())
+                        .children(self.input.posting.line(&self.input.composer, cx))
+                        .child(self.input.tray.clone())
+                        .children(super::message_pick::hint(&self.input.message_box, cx)),
                 )
-                .child(self.tray.read(cx).zone())
+                .child(self.input.tray.read(cx).zone())
                 .children(self.resize_handles(window, cx))
                 .into_any_element(),
         )

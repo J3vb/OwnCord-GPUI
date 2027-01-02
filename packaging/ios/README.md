@@ -37,8 +37,9 @@ one in the same way.
 - **Tell you about anything while it is closed.** A message or a call comes in
   only while the app is open. During a call it keeps running with the screen
   locked.
-- Use your camera, or share your screen. You do see the cameras and screens of
-  others.
+- Share your screen. You do see the screens of others.
+- Show your camera while another app is in front of OwnCord. It goes off when you
+  leave the app and on again when you come back.
 - Show which game you play or which song you listen to.
 
 Photos and files you save are in the Files app, under On My iPhone > OwnCord.

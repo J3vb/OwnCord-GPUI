@@ -70,6 +70,7 @@ pub fn compare_fingerprint(shown: &str, pasted: &str) -> Option<bool> {
 /// The prompt's card.
 pub struct CertificateCard {
     prompt: CertPrompt,
+    listed: Option<bool>,
     on_accept: OnChoice,
     on_reject: OnChoice,
     compare: TextField,
@@ -95,6 +96,7 @@ impl CertificateCard {
         let subscription = compare.subscribe(window, cx, |_, _, _, cx| cx.notify());
         Self {
             prompt,
+            listed: None,
             on_accept,
             on_reject,
             compare,
@@ -104,6 +106,20 @@ impl CertificateCard {
             opened: cx.background_executor().now(),
             _subscription: subscription,
         }
+    }
+
+    /// Whether the public server list has this fingerprint for the server,
+    /// `None` when it has none: a hint beside the question of a first use,
+    /// which the user still answers.
+    #[must_use]
+    pub fn with_listed(mut self, listed: Option<bool>) -> Self {
+        self.listed = listed.filter(|_| !self.is_change());
+        self
+    }
+
+    /// What [`Self::with_listed`] said.
+    pub fn listed(&self) -> Option<bool> {
+        self.listed
     }
 
     /// The prompt shown.
@@ -208,6 +224,21 @@ impl CertificateCard {
                     .size(px(32.))
                     .text_color(t.colors.text_warning),
             );
+        let said = |key| {
+            div()
+                .mb(t.space.s5)
+                .text_center()
+                .text_size(t.text.sm)
+                .text_color(t.colors.text_muted)
+                .child(Text::new(key).resolve())
+        };
+        let listed = self.listed.map(|same| {
+            if same {
+                Key::CertListed
+            } else {
+                Key::CertNotListed
+            }
+        });
         div()
             .flex()
             .flex_col()
@@ -222,14 +253,8 @@ impl CertificateCard {
                     .text_color(t.colors.header_primary)
                     .child(Text::new(heading).resolve()),
             )
-            .child(
-                div()
-                    .mb(t.space.s5)
-                    .text_center()
-                    .text_size(t.text.sm)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(description).resolve()),
-            )
+            .child(said(description))
+            .children(listed.map(|key| said(key).debug_selector(|| "cert-listed".into())))
     }
 
     /// The host with a copy button, then the fingerprints.
@@ -325,12 +350,9 @@ impl CertificateCard {
         div()
             .mt(t.space.s4)
             .child(
-                div()
+                dialog::field_label(&t, Key::CertCompareLabel, None)
                     .mb(t.space.s1)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_faint)
-                    .child(Text::new(Key::CertCompareLabel).resolve().to_uppercase()),
+                    .text_color(t.colors.text_faint),
             )
             .child(
                 div()

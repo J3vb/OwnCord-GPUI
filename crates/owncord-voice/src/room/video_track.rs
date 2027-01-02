@@ -15,7 +15,7 @@ use livekit::prelude::{LocalVideoTrack, Room, TrackSource};
 use livekit::webrtc::prelude::{I420Buffer, RtcVideoSource, VideoFrame, VideoResolution};
 use livekit::webrtc::rtp_parameters::RtpEncodingParameters;
 use livekit::webrtc::video_source::native::NativeVideoSource;
-use owncord_voice_api::{PictureSize, ShareMode, VideoFormat};
+use owncord_voice_api::{GivesWay, PictureSize, ShareMode, ShareTest, VideoFormat};
 
 use super::livekit::{Checked, Gate, withdraw};
 use super::ready_video::ReadySink;
@@ -51,6 +51,8 @@ pub(crate) enum Maker {
 pub(crate) struct VideoSpec {
     /// A shared screen, and what matters most in it; the camera without.
     pub(crate) screen: Option<ShareMode>,
+    /// The test mode of a shared screen.
+    pub(crate) test: Option<ShareTest>,
     pub(crate) format: VideoFormat,
     pub(crate) maker: Maker,
     pub(crate) size: PictureSize,
@@ -83,21 +85,23 @@ const TWO_COPIES_FROM: u32 = 960;
 
 impl VideoSpec {
     /// Whether `other` can go out on a publication made with this one. The
-    /// format and the number of copies are fixed. A window changes its size
-    /// all the time, which its track takes as it is; and a shared screen gets
+    /// format and the number of copies are fixed. A phone that is turned swaps
+    /// the sides of its camera's pictures, and a window changes its size all
+    /// the time: the track takes both as they are. A shared screen gets
     /// another number of copies only when the user switches them on or off
-    /// ([`Self::settled`]).
+    /// ([`Self::settled`]). What the encoder takes it for is fixed too.
     pub(crate) fn fits(&self, other: &Self) -> bool {
         let same = (self.format, self.maker) == (other.format, other.maker);
         if self.screen.is_none() || other.screen.is_none() {
-            let of = |s: &Self| (s.screen, s.size, s.copies);
+            let sides = |PictureSize { width, height }| (width.min(height), width.max(height));
+            let of = |s: &Self| (s.screen, sides(s.size), s.copies);
             return same && of(self) == of(other);
         }
         let switched = matches!(
             (self.copies, other.copies),
             (Copies::Off, Copies::On) | (Copies::On | Copies::Kept, Copies::Off)
         );
-        same && (self.layers().is_some() || !switched)
+        same && self.is_still() == other.is_still() && (self.layers().is_some() || !switched)
     }
 
     /// This one on a publication made with `sent`, which it fits: it has
@@ -122,7 +126,7 @@ impl VideoSpec {
 
     /// The layers inside one VP9 stream, which replace the copies.
     fn layers(&self) -> Option<&'static str> {
-        (self.format == VideoFormat::Vp9).then_some(match self.size.height {
+        (self.format == VideoFormat::Vp9).then_some(match self.size.height.min(self.size.width) {
             // A screen's text is no use smaller.
             _ if self.screen.is_some() => "L1T3",
             0..=360 => "L1T3",
@@ -195,10 +199,23 @@ impl VideoSpec {
 
     /// What gives way when there is too little bandwidth or processor.
     fn gives_way(&self) -> Option<DegradationPreference> {
-        self.screen.map(|mode| match mode {
-            ShareMode::Motion => DegradationPreference::MaintainFramerate,
-            ShareMode::Detail => DegradationPreference::MaintainResolution,
+        let gives_way = match (self.test, self.screen?) {
+            (Some(test), _) => test.gives_way,
+            (None, ShareMode::Motion) => GivesWay::Size,
+            (None, ShareMode::Detail) => GivesWay::Rate,
+        };
+        Some(match gives_way {
+            GivesWay::Size => DegradationPreference::MaintainFramerate,
+            GivesWay::Rate => DegradationPreference::MaintainResolution,
+            GivesWay::Both => DegradationPreference::Balanced,
         })
+    }
+
+    /// Whether the encoder takes it for a screen with text, which it does for
+    /// every shared screen unless a test mode says otherwise.
+    fn is_still(&self) -> bool {
+        let still = |test: ShareTest| test.content == ShareMode::Detail;
+        self.screen.is_some() && self.test.is_none_or(still)
     }
 
     pub(super) fn options(&self) -> TrackPublishOptions {
@@ -241,7 +258,7 @@ impl VideoSpec {
         // its own; the camera's come only through `VideoSink`.
         let source = match self.maker {
             Maker::Ready => NativeVideoSource::new_encoded(size),
-            _ => NativeVideoSource::new(size, self.screen.is_some()),
+            _ => NativeVideoSource::new(size, self.is_still()),
         };
         let name = if self.screen.is_some() {
             "screen"
@@ -366,6 +383,7 @@ mod tests {
     fn spec(width: u32, height: u32, bitrate: u64) -> VideoSpec {
         VideoSpec {
             screen: None,
+            test: None,
             format: VideoFormat::Vp8,
             maker: Maker::Software,
             size: PictureSize { width, height },
@@ -470,11 +488,74 @@ mod tests {
         assert!(share.fits(&motion));
         assert!(spec(1280, 720, 1).fits(&spec(1280, 720, 2)));
         assert!(!spec(1280, 720, 1).fits(&spec(640, 480, 1)));
+        assert!(!spec(1280, 720, 1).fits(&spec(960, 720, 1)));
         let format = VideoSpec {
             format: VideoFormat::H264,
             ..share
         };
         assert!(!share.fits(&format));
+    }
+
+    #[test]
+    fn a_test_mode_says_what_gives_way_and_what_the_encoder_takes_it_for() {
+        use DegradationPreference::{Balanced, MaintainFramerate, MaintainResolution};
+        let share = |mode, test| VideoSpec {
+            screen: Some(mode),
+            test,
+            ..spec(1280, 720, 3_000_000)
+        };
+        let way = |spec: &VideoSpec| (spec.is_still(), spec.options().degradation_preference);
+        for mode in [ShareMode::Detail, ShareMode::Motion] {
+            let sent = ShareTest::MODES.map(|(word, test)| {
+                let spec = share(mode, Some(test));
+                // The size and the rates are those of the share.
+                assert_eq!(streams(spec), streams(share(mode, None)));
+                let (still, gives_way) = way(&spec);
+                (word, still, gives_way.unwrap())
+            });
+            assert_eq!(
+                sent,
+                [
+                    ("detail-resolution", true, MaintainResolution),
+                    ("detail-balanced", true, Balanced),
+                    ("detail-framerate", true, MaintainFramerate),
+                    ("motion-resolution", false, MaintainResolution),
+                    ("motion-balanced", false, Balanced),
+                    ("motion-framerate", false, MaintainFramerate),
+                ]
+            );
+        }
+        let motion = share(ShareMode::Motion, None);
+        assert_eq!(way(&motion), (true, Some(MaintainFramerate)));
+        assert_eq!(way(&spec(1280, 720, 1)), (false, None));
+    }
+
+    /// What the encoder takes the pictures for is fixed with the track.
+    #[test]
+    fn a_test_mode_for_moving_pictures_needs_a_track_of_its_own() {
+        let share = |word| VideoSpec {
+            screen: Some(ShareMode::Detail),
+            test: ShareTest::from_setting(word),
+            ..spec(1280, 720, 3_000_000)
+        };
+        assert!(share("legacy").fits(&share("detail-framerate")));
+        assert!(share("motion-balanced").fits(&share("motion-framerate")));
+        assert!(!share("legacy").fits(&share("motion-resolution")));
+        assert!(!share("motion-resolution").fits(&share("detail-resolution")));
+    }
+
+    #[test]
+    fn an_upright_camera_is_sent_as_one_that_lies_down() {
+        for format in [VideoFormat::Vp8, VideoFormat::Vp9] {
+            let of = |width, height| VideoSpec {
+                format,
+                ..spec(width, height, 1_700_000)
+            };
+            let (upright, lying) = (of(720, 1280), of(1280, 720));
+            assert!(upright.fits(&lying) && lying.fits(&upright), "{format:?}");
+            assert_eq!(streams(upright), streams(lying), "{format:?}");
+            assert_eq!(upright.layers(), lying.layers());
+        }
     }
 
     /// The number of streams of a share is settled when it is published:

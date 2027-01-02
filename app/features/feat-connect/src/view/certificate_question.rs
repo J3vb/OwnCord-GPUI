@@ -1,6 +1,8 @@
 //! When the question about a server's certificate opens (D-484): never over
 //! somebody's typing. A question whose answer comes while the user types in
-//! the form waits until the form's fields are left; signing in asks it too.
+//! the form waits until the form's fields are left, and one that comes while
+//! the public servers are shown until the form is back; signing in asks it
+//! too.
 
 use std::time::Duration;
 
@@ -25,7 +27,7 @@ pub(super) struct CertificateQuestion {
     pub(super) address: SharedString,
     /// The user typed in the form since a server was picked.
     pub(super) typing: bool,
-    /// What the server showed while the user typed.
+    /// What the server showed while the user typed or the form was away.
     waiting: Option<CertPrompt>,
 }
 
@@ -62,7 +64,7 @@ impl ConnectView {
                 return;
             };
             this.update_in(cx, |v, window, cx| {
-                if v.question.typing {
+                if v.question.typing || v.browsing() {
                     v.question.waiting = Some(prompt);
                     v.field_left(window, cx);
                 } else {
@@ -83,6 +85,7 @@ impl ConnectView {
             cx.background_executor().timer(FIELDS_LEFT).await;
             this.update_in(cx, |v, window, cx| {
                 if !v.in_fields(window, cx)
+                    && !v.browsing()
                     && let Some(prompt) = v.question.waiting.take()
                 {
                     v.show_question(prompt, window, cx);

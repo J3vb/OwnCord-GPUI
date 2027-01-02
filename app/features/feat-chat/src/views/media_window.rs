@@ -22,7 +22,7 @@ use gpui::{
 use owncord_client::channel_media::{ChannelMediaItem, MediaKind, MediaOrder};
 use owncord_client::clips::voice_clip;
 use owncord_client::downloads::shown_file_name;
-use owncord_client::images::ImageState;
+use owncord_client::images::{ImageSource, ImageState};
 use owncord_client::my_uploads::StorageUsage;
 use owncord_client::types::{Attachment, ChannelId, MessageId, SessionId, UserId, WindowKey};
 use owncord_client::uploads::is_spoiler_name;
@@ -684,7 +684,8 @@ impl MediaWindow {
         let size = decode_box(a.width.zip(a.height), &place, true, scale);
         let previews = self.models.read(cx).picture_previews(self.session);
         let preview = media_layout::takes_preview(a, previews, size);
-        match Pictures::attachment(self.session, &a.id, preview, size, cx) {
+        let source = ImageSource::attachment(&a.id, preview);
+        match Pictures::get(self.session, source, size, cx) {
             ImageState::Ready(picture) => {
                 tile.child(img(picture).size_full().object_fit(ObjectFit::Cover))
             }

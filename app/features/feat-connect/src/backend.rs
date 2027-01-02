@@ -3,6 +3,8 @@
 //! The backend keeps the secrets between steps (the TOTP challenge, the
 //! pending certificate, the signed-in token); the view never holds them.
 
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, SharedString, Task};
@@ -11,6 +13,7 @@ use owncord_client::flow::SecretStore;
 pub use owncord_client::flow::{KeepChoice, SignInForm as SignInRequest};
 pub use owncord_client::flow::{Registrations, SignInNote, StepFailure};
 use owncord_client::platform::deep_link::InviteInput;
+use owncord_client::server_list::ListedServer;
 use owncord_client::types::{ChannelId, FailureKind, SavedDraft, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
@@ -323,4 +326,19 @@ pub trait ConnectBackend: 'static {
     }
     /// Records Not now.
     fn decline_import(&self) {}
+    /// The public server list, `None` while the user has it turned off.
+    fn discovery(&self) -> Option<Rc<dyn Discovery>> {
+        None
+    }
+}
+
+/// The public server list of the Discover tab.
+pub trait Discovery {
+    /// The servers that can be joined, `None` when the list did not come.
+    fn load(&self, cx: &mut App) -> Task<Option<Arc<[ListedServer]>>>;
+    /// The user goes on with `server`, so [`Self::listed`] speaks of it.
+    fn join(&self, server: &ListedServer);
+    /// Whether `fingerprint` is the one the list gives for the server at
+    /// `address`; `None` when it says nothing about that one.
+    fn listed(&self, address: &str, fingerprint: &str) -> Option<bool>;
 }

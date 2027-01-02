@@ -225,6 +225,7 @@ impl ViewModels {
     pub fn signed_in(&self, session: SessionId, cx: &mut App) {
         self.refresh_unread(session, cx);
         self.follow_own_name(session, cx);
+        self.follow_ready(session, cx);
         let user = self.servers.read(cx).user(session);
         let Some((server, user)) = self.server_key(session, cx).zip(user) else {
             return;

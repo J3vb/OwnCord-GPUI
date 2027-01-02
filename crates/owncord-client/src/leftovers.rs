@@ -210,7 +210,7 @@ impl ProfileStore {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use owncord_persist::ProfileFile;
+    use owncord_persist::{Document, ProfileFile};
 
     use super::*;
     use crate::profiles::ProfileSink;

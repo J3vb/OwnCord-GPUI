@@ -1,6 +1,7 @@
 //! Message search, the account calls of Settings and My uploads.
 
 use owncord_client::{SignInStep, sign_in};
+use owncord_transport::RestCalls;
 use secrecy::ExposeSecret;
 use serde_json::json;
 
@@ -79,7 +80,10 @@ async fn account_security() {
     let t = server.transport(server.port).await;
     let other_device = password_sign_in(&t, "alice").await;
     let token = password_sign_in(&t, "alice").await;
-    let account = Account::new(t.clone(), token.clone(), std::sync::Arc::new(NoHooks));
+    let account = Account::new(
+        RestCalls::new(t.clone(), token.clone()),
+        std::sync::Arc::new(NoHooks),
+    );
     let new_password = "a-Different-passw0rd!";
 
     // Reads.
@@ -193,7 +197,7 @@ async fn account_security() {
     // Signing out everywhere takes this device too.
     let t = server.transport(server.port).await;
     let token = password_sign_in(&t, "bob").await;
-    let account = Account::new(t, token, std::sync::Arc::new(NoHooks));
+    let account = Account::new(RestCalls::new(t, token), std::sync::Arc::new(NoHooks));
     assert!(account.sign_out_everywhere().await.unwrap());
 }
 
@@ -211,7 +215,7 @@ async fn my_uploads() {
     let seeded = server.seed().await;
     let t = server.transport(server.port).await;
     let token = password_sign_in(&t, "alice").await;
-    let files = MyUploads::new(t.clone(), token);
+    let files = MyUploads::new(RestCalls::new(t.clone(), token));
 
     assert_eq!(files.usage().await.unwrap().used_bytes, 0);
     for sort in [UploadSort::Newest, UploadSort::Largest] {

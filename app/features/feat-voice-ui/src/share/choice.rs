@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use owncord_client::settings::registry;
-use owncord_client::types::{ScreenShare, ScreenSource, ShareMode, ShareQuality};
+use owncord_client::types::{ScreenShare, ScreenSource, ShareMode, ShareQuality, ShareTest};
 use owncord_client::{SettingValue, SettingsStore};
 use owncord_ui::Key;
 
@@ -110,6 +110,7 @@ impl ShareChoice {
             fps: self.fps,
             cursor: on(registry::SHARE_CURSOR),
             copy: on(registry::SHARE_COPY),
+            test: ShareTest::from_setting(&store.text(registry::SHARE_TEST)),
         }
     }
 }

@@ -201,4 +201,24 @@ keys! {
     LogsEmpty = "No log entries.";
     /// Unfolds the voice engine's state.
     LogsVoice = "Voice engine state";
+    /// The heading over the test modes of a shared screen.
+    ShareTesting = "Screen share testing";
+    /// The test mode of a shared screen.
+    ShareTestMode = "Test mode";
+    /// Who it is for, and when it counts.
+    ShareTestModeDesc = "For testing only. Takes effect the next time you share.";
+    /// No test.
+    ShareTestNormal = "Normal (default)";
+    /// Text, and pictures are left out first.
+    ShareTestSharpSize = "Sharp text, keep resolution";
+    /// Text, and both give way.
+    ShareTestSharpBoth = "Sharp text, smooth fallback";
+    /// Text, and the picture gets smaller first.
+    ShareTestSharpRate = "Sharp text, keep frame rate";
+    /// Motion, and pictures are left out first.
+    ShareTestSmoothSize = "Smooth motion, keep resolution";
+    /// Motion, and both give way.
+    ShareTestSmoothBoth = "Smooth motion, balanced";
+    /// Motion, and the picture gets smaller first.
+    ShareTestSmoothRate = "Smooth motion, keep frame rate";
 }

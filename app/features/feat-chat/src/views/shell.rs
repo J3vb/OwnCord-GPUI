@@ -20,23 +20,19 @@ use owncord_client::types::{
 
 /// How long a jumped-to message stays highlighted.
 const JUMP_FLASH: Duration = Duration::from_millis(1500);
-use owncord_ui::message_row::RowLook;
 use owncord_ui::{
-    ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
-    RowFocus, Text, TextField, Theme, Toast, ToastKind,
+    ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, OverlayHost, RowFocus, Text,
+    TextField, Theme, Toast, ToastKind,
 };
-use owncord_viewmodel::{
-    Date, DraftKey, GonePlace, Route, Side, TabItem, ViewModels, today, until_tomorrow,
-};
+use owncord_viewmodel::{Date, GonePlace, Route, Side, TabItem, ViewModels, today, until_tomorrow};
 
 use super::cached::CachedColumn;
 use super::call_card::may_join;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
-use super::message_box::MessageBox;
-use super::messages::{Names, Revealed};
-use super::opened_focus::{focus_opened, focus_shell};
+use super::messages::Names;
+use super::opened_focus::focus_shell;
 use super::own_status::OwnStatus;
-use super::own_typing::OwnTyping;
+use super::pane_box::{BoxParts, PaneBox};
 use super::rich::NameIndex;
 use super::search_open::ThreadHit;
 use super::upload_tray::{Pane, UploadTray};
@@ -57,8 +53,7 @@ pub(crate) struct OpenWindow {
     /// The list with its NEW line, bar and buttons.
     pub(crate) pane: Entity<Conversation>,
     _reading: Subscription,
-    _events: Subscription,
-    _media: Vec<Subscription>,
+    _refused: Subscription,
 }
 
 /// How much of the layout a window width keeps (`docs/design/UI-10.md`).
@@ -90,13 +85,10 @@ impl Fold {
 pub struct ServerShell {
     pub(crate) models: Entity<ViewModels>,
     pub(crate) chat: Rc<dyn ChatActions>,
-    pub(crate) composer: ComposerEditor,
-    own_typing: OwnTyping,
+    /// The message box under the messages.
+    pub(crate) input: PaneBox,
     /// The "joined" rows the viewer waved at, since signing in.
     waved: HashSet<(SessionId, MessageId)>,
-    /// The composer's box with its files (UI-23), its own view.
-    pub(crate) tray: Entity<UploadTray>,
-    pub(crate) posting: super::posting::PostingGate,
     pub(super) age_gate: super::age_gate::AgeGate,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
@@ -137,8 +129,6 @@ pub struct ServerShell {
     pub(crate) overlay: Entity<OverlayHost>,
     /// The group DM screens' state: the dialog that is open (D-133).
     pub(crate) group: super::group_dm::GroupState,
-    /// The main message box's list and reply (UI-26, UI-30).
-    pub(crate) message_box: Entity<MessageBox>,
     /// The message being edited in place (UI-28).
     pub(crate) editing: Option<super::message_actions::Editing>,
     /// The newest edit that was sent and where, until another edit begins
@@ -268,11 +258,6 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = ComposerEditor::new(
-            Text::new(Key::ComposerPlaceholder).arg("channel", ""),
-            window,
-            cx,
-        );
         let search = TextField::new(Text::new(Key::SearchMessagesPlaceholder), false, window, cx);
         let switcher = super::switcher::Switcher::new(window, cx);
         let own_status = OwnStatus::new(window, cx);
@@ -293,11 +278,27 @@ impl ServerShell {
         let forum_choices = m.forum_choices.clone();
         let today = today(m.tz());
         let overlay = cx.new(OverlayHost::new);
+        let names = Names::default();
+        let input = {
+            let parts = BoxParts {
+                models: models.clone(),
+                chat: Rc::clone(&chat),
+                names: Rc::clone(&names),
+                overlay: overlay.clone(),
+                shell: cx.weak_entity(),
+                pane: Pane::Main,
+                placeholder: Text::new(Key::ComposerPlaceholder).arg("channel", ""),
+            };
+            PaneBox::new(parts, window, cx)
+        };
         let mut subs = vec![
-            composer.subscribe(window, cx, |this, ev, window, cx| match ev {
-                ComposerEvent::Submit => this.send(window, cx),
-                ComposerEvent::Changed => this.composer_changed(cx),
-            }),
+            input
+                .composer
+                .subscribe(window, cx, |this, ev, window, cx| match ev {
+                    ComposerEvent::Submit => this.send(window, cx),
+                    ComposerEvent::Changed => this.input.changed(cx),
+                }),
+            cx.observe(&input.message_box, |_, _, cx| cx.notify()),
             search.subscribe(window, cx, |this, ev, window, cx| match ev {
                 FieldEvent::Submit => this.search_submit(window, cx),
                 FieldEvent::Changed => this.search_typed(window, cx),
@@ -331,7 +332,7 @@ impl ServerShell {
             cx.observe(&layout, |_, _, cx| cx.notify()),
             cx.observe(&forum_choices, |_, _, cx| cx.notify()),
             cx.observe(&levels, |_, _, cx| cx.notify()),
-            Self::follow_threads(&threads, cx),
+            Self::follow_threads(&threads, window, cx),
             // What had the focus is gone (a closed dialog or panel): the
             // shell takes it, so its keys keep working (D-278).
             cx.on_focus_lost(window, |this, window, cx| {
@@ -458,13 +459,6 @@ impl ServerShell {
             })
         };
         let today_cell = Rc::new(Cell::new(today));
-        let names = Names::default();
-        let message_box = {
-            let (models, chat) = (models.clone(), Rc::clone(&chat));
-            let (names, composer) = (Rc::clone(&names), composer.clone());
-            cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
-        };
-        subs.push(cx.observe(&message_box, |_, _, cx| cx.notify()));
         let shared = super::conversation::PaneShared {
             names: Rc::clone(&names),
             today: Rc::clone(&today_cell),
@@ -563,11 +557,6 @@ impl ServerShell {
             cx.notify();
         }));
 
-        let tray = {
-            let (models, message_box) = (models.clone(), message_box.clone());
-            let shell = cx.entity().downgrade();
-            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Main, window, cx))
-        };
         let sidebar_pane = CachedColumn::sidebar(&models, cx);
         let member_pane = CachedColumn::members(&models, cx);
         let (focus, popout_focus) = (cx.focus_handle(), cx.focus_handle());
@@ -583,9 +572,8 @@ impl ServerShell {
             sidebar_pane,
             member_pane,
             models,
-            tray,
+            input,
             chat,
-            message_box,
             group: super::group_dm::GroupState::default(),
             editing: None,
             sent_edit: None,
@@ -604,10 +592,7 @@ impl ServerShell {
             pinning: HashSet::new(),
             reactors: super::reactors::ReactorCache::default(),
             member_rows,
-            composer,
-            own_typing: OwnTyping::default(),
             waved: HashSet::new(),
-            posting: super::posting::PostingGate::default(),
             age_gate: super::age_gate::AgeGate::new(cx),
             open: None,
             today,
@@ -753,17 +738,17 @@ impl ServerShell {
 
     /// The composer's files (tests).
     pub fn tray(&self) -> &Entity<UploadTray> {
-        &self.tray
+        &self.input.tray
     }
 
     /// The composer (tests).
     pub fn composer(&self) -> &ComposerEditor {
-        &self.composer
+        &self.input.composer
     }
 
     /// The composer's ring (tests).
     pub fn ring<'a>(&self, cx: &'a App) -> &'a Entity<super::composer_ring::ComposerRing> {
-        self.message_box.read(cx).ring()
+        self.input.message_box.read(cx).ring()
     }
 
     pub(crate) fn session(&self, cx: &gpui::App) -> Option<SessionId> {
@@ -832,114 +817,33 @@ impl ServerShell {
         cx.notify();
     }
 
-    /// The composer's text changed. An edit by the viewer is kept as the
-    /// draft and tells the others the viewer types.
-    fn composer_changed(&mut self, cx: &mut Context<Self>) {
-        let text = self.composer.value(cx);
-        if self.message_box.read(cx).restored(&text) {
-            self.own_typing.put(&text);
-        }
-        if !self.own_typing.edited(&text) {
-            return;
-        }
-        if let Some(open) = &self.open
-            && !text.is_empty()
-        {
-            self.chat.typing(open.session, open.channel, cx);
-        }
-        self.message_box.update(cx, |b, cx| b.keep_draft(cx));
-    }
-
     fn show_window(
         &mut self,
         target: Option<(SessionId, ChannelId)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.message_box.update(cx, |b, cx| b.park(window, cx));
-        self.own_typing.put("");
-        // An edit or a picker belongs to the channel it was started in.
-        if let Some(old) = self.open.take() {
-            old.pane.update(cx, |c, cx| c.leave(cx));
-            self.drop_edit_in(old.channel, cx);
-        }
+        let old = self.open.take();
+        self.input.leave(old.as_ref().map(|o| &o.pane), window, cx);
+        // A picker belongs to the channel it was started in.
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
-            self.tray.update(cx, |t, cx| t.show(None, window, cx));
             if self.content(cx).is_some() {
                 // The message box is gone: the shell has the keys.
                 focus_shell(&self.focus, &self.models, &self.overlay, window, cx);
             }
             return;
         };
-        let entity = self
-            .models
-            .update(cx, |m, cx| m.window(WindowKey(channel), cx));
         self.today = today(self.models.read(cx).tz());
         self.today_cell.set(self.today);
         NameIndex::renew(&self.names, self.models.read(cx), cx);
-        let line = super::conversation::NewLine::default();
-        let look: Rc<Cell<RowLook>> = Rc::default();
-        let render_row = super::messages::row_renderer(super::messages::RowContext {
-            today: Rc::clone(&self.today_cell),
-            window: entity.clone(),
-            models: self.models.clone(),
-            shell: cx.entity().downgrade(),
-            revealed: Revealed::default(),
-            names: Rc::clone(&self.names),
-            line: Rc::clone(&line),
-            clock: super::rich::RelativeClock::default(),
-            session,
-            pressed_link: Rc::default(),
-            look: Rc::clone(&look),
-            quotes: Default::default(),
-            plans: Default::default(),
-        });
-        let padding = Theme::of(cx).space.s4;
-        let models = self.models.clone();
-        let list = cx.new(|cx| {
-            let mut l = MessageList::new(entity.clone(), render_row, cx);
-            l.follow_density(look, true, cx);
-            l.set_bottom_padding(padding, cx);
-            l.set_start_view(Rc::new(super::messages::start_view(models, channel)), cx);
-            l
-        });
-        let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
-            this.on_list(channel, *ev, cx);
-        });
-        // A picture that finished loading, a download's progress or a
-        // playing clip redraws the rows on screen.
-        let redraw = list.downgrade();
-        // The server refused a DM, or took one again.
-        let mut media = vec![cx.observe_in(&entity, window, |this, _, window, cx| {
-            let target = this.open.as_ref().map(|o| (o.session, o.channel));
-            if this.posting.moved(&this.models, target, cx) {
-                this.update_placeholder(window, cx);
-                cx.notify();
-            }
-        })];
-        if let Some(tick) = owncord_services::Pictures::tick(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&tick, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&jobs, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        let clips = owncord_services::Clips::follow_rows(&list, (session, channel), cx);
-        media.extend(clips);
         let pane = {
             let parts = ConversationParts {
                 models: self.models.clone(),
                 chat: Rc::clone(&self.chat),
                 session,
                 channel,
-                list: list.clone(),
-                line,
+                pane: Pane::Main,
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today_cell),
                 shell: cx.weak_entity(),
@@ -951,49 +855,30 @@ impl ServerShell {
             this.set_main_at_bottom(*on, cx);
         });
         self.set_main_at_bottom(pane.read(cx).reading(), cx);
-        media.extend(owncord_services::uploads::follow_rows(&list, cx));
+        let list = pane.read(cx).list().clone();
+        // The server refused a DM, or took one again.
+        let rows = list.read(cx).window().clone();
+        let refused = cx.observe_in(&rows, window, |this, _, window, cx| {
+            if this.input.lock_moved(cx) {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }
+        });
         self.open = Some(OpenWindow {
             session,
             channel,
             list,
             pane,
             _reading: reading,
-            _events: events,
-            _media: media,
+            _refused: refused,
         });
-        let key = DraftKey { session, channel };
-        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
-        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
-        self.own_typing.put(&draft);
-        focus_opened(&self.tray, &self.models, &self.overlay, window, cx);
-        self.message_box
-            .update(cx, |b, cx| b.refresh_autocomplete(window, cx));
+        self.input.enter(session, channel, window, cx);
     }
 
     /// Whether the settings window lies over the shell and has the keys:
     /// what happens here by itself leaves the focus there.
     pub(crate) fn under_settings(&self, cx: &App) -> bool {
         self.models.read(cx).navigator.read(cx).settings().is_some()
-    }
-
-    /// Turns the list's paging asks into client commands, and ends the
-    /// flash of a jump.
-    fn on_list(&mut self, channel: ChannelId, ev: MessageListEvent, cx: &mut Context<Self>) {
-        if let MessageListEvent::Jumped { message, landing } = ev {
-            self.jumped(channel, message, landing, cx);
-            return;
-        }
-        let Some(session) = self.session(cx) else {
-            return;
-        };
-        let w = WindowKey(channel);
-        match ev {
-            MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
-            MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
-            MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            // The conversation's own view follows the rest.
-            _ => {}
-        }
     }
 
     /// A list answered a jump. A message it does not show is not marked, so
@@ -1069,26 +954,12 @@ impl ServerShell {
 
     /// Gives the main composer the keyboard focus (the DM popup folded).
     pub(crate) fn focus_composer(&self, window: &mut Window, cx: &mut App) {
-        self.tray.update(cx, |t, cx| t.focus_box(window, cx));
+        self.input.tray.update(cx, |t, cx| t.focus_box(window, cx));
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.open.as_ref().map(|o| (o.session, o.channel));
-        let was_locked = self.posting.locked();
-        let reason = self.posting.refresh(
-            &self.models,
-            target,
-            &self.composer,
-            Self::update_placeholder,
-            window,
-            cx,
-        );
-        if let Some(reason) = reason {
-            if !was_locked {
-                self.message_box.update(cx, MessageBox::close_list);
-            }
-            self.tray
-                .update(cx, |t, cx| t.set_placeholder(reason, window, cx));
+        let pane = self.open.as_ref().map(|o| &o.pane);
+        if (self.input).lock(pane, Self::update_placeholder, window, cx) {
             return;
         }
         let Some(channel) = self.open_channel() else {
@@ -1105,22 +976,13 @@ impl ServerShell {
         } else {
             Text::new(Key::ComposerPlaceholder).arg("channel", name)
         };
-        self.tray
-            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
+        self.input.set_placeholder(text, window, cx);
     }
 
     /// Sends the main composer's text (Enter).
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.posting.locked() {
-            return;
-        }
-        let tray = self.tray.clone();
-        if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
-            if let Some(open) = &self.open {
-                open.pane.clone().update(cx, Conversation::show_sent);
-            }
-            self.own_typing.put("");
-        }
+        let pane = self.open.as_ref().map(|o| &o.pane);
+        self.input.send(pane, window, cx);
     }
 
     /// Whether the viewer waved at the "joined" row `message`.

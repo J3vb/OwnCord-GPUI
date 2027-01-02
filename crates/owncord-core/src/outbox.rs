@@ -403,7 +403,7 @@ impl Outbox {
     }
 
     /// User Retry with the same id. A reply the server refused as a bad
-    /// request goes out as a plain message.
+    /// request goes out as a plain message, unless its id was what was bad.
     ///
     /// # Errors
     ///
@@ -421,9 +421,12 @@ impl Outbox {
             EntryState::Failed(FailReason::Expired) => Err(OutboxError::Expired),
             EntryState::Failed(_) if e.held => Err(OutboxError::NotUploaded),
             EntryState::Failed(reason) => {
-                // What a reply is refused for is its original, deleted
-                // meanwhile: the same reply would be refused each time.
-                let plain = reason == FailReason::Refused(Some(WsErrorCode::BadRequest))
+                // What a reply is refused for is its id or its original,
+                // deleted meanwhile: the same reply would be refused each
+                // time.
+                let own_id = !std::mem::take(&mut e.reminted);
+                let plain = own_id
+                    && reason == FailReason::Refused(Some(WsErrorCode::BadRequest))
                     && e.reply.take().is_some();
                 e.state = EntryState::Pending;
                 e.written_at = None;

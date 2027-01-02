@@ -52,12 +52,14 @@ mod composer;
 mod connect;
 mod device_sign_in;
 mod diagnostics;
+mod discover;
 mod dms;
 mod forums;
 mod forward;
 mod games;
 mod invites;
 mod keybinds;
+mod languages;
 mod manage;
 mod media;
 mod members;
@@ -86,6 +88,8 @@ mod voice_messages;
 mod watching;
 #[cfg(test)]
 mod wording;
+
+pub use discover::{language_name, region_text, tag_text};
 
 /// UI text: a key and its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +175,19 @@ pub fn device_text(label: owncord_viewmodel::DeviceLabel) -> SharedString {
             .resolve(),
         DeviceLabel::Unknown => Text::new(Key::AccountSignedInUnknown).resolve(),
     }
+}
+
+/// How long ago the last message of a thread or a post came, `seconds` back:
+/// "just now", "3 min ago", "5 h ago", "2 d ago".
+pub fn ago_text(seconds: i64) -> SharedString {
+    let (key, unit) = match seconds {
+        ..60 => return Text::new(Key::ThreadAgoNow).resolve(),
+        60..3_600 => (Key::ThreadAgoMinutes, 60),
+        3_600..86_400 => (Key::ThreadAgoHours, 3_600),
+        _ => (Key::ThreadAgoDays, 86_400),
+    };
+    let n = seconds / unit;
+    Text::new(key).arg("n", n.to_string()).resolve()
 }
 
 impl From<Key> for Text {
@@ -296,6 +313,22 @@ mod tests {
         assert_eq!(
             Text::new(Key::ComposerPlaceholder).template(),
             "Message #{channel}"
+        );
+    }
+
+    #[test]
+    fn how_long_ago_is_written_short() {
+        let read = |seconds| ago_text(seconds).to_string();
+        assert_eq!(
+            [-5, 59, 60, 3599, 3600, 86_400 * 40].map(read),
+            [
+                "just now",
+                "just now",
+                "1 min ago",
+                "59 min ago",
+                "1 h ago",
+                "40 d ago"
+            ]
         );
     }
 

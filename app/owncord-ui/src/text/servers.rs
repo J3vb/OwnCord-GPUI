@@ -34,10 +34,8 @@ keys! {
     StartNoDisplay = "OwnCord needs a desktop to run on. No display was found.";
     /// "Servers" (saved-server list heading, UI-01).
     ServersHeading = "Servers";
-    /// The saved-server list is empty.
-    ServersEmpty = "No saved servers yet — add one below.";
-    /// The same where Add server stands beside it.
-    ServersNone = "No saved servers yet";
+    /// The row of a list without a saved server: one on this computer.
+    ServersLocal = "Local Server";
     /// The folded list: how many servers it has besides the one it names.
     ServersMore = "{count} more servers";
     /// The same, for one.

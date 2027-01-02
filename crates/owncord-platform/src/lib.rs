@@ -21,7 +21,7 @@
     allow(
         dead_code,
         unfulfilled_lint_expectations,
-        reason = "iOS has no global keys, no sound of other apps and no camera list here; what only those need stays unused"
+        reason = "iOS has no global keys and no sound of other apps here, and its cameras have no modes to pick from; what only those need stays unused"
     )
 )]
 
@@ -47,7 +47,7 @@ pub use shell::{display_on, global_keys, notify, player, taskbar, tray, window};
 #[cfg(target_os = "linux")]
 use self::linux::{desktop_file, gst};
 #[cfg(windows)]
-use self::windows::{com, media_foundation};
+use self::windows::{com, media_foundation, user};
 
 pub use keychain::{
     AccountKind, KEYCHAIN_TIMEOUT, Keychain, KeychainAccount, KeyringBackend, MAX_CONCURRENT_CALLS,

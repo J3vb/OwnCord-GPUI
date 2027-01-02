@@ -52,6 +52,7 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new(registry::LOG_SHOW, Key::LogsClient),
     Setting::new(registry::LOG_MIN_LEVEL, Key::LogsLevel),
     Setting::new("", Key::LogsVoice),
+    crate::share_test::MODE,
 ];
 
 /// Which lines the view lists.

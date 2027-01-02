@@ -4,9 +4,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Task, WeakEntity, Window, div,
-    prelude::FluentBuilder as _,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Task, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
     ActionOutcome, ChannelId, MAX_THREAD_NAME_CHARS, SessionId, ThreadAction, ThreadRow,
@@ -17,7 +16,9 @@ use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, To
 
 use super::shell::ServerShell;
 use crate::ChatActions;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
+use owncord_ui::dialog::{
+    buttons, close_later, error_line, field_label, frame, present, tell_if_closed,
+};
 
 /// Why a change to a thread did not go through; `None` when it did.
 /// `not_taken` says what is wrong with a change the server does not take.
@@ -46,6 +47,23 @@ pub(super) fn report(answer: Task<Option<ActionOutcome>>, cx: &mut App) {
         if let Some(key) = edit_error(answer.await, Key::ThreadEditFailed) {
             cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
         }
+    })
+    .detach();
+}
+
+/// Tells the dialog that asked for a change to a thread how it ended, or why
+/// it did not go through; a dialog that is closed by then says it with a
+/// notice. `not_taken` as for [`edit_error`].
+pub(super) fn follow_edit<D: 'static>(
+    answer: Task<Option<ActionOutcome>>,
+    not_taken: Key,
+    answered: fn(&mut D, Option<Key>, &mut Context<D>),
+    cx: &mut Context<D>,
+) {
+    cx.spawn(async move |me, cx| {
+        let refused = edit_error(answer.await, not_taken);
+        let told = me.update(cx, |d, cx| answered(d, refused, cx));
+        cx.update(|cx| tell_if_closed(&told, refused.map(Text::new), cx));
     })
     .detach();
 }
@@ -134,23 +152,13 @@ impl RenameThreadDialog {
             },
             cx,
         );
-        cx.spawn(async move |me, cx| {
-            let outcome = task.await;
-            let told = me.update(cx, |d, cx| d.answered(outcome, cx));
-            // The dialog was closed before the answer came.
-            if told.is_err()
-                && let Some(key) = edit_error(outcome, Key::ThreadCreateBadRequest)
-            {
-                cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
-            }
-        })
-        .detach();
+        follow_edit(task, Key::ThreadCreateBadRequest, Self::answered, cx);
     }
 
     /// The client's answer: close, or show the refusal in place.
-    fn answered(&mut self, outcome: Option<ActionOutcome>, cx: &mut Context<Self>) {
+    fn answered(&mut self, refused: Option<Key>, cx: &mut Context<Self>) {
         self.busy = false;
-        match edit_error(outcome, Key::ThreadCreateBadRequest) {
+        match refused {
             None => close_later(&self.host, cx.entity_id(), self.window, cx),
             Some(key) => {
                 self.error = Some(Text::new(key));
@@ -168,14 +176,7 @@ impl Render for RenameThreadDialog {
         let window = self.window;
         frame(&t, Text::new(Key::ThreadRename))
             .debug_selector(|| "rename-thread".into())
-            .child(
-                div()
-                    .mb(t.space.s2)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::ThreadNameLabel).resolve().to_uppercase()),
-            )
+            .child(field_label(&t, Key::ThreadNameLabel, None))
             .child(
                 div()
                     .debug_selector(|| "rename-thread-field".into())

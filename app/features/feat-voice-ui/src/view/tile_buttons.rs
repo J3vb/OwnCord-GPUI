@@ -2,8 +2,9 @@
 //! right, its size and its pin at the top left.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::VideoSource;
 use owncord_ui::kit::{IconName, icon};
@@ -25,14 +26,20 @@ const GLYPH: f32 = 16.;
 type Run = Box<dyn Fn(&mut CallView, &mut Window, &mut Context<CallView>)>;
 
 /// A tile of growing size, as J3vb/OwnCord (AGPL-3.0)
-/// `Client/src/lib/icons.ts` draws it.
-fn size_face(size: TileSize) -> gpui::Div {
+/// `Client/src/lib/icons.ts` draws it. A border does not take the colour of
+/// the text, so it needs one: `ink`.
+fn size_face(size: TileSize, ink: Hsla) -> gpui::Div {
     let (w, h) = match size {
         TileSize::Small => (8.6, 6.6),
         TileSize::Medium => (11.3, 8.6),
         TileSize::Large => (14.6, 11.3),
     };
-    div().w(px(w)).h(px(h)).rounded(px(1.)).border(px(1.3))
+    div()
+        .w(px(w))
+        .h(px(h))
+        .rounded(px(1.))
+        .border(px(1.3))
+        .border_color(ink)
 }
 
 impl CallView {
@@ -129,6 +136,7 @@ impl CallView {
         source: VideoSource,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let c = Theme::of(cx).colors;
         let grid = self.grid(cx);
         let (now, pinned) = (grid.size(source), grid.pinned(source));
         let sizes = [
@@ -138,7 +146,12 @@ impl CallView {
         ];
         let sizes = sizes.map(|(id, size, label)| {
             let run: Run = Box::new(move |v, _, cx| v.with_grid(cx, |g| g.set_size(source, size)));
-            self.scrim_button(id, label, size_face(size), now == size, cx, run)
+            let ink = if now == size {
+                c.on_accent
+            } else {
+                gpui::white()
+            };
+            self.scrim_button(id, label, size_face(size, ink), now == size, cx, run)
         });
         let sizes = div().flex().gap(px(2.)).children(sizes);
         let run: Run = Box::new(move |v, _, cx| v.with_grid(cx, |g| g.toggle_pin(source)));

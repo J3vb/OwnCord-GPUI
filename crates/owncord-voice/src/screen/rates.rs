@@ -93,6 +93,7 @@ mod tests {
             fps,
             cursor: true,
             copy: false,
+            test: None,
         }
     }
 

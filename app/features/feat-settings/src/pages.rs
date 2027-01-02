@@ -276,6 +276,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::HelpNote,
             Key::EventLogDesc,
             Key::LogsTechnical,
+            Key::ShareTesting,
         ],
         SettingsTab::About => crate::about::TEXTS,
         _ => &[],

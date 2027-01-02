@@ -169,6 +169,7 @@ pub(super) fn cameras() -> Result<Vec<CameraDevice>, CameraError> {
                 id,
                 // Windows lists face-unlock sensors under a class of its own.
                 infrared: false,
+                facing: None,
             })
         })
         .collect())

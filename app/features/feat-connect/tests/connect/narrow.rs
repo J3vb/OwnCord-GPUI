@@ -152,16 +152,16 @@ fn the_list_opens_and_picks_a_server_from_the_keyboard(cx: &mut TestAppContext) 
         while part(&view, &mut vcx).is_none_or(|(name, _)| name != "server-fold") {
             press(&mut vcx, "shift-tab");
         }
-        press_enter(&mut vcx);
+        testing::press(&mut vcx, "enter");
         assert!(list_open(&view, &mut vcx));
         for row in ["server-home", "server-club", "server-lab", "add-server"] {
             assert!(vcx.debug_bounds(row).is_some(), "{row}");
         }
-        press_enter(&mut vcx);
+        testing::press(&mut vcx, "enter");
         assert!(!list_open(&view, &mut vcx), "folded again");
-        press_enter(&mut vcx);
+        testing::press(&mut vcx, "enter");
         press(&mut vcx, "tab");
-        press_enter(&mut vcx);
+        testing::press(&mut vcx, "enter");
         assert!(!list_open(&view, &mut vcx));
         let (host, user) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
         assert_eq!((&*host, &*user), ("home:8443", "alice"));
@@ -265,4 +265,17 @@ fn a_first_start_has_its_card_under_the_links(cx: &mut TestAppContext) {
     vcx.simulate_resize(size(px(800.), px(480.)));
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("below-card").is_none());
+}
+
+/// Without a saved server there is nothing to fold: the row of this computer
+/// stands over the form.
+#[gpui::test]
+fn the_server_of_this_computer_stands_over_the_form(cx: &mut TestAppContext) {
+    for window in [SMALLEST, ZOOMED] {
+        let (view, mut vcx) = open_at(cx, &Rc::new(Fake::default()), window);
+        assert!(vcx.debug_bounds("server-fold").is_none());
+        click(&mut vcx, "server-localhost:8443");
+        let (host, _) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+        assert_eq!(host, "localhost:8443", "{window:?}");
+    }
 }

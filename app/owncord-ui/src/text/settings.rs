@@ -420,6 +420,11 @@ keys! {
     DeveloperModeDesc =
         "Add Copy Message ID, Copy User ID and Copy Channel ID to right-click menus";
     /// Row label.
+    ServerDiscovery = "Show server discovery";
+    /// What the switch does.
+    ServerDiscoveryDesc =
+        "Show public servers you can join on the sign-in page. When this is off, the list is never downloaded.";
+    /// Row label.
     LaunchAtLogin = "Launch on login";
     /// What Launch on login does.
     LaunchAtLoginDesc = "Start OwnCord automatically when you sign in to your computer";

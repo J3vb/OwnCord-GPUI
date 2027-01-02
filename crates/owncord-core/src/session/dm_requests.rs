@@ -8,7 +8,7 @@ use owncord_proto::payloads::{DmList, DmRequest, DmRequestList, DmRequestState};
 use owncord_proto::{ChannelId, DecodeError, DmRequestId, Envelope, UserId};
 use tokio::sync::oneshot;
 
-use super::server_frames::with_retries;
+use super::retry::with_retries;
 use super::{DmDone, Task, decode};
 use crate::dm_api::RequestDecision;
 use crate::error::ApiError;

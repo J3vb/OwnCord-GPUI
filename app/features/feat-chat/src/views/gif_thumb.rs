@@ -56,8 +56,9 @@ pub(super) fn thumb(
     // Twice the cell: the picture covers it, whatever its shape.
     let side = |v: f32| (v * 2. * window.scale_factor()).ceil().clamp(1., 4096.) as u32;
     let fit = (side(w), side(h));
-    let state = Pictures::external(session, preview, fit.0, fit.1, cx);
-    let playable = Pictures::animation(session, ImageSource::external(preview), fit, cx);
+    let source = ImageSource::external(preview);
+    let state = Pictures::get(session, source.clone(), fit, cx);
+    let playable = Pictures::animation(session, source, fit, cx);
     let gif = player(playable, owner, Place::Picker, window, cx);
     match state {
         ImageState::Ready(image) => {

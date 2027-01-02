@@ -25,6 +25,7 @@ mod microphone;
 mod moderation;
 mod polls;
 mod profile;
+mod server_list;
 mod sign_ins;
 mod site_files;
 mod status;
@@ -66,7 +67,8 @@ use owncord_proto::{
     ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, SessionId, UserId,
 };
 use owncord_transport::{
-    Broker, Failure, ImageRef, MediaKind, MediaReply, ServerAddr, Transport, TransportError,
+    Broker, Failure, ImageRef, MediaKind, MediaReply, RestCalls, ServerAddr, Transport,
+    TransportError,
 };
 use owncord_voice_api::{
     AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, MicPreview,
@@ -280,19 +282,20 @@ impl ConnectParams {
 
     /// Production parameters over a pinned transport.
     pub fn over_transport(profile: String, transport: Arc<Transport>, token: SecretString) -> Self {
+        let calls = RestCalls::new(Arc::clone(&transport), token.clone());
         Self {
             profile,
             server: Some(transport.addr().clone()),
             media: Some(Arc::clone(&transport)),
-            history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
-            dms: Arc::new(RestDms::new(Arc::clone(&transport), token.clone())),
-            assets: Arc::new(RestAssets::new(Arc::clone(&transport), token.clone())),
+            history: Arc::new(RestHistory::new(calls.clone())),
+            dms: Arc::new(RestDms::new(calls.clone())),
+            assets: Arc::new(RestAssets::new(calls.clone())),
             warm: None,
-            search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
-            profile_source: Arc::new(RestProfile::new(Arc::clone(&transport), token.clone())),
-            privacy_source: Arc::new(RestPrivacy::new(Arc::clone(&transport), token.clone())),
-            channels_source: Arc::new(RestChannels::new(Arc::clone(&transport), token.clone())),
-            uploads: Arc::new(RestUploads::new(Arc::clone(&transport), token.clone())),
+            search: Arc::new(RestSearch::new(calls.clone())),
+            profile_source: Arc::new(RestProfile::new(calls.clone())),
+            privacy_source: Arc::new(RestPrivacy::new(calls.clone())),
+            channels_source: Arc::new(RestChannels::new(calls.clone())),
+            uploads: Arc::new(RestUploads::new(calls)),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
             config: SessionConfig::default(),
@@ -1080,46 +1083,29 @@ impl ClientHandle {
         session: SessionId,
         hooks: Arc<dyn crate::account::AccountHooks>,
     ) -> Option<crate::account::Account> {
-        let reg = lock(&self.inner.registry);
-        let entry = reg.sessions.get(&session)?;
-        Some(crate::account::Account::new(
-            Arc::clone(entry.media.as_ref()?),
-            entry.token.clone(),
-            hooks,
-        ))
+        let calls = self.inner.rest_of(session)?;
+        Some(crate::account::Account::new(calls, hooks))
     }
 
     /// The calls about `session`'s own files; `None` as for
     /// [`Self::account`].
     pub fn my_uploads(&self, session: SessionId) -> Option<crate::my_uploads::MyUploads> {
-        let reg = lock(&self.inner.registry);
-        let entry = reg.sessions.get(&session)?;
-        Some(crate::my_uploads::MyUploads::new(
-            Arc::clone(entry.media.as_ref()?),
-            entry.token.clone(),
-        ))
+        let calls = self.inner.rest_of(session)?;
+        Some(crate::my_uploads::MyUploads::new(calls))
     }
 
     /// GIF search and the saved GIFs of `session`'s account; `None` as for
     /// [`Self::account`].
     pub fn gifs(&self, session: SessionId) -> Option<crate::gifs::Gifs> {
-        let reg = lock(&self.inner.registry);
-        let entry = reg.sessions.get(&session)?;
-        Some(crate::gifs::Gifs::new(
-            Arc::clone(entry.media.as_ref()?),
-            entry.token.clone(),
-        ))
+        let calls = self.inner.rest_of(session)?;
+        Some(crate::gifs::Gifs::new(calls))
     }
 
     /// The calls about the files in `session`'s channels; `None` as for
     /// [`Self::account`].
     pub fn channel_media(&self, session: SessionId) -> Option<crate::channel_media::ChannelMedia> {
-        let reg = lock(&self.inner.registry);
-        let entry = reg.sessions.get(&session)?;
-        Some(crate::channel_media::ChannelMedia::new(
-            Arc::clone(entry.media.as_ref()?),
-            entry.token.clone(),
-        ))
+        let calls = self.inner.rest_of(session)?;
+        Some(crate::channel_media::ChannelMedia::new(calls))
     }
 
     /// What may be fetched from other sites; the views ask and record the
@@ -1209,13 +1195,10 @@ impl ClientHandle {
         microphone: Option<Arc<dyn MicrophoneProbe>>,
     ) -> ConnectionTest {
         let server = session.and_then(|session| {
-            let reg = lock(&self.inner.registry);
-            let entry = reg.sessions.get(&session)?;
             Some(Arc::new(SessionServer {
                 client: self.clone(),
                 session,
-                transport: Arc::clone(entry.media.as_ref()?),
-                token: entry.token.clone(),
+                calls: self.inner.rest_of(session)?,
             }) as Arc<dyn ServerChecks>)
         });
         ConnectionTest::new(
@@ -1623,6 +1606,14 @@ impl Inner {
             .map(|e| server_of(&e.profile).to_owned())?;
         Some(self.consent.allowed(&server, url))
     }
+
+    /// The REST calls of `session`; `None` when it ended or has no transport.
+    fn rest_of(&self, session: SessionId) -> Option<RestCalls> {
+        let reg = lock(&self.registry);
+        let entry = reg.sessions.get(&session)?;
+        let transport = Arc::clone(entry.media.as_ref()?);
+        Some(RestCalls::new(transport, entry.token.clone()))
+    }
 }
 
 /// [`ClientHandle::media_fetch`]: looks the session up when a fetch starts,
@@ -1633,6 +1624,11 @@ struct SessionMedia {
 }
 
 impl SessionMedia {
+    /// [`Inner::rest_of`], while there is a client.
+    fn calls_of(&self, session: SessionId) -> Option<RestCalls> {
+        self.inner.upgrade()?.rest_of(session)
+    }
+
     /// The broker for a fetch of `url`, only while the user's consent
     /// (EXT-1) for `session`'s server covers it.
     fn broker_for(&self, session: SessionId, url: &str) -> Result<Arc<Broker>, Failure> {
@@ -1653,16 +1649,11 @@ impl crate::images::MediaFetch for SessionMedia {
         path: String,
         cap: u64,
     ) -> crate::images::store::BoxFuture<'_, Result<MediaReply, TransportError>> {
-        let found = self.inner.upgrade().and_then(|inner| {
-            let reg = lock(&inner.registry);
-            let entry = reg.sessions.get(&session)?;
-            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
-        });
+        let calls = self.calls_of(session);
         Box::pin(async move {
-            let (transport, token) = found.ok_or(TransportError::Closed)?;
-            transport
-                .get_media(&path, Some(&token), Some(MediaKind::Image), cap)
-                .await
+            let calls = calls.ok_or(TransportError::Closed)?;
+            let (transport, token) = (calls.transport(), Some(calls.token()));
+            (transport.get_media(&path, token, Some(MediaKind::Image), cap)).await
         })
     }
 
@@ -1759,17 +1750,12 @@ impl crate::clips::ClipFetch for SessionMedia {
         id: String,
         cap: u64,
     ) -> crate::images::store::BoxFuture<'static, Result<MediaReply, TransportError>> {
-        let found = self.inner.upgrade().and_then(|inner| {
-            let reg = lock(&inner.registry);
-            let entry = reg.sessions.get(&session)?;
-            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
-        });
+        let calls = self.calls_of(session);
         Box::pin(async move {
             let path = crate::downloads::file_path(&id).map_err(|_| TransportError::Closed)?;
-            let (transport, token) = found.ok_or(TransportError::Closed)?;
-            transport
-                .get_media(&path, Some(&token), Some(MediaKind::Audio), cap)
-                .await
+            let calls = calls.ok_or(TransportError::Closed)?;
+            let (transport, token) = (calls.transport(), Some(calls.token()));
+            (transport.get_media(&path, token, Some(MediaKind::Audio), cap)).await
         })
     }
 }

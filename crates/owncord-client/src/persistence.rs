@@ -28,8 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistError,
-    PersistWriter, PinFile, ProfileFile, SettingsFile, ThemesFile, TrustedSitesFile, WriterHandle,
+    AppPaths, DocFile, ImportStateFile, PersistError, PersistWriter, PinFile, ProfileFile,
+    SettingsFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
@@ -38,19 +38,19 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use crate::games::GameStore;
 use crate::import::{ImportState, ImportStateSink};
 use crate::layout::{LayoutFile, LayoutSink};
-use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
-use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
+use crate::notify_choices::NotifyChoices;
+use crate::peer_volumes::PeerVolumeStore;
 use crate::players::PlayerStore;
 use crate::profiles::{ProfileSink, ProfileStore};
 use crate::saved_choices::ChoicesSink;
 use crate::settings::{SettingsSink, SettingsStore, registry};
-use crate::themes::{ThemeStore, ThemesSink};
-use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
+use crate::themes::ThemeStore;
+use crate::trusted_sites::TrustedSites;
 use crate::voice_identity::PeerPinStore;
 
 use optional::{
-    load_games, load_layout, load_notify_choices, load_peer_volumes, load_players, load_themes,
-    load_trusted_sites,
+    debounced, load_games, load_layout, load_notify_choices, load_peer_volumes, load_players,
+    load_themes, load_trusted_sites,
 };
 
 /// Where the files live.
@@ -130,18 +130,6 @@ impl ImportStateSink for DocSink<ImportStateFile> {
     }
 }
 
-impl NotifyChoicesSink for DocSink<NotifyChoicesFile> {
-    fn choices_changed(&self, file: &NotifyChoicesFile) {
-        self.changed(file.clone());
-    }
-}
-
-impl ThemesSink for DocSink<ThemesFile> {
-    fn themes_changed(&self, file: &ThemesFile) {
-        self.changed(file.clone());
-    }
-}
-
 impl<T: owncord_persist::Document + Clone + Send + 'static> ChoicesSink<T> for DocSink<T> {
     fn choices_changed(&self, file: &T) {
         self.changed(file.clone());
@@ -217,13 +205,6 @@ impl<T: owncord_persist::Document + Send + 'static> DebouncedSaver<T> {
             Err(e) => tracing::warn!(error = %e, "a saved file could not be encoded"),
         }
     }
-
-    /// The quit step: writes what is waiting, then takes no more changes.
-    fn finish(&self) {
-        self.stopped.store(true, Ordering::Release);
-        self.flush();
-        self.wake.notify_one();
-    }
 }
 
 impl SettingsSink for DebouncedSaver<SettingsFile> {
@@ -240,15 +221,23 @@ impl LayoutSink for DebouncedSaver<LayoutFile> {
     }
 }
 
-impl PeerVolumeSink for DebouncedSaver<PeerVolumeFile> {
-    fn volumes_changed(&self, file: &PeerVolumeFile) {
+impl<T: owncord_persist::Document + Clone + Send + 'static> ChoicesSink<T> for DebouncedSaver<T> {
+    fn choices_changed(&self, file: &T) {
         self.changed(file.clone());
     }
 }
 
-impl TrustedSitesSink for DebouncedSaver<TrustedSitesFile> {
-    fn sites_changed(&self, file: &TrustedSitesFile) {
-        self.changed(file.clone());
+/// A saver, whatever its file, for the quit step.
+trait Finish: Send + Sync {
+    /// Writes what is waiting, then takes no more changes.
+    fn finish(&self);
+}
+
+impl<T: owncord_persist::Document + Send + 'static> Finish for DebouncedSaver<T> {
+    fn finish(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.flush();
+        self.wake.notify_one();
     }
 }
 
@@ -340,17 +329,13 @@ pub struct Persistence {
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
     settings_saver: Option<Arc<DebouncedSaver<SettingsFile>>>,
-    /// `None` when the layout is not saved this run.
-    layout_saver: Option<Arc<DebouncedSaver<LayoutFile>>>,
     /// How loud each person is played, for
     /// `ClientHandle::set_peer_volumes`.
     pub peer_volumes: Arc<PeerVolumeStore>,
-    /// `None` when they are not saved this run.
-    volumes_saver: Option<Arc<DebouncedSaver<PeerVolumeFile>>>,
     /// The sites whose links open without asking.
     pub trusted_sites: Arc<TrustedSites>,
-    /// `None` when they are not saved this run.
-    sites_saver: Option<Arc<DebouncedSaver<TrustedSitesFile>>>,
+    /// Every saver of a file whose changes wait [`SETTINGS_DEBOUNCE`].
+    savers: Vec<Arc<dyn Finish>>,
     stop: Option<mpsc::Sender<oneshot::Sender<()>>>,
     disk: Option<(AppPaths, WriterHandle)>,
     problems: Vec<LoadProblem>,
@@ -380,11 +365,9 @@ impl Persistence {
             players: Arc::default(),
             settings: Map::new(),
             settings_saver: None,
-            layout_saver: None,
             peer_volumes: Arc::default(),
-            volumes_saver: None,
             trusted_sites: Arc::default(),
-            sites_saver: None,
+            savers: Vec::new(),
             stop: None,
             disk: None,
             problems: Vec::new(),
@@ -448,10 +431,8 @@ impl Persistence {
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
         let profiles = load_profiles(paths.profiles_file(), &outbox, &mut problems);
         let import_state = Arc::new(load_import_state(paths.import_state_file(), &outbox));
-        let (layout, layout_saver) = load_layout(paths.layout_file(), &outbox, &mut problems);
-        let layout_sink = layout_saver
-            .as_ref()
-            .map(|s| Arc::clone(s) as Arc<dyn LayoutSink>);
+        let mut savers = Vec::new();
+        let layout = load_layout(paths.layout_file(), &outbox, &mut savers, &mut problems);
         let notify_choices =
             load_notify_choices(paths.notifications_file(), &outbox, &mut problems);
         let pins_path = paths.identity_pins_file();
@@ -466,11 +447,19 @@ impl Persistence {
             problems.push(problem(SavedDoc::IdentityPins, LoadIssue::Newer, pins_path));
         }
         let (settings, settings_saver) =
-            load_settings(paths.settings_file(), &outbox, &mut problems);
-        let (peer_volumes, volumes_saver) =
-            load_peer_volumes(paths.peer_volumes_file(), &outbox, &mut problems);
-        let (trusted_sites, sites_saver) =
-            load_trusted_sites(paths.trusted_sites_file(), &outbox, &mut problems);
+            load_settings(paths.settings_file(), &outbox, &mut savers, &mut problems);
+        let peer_volumes = load_peer_volumes(
+            paths.peer_volumes_file(),
+            &outbox,
+            &mut savers,
+            &mut problems,
+        );
+        let trusted_sites = load_trusted_sites(
+            paths.trusted_sites_file(),
+            &outbox,
+            &mut savers,
+            &mut problems,
+        );
         let themes = load_themes(&paths, &outbox, &mut problems);
         let games = load_games(&paths, &outbox, &mut problems);
         let players = load_players(&paths, &outbox, &mut problems);
@@ -480,17 +469,15 @@ impl Persistence {
             peer_pins,
             import_state,
             notify_choices: Arc::new(notify_choices),
-            layout: (layout, layout_sink),
+            layout,
             themes: Arc::new(themes),
             games: Arc::new(games),
             players: Arc::new(players),
             settings,
             settings_saver,
-            layout_saver,
             peer_volumes: Arc::new(peer_volumes),
-            volumes_saver,
             trusted_sites: Arc::new(trusted_sites),
-            sites_saver,
+            savers,
             stop: Some(stop),
             disk: Some((paths, writer)),
             problems,
@@ -548,24 +535,12 @@ impl Persistence {
     pub fn stop(&self) -> impl Future<Output = ()> + Send + 'static {
         let stop = self.stop.clone();
         let peer_pins = Arc::clone(&self.peer_pins);
-        let settings = self.settings_saver.clone();
-        let layout = self.layout_saver.clone();
-        let volumes = self.volumes_saver.clone();
-        let sites = self.sites_saver.clone();
+        let savers = self.savers.clone();
         async move {
             let Some(stop) = stop else { return };
             // Changes still inside their debounce wait go out now.
-            if let Some(settings) = settings {
-                settings.finish();
-            }
-            if let Some(layout) = layout {
-                layout.finish();
-            }
-            if let Some(volumes) = volumes {
-                volumes.finish();
-            }
-            if let Some(sites) = sites {
-                sites.finish();
+            for saver in savers {
+                saver.finish();
             }
             // A failure is counted and logged by the store; the pins stay
             // in memory and the stop goes on.
@@ -587,7 +562,7 @@ fn load_pins(path: PathBuf, outbox: &Arc<Outbox>, problems: &mut Vec<LoadProblem
         problems.push(problem(SavedDoc::Pins, LoadIssue::Unreadable, path));
         PinStore::new(None)
     };
-    let doc = match PinFile::load(&path) {
+    let doc = match DocFile::<PinFile>::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
             tracing::error!(error = %e, "certificate pins not loaded; the file is left as it is");
@@ -649,7 +624,7 @@ fn load_profiles(
     outbox: &Arc<Outbox>,
     problems: &mut Vec<LoadProblem>,
 ) -> ProfileStore {
-    let doc = match ProfileFile::load(&path) {
+    let doc = match DocFile::<ProfileFile>::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
             tracing::error!(error = %e, "saved servers not loaded; the file is left as it is");
@@ -692,12 +667,13 @@ fn settings_unread() -> Map<String, Value> {
 fn load_settings(
     path: PathBuf,
     outbox: &Arc<Outbox>,
+    savers: &mut Vec<Arc<dyn Finish>>,
     problems: &mut Vec<LoadProblem>,
 ) -> (
     Map<String, Value>,
     Option<Arc<DebouncedSaver<SettingsFile>>>,
 ) {
-    let doc = match SettingsFile::load(&path) {
+    let doc = match DocFile::<SettingsFile>::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
             tracing::error!(error = %e, "settings not loaded; muted and on defaults this run, the file is left as it is");
@@ -715,7 +691,7 @@ fn load_settings(
         problems.push(problem(SavedDoc::Settings, LoadIssue::Newer, path));
         return (global, None);
     }
-    (global, Some(DebouncedSaver::spawn(doc, outbox)))
+    (global, debounced(doc, outbox, savers))
 }
 
 async fn forward(
@@ -813,7 +789,7 @@ mod tests {
     /// `host`.
     fn peer_pin(dir: &std::path::Path, host: &str, user: i64) -> Option<String> {
         let file = AppPaths::from_root(dir).identity_pins_file();
-        let doc = owncord_persist::IdentityPinFile::load(&file).unwrap();
+        let doc = DocFile::<owncord_persist::IdentityPinFile>::load(&file).unwrap();
         let key = owncord_parse::pins::identity_pin_key(host, &user.to_string());
         doc.value.peers.get(&key).cloned()
     }

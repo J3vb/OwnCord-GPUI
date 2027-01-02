@@ -169,3 +169,30 @@ fn the_share_card_fits_a_low_window(cx: &mut TestAppContext) {
         assert!(last.is_contained_within(&rest), "{last:?} in {rest:?}");
     }
 }
+
+/// The faces of the three sizes are drawn with a line, and a line without a
+/// colour of its own is not seen.
+#[gpui::test]
+fn the_sizes_of_a_tile_can_be_told_apart(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    c.with_stage(Some(camera(2)));
+    let at = c.center("tile-camera-2");
+    c.hover(at);
+    let faces = ["tile-small", "tile-medium", "tile-large"].map(|name| {
+        let button = c.bounds(name);
+        let (quads, scale) =
+            (c.vcx).update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let button = button.scale(scale);
+        let lines = quads.into_iter().filter(|q| {
+            let line = q.border_widths.top.0 > 0. && !q.border_color.is_transparent();
+            line && button.contains(&q.bounds.center())
+        });
+        // The button's own line is as wide as the button.
+        let width = lines
+            .map(|q| q.bounds.size.width.0 / scale)
+            .fold(f32::MAX, f32::min);
+        width.round()
+    });
+    assert!(faces[0] < faces[1] && faces[1] < faces[2], "{faces:?}");
+    assert!(faces[2] < 16., "{faces:?}");
+}

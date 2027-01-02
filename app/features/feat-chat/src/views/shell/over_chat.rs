@@ -137,8 +137,10 @@ impl ServerShell {
         } else if self.editing.is_some() {
             self.cancel_edit(window, cx);
             cx.stop_propagation();
-        } else if self.message_box.read(cx).replying().is_some() {
-            self.message_box.update(cx, |b, cx| b.cancel_reply(cx));
+        } else if self.input.message_box.read(cx).replying().is_some() {
+            self.input
+                .message_box
+                .update(cx, |b, cx| b.cancel_reply(cx));
             cx.stop_propagation();
         } else if self.close_thread_pins(cx) || self.close_thread(cx) {
             cx.stop_propagation();

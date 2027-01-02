@@ -10,21 +10,16 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, PostingLock, SessionId};
 use owncord_ui::{ComposerEditor, Key, Text, Theme};
-use owncord_viewmodel::{TimeLabel, ViewModels, local_time, now_unix_ms, today};
+use owncord_viewmodel::{TimeLabel, ViewModels, clock, local_time, now_unix_ms, today};
 
 /// Looks again at least this often while a timeout runs: its text names a
 /// day, and timers stop while the machine sleeps.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 
-/// Seconds as the countdown shows them: "3:12", or "1:02:03" past an hour.
+/// What is left as the countdown shows it, rounded up: "3:12", or "1:02:03"
+/// past an hour.
 fn countdown(left_ms: i64) -> String {
-    let s = left_ms.max(0).saturating_add(999) / 1000;
-    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
+    clock(left_ms.max(0).unsigned_abs().div_ceil(1000))
 }
 
 /// What the box says under `lock` at `now_ms`; `until` names a moment.

@@ -12,14 +12,14 @@ use gpui::{
     WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
-    ActionOutcome, ChannelId, ForumBoard, MAX_POST_TAGS, SessionId, TagId, ThreadAction, ThreadRow,
+    ChannelId, ForumBoard, MAX_POST_TAGS, SessionId, TagId, ThreadAction, ThreadRow,
 };
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
 use owncord_ui::forum_tag::{tag_chip, tag_labels};
-use owncord_ui::{Key, OverlayHost, Text, Theme, Toast, ToastKind};
+use owncord_ui::{Key, OverlayHost, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
-use super::rename_thread::edit_error;
+use super::rename_thread::follow_edit;
 use super::shell::ServerShell;
 use crate::ChatActions;
 
@@ -147,22 +147,12 @@ impl PostTagsDialog {
             tags: Some(picks),
         };
         let answer = self.chat.thread_action(self.session, action, cx);
-        cx.spawn(async move |me, cx| {
-            let outcome = answer.await;
-            let told = me.update(cx, |d, cx| d.answered(outcome, cx));
-            // The dialog was closed before the answer came.
-            if told.is_err()
-                && let Some(key) = edit_error(outcome, Key::ThreadEditBadTags)
-            {
-                cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
-            }
-        })
-        .detach();
+        follow_edit(answer, Key::ThreadEditBadTags, Self::answered, cx);
     }
 
-    fn answered(&mut self, outcome: Option<ActionOutcome>, cx: &mut Context<Self>) {
+    fn answered(&mut self, refused: Option<Key>, cx: &mut Context<Self>) {
         self.busy = false;
-        match edit_error(outcome, Key::ThreadEditBadTags) {
+        match refused {
             None => close_later(&self.host, cx.entity_id(), self.window, cx),
             Some(key) => {
                 self.error = Some(Text::new(key));

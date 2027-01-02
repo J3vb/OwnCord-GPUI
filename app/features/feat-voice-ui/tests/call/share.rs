@@ -5,7 +5,9 @@ use std::collections::HashSet;
 
 use gpui::RenderImage;
 use owncord_client::images::picture_frame;
-use owncord_client::types::{Picture, Resumes, ShareMode, ShareQuality, SoundShareState};
+use owncord_client::types::{
+    GivesWay, Picture, Resumes, ShareMode, ShareQuality, ShareTest, SoundShareState,
+};
 use owncord_ui::{Key, Text, Toast, ToastKind};
 
 use super::*;
@@ -112,6 +114,7 @@ fn share(source: ScreenSource, mode: ShareMode, quality: ShareQuality, fps: u32)
         fps,
         cursor: true,
         copy: false,
+        test: None,
     }
 }
 
@@ -726,6 +729,51 @@ fn the_pointer_and_the_copy_follow_the_settings(cx: &mut TestAppContext) {
     assert_eq!(set(&mut c, registry::MIRROR_CAMERA, false), []);
     c.sharing(ScreenShareState::Off, SoundShareState::Off);
     assert_eq!(set(&mut c, registry::SHARE_CURSOR, true), []);
+}
+
+/// A test mode is for the next share: the one that runs goes on as it began.
+#[gpui::test]
+fn a_test_mode_waits_for_the_next_share(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    let store = Arc::clone(&c.store);
+    let pick = |c: &mut Call, word: &str| {
+        let word = SettingValue::Text(word.into());
+        store.set(registry::SHARE_TEST, word).unwrap();
+        c.vcx.run_until_parked();
+    };
+    pick(&mut c, "motion-balanced");
+    c.click("call-screen");
+    c.keys("enter");
+    c.sharing(ScreenShareState::On, SoundShareState::On);
+    let first = ScreenShare {
+        test: Some(ShareTest {
+            content: ShareMode::Motion,
+            gives_way: GivesWay::Both,
+        }),
+        ..share(SCREEN, ShareMode::Detail, ShareQuality::High, 30)
+    };
+    assert_eq!(c.asked(), [Asked::Share(Some(first), true)]);
+
+    pick(&mut c, "legacy");
+    assert_eq!(c.asked(), []);
+    // What does follow the settings brings no other test mode along.
+    let hide = SettingValue::Bool(false);
+    store.set(registry::SHARE_CURSOR, hide).unwrap();
+    c.vcx.run_until_parked();
+    let hidden = ScreenShare {
+        cursor: false,
+        ..first
+    };
+    assert_eq!(c.asked(), [Asked::Share(Some(hidden), true)]);
+
+    c.sharing(ScreenShareState::Off, SoundShareState::Off);
+    c.click("call-screen");
+    c.keys("enter");
+    let next = ScreenShare {
+        test: None,
+        ..hidden
+    };
+    assert_eq!(c.asked(), [Asked::Share(Some(next), true)]);
 }
 
 /// The picked screen share key opens the picker and stops what is shared.
