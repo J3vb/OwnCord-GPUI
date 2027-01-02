@@ -246,14 +246,7 @@ fn a_late_sign_in_leaves_the_newer_one_alone(cx: &mut TestAppContext) {
 fn a_user_who_went_elsewhere_stays_there(cx: &mut TestAppContext) {
     let (view, models, mut vcx) = greeted(cx, &Rc::new(Fake::default()));
     let other = SessionId::new(8).unwrap();
-    vcx.update(|_, cx| {
-        let navigator = models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            n.open_server(other);
-            cx.notify();
-        });
-    });
-    vcx.run_until_parked();
+    navigate(&models, &mut vcx, |n| n.open_server(other));
     let other = Route::Server { session: other };
     waits_in_its_tab(&view, &models, &other, &mut vcx);
 }

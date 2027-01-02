@@ -138,20 +138,11 @@ fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
     let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
     vcx.run_until_parked();
     assert_eq!(card(&view, &mut vcx), ImportCard::Offer);
-    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
-    navigator.update(&mut vcx, |n, cx| {
-        n.open_server(session());
-        cx.notify();
-    });
-    vcx.run_until_parked();
+    navigate(&models, &mut vcx, |n| n.open_server(session()));
     vcx.update(|_, cx| Shared(Rc::clone(&fake)).import_now(cx).detach());
     // A server added in the current client since the start.
     fake.offer.borrow_mut().push(offered("new.example", "New"));
-    navigator.update(&mut vcx, |n, cx| {
-        n.show_connect();
-        cx.notify();
-    });
-    vcx.run_until_parked();
+    navigate(&models, &mut vcx, |n| n.show_connect());
     assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 1);
     assert_eq!(card(&view, &mut vcx), ImportCard::Hidden);
     assert!(vcx.read_entity(&view, |v, _| v.health_line("home.example").is_some()));
