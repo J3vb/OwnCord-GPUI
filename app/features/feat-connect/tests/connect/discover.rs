@@ -388,3 +388,18 @@ fn the_certificate_question_waits_for_the_form(cx: &mut TestAppContext) {
     wait(&mut vcx, 1);
     assert!(matches!(stage(&view, &mut vcx), Stage::Certificate(_)));
 }
+
+/// The form stays until the server took the connection: the other tab does
+/// not open over a sign-in that is through.
+#[gpui::test]
+fn the_tab_stays_shut_while_the_server_is_awaited(cx: &mut TestAppContext) {
+    let (fake, list) = rig([(0, two())]);
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, _, mut vcx) = open(cx, fake);
+    sign_in_by_keyboard(&mut vcx);
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&view, |v, _| v.greets()), Some(false));
+    click(&mut vcx, "servers-discover");
+    assert!(!vcx.read_entity(&view, |v, _| v.browsing()));
+    assert_eq!(list.loads.get(), 0);
+}

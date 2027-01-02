@@ -30,7 +30,7 @@ use owncord_client::types::{
 };
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::{DestinationRegistry, Key, testing};
-use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, ViewModels, fixtures};
+use owncord_viewmodel::{ComeBack, DraftKey, Navigator, OnConnect, Route, ViewModels, fixtures};
 
 #[path = "connect/discover.rs"]
 mod discover;
@@ -471,6 +471,7 @@ fn the_keyboard_path_signs_in_through_the_code_step_and_a_sign_out_wait(cx: &mut
     vcx.executor().advance_clock(Duration::from_secs(1));
     vcx.run_until_parked();
     assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    greeting::server_ready(&models, &mut vcx);
     let (route, user) = vcx.read_entity(&models, |m, cx| {
         (
             m.navigator.read(cx).main(),
@@ -1034,7 +1035,7 @@ fn kept_drafts_are_there_when_the_server_opens(cx: &mut TestAppContext) {
         })
     });
     sign_in_by_keyboard(&mut vcx);
-    vcx.run_until_parked();
+    greeting::server_ready(&models, &mut vcx);
     assert_eq!(seen.borrow().as_deref(), Some("half a thought"));
 }
 
@@ -1247,6 +1248,7 @@ fn registering_with_a_pasted_invite_link_signs_in(cx: &mut TestAppContext) {
         ["register chat.example alice long enough abcdef0123456789"]
     );
     assert!(!dialog_open(&view, &mut vcx));
+    greeting::server_ready(&models, &mut vcx);
     let route = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).main());
     assert_eq!(route, Route::Server { session: session() });
 }
@@ -1746,10 +1748,19 @@ fn coming_back_to_a_server_signs_in_once(cx: &mut TestAppContext) {
 }
 
 fn go_to(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, to: OnConnect) {
+    navigate(models, vcx, |n| n.go_to_connect(to));
+}
+
+/// The user goes elsewhere.
+fn navigate<T>(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    go: impl FnOnce(&mut Navigator) -> T,
+) {
     vcx.update(|_, cx| {
         let navigator = models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
-            n.go_to_connect(to);
+            go(n);
             cx.notify();
         });
     });
@@ -2021,11 +2032,8 @@ fn a_late_question_waits_for_the_sign_in_screen(cx: &mut TestAppContext) {
         .push_back(Ok(BackendStep::NeedsTotp));
     let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
     sign_in_by_keyboard(&mut vcx);
-    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
-    navigator.update(&mut vcx, |n, cx| {
-        n.open_server(SessionId::new(9).unwrap());
-        cx.notify();
-    });
+    let other = SessionId::new(9).unwrap();
+    navigate(&models, &mut vcx, |n| n.open_server(other));
     vcx.executor().advance_clock(Duration::from_secs(2));
     vcx.run_until_parked();
     assert_eq!(stage(&view, &mut vcx), Stage::Totp);
@@ -2034,11 +2042,7 @@ fn a_late_question_waits_for_the_sign_in_screen(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(totp_calls(&fake), 0, "the keyboard was left alone");
 
-    navigator.update(&mut vcx, |n, cx| {
-        n.show_connect();
-        cx.notify();
-    });
-    vcx.run_until_parked();
+    navigate(&models, &mut vcx, |n| n.show_connect());
     vcx.simulate_input("222222");
     vcx.executor().advance_clock(Duration::from_millis(500));
     vcx.run_until_parked();
@@ -2057,17 +2061,13 @@ fn a_late_sign_in_leaves_the_shown_server_alone(cx: &mut TestAppContext) {
     fake.replies.borrow_mut().push_back(Ok(connected()));
     let (_view, models, mut vcx) = open(cx, Rc::clone(&fake));
     sign_in_by_keyboard(&mut vcx);
-    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
     let other = SessionId::new(9).unwrap();
     let servers = vcx.read_entity(&models, |m, _| m.servers.clone());
     servers.update(&mut vcx, |s, _| s.signed_in("home:8443", "Home", other));
-    navigator.update(&mut vcx, |n, cx| {
-        n.open_server(other);
-        cx.notify();
-    });
+    navigate(&models, &mut vcx, |n| n.open_server(other));
     vcx.executor().advance_clock(Duration::from_secs(2));
     vcx.run_until_parked();
-    let shown = vcx.read_entity(&navigator, |n, _| n.session());
+    let shown = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).session());
     assert_eq!(shown, Some(other));
     let (active, tabs) = vcx.read_entity(&servers, |s, _| {
         let tabs: Vec<_> = s.entries().iter().map(|e| e.session).collect();
@@ -2484,6 +2484,8 @@ mod certificate;
 mod code_step;
 #[path = "connect/form.rs"]
 mod form;
+#[path = "connect/greeting.rs"]
+mod greeting;
 #[path = "connect/login_choices.rs"]
 mod login_choices;
 #[path = "connect/narrow.rs"]

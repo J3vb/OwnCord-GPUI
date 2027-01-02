@@ -13,7 +13,7 @@ mod common;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use common::{Fake, bounds, click, open, open_tab, session};
+use common::{Fake, bounds, click, open, open_tab, reveal, session};
 use feat_settings::bad_ending::BadEnding;
 use feat_settings::diagnostics::LOOK;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
@@ -22,6 +22,7 @@ use owncord_client::last_run::{Ending, LastRun};
 use owncord_client::logs::{LogLevel, LogLine};
 use owncord_client::settings::registry;
 use owncord_client::support::ReportParts;
+use owncord_client::types::ShareTest;
 use owncord_services::{SupportDesk, init_support};
 use owncord_ui::testing::open_window;
 use owncord_viewmodel::{SettingsTab, ViewModels};
@@ -247,4 +248,40 @@ fn the_card_shows_for_a_bad_ending_until_it_is_closed(cx: &mut TestAppContext) {
     assert!(shows(&mut card, "bad-ending"));
     click(&mut card, "bad-ending-dismiss");
     assert!(!shows(&mut card, "bad-ending"));
+}
+
+/// UI-262: the modes of the current client, in its order; what is picked is
+/// saved and shows.
+#[gpui::test]
+fn a_test_mode_for_the_next_shared_screen_is_picked(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1280.), px(1300.)));
+    open_tab(&mut vcx, &models, SettingsTab::Logs);
+    let offered = vcx.update(|_, cx| view.update(cx, |v, cx| v.share_test_items(cx)));
+    let labels: Vec<_> = offered.iter().map(|i| i.label().to_owned()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Normal (default)",
+            "Sharp text, keep resolution",
+            "Sharp text, smooth fallback",
+            "Sharp text, keep frame rate",
+            "Smooth motion, keep resolution",
+            "Smooth motion, balanced",
+            "Smooth motion, keep frame rate",
+        ]
+    );
+    let saved = || fake.store.text(registry::SHARE_TEST);
+    assert_eq!(saved(), "legacy");
+    let button = "settings-share_test";
+    reveal(&mut vcx, button);
+    let normal = bounds(&mut vcx, button).size.width;
+    click(&mut vcx, button);
+    vcx.simulate_keystrokes("down down enter");
+    assert_eq!(saved(), "detail-resolution");
+    assert!(ShareTest::from_setting(&saved()).is_some());
+    assert!(
+        bounds(&mut vcx, button).size.width > normal,
+        "a longer label"
+    );
 }

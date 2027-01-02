@@ -15,7 +15,7 @@ use livekit::prelude::{LocalVideoTrack, Room, TrackSource};
 use livekit::webrtc::prelude::{I420Buffer, RtcVideoSource, VideoFrame, VideoResolution};
 use livekit::webrtc::rtp_parameters::RtpEncodingParameters;
 use livekit::webrtc::video_source::native::NativeVideoSource;
-use owncord_voice_api::{PictureSize, ShareMode, VideoFormat};
+use owncord_voice_api::{GivesWay, PictureSize, ShareMode, ShareTest, VideoFormat};
 
 use super::livekit::{Checked, Gate, withdraw};
 use super::stream_stats::{self, StreamCounters};
@@ -39,6 +39,8 @@ pub(crate) enum Copies {
 pub(crate) struct VideoSpec {
     /// A shared screen, and what matters most in it; the camera without.
     pub(crate) screen: Option<ShareMode>,
+    /// The test mode of a shared screen.
+    pub(crate) test: Option<ShareTest>,
     pub(crate) format: VideoFormat,
     /// The graphics card encodes it.
     pub(crate) hardware: bool,
@@ -76,7 +78,7 @@ impl VideoSpec {
     /// the sides of its camera's pictures, and a window changes its size all
     /// the time: the track takes both as they are. A shared screen gets
     /// another number of copies only when the user switches them on or off
-    /// ([`Self::settled`]).
+    /// ([`Self::settled`]). What the encoder takes it for is fixed too.
     pub(crate) fn fits(&self, other: &Self) -> bool {
         let same = (self.format, self.hardware) == (other.format, other.hardware);
         if self.screen.is_none() || other.screen.is_none() {
@@ -88,7 +90,7 @@ impl VideoSpec {
             (self.copies, other.copies),
             (Copies::Off, Copies::On) | (Copies::On | Copies::Kept, Copies::Off)
         );
-        same && (self.layers().is_some() || !switched)
+        same && self.is_still() == other.is_still() && (self.layers().is_some() || !switched)
     }
 
     /// This one on a publication made with `sent`, which it fits: it has
@@ -185,10 +187,23 @@ impl VideoSpec {
 
     /// What gives way when there is too little bandwidth or processor.
     fn gives_way(&self) -> Option<DegradationPreference> {
-        self.screen.map(|mode| match mode {
-            ShareMode::Motion => DegradationPreference::MaintainFramerate,
-            ShareMode::Detail => DegradationPreference::MaintainResolution,
+        let gives_way = match (self.test, self.screen?) {
+            (Some(test), _) => test.gives_way,
+            (None, ShareMode::Motion) => GivesWay::Size,
+            (None, ShareMode::Detail) => GivesWay::Rate,
+        };
+        Some(match gives_way {
+            GivesWay::Size => DegradationPreference::MaintainFramerate,
+            GivesWay::Rate => DegradationPreference::MaintainResolution,
+            GivesWay::Both => DegradationPreference::Balanced,
         })
+    }
+
+    /// Whether the encoder takes it for a screen with text, which it does for
+    /// every shared screen unless a test mode says otherwise.
+    fn is_still(&self) -> bool {
+        let still = |test: ShareTest| test.content == ShareMode::Detail;
+        self.screen.is_some() && self.test.is_none_or(still)
     }
 
     pub(super) fn options(&self) -> TrackPublishOptions {
@@ -229,7 +244,7 @@ impl VideoSpec {
         };
         // Until its first picture, the source feeds the track black ones of
         // its own; the camera's come only through `VideoSink`.
-        let source = NativeVideoSource::new(size, self.screen.is_some());
+        let source = NativeVideoSource::new(size, self.is_still());
         let name = if self.screen.is_some() {
             "screen"
         } else {
@@ -344,6 +359,7 @@ mod tests {
     fn spec(width: u32, height: u32, bitrate: u64) -> VideoSpec {
         VideoSpec {
             screen: None,
+            test: None,
             format: VideoFormat::Vp8,
             hardware: false,
             size: PictureSize { width, height },
@@ -454,6 +470,54 @@ mod tests {
             ..share
         };
         assert!(!share.fits(&format));
+    }
+
+    #[test]
+    fn a_test_mode_says_what_gives_way_and_what_the_encoder_takes_it_for() {
+        use DegradationPreference::{Balanced, MaintainFramerate, MaintainResolution};
+        let share = |mode, test| VideoSpec {
+            screen: Some(mode),
+            test,
+            ..spec(1280, 720, 3_000_000)
+        };
+        let way = |spec: &VideoSpec| (spec.is_still(), spec.options().degradation_preference);
+        for mode in [ShareMode::Detail, ShareMode::Motion] {
+            let sent = ShareTest::MODES.map(|(word, test)| {
+                let spec = share(mode, Some(test));
+                // The size and the rates are those of the share.
+                assert_eq!(streams(spec), streams(share(mode, None)));
+                let (still, gives_way) = way(&spec);
+                (word, still, gives_way.unwrap())
+            });
+            assert_eq!(
+                sent,
+                [
+                    ("detail-resolution", true, MaintainResolution),
+                    ("detail-balanced", true, Balanced),
+                    ("detail-framerate", true, MaintainFramerate),
+                    ("motion-resolution", false, MaintainResolution),
+                    ("motion-balanced", false, Balanced),
+                    ("motion-framerate", false, MaintainFramerate),
+                ]
+            );
+        }
+        let motion = share(ShareMode::Motion, None);
+        assert_eq!(way(&motion), (true, Some(MaintainFramerate)));
+        assert_eq!(way(&spec(1280, 720, 1)), (false, None));
+    }
+
+    /// What the encoder takes the pictures for is fixed with the track.
+    #[test]
+    fn a_test_mode_for_moving_pictures_needs_a_track_of_its_own() {
+        let share = |word| VideoSpec {
+            screen: Some(ShareMode::Detail),
+            test: ShareTest::from_setting(word),
+            ..spec(1280, 720, 3_000_000)
+        };
+        assert!(share("legacy").fits(&share("detail-framerate")));
+        assert!(share("motion-balanced").fits(&share("motion-framerate")));
+        assert!(!share("legacy").fits(&share("motion-resolution")));
+        assert!(!share("motion-resolution").fits(&share("detail-resolution")));
     }
 
     #[test]

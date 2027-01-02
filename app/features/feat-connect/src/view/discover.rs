@@ -147,7 +147,7 @@ impl ConnectView {
     }
 
     fn can_browse(&self) -> bool {
-        self.flow.stage() == &Stage::Form && self.qr.is_none()
+        self.stage() == &Stage::Form && self.qr.is_none()
     }
 
     /// The Discover tab, or the one with the saved servers.

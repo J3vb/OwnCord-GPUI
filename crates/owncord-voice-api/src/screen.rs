@@ -4,6 +4,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::share_test::ShareTest;
 use crate::video::PictureSize;
 
 /// A screen or window of this computer, while it exists.
@@ -132,6 +133,8 @@ pub struct ScreenShare {
     pub cursor: bool,
     /// A smaller copy goes out beside it, for who has a slow connection.
     pub copy: bool,
+    /// The test mode it goes out in.
+    pub test: Option<ShareTest>,
 }
 
 /// This client's shared screen in a call.

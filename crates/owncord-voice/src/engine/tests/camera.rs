@@ -22,6 +22,7 @@ pub(super) const LARGE: PictureSize = PictureSize {
 
 pub(super) const SPEC: VideoSpec = VideoSpec {
     screen: None,
+    test: None,
     format: VideoFormat::Vp8,
     hardware: false,
     size: LARGE,

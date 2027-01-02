@@ -28,9 +28,9 @@ impl ViewModels {
         self.kept.get(&session)?.policies.as_ref()
     }
 
-    /// The welcome message of `session`'s server, until the user closed it.
+    /// The welcome message the owner of `session`'s server wrote, until the user closed it.
     pub fn welcome(&self, session: SessionId, cx: &App) -> Option<Arc<str>> {
-        let text = self.known_policies(session)?.welcome.clone()?;
+        let text = self.known_policies(session)?.own_welcome()?.clone();
         let server = self.server_key(session, cx)?;
         let closed = self.layout.read(cx).welcome_closed(server, &text);
         (!closed).then_some(text)

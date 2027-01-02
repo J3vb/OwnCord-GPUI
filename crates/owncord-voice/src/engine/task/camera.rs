@@ -297,6 +297,7 @@ impl CallCamera {
         let (format, hardware) = video.format(&mut self.pick, settings.format, now);
         VideoSpec {
             screen: None,
+            test: None,
             format,
             hardware,
             size,

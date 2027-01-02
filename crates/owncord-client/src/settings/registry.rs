@@ -10,6 +10,7 @@
 
 mod app;
 mod keys;
+mod logs;
 mod shared;
 mod unlisted;
 
@@ -481,6 +482,9 @@ pub const LOG_MIN_LEVEL: &str = "logs.min_level";
 pub const LOG_SHOW: &str = "logs.show";
 /// `logs.events`: keep the diagnostic event log.
 pub const EVENT_LOG: &str = "logs.events";
+/// `logs.share_test`: a test mode for the next shared screen; `legacy` is
+/// none.
+pub const SHARE_TEST: &str = "logs.share_test";
 
 /// The widths of the chat beside a call.
 const CHAT_WIDTHS: SettingKind = SettingKind::Int {
@@ -538,7 +542,7 @@ fn device(key: &'static str, keywords: &'static [&'static str]) -> SettingDef {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{Appearance, Logs, Notifications, TextImages, Voice};
+    use SettingGroup::{Appearance, Notifications, TextImages, Voice};
     use SettingKind::{Bool, Choice, Color, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -1016,31 +1020,11 @@ pub fn all() -> &'static [SettingDef] {
                 &["voice", "call", "share", "screen", "viewers"],
             ),
             sound(SOUND_CONNECTION, true, &["voice", "call"]),
-            def(
-                LOG_MIN_LEVEL,
-                Logs,
-                Choice(&["debug", "info", "warn", "error"]),
-                text("info"),
-                &["debug", "verbose", "troubleshoot"],
-            ),
-            def(
-                LOG_SHOW,
-                Logs,
-                Choice(&["all", "info", "warn", "error"]),
-                text("all"),
-                &["filter", "errors", "warnings"],
-            ),
-            def(
-                EVENT_LOG,
-                Logs,
-                Bool,
-                SettingValue::Bool(true),
-                &["diagnostics", "record", "history"],
-            ),
         ];
         all.extend(app::app());
         all.extend(keys::keys());
         all.extend(shared::shared());
+        all.extend(logs::logs());
         all.extend(unlisted::unlisted());
         all
     })

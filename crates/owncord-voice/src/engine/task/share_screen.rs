@@ -263,6 +263,7 @@ impl CallScreen {
         };
         VideoSpec {
             screen: Some(share.mode),
+            test: share.test,
             format,
             hardware,
             size,

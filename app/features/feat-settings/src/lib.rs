@@ -40,6 +40,7 @@ mod questions;
 pub mod release_notes;
 pub mod search;
 mod share;
+mod share_test;
 pub mod shortcut_list;
 pub mod sign_in_notice;
 pub mod standing;

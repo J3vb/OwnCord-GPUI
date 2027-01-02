@@ -319,12 +319,6 @@ keys = [
 ]
 
 [[kept]]
-why = "The button to add one stands beside it, not below it."
-keys = [
-    "ServersNone",
-]
-
-[[kept]]
 why = "The server says the same for too many wrong codes and for a sign-in that took too long."
 keys = [
     "ErrorTotpExpired",

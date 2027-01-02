@@ -37,6 +37,7 @@
   "appearance.zoom": [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200],
   "logs.events": [true, false],
   "logs.min_level": ["debug", "info", "warn", "error"],
+  "logs.share_test": ["legacy", "detail-resolution", "detail-balanced", "detail-framerate", "motion-resolution", "motion-balanced", "motion-framerate"],
   "logs.show": ["all", "info", "warn", "error"],
   "notifications.desktop": [true, false],
   "notifications.flash_taskbar": [true, false],

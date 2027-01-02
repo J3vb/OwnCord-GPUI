@@ -65,7 +65,7 @@ impl ConnectView {
                 let (later, now) = (me.clone(), me.clone());
                 Some(import_card::offer(
                     &self.import_offer,
-                    self.flow.is_busy() || self.importing,
+                    self.is_busy() || self.importing,
                     move |_, cx| {
                         later.update(cx, |v, cx| v.decline_import(cx)).ok();
                     },
@@ -88,7 +88,7 @@ impl ConnectView {
     /// The link that brings the offer back.
     pub(super) fn import_link(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let hidden = self.import_card == ImportCard::Hidden && !self.import_offer.is_empty();
-        (hidden && !self.flow.is_busy()).then(|| {
+        (hidden && !self.is_busy()).then(|| {
             let me = cx.entity().downgrade();
             let open = move |_: &mut Window, cx: &mut App| {
                 me.update(cx, |v, cx| v.open_import(cx)).ok();
