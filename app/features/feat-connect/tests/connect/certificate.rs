@@ -79,11 +79,11 @@ fn a_key_meant_for_the_form_trusts_nothing(cx: &mut TestAppContext) {
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
     sign_in_by_keyboard(&mut vcx);
     vcx.simulate_keystrokes("tab");
-    press_enter(&mut vcx);
+    testing::press(&mut vcx, "enter");
     vcx.run_until_parked();
     assert!(matches!(stage(&view, &mut vcx), Stage::Certificate(_)));
     vcx.executor().advance_clock(owncord_ui::dialog::SETTLE);
-    press_enter(&mut vcx);
+    testing::press(&mut vcx, "enter");
     vcx.run_until_parked();
     let last = fake.calls.borrow().last().cloned();
     assert_eq!(last.as_deref(), Some("trust AA:BB"));

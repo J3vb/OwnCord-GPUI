@@ -59,7 +59,7 @@ queue for anything fed by the network, a device or a peer.
 | UI -> client commands | bounded 256 | `Busy` to the caller |
 | `VisiblePanes`, settings key groups | `tokio::sync::watch` | Latest value wins |
 | Outbound chat sends | outbox (section 4.6) + ported rate limiter | Send disabled with cooldown |
-| Core -> voice orchestration (`VoiceInbound`) and voice -> core (`VoiceOutput` frames) | bounded 256 each, ordered, lossless | On full: roster changes are rebuilt from a roster snapshot (`VoiceInboundEvent::Resync`); signals a roster cannot carry (token, ready, resumed, moved, disconnected, join failed) wait in order for room (up to 16); past that they are dropped and the resync says so (`lost`), and the orchestrator ends a held call the roster no longer lists (9.2) and gives up an outstanding join with `voice_leave`; never dropped silently |
+| Core -> voice orchestration (`VoiceSignal`) and voice -> core (`VoiceOutput` frames) | bounded 256 each, ordered, lossless | On full: roster changes are rebuilt from a roster snapshot (`VoiceInboundEvent::Resync`); signals a roster cannot carry (token, ready, resumed, moved, disconnected, join failed) wait in order for room (up to 16); past that they are dropped and the resync says so (`lost`), and the orchestrator ends a held call the roster no longer lists (9.2) and gives up an outstanding join with `voice_leave`; never dropped silently |
 | Audio capture -> encoder, decode -> playout | SPSC ring, <= 200 ms | Drop oldest back to prime |
 | Video decode -> UI | one-slot mailbox per track subscription | Overwrite |
 | Image fetch/decode | work queue 256 with cancellation by visibility epoch | Drop lowest priority |

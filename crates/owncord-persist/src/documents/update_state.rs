@@ -9,12 +9,10 @@
 //! [`Document::VERSION`].
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::{PersistError, file_name};
+use crate::document::{Document, Migration};
 
 /// Most channels remembered.
 pub const MAX_UPDATE_CHANNELS: usize = 8;
@@ -54,44 +52,29 @@ impl Document for UpdateStateFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl UpdateStateFile {
-    /// Loads the file, treating an out-of-bounds file as corrupt; a missing
-    /// file is a new install.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        let doc = DocFile::<Self>::load(path)?;
-        let state = &doc.value;
-        let ok = state.channels.len() <= MAX_UPDATE_CHANNELS
-            && state
+    /// Whether the channels and every field are within the caps.
+    fn within_bounds(&self) -> bool {
+        self.channels.len() <= MAX_UPDATE_CHANNELS
+            && self
                 .channels
                 .keys()
-                .chain(&state.install_id)
-                .all(|f| f.len() <= MAX_UPDATE_FIELD_BYTES);
-        if ok {
-            Ok(doc)
-        } else {
-            Err(PersistError::Corrupt {
-                file: file_name(path),
-            })
-        }
+                .chain(&self.install_id)
+                .all(|f| f.len() <= MAX_UPDATE_FIELD_BYTES)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     #[test]
     fn round_trips_and_a_missing_file_is_a_new_install() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("update_state.json");
-        let mut doc = UpdateStateFile::load(&file).unwrap();
+        let mut doc = DocFile::<UpdateStateFile>::load(&file).unwrap();
         assert_eq!(doc.value, UpdateStateFile::default());
         let seen = SeenManifest {
             sequence: 7,
@@ -100,7 +83,7 @@ mod tests {
         doc.value.channels.insert("stable".into(), seen);
         doc.value.install_id = Some("ab".into());
         doc.save().unwrap();
-        let again = UpdateStateFile::load(&file).unwrap();
+        let again = DocFile::<UpdateStateFile>::load(&file).unwrap();
         assert_eq!(again.value, doc.value);
         assert!(owncord_platform::is_owner_only(&file).unwrap());
     }
@@ -122,7 +105,7 @@ mod tests {
             format!(r#"{{"version":1,"install_id":"{}"}}"#, "a".repeat(65)),
         ] {
             std::fs::write(&file, &bad).unwrap();
-            let got = UpdateStateFile::load(&file);
+            let got = DocFile::<UpdateStateFile>::load(&file);
             assert!(matches!(got, Err(PersistError::Corrupt { .. })), "{bad}");
         }
     }

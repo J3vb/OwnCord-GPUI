@@ -309,11 +309,7 @@ impl State {
             .ok_or((404, Some("NOT_FOUND")))
     }
 
-    pub(super) fn remove_group_icon(
-        &mut self,
-        viewer: i64,
-        channel: i64,
-    ) -> Result<Value, Refusal> {
+    pub(super) fn remove_group_icon(&mut self, viewer: i64, channel: i64) -> Result<(), Refusal> {
         let g = self.member_group(channel, viewer)?;
         if !g.icon.is_empty() {
             let members = g.members.clone();
@@ -331,8 +327,7 @@ impl State {
                 &members,
             );
         }
-        self.group_summary(channel, viewer)
-            .ok_or((404, Some("NOT_FOUND")))
+        Ok(())
     }
 
     /// `DELETE /dms/{id}` on a group: a leave. Ownership passes to the

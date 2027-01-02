@@ -50,36 +50,35 @@ impl ServerVolumes {
     /// Whether the screen `user` shares was muted.
     #[must_use]
     pub fn stream_muted(&self, user: UserId) -> bool {
-        let file = self.store.lock();
+        let file = self.store.saved.read();
         (file.muted_streams.get(&*self.server)).is_some_and(|list| list.contains(&user.get()))
     }
 
     /// Keeps that it is, or no longer. Past the cap the one muted longest
     /// ago goes.
     pub fn set_stream_muted(&self, user: UserId, muted: bool) {
-        if self.stream_muted(user) == muted {
-            return;
-        }
-        let mut file = self.store.lock();
-        let servers = &mut file.muted_streams;
-        if !has_room(servers, &self.server) {
-            tracing::warn!("no room to save a mute for another server");
-            return;
-        }
-        let list = servers.entry(self.server.to_string()).or_default();
-        list.retain(|known| *known != user.get());
-        if muted {
-            if list.len() >= MAX_VOLUMES_PER_SERVER {
-                list.remove(0);
+        self.store.saved.change(true, |f| {
+            let servers = &mut f.muted_streams;
+            let known = |list: &Vec<i64>| list.contains(&user.get());
+            if servers.get(&*self.server).is_some_and(known) == muted {
+                return;
             }
-            list.push(user.get());
-        }
-        if list.is_empty() {
-            servers.remove(&*self.server);
-        }
-        if let Some(sink) = &self.store.sink {
-            sink.volumes_changed(&file);
-        }
+            if !has_room(servers, &self.server) {
+                tracing::warn!("no room to save a mute for another server");
+                return;
+            }
+            let list = servers.entry(self.server.to_string()).or_default();
+            list.retain(|known| *known != user.get());
+            if muted {
+                if list.len() >= MAX_VOLUMES_PER_SERVER {
+                    list.remove(0);
+                }
+                list.push(user.get());
+            }
+            if list.is_empty() {
+                servers.remove(&*self.server);
+            }
+        });
     }
 }
 
@@ -88,6 +87,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::super::{PeerSound, PeerVolumeStore};
+    use owncord_persist::Document;
+
     use super::*;
 
     #[test]
@@ -102,7 +103,10 @@ mod tests {
         assert_eq!(a.get(uid(7)), PeerSound::DEFAULT);
         a.set_stream_muted(uid(7), false);
         assert!(!a.stream_muted(uid(7)));
-        assert!(store.lock().muted_streams.is_empty(), "nothing left behind");
+        assert!(
+            store.saved.read().muted_streams.is_empty(),
+            "nothing left behind"
+        );
     }
 
     /// Edge case: what was muted here stays, also when the list is full.
@@ -141,9 +145,9 @@ mod tests {
         let max = MAX_VOLUMES_PER_SERVER as i64;
         (10..max + 8).for_each(|user| b.set_stream_muted(uid(user), true));
         let more = MutedStreams::from([("b.example".to_owned(), vec![1, 2, 4])]);
-        assert_eq!(add(&mut store.lock().muted_streams, &more), 1);
+        assert_eq!(add(&mut store.saved.read().muted_streams, &more), 1);
         assert!(b.stream_muted(uid(9)) && !b.stream_muted(uid(2)));
-        assert!(store.lock().within_bounds());
+        assert!(store.saved.read().within_bounds());
     }
 
     #[test]
@@ -153,6 +157,6 @@ mod tests {
         let max = MAX_VOLUMES_PER_SERVER as i64;
         (1..=max + 1).for_each(|user| a.set_stream_muted(uid(user), true));
         assert!(!a.stream_muted(uid(1)) && a.stream_muted(uid(2)));
-        assert!(a.store.lock().within_bounds());
+        assert!(a.store.saved.read().within_bounds());
     }
 }

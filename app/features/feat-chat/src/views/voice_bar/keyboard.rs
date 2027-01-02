@@ -64,7 +64,7 @@ impl ServerShell {
         } else if dock.holds_focus(window, cx) {
             dock.tray()
         } else {
-            &self.tray
+            &self.input.tray
         };
         (tray.clone()).update(cx, |t, cx| t.discard_voice(window, cx))
     }

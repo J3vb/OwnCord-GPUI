@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use owncord_client::account::BoxFuture;
 use owncord_client::{Account, AccountApi, AccountError, AccountHooks};
 use owncord_proto::payloads::SignedInDevice;
-use owncord_transport::{AddrPolicy, PinStore, ServerAddr, Transport, TransportOptions};
+use owncord_transport::{AddrPolicy, PinStore, RestCalls, ServerAddr, Transport, TransportOptions};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -125,7 +125,7 @@ impl Rig {
     async fn new(replies: Vec<(u16, &'static str)>) -> Self {
         let (transport, seen) = serve(replies).await;
         let hooks = Arc::new(Hooks::default());
-        let account = Account::new(transport, secret("token-1"), hooks.clone());
+        let account = Account::new(RestCalls::new(transport, secret("token-1")), hooks.clone());
         Self {
             account,
             hooks,
@@ -231,6 +231,19 @@ async fn the_recovery_kit_reads_and_shows_its_secret_once() {
             .unwrap_err(),
         AccountError::Unconfirmed
     );
+}
+
+/// A proxy's own page instead of the server's answer.
+#[tokio::test]
+async fn an_answer_that_is_no_answer_fails_a_read_and_leaves_a_change_open() {
+    let page = (200, "<html>Please wait</html>");
+    let rig = Rig::new(vec![page; 3]).await;
+    let read = rig.account.totp_enabled().await;
+    assert_eq!(read.unwrap_err(), AccountError::Failed);
+    let started = rig.account.start_totp(secret("pw")).await;
+    assert_eq!(started.unwrap_err(), AccountError::Failed);
+    let codes = rig.account.new_recovery_codes(secret("pw")).await;
+    assert_eq!(codes.unwrap_err(), AccountError::Unconfirmed);
 }
 
 #[tokio::test]

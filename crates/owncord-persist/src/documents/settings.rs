@@ -5,13 +5,10 @@
 //! key to value; values this build cannot read are kept as they are. Holds
 //! no secret.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 
 /// Most entries in one scope.
 pub const MAX_SETTINGS_ENTRIES: usize = 1024;
@@ -34,47 +31,35 @@ impl Document for SettingsFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl SettingsFile {
     /// Whether the entry count and key lengths are within the caps.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         self.global.len() <= MAX_SETTINGS_ENTRIES
             && self
                 .global
                 .keys()
                 .all(|k| !k.is_empty() && k.len() <= MAX_SETTINGS_KEY_BYTES)
     }
-
-    /// Loads the file, treating an out-of-bounds file as corrupt; a missing
-    /// file is the default (every setting at its default).
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     #[test]
     fn round_trips_and_keeps_unknown_top_level_keys() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         std::fs::write(&file, r#"{"version":1,"later":{"a":1}}"#).unwrap();
-        let mut doc = SettingsFile::load(&file).unwrap();
+        let mut doc = DocFile::<SettingsFile>::load(&file).unwrap();
         assert!(doc.value.global.is_empty());
         doc.value
             .global
             .insert("appearance.theme".into(), Value::from("midnight"));
         doc.save().unwrap();
-        let again = SettingsFile::load(&file).unwrap();
+        let again = DocFile::<SettingsFile>::load(&file).unwrap();
         assert_eq!(
             again.value.global.get("appearance.theme"),
             Some(&Value::from("midnight"))
@@ -98,7 +83,7 @@ mod tests {
                 .collect(),
         );
         assert!(matches!(
-            SettingsFile::load(&file),
+            DocFile::<SettingsFile>::load(&file),
             Err(PersistError::Corrupt { .. })
         ));
         write(
@@ -107,7 +92,7 @@ mod tests {
                 .collect(),
         );
         assert!(matches!(
-            SettingsFile::load(&file),
+            DocFile::<SettingsFile>::load(&file),
             Err(PersistError::Corrupt { .. })
         ));
     }

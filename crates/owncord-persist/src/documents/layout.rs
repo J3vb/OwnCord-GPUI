@@ -8,12 +8,10 @@
 //! kept under the id its list gives it, which no rename changes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 
 /// Most servers with a saved layout.
 pub const MAX_LAYOUT_SERVERS: usize = 256;
@@ -193,12 +191,9 @@ impl Document for LayoutFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl LayoutFile {
     /// Whether the file is within its caps.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         let fits = |s: &String| !s.is_empty() && s.len() <= MAX_LAYOUT_FIELD_BYTES;
         let side = 1..=MAX_WINDOW_SIDE;
         self.window.is_none_or(|w| w.within_bounds())
@@ -222,28 +217,19 @@ impl LayoutFile {
                         .is_none_or(|t| t.len() <= MAX_LAYOUT_WELCOME_BYTES)
             })
     }
-
-    /// Loads the file, treating an out-of-bounds file as corrupt; a missing
-    /// file holds no layout.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     #[test]
     fn round_trips_and_an_oversized_file_is_corrupt() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("layout.json");
-        let mut doc = LayoutFile::load(&file).unwrap();
+        let mut doc = DocFile::<LayoutFile>::load(&file).unwrap();
         assert!(doc.value.servers.is_empty());
         let folded = BTreeSet::from(["cat:7".to_owned(), "voice".to_owned()]);
         doc.value.servers.insert(
@@ -281,13 +267,13 @@ mod tests {
             maximized: true,
         });
         doc.save().unwrap();
-        assert_eq!(LayoutFile::load(&file).unwrap().value, doc.value);
+        assert_eq!(DocFile::<LayoutFile>::load(&file).unwrap().value, doc.value);
 
         let long = "k".repeat(MAX_LAYOUT_FIELD_BYTES + 1);
         doc.value.servers.insert(long, ServerLayout::default());
         doc.save().unwrap();
         assert!(matches!(
-            LayoutFile::load(&file),
+            DocFile::<LayoutFile>::load(&file),
             Err(PersistError::Corrupt { .. })
         ));
     }
@@ -299,7 +285,7 @@ mod tests {
         let file = dir.path().join("layout.json");
         let old = r#"{"version":1,"servers":{"chat.example":{"folded":["cat:7"]}}}"#;
         std::fs::write(&file, old).unwrap();
-        let read = LayoutFile::load(&file).unwrap().value;
+        let read = DocFile::<LayoutFile>::load(&file).unwrap().value;
         assert_eq!((read.window, read.members_hidden), (None, false));
         assert!(!read.hide_muted);
         assert_eq!((read.skin_tone, read.thread_width), (0, None));

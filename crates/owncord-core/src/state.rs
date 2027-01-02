@@ -49,7 +49,7 @@ pub use pages::{PageDir, PageOutcome, PageTicket};
 pub use reactions::RecheckTicket;
 pub use read_state::{DmMarks, MARK_BATCH, MARK_INTERVAL, ReadPanes, ReadTracker};
 pub use revalidate::FetchTicket;
-pub use server::{ListRead, ServerState, emoji_by_shortcode};
+pub use server::{ListRead, ServerState};
 pub use threads::Threads;
 pub use typing::{TYPING_TTL, TypingState};
 use window::RecentChange;

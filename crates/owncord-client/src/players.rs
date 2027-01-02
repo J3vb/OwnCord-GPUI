@@ -171,14 +171,15 @@ impl PlayerStore {
     /// Takes over the choices of the current client where the user made none
     /// here. Returns how many.
     pub fn import(&self, from: &PlayersFile) -> usize {
-        self.choices.change(true, |f| {
+        let taken = self.choices.change(true, |f| {
             let before = f.hidden.len();
             for id in &from.hidden {
                 add_hidden(&mut f.hidden, id);
             }
             add_seen(&mut f.seen, from.seen.iter().cloned());
             f.hidden.len() - before
-        })
+        });
+        taken.unwrap_or_default()
     }
 }
 

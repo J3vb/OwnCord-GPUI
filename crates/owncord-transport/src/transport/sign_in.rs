@@ -5,11 +5,12 @@ use owncord_proto::payloads::{
     LoginOutcome, LoginReply, LoginRequest, RecoverRequest, RegisterOutcome, RegisterReply,
     RegisterRequest, RestUser, ServerInfo, VerifyTotpRequest,
 };
-use owncord_proto::{DecodeError, DecodeErrorKind, decode_json};
+use owncord_proto::{DecodeError, DecodeErrorKind};
 use secrecy::SecretString;
 
 use super::Transport;
 use super::rest::MAX_ERROR_BODY_BYTES;
+use crate::calls::read_reply;
 use crate::error::{SignInError, TransportError};
 
 /// The server caps its icon at this.
@@ -43,7 +44,7 @@ impl Transport {
         let body = self
             .post_sign_in("/api/v1/auth/register", request, None)
             .await?;
-        let reply: RegisterReply = decode_json("register reply", utf8("register reply", &body)?)?;
+        let reply: RegisterReply = read_reply("register reply", &body)?;
         reply
             .into_outcome()
             .ok_or_else(|| DecodeError::new("register reply", DecodeErrorKind::Shape, "").into())
@@ -72,7 +73,7 @@ impl Transport {
         let body = self
             .read("/api/v1/auth/me", Some(token), Some(MAX_ERROR_BODY_BYTES))
             .await?;
-        Ok(decode_json("current user", utf8("current user", &body)?)?)
+        Ok(read_reply("current user", &body)?)
     }
 
     /// `GET /api/v1/server-info`, sent without a token.
@@ -84,7 +85,7 @@ impl Transport {
         let body = self
             .get("/api/v1/server-info", None, Some(MAX_ERROR_BODY_BYTES))
             .await?;
-        Ok(decode_json("server info", utf8("server info", &body)?)?)
+        read_reply("server info", &body)
     }
 
     /// `GET /api/v1/server-icon`: the owner's PNG, at most 64 KiB, sent
@@ -131,12 +132,8 @@ impl Transport {
     }
 }
 
-pub(super) fn utf8<'a>(what: &'static str, body: &'a [u8]) -> Result<&'a str, DecodeError> {
-    std::str::from_utf8(body).map_err(|_| DecodeError::new(what, DecodeErrorKind::Syntax, ""))
-}
-
 fn login_outcome(body: &[u8]) -> Result<LoginOutcome, SignInError> {
-    let reply: LoginReply = decode_json("login reply", utf8("login reply", body)?)?;
+    let reply: LoginReply = read_reply("login reply", body)?;
     reply
         .into_outcome()
         .ok_or_else(|| DecodeError::new("login reply", DecodeErrorKind::Shape, "").into())

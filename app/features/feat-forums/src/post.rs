@@ -9,7 +9,7 @@ use owncord_services::{Spot, member_picture};
 use owncord_ui::forum_tag::tag_labels;
 use owncord_ui::rich_text::one_line;
 use owncord_ui::streamer;
-use owncord_ui::{AvatarPicture, Key, Text, UserText};
+use owncord_ui::{AvatarPicture, Key, Text, UserText, ago_text};
 use owncord_viewmodel::{ViewModels, now_unix, parse_rfc3339};
 
 use crate::names::{LineResolve, Names};
@@ -105,19 +105,6 @@ impl PostText {
     }
 }
 
-/// How long ago a post was last answered ("4 min ago"), `seconds` back.
-fn ago_text(seconds: i64) -> SharedString {
-    let (key, unit) = match seconds {
-        ..60 => return Text::new(Key::ForumAgoNow).resolve(),
-        60..3600 => (Key::ForumAgoMinutes, 60),
-        3600..86_400 => (Key::ForumAgoHours, 3600),
-        _ => (Key::ForumAgoDays, 86_400),
-    };
-    Text::new(key)
-        .arg("count", (seconds / unit).to_string())
-        .resolve()
-}
-
 /// "3 replies", or that there is none.
 pub(crate) fn replies_text(replies: u32) -> SharedString {
     match replies {
@@ -138,22 +125,6 @@ mod tests {
     use owncord_viewmodel::fixtures;
 
     use super::*;
-
-    #[test]
-    fn how_long_ago_is_written_short() {
-        let read = |seconds| ago_text(seconds).to_string();
-        assert_eq!(
-            [-5, 59, 60, 3599, 3600, 86_400 * 40].map(read),
-            [
-                "just now",
-                "just now",
-                "1 min ago",
-                "59 min ago",
-                "1 h ago",
-                "40 d ago"
-            ]
-        );
-    }
 
     /// While streaming, an invite that opens a post does not name its server.
     #[gpui::test]

@@ -3,6 +3,7 @@
 use owncord_client::invites::{InviteCall, Invites};
 use owncord_client::moderation::ModerationError;
 use owncord_client::platform::deep_link::invite_input;
+use owncord_transport::RestCalls;
 
 use super::actions::World;
 use crate::harness::password_sign_in;
@@ -14,8 +15,9 @@ use crate::harness::password_sign_in;
 async fn an_invite_is_made_listed_and_ended() {
     let world = World::start().await;
     let t = world.server.transport(world.server.port).await;
-    let owner = Invites::new(t.clone(), password_sign_in(&t, "owner").await);
-    let alice = Invites::new(t.clone(), password_sign_in(&t, "alice").await);
+    let calls = async |name| RestCalls::new(t.clone(), password_sign_in(&t, name).await);
+    let owner = Invites::new(calls("owner").await);
+    let alice = Invites::new(calls("alice").await);
     let new = InviteCall::Create {
         hours: 24,
         max_uses: 5,

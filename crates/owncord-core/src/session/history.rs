@@ -2,7 +2,8 @@
 
 use crate::delta::WindowKey;
 use crate::history::{HistoryQuery, HistorySource, PAGE_LIMIT};
-use crate::session::{BEHIND_READ_AFTER, FETCH_RETRY_DELAYS, LATE_READ_AFTER, MAX_GAP_PAGES, Task};
+use crate::session::retry::with_retries;
+use crate::session::{BEHIND_READ_AFTER, LATE_READ_AFTER, MAX_GAP_PAGES, Task};
 use crate::state::{FetchTicket, PageDir, PageTicket};
 use owncord_proto::ChannelId;
 use owncord_proto::payloads::MessagePage;
@@ -143,22 +144,15 @@ impl Task {
             .recheck_from
             .map(|floor| (floor, ticket.held.div_ceil(PAGE_LIMIT as usize)));
         let task = self.aux.spawn(async move {
-            let read = || async {
+            let result = with_retries(|| async {
                 match anchor {
                     Some(m) => history.around(w.0, m).await.map(FetchReply::Around),
                     None => fetch_window(history.as_ref(), w.0, gap_from, recheck, repeat)
                         .await
                         .map(FetchReply::Tail),
                 }
-            };
-            let mut result = read().await;
-            for delay in FETCH_RETRY_DELAYS {
-                if !result.as_ref().is_err_and(|e| e.is_retryable()) {
-                    break;
-                }
-                tokio::time::sleep(delay).await;
-                result = read().await;
-            }
+            })
+            .await;
             // A separate task may wait for room; the session never does.
             let _ = tx.send((ticket, result)).await;
         });

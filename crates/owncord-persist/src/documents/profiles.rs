@@ -3,12 +3,9 @@
 //! Persistence only: `owncord-client` decides what a saved server is.
 //! Holds no secret (KEY-3): passwords and tokens stay in the keychain.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 use crate::leftovers::{self, LeftoverEntry};
 
 /// Most saved servers.
@@ -109,13 +106,10 @@ impl Document for ProfileFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl ProfileFile {
     /// Whether both lists are within the entry and length caps, the servers
     /// with unique, non-empty keys.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         if self.servers.len() > MAX_PROFILES || !leftovers::within_bounds(&self.leftovers) {
             return false;
         }
@@ -130,22 +124,13 @@ impl ProfileFile {
                 && keys.insert(e.key.as_str())
         })
     }
-
-    /// Loads the file, treating an out-of-bounds file as corrupt; a missing
-    /// file is an empty list.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded or a key repeats.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     fn entry(key: &str) -> ProfileEntry {
         ProfileEntry {
@@ -172,7 +157,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("profiles.json");
         std::fs::write(&file, r#"{"version":1,"servers":[],"later":true}"#).unwrap();
-        let mut doc = ProfileFile::load(&file).unwrap();
+        let mut doc = DocFile::<ProfileFile>::load(&file).unwrap();
         doc.value.servers.push(entry("chat.example.org"));
         let left = LeftoverEntry {
             key: "gone.example.org".into(),
@@ -182,7 +167,7 @@ mod tests {
         };
         doc.value.leftovers.push(left.clone());
         doc.save().unwrap();
-        let mut again = ProfileFile::load(&file).unwrap();
+        let mut again = DocFile::<ProfileFile>::load(&file).unwrap();
         assert_eq!(again.value.servers, vec![entry("chat.example.org")]);
         assert_eq!(again.value.leftovers, vec![left]);
         let raw = std::fs::read_to_string(&file).unwrap();
@@ -201,11 +186,11 @@ mod tests {
         let file = dir.path().join("profiles.json");
         let body = r#"{"version":1,"servers":[{"key":"a","address":"a","unremoved":[7]}]}"#;
         std::fs::write(&file, body).unwrap();
-        let doc = ProfileFile::load(&file).unwrap();
+        let doc = DocFile::<ProfileFile>::load(&file).unwrap();
         assert_eq!(doc.value.servers[0].unremoved, [7]);
         assert!(doc.value.leftovers.is_empty());
         doc.save().unwrap();
-        let again = ProfileFile::load(&file).unwrap();
+        let again = DocFile::<ProfileFile>::load(&file).unwrap();
         assert!(again.value.servers[0].unremoved.is_empty());
     }
 
@@ -218,7 +203,7 @@ mod tests {
             r#"{{"version":1,"servers":[{{"key":"a","address":"a","external_content":5}},{{"key":"b","address":"b","external_content":"{long}"}},{{"key":"c","address":"c","external_content":null}},{{"key":"d","address":"d","external_content":"ask"}}]}}"#
         );
         std::fs::write(&file, body).unwrap();
-        let doc = ProfileFile::load(&file).unwrap();
+        let doc = DocFile::<ProfileFile>::load(&file).unwrap();
         let read: Vec<_> = doc
             .value
             .servers
@@ -255,7 +240,7 @@ mod tests {
             format!(r#"{{"version":1,"servers":[{{"key":"a","address":"a","name":"{long}"}}]}}"#);
         std::fs::write(&file, body).unwrap();
         assert!(matches!(
-            ProfileFile::load(&file),
+            DocFile::<ProfileFile>::load(&file),
             Err(PersistError::Corrupt { .. })
         ));
     }

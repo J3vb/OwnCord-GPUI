@@ -11,7 +11,7 @@ use gpui::{
 };
 use owncord_client::types::MessageRow;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Key, Text, Theme, pressable, streamer};
+use owncord_ui::{Key, Text, Theme, ago_text, pressable, streamer};
 use owncord_viewmodel::{now_unix, parse_rfc3339};
 
 use crate::views::messages::RowContext;
@@ -30,16 +30,9 @@ pub(crate) fn count_label(n: u32) -> SharedString {
     .resolve()
 }
 
-/// "just now", "3 min ago", "5 h ago", "2 d ago".
+/// How long before `now` the time `unix` was.
 pub(crate) fn ago(unix: i64, now: i64) -> SharedString {
-    let elapsed = now.saturating_sub(unix).max(0);
-    let (key, n) = match elapsed {
-        ..60 => return Text::new(Key::ThreadAgoNow).resolve(),
-        60..3_600 => (Key::ThreadAgoMinutes, elapsed / 60),
-        3_600..86_400 => (Key::ThreadAgoHours, elapsed / 3_600),
-        _ => (Key::ThreadAgoDays, elapsed / 86_400),
-    };
-    Text::new(key).arg("n", n.to_string()).resolve()
+    ago_text(now.saturating_sub(unix))
 }
 
 /// How long [`ago`] goes on saying the same of `unix`.

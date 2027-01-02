@@ -3,7 +3,8 @@
 use crate::delta::JumpLanding;
 use crate::error::ApiError;
 use crate::history::ThreadQuery;
-use crate::session::actions::{ActResult, slot};
+use crate::session::actions::ActResult;
+use crate::session::retry::in_slot;
 use crate::session::{ActionOutcome, Live, Task, Waits, write};
 use owncord_proto::payloads::{
     ChatMessage, MAX_POST_TAGS, ThreadCreate, ThreadDelete, ThreadFollow, ThreadInfo, ThreadPage,
@@ -195,14 +196,7 @@ impl Task {
         let tx = self.act_tx.clone();
         let since = self.domain.thread_mark();
         self.aux.spawn(async move {
-            let Some(permit) = slot(calls).await else {
-                if let Some(reply) = reply {
-                    let _ = reply.send(JumpLanding::Failed);
-                }
-                return;
-            };
-            let result = history.thread(thread).await;
-            drop(permit);
+            let result = in_slot(calls, history.thread(thread)).await;
             let _ = tx
                 .send(ActResult::Thread {
                     id: thread,
@@ -226,14 +220,7 @@ impl Task {
         let tx = self.act_tx.clone();
         let since = self.domain.thread_mark();
         self.aux.spawn(async move {
-            let Some(permit) = slot(calls).await else {
-                let _ = reply.send(Err(ApiError::Transport(
-                    owncord_transport::TransportError::Closed,
-                )));
-                return;
-            };
-            let result = history.threads(channel, query.clone()).await;
-            drop(permit);
+            let result = in_slot(calls, history.threads(channel, query.clone())).await;
             let _ = tx
                 .send(ActResult::Threads {
                     channel,

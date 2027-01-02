@@ -1290,7 +1290,7 @@ pub fn main_pane(
         }
         None => (
             chat_body(shell, main, bar, call, window, cx),
-            Some(shell.tray.read(cx).zone()),
+            Some(shell.input.tray.read(cx).zone()),
         ),
     };
     div()
@@ -1341,9 +1341,9 @@ fn chat_body(
 ) -> AnyElement {
     let t = *Theme::of(cx);
     // The keys of a picked message take the place of the box's own.
-    let pick = super::message_pick::hint(&shell.message_box, cx);
-    shell.tray.read(cx).beside_call.set(call.is_some());
-    let keys = (pick.is_none() && call.is_none() && !shell.composer.is_locked())
+    let pick = super::message_pick::hint(&shell.input.message_box, cx);
+    shell.input.tray.read(cx).beside_call.set(call.is_some());
+    let keys = (pick.is_none() && call.is_none() && !shell.input.composer.is_locked())
         .then(|| super::chat_bar::key_hints(window, cx))
         .flatten();
     let messages = messages.when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
@@ -1363,9 +1363,9 @@ fn chat_body(
                     .flex_none()
                     .px(t.space.s4)
                     .pb(keys.as_ref().map_or(t.space.s4, |_| t.space.s5))
-                    .child(shell.message_box.clone())
-                    .children(shell.posting.line(&shell.composer, cx))
-                    .child(shell.tray.clone())
+                    .child(shell.input.message_box.clone())
+                    .children(shell.input.posting.line(&shell.input.composer, cx))
+                    .child(shell.input.tray.clone())
                     .children(pick.or(keys)),
             ),
     };

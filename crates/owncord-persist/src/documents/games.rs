@@ -2,12 +2,10 @@
 //! It stays on this computer.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 
 /// Longest name of a game, in characters (the server's limit).
 pub const MAX_GAME_NAME_CHARS: usize = 128;
@@ -64,12 +62,9 @@ impl Document for GamesFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl GamesFile {
     /// Whether every list and field is within the caps.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         let name = |n: &str| n.chars().count() <= MAX_GAME_NAME_CHARS;
         self.added.len() <= MAX_ADDED_GAMES
             && self.hidden.len() <= MAX_GAME_CHOICES
@@ -86,27 +81,19 @@ impl GamesFile {
                 .iter()
                 .all(|(k, v)| k.chars().count() <= 3 * MAX_GAME_NAME_CHARS && name(v))
     }
-
-    /// Loads the file, treating an out-of-bounds file as corrupt.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     #[test]
     fn round_trips_and_refuses_a_file_over_the_caps() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("games.json");
-        let mut doc = GamesFile::load(&file).unwrap();
+        let mut doc = DocFile::<GamesFile>::load(&file).unwrap();
         assert_eq!(doc.value, GamesFile::default());
         doc.value = GamesFile {
             added: vec![AddedGame {
@@ -118,11 +105,11 @@ mod tests {
             seen: vec!["Hades".into()],
         };
         doc.save().unwrap();
-        let mut back = GamesFile::load(&file).unwrap();
+        let mut back = DocFile::<GamesFile>::load(&file).unwrap();
         assert_eq!(back.value, doc.value);
         back.value.seen = vec!["x".repeat(MAX_GAME_NAME_CHARS + 1)];
         back.save().unwrap();
-        let read = GamesFile::load(&file);
+        let read = DocFile::<GamesFile>::load(&file);
         assert!(matches!(read, Err(PersistError::Corrupt { .. })));
     }
 }

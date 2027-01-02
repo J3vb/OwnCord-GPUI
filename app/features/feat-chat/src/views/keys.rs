@@ -69,7 +69,8 @@ impl ServerShell {
             "pagedown" => Page::Newer,
             _ => return false,
         };
-        let in_composer = self.composer.is_focused(window, cx) && !self.composer.is_composing(cx);
+        let in_composer =
+            self.input.composer.is_focused(window, cx) && !self.input.composer.is_composing(cx);
         // The thread scrolls the main list too, as the message box does; the
         // DM popup covers it, so it is left alone there.
         let on_main =
@@ -98,9 +99,9 @@ impl ServerShell {
             return;
         }
         let on_shell = self.has_keyboard(window, cx) || self.member_rows.has_keyboard(window);
-        let main = on_shell && self.open.is_some() && !self.posting.locked();
+        let main = on_shell && self.open.is_some() && !self.input.posting.locked();
         let message_box = if main {
-            Some(self.message_box.clone())
+            Some(self.input.message_box.clone())
         } else {
             (self.thread_panel.read(cx).typing_box(window, cx))
                 .or_else(|| self.dock.read(cx).typing_box(window, cx))

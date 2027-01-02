@@ -2,7 +2,8 @@
 //! and `nsfw_ack` (section 5.5, "Sidebar", "Emoji and stickers",
 //! "Policies"), kept out of the main dispatch.
 
-use super::{FETCH_RETRY_DELAYS, Live, Task, decode, write};
+use super::retry::with_retries;
+use super::{Live, Task, decode, write};
 use crate::error::ApiError;
 use crate::session::{ActionOutcome, Waits};
 use crate::state::ListRead;
@@ -20,23 +21,6 @@ pub(super) struct ListsRead {
     read: ListRead,
     emoji: Result<Vec<WireEmoji>, ApiError>,
     stickers: Result<Vec<WireSticker>, ApiError>,
-}
-
-/// One list, retried like a history page while the error is retryable.
-pub(super) async fn with_retries<T, F, Fut>(mut call: F) -> Result<T, ApiError>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<T, ApiError>>,
-{
-    let mut result = call().await;
-    for delay in FETCH_RETRY_DELAYS {
-        if !result.as_ref().is_err_and(ApiError::is_retryable) {
-            break;
-        }
-        tokio::time::sleep(delay).await;
-        result = call().await;
-    }
-    result
 }
 
 /// Whether [`Task::dispatch_server_frame`] reduces `kind`.

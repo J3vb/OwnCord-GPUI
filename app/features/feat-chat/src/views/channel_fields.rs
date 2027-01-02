@@ -1,7 +1,8 @@
 //! What the dialogs of a channel share: a field's label with its counter,
 //! and the numbers a channel can have.
 
-use gpui::{FontWeight, ParentElement as _, Styled as _, div, prelude::FluentBuilder as _};
+use gpui::{ParentElement as _, Styled as _, div, prelude::FluentBuilder as _};
+use owncord_ui::dialog::field_label;
 use owncord_ui::theme::ThemeTokens;
 use owncord_ui::{Key, Text};
 
@@ -18,23 +19,9 @@ pub(super) fn limit(text: &str, most: u32) -> Option<u32> {
     }
 }
 
-/// A field's label, with how much of the most it holds.
+/// The label over a field of a channel, close above it.
 pub(super) fn label(t: &ThemeTokens, text: Key, count: Option<(usize, usize)>) -> gpui::Div {
-    let c = t.colors;
-    div()
-        .mb(t.space.s1)
-        .flex()
-        .justify_between()
-        .text_size(t.text.xs)
-        .font_weight(FontWeight::BOLD)
-        .text_color(c.text_muted)
-        .child(Text::new(text).resolve().to_uppercase())
-        .children(count.map(|(now, most)| {
-            div()
-                .font_weight(FontWeight::NORMAL)
-                .when(now > most, |d| d.text_color(c.text_danger))
-                .child(format!("{now}/{most}"))
-        }))
+    field_label(t, text, count).mb(t.space.s1)
 }
 
 /// The line under the name: its limit, or by how much it is over.

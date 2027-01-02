@@ -44,7 +44,6 @@
 "app/owncord-ui/src/message_row.rs" = 700
 "app/owncord-ui/src/rich_text.rs" = 1200
 "app/owncord-ui/src/toast.rs" = 700
-"crates/owncord-client/src/account.rs" = 550
 "crates/owncord-client/src/client.rs" = 1800
 "crates/owncord-client/src/flow.rs" = 1200
 "crates/owncord-client/src/flow/sign_ins.rs" = 1500

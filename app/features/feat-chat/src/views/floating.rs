@@ -48,7 +48,7 @@ impl ServerShell {
     /// leaves it for the message box first.
     pub(super) fn leave_floating(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.focus_floats(window, cx) {
-            self.composer.focus(window, cx);
+            self.input.composer.focus(window, cx);
         }
         self.close_floating(window, cx);
     }

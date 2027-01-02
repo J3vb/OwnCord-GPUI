@@ -1,20 +1,35 @@
-//! Reading the body of a REST reply. Each one that is of no use is logged
-//! here: which it was and why, not what it held (LOG-1).
+//! Sending a REST request and reading the body of its reply. Each reply that
+//! is of no use is logged: which it was and why, not what it held (LOG-1).
 
 use std::fmt::Display;
 
-use owncord_proto::decode_json;
+use owncord_transport::{TransportError, read_reply};
 use serde_json::Value;
 
+use crate::api::BoxFuture;
 use crate::error::ApiError;
+
+/// What the request `sent` answers, as `read` reads the body.
+pub(crate) fn answer<T>(
+    sent: impl Future<Output = Result<Vec<u8>, TransportError>> + Send + 'static,
+    read: impl FnOnce(&[u8]) -> Result<T, ApiError> + Send + 'static,
+) -> BoxFuture<'static, Result<T, ApiError>> {
+    Box::pin(async move { read(&sent.await?) })
+}
+
+/// Makes the change `sent`, whose reply says nothing more.
+pub(crate) fn done(
+    sent: impl Future<Output = Result<Vec<u8>, TransportError>> + Send + 'static,
+) -> BoxFuture<'static, Result<(), ApiError>> {
+    answer(sent, |_| Ok(()))
+}
 
 /// Reads `body`, the reply `what`.
 pub(crate) fn read<T: serde::de::DeserializeOwned>(
     what: &'static str,
     body: &[u8],
 ) -> Result<T, ApiError> {
-    let text = std::str::from_utf8(body).map_err(|_| unusable(what, "it is no text"))?;
-    decode_json(what, text).map_err(|e| unusable(what, e))
+    Ok(read_reply(what, body)?)
 }
 
 /// The field `key` of the reply `what`, as `f` reads it.

@@ -325,12 +325,9 @@ impl CertificateCard {
         div()
             .mt(t.space.s4)
             .child(
-                div()
+                dialog::field_label(&t, Key::CertCompareLabel, None)
                     .mb(t.space.s1)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_faint)
-                    .child(Text::new(Key::CertCompareLabel).resolve().to_uppercase()),
+                    .text_color(t.colors.text_faint),
             )
             .child(
                 div()

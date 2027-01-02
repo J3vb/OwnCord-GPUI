@@ -180,7 +180,9 @@ async fn direct_messages_and_groups() {
             .any(|g| g.id == group && g.owner == Some(bob_id))
     })
     .await;
-    bob.h().remove_group_icon(bob.sid(), group).await.unwrap();
+    let icon = PicturePlace::GroupIcon(group.get());
+    let up = bob.h().uploads();
+    up.set_picture(bob.sid(), icon, None).await.unwrap();
     owner.h().close_dm(owner.sid(), group).await.unwrap();
 
     for device in [alice, bob, owner, dave] {

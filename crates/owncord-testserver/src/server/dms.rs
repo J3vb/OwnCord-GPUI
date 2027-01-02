@@ -305,15 +305,4 @@ impl DmSource for FakeDms {
     ) -> BoxFuture<'static, Result<(), ApiError>> {
         self.decide_request_impl(id, decision)
     }
-
-    fn remove_icon(
-        &self,
-        channel: ChannelId,
-    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let s = this.run(|st, v| st.remove_group_icon(v, channel.get()))?;
-            this.server.settle(s).await
-        })
-    }
 }

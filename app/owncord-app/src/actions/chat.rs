@@ -12,9 +12,9 @@ use feat_connect::ConnectBackend as _;
 use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::{ask, spawn_tokio};
 use owncord_client::channel_media::{
-    ChannelMedia, ChannelMediaMonths, ChannelMediaPage, MediaError, MediaQuery,
+    ChannelMedia, ChannelMediaMonths, ChannelMediaPage, MediaQuery,
 };
-use owncord_client::my_uploads::StorageUsage;
+use owncord_client::my_uploads::{MyUploads, StorageUsage, UploadsApi as _};
 use owncord_client::settings::registry;
 use owncord_client::types::{
     CallAction, ChannelId, ClientMessageId, DmRequestId, JumpLanding, KeyChange, MessageAction,
@@ -133,15 +133,17 @@ fn not_read(what: &str, level: Level, error: &dyn Display) {
     }
 }
 
-/// Runs `read` on tokio over the media calls of a session, if it is there.
+/// Runs `read` on tokio over the calls about files of a session, if it is
+/// there.
 /// Dropping the answer ends the read.
-fn read_media<T: Send + 'static, F>(
-    media: Option<ChannelMedia>,
-    read: impl FnOnce(ChannelMedia) -> F,
+fn read_media<M, T: Send + 'static, E, F>(
+    media: Option<M>,
+    read: impl FnOnce(M) -> F,
     cx: &mut App,
 ) -> gpui::Task<Option<T>>
 where
-    F: Future<Output = Result<T, MediaError>> + Send + 'static,
+    E: std::error::Error + Send + 'static,
+    F: Future<Output = Result<T, E>> + Send + 'static,
 {
     let Some(media) = media else {
         return gpui::Task::ready(None);
@@ -363,8 +365,8 @@ impl ChatActions for ClientChat {
     }
 
     fn load_storage(&self, session: SessionId, cx: &mut App) -> gpui::Task<Option<StorageUsage>> {
-        let read = |m: ChannelMedia| async move { m.usage().await };
-        read_media(self.client.channel_media(session), read, cx)
+        let read = |files: MyUploads| async move { files.usage().await };
+        read_media(self.client.my_uploads(session), read, cx)
     }
 
     fn load_pins(

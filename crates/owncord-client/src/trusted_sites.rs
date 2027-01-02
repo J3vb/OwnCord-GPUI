@@ -4,32 +4,20 @@
 //!
 //! The rules follow J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/lib/net/trustedDomains.ts`: exact hosts, the newest
-//! [`MAX_TRUSTED_SITES`] of them. The one lock is a leaf: only the sink is
-//! called under it, which leaves the newest file for the writer.
+//! [`MAX_TRUSTED_SITES`] of them.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use owncord_persist::{MAX_TRUSTED_SITE_BYTES, MAX_TRUSTED_SITES, TrustedSitesFile};
 use owncord_text::LinkForm;
 use owncord_text::link::check_link;
 
-/// Told the whole file after each change; must not wait.
-pub trait TrustedSitesSink: Send + Sync {
-    /// The sites as they are now.
-    fn sites_changed(&self, file: &TrustedSitesFile);
-}
+use crate::saved_choices::{ChoicesSink, SavedChoices};
 
 /// The trusted sites.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct TrustedSites {
-    file: Mutex<TrustedSitesFile>,
-    sink: Option<Arc<dyn TrustedSitesSink>>,
-}
-
-impl std::fmt::Debug for TrustedSites {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TrustedSites").finish_non_exhaustive()
-    }
+    saved: SavedChoices<TrustedSitesFile>,
 }
 
 /// `host` as a site: the form [`check_link`] gives a link's host. `None`
@@ -46,34 +34,27 @@ fn site(host: &str) -> Option<String> {
 impl TrustedSites {
     /// The sites of `file`; without a sink they last for this run only.
     #[must_use]
-    pub fn new(file: TrustedSitesFile, sink: Option<Arc<dyn TrustedSitesSink>>) -> Self {
+    pub fn new(
+        file: TrustedSitesFile,
+        sink: Option<Arc<dyn ChoicesSink<TrustedSitesFile>>>,
+    ) -> Self {
         Self {
-            file: Mutex::new(file),
-            sink,
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, TrustedSitesFile> {
-        self.file.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn save(&self, file: &TrustedSitesFile) {
-        if let Some(sink) = &self.sink {
-            sink.sites_changed(file);
+            saved: SavedChoices::new(file, sink),
         }
     }
 
     /// Whether links to `host` open without asking.
     #[must_use]
     pub fn trusts(&self, host: &str) -> bool {
-        self.lock().sites.iter().any(|s| s == host)
+        self.saved.read().sites.iter().any(|s| s == host)
     }
 
     /// The trusted sites, by name.
     #[must_use]
     pub fn list(&self) -> Vec<Arc<str>> {
         let mut out: Vec<Arc<str>> = self
-            .lock()
+            .saved
+            .read()
             .sites
             .iter()
             .map(|s| Arc::from(s.as_str()))
@@ -88,43 +69,37 @@ impl TrustedSites {
         let Some(site) = site(host) else {
             return;
         };
-        let mut file = self.lock();
-        file.sites.retain(|s| *s != site);
-        file.sites.push(site);
-        let over = file.sites.len().saturating_sub(MAX_TRUSTED_SITES);
-        file.sites.drain(..over);
-        self.save(&file);
+        self.saved.change(true, |f| {
+            f.sites.retain(|s| *s != site);
+            f.sites.push(site);
+            let over = f.sites.len().saturating_sub(MAX_TRUSTED_SITES);
+            f.sites.drain(..over);
+        });
     }
 
     /// Asks again before a link to `host` opens.
     pub fn forget(&self, host: &str) {
-        let mut file = self.lock();
-        let before = file.sites.len();
-        file.sites.retain(|s| s != host);
-        if file.sites.len() != before {
-            self.save(&file);
-        }
+        self.saved.change(true, |f| f.sites.retain(|s| s != host));
     }
 
     /// Takes over the sites `from` that are not here yet, as trusted before
     /// every one that is. Returns how many were taken.
     pub fn import(&self, from: &[String]) -> usize {
-        let mut file = self.lock();
-        let room = MAX_TRUSTED_SITES.saturating_sub(file.sites.len());
-        let mut new: Vec<String> = from
-            .iter()
-            .filter(|s| !file.sites.contains(s))
-            .rev()
-            .take(room)
-            .cloned()
-            .collect();
-        new.reverse();
-        let taken = new.len();
-        if taken > 0 {
-            file.sites.splice(0..0, new);
-            self.save(&file);
-        }
-        taken
+        let taken = self.saved.change(true, |f| {
+            let room = MAX_TRUSTED_SITES.saturating_sub(f.sites.len());
+            let mut new: Vec<String> = from
+                .iter()
+                .filter(|s| !f.sites.contains(s))
+                .rev()
+                .take(room)
+                .cloned()
+                .collect();
+            new.reverse();
+            let taken = new.len();
+            f.sites.splice(0..0, new);
+            taken
+        });
+        taken.unwrap_or_default()
     }
 }
 

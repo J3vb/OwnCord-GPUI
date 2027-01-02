@@ -2,6 +2,7 @@
 //! (see `pending`), and the rechecks of reaction totals that
 //! [`crate::state`] asks for after a history page lands.
 
+use super::retry::in_slot;
 use super::{Live, Task, write};
 use crate::delta::WindowKey;
 use crate::error::ApiError;
@@ -16,7 +17,7 @@ use owncord_proto::{ChannelId, MessageId, RequestId, RestErrorCode, WsErrorCode}
 use owncord_transport::TransportError;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::{Semaphore, oneshot};
 use tokio::time::Instant;
 
 mod forum_posts;
@@ -45,22 +46,11 @@ pub(super) const MAX_READ_CALLS: usize = 4;
 /// Reads of who reacted running at once, apart from the other reads.
 pub(super) const MAX_HOVER_CALLS: usize = 2;
 
-/// The longest a read waits for a slot.
-const SLOT_WAIT: Duration = Duration::from_secs(10);
-
 /// Recheck reads running at once; the rest wait their turn.
 pub(super) const MAX_RECHECK_CALLS: usize = 2;
 
 /// A recheck read that failed waits this long per earlier attempt.
 const RECHECK_RETRY_DELAY: Duration = Duration::from_secs(2);
-
-/// A slot among `calls`, waited for; `None` after [`SLOT_WAIT`].
-pub(super) async fn slot(calls: Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
-    tokio::time::timeout(SLOT_WAIT, calls.acquire_owned())
-        .await
-        .ok()?
-        .ok()
-}
 
 /// The limits on [`MAX_ACTION_CALLS`] and [`MAX_RECHECK_CALLS`].
 pub(super) fn call_limits() -> (Arc<Semaphore>, Arc<Semaphore>) {
@@ -278,12 +268,7 @@ impl Task {
         let calls = Arc::clone(&self.read_calls);
         let history = Arc::clone(&self.history);
         self.aux.spawn(async move {
-            let Some(permit) = slot(calls).await else {
-                let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
-                return;
-            };
-            let result = history.pins(channel).await;
-            drop(permit);
+            let result = in_slot(calls, history.pins(channel)).await;
             let rows = result.map(|page| {
                 page.messages
                     .iter()
@@ -306,12 +291,7 @@ impl Task {
         let query = HistoryQuery::Message(message);
         let read = self.history.fetch(channel, query);
         self.aux.spawn(async move {
-            let Some(permit) = slot(calls).await else {
-                let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
-                return;
-            };
-            let result = read.await;
-            drop(permit);
+            let result = in_slot(calls, read).await;
             let row = result.map(|page| {
                 (page.messages.iter())
                     .find(|m| m.channel_id == channel && m.id == message)
@@ -331,16 +311,14 @@ impl Task {
         let calls = Arc::clone(&self.hover_calls);
         let read = self.history.reaction_users(channel, message, emoji);
         self.aux.spawn(async move {
-            let Some(permit) = slot(calls).await else {
-                let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
-                return;
-            };
-            // The tooltip closed while the read waited.
-            if reply.is_closed() {
-                return;
-            }
-            let result = read.await;
-            drop(permit);
+            let result = in_slot(calls, async {
+                // The tooltip closed while the read waited.
+                if reply.is_closed() {
+                    return Err(ApiError::Transport(TransportError::Closed));
+                }
+                read.await
+            })
+            .await;
             let _ = reply.send(result.map(|r| r.users));
         });
     }

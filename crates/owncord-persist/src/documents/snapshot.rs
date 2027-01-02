@@ -126,6 +126,11 @@ impl Document for SnapshotFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
+
+    /// The size limit of the file is the only cap.
+    fn within_bounds(&self) -> bool {
+        true
+    }
 }
 
 impl SnapshotFile {

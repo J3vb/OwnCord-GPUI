@@ -29,6 +29,11 @@ impl Document for ImportStateFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
+
+    /// Two short fields: nothing to cap.
+    fn within_bounds(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

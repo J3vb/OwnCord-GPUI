@@ -56,7 +56,7 @@ struct Sent {
     voice: RefCell<Vec<VoiceAsk>>,
     /// Log outs, by session.
     log_outs: RefCell<Vec<SessionId>>,
-    /// Message actions, in order, and how long each takes.
+    /// Message actions, in order, and how long each takes, as a thread's do.
     actions: RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
     action_wait: Cell<Duration>,
     /// "Message" asks: (session, user).
@@ -139,6 +139,23 @@ enum VoiceAsk {
     Leave(SessionId),
     Control(VoiceControl),
     Microphone,
+}
+
+impl Sent {
+    /// `thread_outcome`, once `action_wait` is over.
+    fn outcome(&self, cx: &App) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        use owncord_client::types::ActionOutcome;
+        let outcome = Some(self.thread_outcome.get().unwrap_or(ActionOutcome::Done));
+        let wait = self.action_wait.get();
+        if wait.is_zero() {
+            return gpui::Task::ready(outcome);
+        }
+        let timer = cx.background_executor().timer(wait);
+        cx.spawn(async move |_| {
+            timer.await;
+            outcome
+        })
+    }
 }
 
 struct Chat(Rc<Sent>);
@@ -280,14 +297,11 @@ impl ChatActions for Chat {
         &self,
         session: SessionId,
         action: owncord_client::types::ThreadAction,
-        _: &mut App,
+        cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         fixtures::here(session);
         self.0.thread_actions.borrow_mut().push(action);
-        let outcome = self.0.thread_outcome.get();
-        gpui::Task::ready(Some(
-            outcome.unwrap_or(owncord_client::types::ActionOutcome::Done),
-        ))
+        self.0.outcome(cx)
     }
     fn set_sidebar_pin(
         &self,
@@ -471,17 +485,7 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         fixtures::here(session);
         self.0.actions.borrow_mut().push((channel, message, action));
-        let outcome =
-            (self.0.thread_outcome.get()).unwrap_or(owncord_client::types::ActionOutcome::Done);
-        let wait = self.0.action_wait.get();
-        if wait.is_zero() {
-            return gpui::Task::ready(Some(outcome));
-        }
-        let timer = cx.background_executor().timer(wait);
-        cx.spawn(async move |_| {
-            timer.await;
-            Some(outcome)
-        })
+        self.0.outcome(cx)
     }
     fn load_older(&self, session: SessionId, w: WindowKey, _: &mut App) {
         fixtures::here(session);
@@ -1308,6 +1312,8 @@ mod new_names;
 mod opened_focus;
 #[path = "shell/own_status.rs"]
 mod own_status;
+#[path = "shell/pane_box.rs"]
+mod pane_box;
 #[path = "shell/panels.rs"]
 mod panels;
 #[path = "shell/people.rs"]

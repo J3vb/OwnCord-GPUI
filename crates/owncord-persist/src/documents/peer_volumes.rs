@@ -5,12 +5,10 @@
 //! Persistence only: `owncord-client` decides what a volume means.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 
 /// Most servers kept.
 pub const MAX_VOLUME_SERVERS: usize = 256;
@@ -55,12 +53,9 @@ impl Document for PeerVolumeFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl PeerVolumeFile {
     /// Whether the lists are within the caps.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         fn fits<T>(servers: &BTreeMap<String, Vec<T>>) -> bool {
             servers.len() <= MAX_VOLUME_SERVERS
                 && servers.iter().all(|(k, v)| {
@@ -69,27 +64,19 @@ impl PeerVolumeFile {
         }
         fits(&self.servers) && fits(&self.music) && fits(&self.muted_streams)
     }
-
-    /// Loads the file, treating an out-of-bounds file as corrupt.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     #[test]
     fn round_trips_and_refuses_an_oversized_list() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("peer_volumes.json");
-        let mut doc = PeerVolumeFile::load(&file).unwrap();
+        let mut doc = DocFile::<PeerVolumeFile>::load(&file).unwrap();
         assert!(doc.value.servers.is_empty());
         let one = |user| SavedVolume {
             user,
@@ -105,12 +92,12 @@ mod tests {
         assert_eq!(text.matches("muted").count(), 1, "{text}");
         // So does one from before music had volumes of its own.
         assert!(!text.contains("music"), "{text}");
-        let mut back = PeerVolumeFile::load(&file).unwrap();
+        let mut back = DocFile::<PeerVolumeFile>::load(&file).unwrap();
         assert_eq!(back.value, doc.value);
         back.value.music.insert("b".into(), vec![one(7)]);
         back.value.muted_streams.insert("b".into(), vec![7]);
         back.save().unwrap();
-        let mut back = PeerVolumeFile::load(&file).unwrap();
+        let mut back = DocFile::<PeerVolumeFile>::load(&file).unwrap();
         assert_eq!(back.value.music["b"], [one(7)]);
         assert_eq!(back.value.muted_streams["b"], [7]);
         back.value
@@ -118,7 +105,7 @@ mod tests {
             .insert("b".into(), (0..=1_024).map(one).collect());
         back.save().unwrap();
         assert!(matches!(
-            PeerVolumeFile::load(&file),
+            DocFile::<PeerVolumeFile>::load(&file),
             Err(PersistError::Corrupt { .. })
         ));
     }

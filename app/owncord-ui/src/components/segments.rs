@@ -293,6 +293,7 @@ mod tests {
     use gpui::{AppContext as _, Context, Render, TestAppContext, VisualTestContext, size};
 
     use super::*;
+    use crate::testing::press;
 
     struct Page {
         picked: Rc<RefCell<Vec<usize>>>,
@@ -331,17 +332,6 @@ mod tests {
         });
         vcx.run_until_parked();
         (picked, vcx)
-    }
-
-    fn press(vcx: &mut VisualTestContext, key: &'static str) {
-        let keystroke = gpui::Keystroke::parse(key).unwrap();
-        vcx.simulate_event(gpui::KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        vcx.simulate_event(gpui::KeyUpEvent { keystroke });
-        vcx.run_until_parked();
     }
 
     #[gpui::test]

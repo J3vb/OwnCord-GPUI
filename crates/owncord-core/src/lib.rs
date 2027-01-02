@@ -47,7 +47,7 @@ pub use delta::{
     Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, Rev, RosterCounts, WindowKey,
 };
 pub use dm_api::{DmSource, NoDms, RequestDecision, RestDms};
-pub use error::{ApiError, Busy, SessionError, TerminalReason};
+pub use error::{ApiError, Busy, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
 pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
@@ -78,9 +78,7 @@ pub use session::{
     SystemClock, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WallClock,
     new_request_id,
 };
-pub use state::{
-    BlockRead, BlockState, ListRead, RequestRead, RequestState, ServerState, emoji_by_shortcode,
-};
+pub use state::{BlockRead, BlockState, ListRead, RequestRead, RequestState, ServerState};
 pub use upload_api::{NoUploads, RestUploads, UploadSource};
 pub use warm::{WARM_COUNTERS_EVERY, WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
 

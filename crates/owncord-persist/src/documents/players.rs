@@ -1,12 +1,9 @@
 //! What the user decided about their media players, `<config>/players.json`
 //! (UI-235). It stays on this computer.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 
 /// Longest id of a player, in characters.
 pub const MAX_PLAYER_ID_CHARS: usize = 256;
@@ -53,12 +50,9 @@ impl Document for PlayersFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl PlayersFile {
     /// Whether every list and field is within the caps.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         let id = |id: &str| id.chars().count() <= MAX_PLAYER_ID_CHARS;
         let named = |p: &SeenPlayer| p.name.chars().count() <= MAX_PLAYER_NAME_CHARS;
         self.hidden.len() <= MAX_HIDDEN_PLAYERS
@@ -66,38 +60,30 @@ impl PlayersFile {
             && self.hidden.iter().all(|hidden| id(hidden))
             && self.seen.iter().all(|p| id(&p.id) && named(p))
     }
-
-    /// Loads the file, treating an out-of-bounds file as corrupt.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     #[test]
     fn a_file_over_the_caps_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("players.json");
-        let mut doc = PlayersFile::load(&file).unwrap();
+        let mut doc = DocFile::<PlayersFile>::load(&file).unwrap();
         doc.value.hidden = vec!["vlc".into()];
         doc.value.seen = vec![SeenPlayer {
             id: "vlc".into(),
             name: "VLC".into(),
         }];
         doc.save().unwrap();
-        let mut back = PlayersFile::load(&file).unwrap();
+        let mut back = DocFile::<PlayersFile>::load(&file).unwrap();
         assert_eq!(back.value, doc.value);
         back.value.seen[0].name = "x".repeat(MAX_PLAYER_NAME_CHARS + 1);
         back.save().unwrap();
-        let read = PlayersFile::load(&file);
+        let read = DocFile::<PlayersFile>::load(&file);
         assert!(matches!(read, Err(PersistError::Corrupt { .. })));
     }
 }

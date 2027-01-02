@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use feat_moderation::{ActRights, ModerationActions};
 use gpui::{
-    App, AppContext as _, BackgroundExecutor, Context, Entity, IntoElement, Keystroke, Modifiers,
+    App, AppContext as _, BackgroundExecutor, Context, Entity, IntoElement, Modifiers,
     ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
     size,
 };
@@ -23,31 +23,9 @@ use owncord_client::moderation::{
 };
 use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_ui::OverlayHost;
+pub use owncord_ui::testing::{key_down, key_up, press};
 use owncord_ui::toast::{self, Toasts};
 use owncord_viewmodel::fixtures;
-
-/// `key` goes down: again and again while it is held.
-pub fn key_down(vcx: &mut VisualTestContext, key: &'static str) {
-    vcx.simulate_event(gpui::KeyDownEvent {
-        keystroke: Keystroke::parse(key).unwrap(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    vcx.run_until_parked();
-}
-
-/// `key` goes up, which is when a button is clicked with it.
-pub fn key_up(vcx: &mut VisualTestContext, key: &'static str) {
-    let keystroke = Keystroke::parse(key).unwrap();
-    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
-    vcx.run_until_parked();
-}
-
-/// `key` is pressed and let go.
-pub fn press(vcx: &mut VisualTestContext, key: &'static str) {
-    key_down(vcx, key);
-    key_up(vcx, key);
-}
 
 /// The user of the tests.
 pub const ME: i64 = 2;

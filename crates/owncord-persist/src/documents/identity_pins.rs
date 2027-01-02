@@ -2,15 +2,15 @@
 //! (section 11.1, D-51).
 //!
 //! Persistence only: `owncord-crypto` decides what a pin set is and
-//! `owncord-client` keys entries by `{host}:{userId}`.
+//! `owncord-client` keys entries by `{host}:{userId}`. A corrupt file is an
+//! error, never an empty store: peers would otherwise be seen for the first
+//! time again.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 
 /// Most peers kept.
 pub const MAX_IDENTITY_PIN_ENTRIES: usize = 16_384;
@@ -36,46 +36,33 @@ impl Document for IdentityPinFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-impl IdentityPinFile {
     /// Whether the map is within the entry and length caps.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         self.peers.len() <= MAX_IDENTITY_PIN_ENTRIES
             && self.peers.iter().all(|(k, v)| {
                 k.len() <= MAX_IDENTITY_PIN_KEY_BYTES && v.len() <= MAX_IDENTITY_PIN_VALUE_BYTES
             })
-    }
-
-    /// Loads the file, treating an out-of-bounds file as corrupt. A corrupt
-    /// file is an error, never an empty store: peers would otherwise be
-    /// seen for the first time again.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     #[test]
     fn round_trips_and_refuses_an_oversized_entry() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("identity_pins.json");
-        let mut doc = IdentityPinFile::load(&file).unwrap();
+        let mut doc = DocFile::<IdentityPinFile>::load(&file).unwrap();
         assert!(doc.value.peers.is_empty());
         doc.value
             .peers
             .insert("chat.example.com:42".into(), "QUJD".into());
         doc.save().unwrap();
-        let back = IdentityPinFile::load(&file).unwrap();
+        let back = DocFile::<IdentityPinFile>::load(&file).unwrap();
         assert_eq!(back.value, doc.value);
 
         let mut big = back;
@@ -84,7 +71,7 @@ mod tests {
             .insert("chat.example.com:43".into(), "A".repeat(513));
         big.save().unwrap();
         assert!(matches!(
-            IdentityPinFile::load(&file),
+            DocFile::<IdentityPinFile>::load(&file),
             Err(PersistError::Corrupt { .. })
         ));
     }

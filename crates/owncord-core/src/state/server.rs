@@ -371,14 +371,5 @@ impl ServerState {
     }
 }
 
-/// Looks up a custom emoji by shortcode in a set sorted by shortcode
-/// (`ServerState::emoji`, `DeltaKind::EmojiChanged`).
-pub fn emoji_by_shortcode<'a>(set: &'a [Arc<EmojiRow>], shortcode: &str) -> Option<&'a EmojiRow> {
-    set.binary_search_by(|e| (*e.shortcode).cmp(shortcode))
-        .ok()
-        .and_then(|i| set.get(i))
-        .map(AsRef::as_ref)
-}
-
 #[cfg(test)]
 mod tests;

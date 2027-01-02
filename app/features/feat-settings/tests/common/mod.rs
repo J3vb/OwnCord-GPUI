@@ -2,6 +2,7 @@
 
 #![allow(
     dead_code,
+    unused_imports,
     unreachable_pub,
     clippy::unwrap_used,
     clippy::expect_used,
@@ -21,6 +22,7 @@ pub use fake_account::FakeAccount;
 pub use fake_keys::FakeKeys;
 pub use fake_standing::FakeStanding;
 pub use fake_uploads::FakeUploads;
+pub use owncord_ui::testing::press;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -571,16 +573,4 @@ pub fn double_click(vcx: &mut VisualTestContext, name: &'static str) {
 
 pub fn open_now(vcx: &mut VisualTestContext, models: &Entity<ViewModels>) -> Option<SettingsTab> {
     vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings())
-}
-
-/// Presses and lets go of `key`: a focused control acts on the release.
-pub fn press(vcx: &mut VisualTestContext, key: &'static str) {
-    let keystroke = gpui::Keystroke::parse(key).unwrap();
-    vcx.simulate_event(gpui::KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
-    vcx.run_until_parked();
 }

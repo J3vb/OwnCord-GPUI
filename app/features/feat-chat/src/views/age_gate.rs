@@ -111,7 +111,7 @@ impl ServerShell {
                 // Consent withdrawn elsewhere takes the focus from its own
                 // message box only, and a call view without a chat shows no
                 // question.
-                if (!closes || self.composer.is_focused(window, cx))
+                if (!closes || self.input.composer.is_focused(window, cx))
                     && self.models.read(cx).chat_shown(cx)
                     && !self.under_settings(cx)
                 {

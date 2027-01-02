@@ -8,9 +8,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::platform::deep_link::invite_input;
 use owncord_client::types::SessionId;
@@ -26,7 +26,7 @@ use super::server_folders::place_rows;
 use super::server_tree::open_admin_panel;
 use super::shell::ServerShell;
 use crate::ChatActions;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, field_label, frame, present};
 
 /// Shows the sign-in screen for `to`.
 fn go_to_connect(models: &Entity<ViewModels>, to: OnConnect, cx: &mut App) {
@@ -435,14 +435,7 @@ impl Render for JoinDialog {
         let (host, window, view) = (self.host.clone(), self.window, cx.entity_id());
         frame(&t, Text::new(Key::AddMenuJoin))
             .debug_selector(|| "join-dialog".into())
-            .child(
-                div()
-                    .mb(t.space.s2)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::JoinLabel).resolve().to_uppercase()),
-            )
+            .child(field_label(&t, Key::JoinLabel, None))
             .child(self.field.render("join-input".into()))
             .when(self.invalid.is_some(), |d| {
                 d.child(error_line(&t, "join-error", Text::new(Key::JoinInvalid)))

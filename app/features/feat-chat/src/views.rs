@@ -86,6 +86,7 @@ mod opened_focus;
 mod own_face;
 pub(crate) mod own_status;
 pub(crate) mod own_typing;
+mod pane_box;
 pub mod panels;
 mod people;
 mod people_pick;

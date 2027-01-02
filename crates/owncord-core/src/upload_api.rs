@@ -6,8 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use owncord_proto::payloads::UploadReply;
-use owncord_transport::{PicturePlace, Transport, UploadBody, UploadError};
-use secrecy::SecretString;
+use owncord_transport::{PicturePlace, RestCalls, UploadBody, UploadError};
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
@@ -63,23 +62,15 @@ impl UploadSource for NoUploads {
 }
 
 /// The upload routes over the pinned transport.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct RestUploads {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for RestUploads {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestUploads").finish_non_exhaustive()
-    }
+    calls: RestCalls,
 }
 
 impl RestUploads {
-    /// The upload routes of the server of `transport`, authorised by
-    /// `token`.
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    /// The upload routes, called with `calls`.
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 }
 
@@ -90,13 +81,13 @@ impl UploadSource for RestUploads {
         body: UploadBody,
         sent: Arc<AtomicU64>,
     ) -> BoxFuture<'static, Result<UploadReply, UploadError>> {
-        let this = self.clone();
-        Box::pin(async move { this.transport.upload(&name, body, &this.token, sent).await })
+        let calls = self.calls.clone();
+        Box::pin(async move { (calls.transport().upload(&name, body, calls.token(), sent)).await })
     }
 
     fn withdraw(&self, id: String) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move { Ok(this.transport.withdraw_upload(&id, &this.token).await?) })
+        let calls = self.calls.clone();
+        Box::pin(async move { Ok((calls.transport().withdraw_upload(&id, calls.token())).await?) })
     }
 
     fn set_picture(
@@ -104,11 +95,12 @@ impl UploadSource for RestUploads {
         place: PicturePlace,
         body: Option<UploadBody>,
     ) -> BoxFuture<'static, Result<(), UploadError>> {
-        let this = self.clone();
+        let calls = self.calls.clone();
         Box::pin(async move {
+            let (transport, token) = (calls.transport(), calls.token());
             match body {
-                Some(body) => this.transport.set_picture(place, body, &this.token).await,
-                None => this.transport.remove_picture(place, &this.token).await,
+                Some(body) => transport.set_picture(place, body, token).await,
+                None => transport.remove_picture(place, token).await,
             }
         })
     }

@@ -68,7 +68,7 @@ fn a_link_to_a_channel_of_the_signed_in_server_opens_it(cx: &mut TestAppContext)
 /// An iPhone hands a link to the running app; one that cannot be read only
 /// brings the app up.
 #[gpui::test]
-fn a_link_the_system_hands_over_opens_its_channel(cx: &mut TestAppContext) {
+async fn a_link_the_system_hands_over_opens_its_channel(cx: &mut TestAppContext) {
     let (models, _) = loaded(cx);
     let (tx, mut events) = platform_events();
     let mut given = given_by_the_system(tx);
@@ -76,10 +76,10 @@ fn a_link_the_system_hands_over_opens_its_channel(cx: &mut TestAppContext) {
         "owncord-next://channel/1".into(),
         "owncord-next://channel/general".into(),
     ]);
-    let first = events.try_next().unwrap();
+    let first = events.next().await.unwrap();
     cx.update(|cx| apply(first, &models, cx));
     assert_eq!(main_channel(&models, cx), Some(general()));
-    assert_eq!(events.try_next(), Some(PlatformEvent::Activate));
+    assert_eq!(events.next().await, Some(PlatformEvent::Activate));
 }
 
 #[gpui::test]
