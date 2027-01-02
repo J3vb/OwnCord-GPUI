@@ -37,7 +37,9 @@ mod ws;
 pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey, typed_address};
 #[cfg(fuzzing)]
 pub use broker::fuzz_page;
-pub use broker::{Broker, ExternalPreview, Failure, ImageHandle, ImageRef};
+pub use broker::{
+    Broker, ExternalPreview, Failure, ImageHandle, ImageRef, ListedRow, parse_server_list,
+};
 pub use calls::{RestCalls, read_optional, read_reply};
 pub use error::{Phase, Refusal, SignInError, TransportError, Unreached};
 pub use livekit::{

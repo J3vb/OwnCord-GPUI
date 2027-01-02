@@ -44,7 +44,7 @@ impl Render for Page {
 #[gpui::test]
 fn a_tab_is_chosen_by_click_and_by_key_without_a_jump(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
-    for look in [TabLook::Queue, TabLook::Gallery] {
+    for look in [TabLook::Queue, TabLook::Gallery, TabLook::SignIn] {
         let (page, _, mut vcx) =
             owncord_ui::testing::open_window(cx, size(px(400.), px(100.)), |window, cx| {
                 let focus = cx.focus_handle();

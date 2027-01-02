@@ -172,6 +172,20 @@ impl ConnectView {
                 })
                 .child(Text::new(Key::ServersAddRow).resolve())
         };
+        let foot = div()
+            .border_t_1()
+            .border_color(c.border)
+            .child(add)
+            .children(self.import_link(cx));
+        let parts = if self.browsing() {
+            self.listed_panel(cx)
+        } else {
+            [
+                head.into_any_element(),
+                list.into_any_element(),
+                foot.into_any_element(),
+            ]
+        };
         div()
             .debug_selector(|| "server-panel".into())
             .flex_1()
@@ -184,28 +198,8 @@ impl ConnectView {
             .border_color(c.border)
             .bg(c.bg_secondary)
             .children(self.way_back_button(cx))
-            .child(
-                div()
-                    .min_h(px(40.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(c.border)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(c.text_muted)
-                    .child(Text::new(Key::ServersHeading).resolve().to_uppercase()),
-            )
-            .child(head)
-            .child(list)
-            .child(
-                div()
-                    .border_t_1()
-                    .border_color(c.border)
-                    .child(add)
-                    .children(self.import_link(cx)),
-            )
+            .child(self.panel_head(cx))
+            .children(parts)
     }
 
     /// The name, and under it the online count and whether the server signs

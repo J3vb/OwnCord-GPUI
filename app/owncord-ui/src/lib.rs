@@ -103,11 +103,11 @@ pub use rich_text::{
 pub use row_focus::{
     RowFocus, RowHandle, focus_ring, focus_ring_in, pressable, pressable_on, stops, with_stops,
 };
-pub use server_icon::{ServerIcon, ServerPictures};
+pub use server_icon::{ServerIcon, ServerPictures, listed_tile};
 pub use server_marks::{AwaySign, Ground, ServerFace, away_mark, dimmed, unread_mark};
 pub use text::{
-    Key, Text, UserText, ago_text, device_text, relative_text, retention_text, time_text,
-    timestamp_text,
+    Key, Text, UserText, ago_text, device_text, language_name, region_text, relative_text,
+    retention_text, tag_text, time_text, timestamp_text,
 };
 pub use theme::{Theme, ThemeTokens, over_picture, over_picture_button, parse_hex};
 pub use toast::{Toast, ToastKind, dismiss as dismiss_toast};

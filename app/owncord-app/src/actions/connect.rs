@@ -4,6 +4,7 @@
 //! a log out clears are the client's; this adds the screen's part: tasks,
 //! notices, toasts, server icons and the import.
 
+mod discover;
 mod faces;
 mod import;
 mod imported;
@@ -12,11 +13,13 @@ mod steps;
 mod notice;
 
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use feat_connect::{
-    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportServer, LaunchTask, RecoverForm,
-    RegisterForm, Registrations, SavedFileNotice, SignInRequest, StepFailure, StepTask,
+    BackendStep, CertPrompt, ConnectBackend, Discovery, ImportDone, ImportServer, LaunchTask,
+    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInRequest, StepFailure,
+    StepTask,
 };
 use gpui::{App, Entity, SharedString, WeakEntity};
 use owncord_bridge::{ask, spawn_tokio};
@@ -25,6 +28,7 @@ use owncord_client::flow::{SecretStore, SignInSteps, SignIns, StepResult};
 use owncord_client::import::ImportTarget;
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_icons::ServerIcons;
+use owncord_client::server_list::PublicServers;
 use owncord_client::types::{FailureKind, PendingCert, SecretString, SessionId, UserId};
 use owncord_client::{
     AppPaths, ClientHandle, Persistence, ProfileError, ProfileStore, Registration, SavedServer,
@@ -56,6 +60,8 @@ pub struct ClientConnect {
     import: Import,
     /// The certificate [`ConnectBackend::certificate`] last asked about.
     offered: Arc<Mutex<Option<PendingCert>>>,
+    /// The public server list, as this run has it.
+    public: Arc<PublicServers>,
 }
 
 impl ClientConnect {
@@ -84,6 +90,7 @@ impl ClientConnect {
             paths,
             import: Import::to(import),
             offered: Arc::default(),
+            public: Arc::default(),
         }
     }
 
@@ -104,6 +111,7 @@ impl ClientConnect {
             paths: None,
             import: Import::default(),
             offered: Arc::default(),
+            public: Arc::default(),
         }
     }
 
@@ -479,6 +487,10 @@ impl ConnectBackend for ClientConnect {
             }
             health
         })
+    }
+
+    fn discovery(&self) -> Option<Rc<dyn Discovery>> {
+        discover::list(&self.client, &self.public)
     }
 }
 

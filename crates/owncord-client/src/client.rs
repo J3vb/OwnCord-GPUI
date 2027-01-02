@@ -25,6 +25,7 @@ mod microphone;
 mod moderation;
 mod polls;
 mod profile;
+mod server_list;
 mod sign_ins;
 mod site_files;
 mod status;

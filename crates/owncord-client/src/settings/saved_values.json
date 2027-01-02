@@ -9,6 +9,7 @@
   "app.developer_mode": [true, false],
   "app.feedback": ["none", "due", "done"],
   "app.seen_version": ["1.2.3", ""],
+  "app.server_discovery": [true, false],
   "app.share_game": [true, false],
   "app.share_music": [true, false],
   "app.start_minimized": [true, false],
