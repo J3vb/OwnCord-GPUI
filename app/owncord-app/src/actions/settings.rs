@@ -25,7 +25,9 @@ use owncord_client::platform::{System, can_open_folders, memory_mib};
 use owncord_client::sounds::AppSound;
 use owncord_client::standing::StandingApi;
 use owncord_client::support::{ReportParts, changed_settings};
-use owncord_client::types::{DeviceInfo, PresenceChange, SessionId, UserId, UserStatus};
+use owncord_client::types::{
+    DeviceInfo, PresenceChange, SessionId, UserId, UserStatus, VideoViews,
+};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
     ProfileStore, SettingsStore, platform,
@@ -35,6 +37,7 @@ use owncord_ui::import_card::{ImportDone, ImportServer};
 
 use owncord_viewmodel::ViewModels;
 
+use crate::actions::call::SCANS_CODES;
 use crate::actions::connect::ClientConnect;
 use crate::actions::device_names::told_apart;
 use crate::process::logging::Logs;
@@ -83,6 +86,10 @@ impl SettingsActions for ClientSettings {
             // The app is closing.
             None => cx.new(|_| Empty).into(),
         }
+    }
+
+    fn scanner(&self) -> Option<VideoViews> {
+        SCANS_CODES.then(|| self.client.video())
     }
 
     fn graphics_cards(&self, cx: &mut App) -> (Task<Vec<GraphicsCard>>, Option<CardProblem>) {

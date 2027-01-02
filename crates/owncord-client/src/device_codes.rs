@@ -3,12 +3,15 @@
 //! scans it, the new one shows a two-digit number and gets its session once
 //! that number was typed on the signed-in one.
 //!
-//! This client only shows codes, it scans none:
-//!
-//! - [`sign_in`]: this PC is the new device; a signed-in phone scans.
-//! - [`add_phone`]: this PC is signed in; a new phone scans.
+//! - [`sign_in`]: this device is the new one. A PC shows a code that a
+//!   signed-in phone scans; the app on a phone scans the code of a signed-in
+//!   PC.
+//! - [`add_phone`]: this device is signed in. A PC shows a code that a new
+//!   phone scans; the app on a phone scans the code of a new PC.
+//! - [`scan`]: what a scanned text is.
 
 pub mod add_phone;
+pub mod scan;
 pub mod sign_in;
 
 use std::time::Duration;
@@ -83,7 +86,7 @@ fn host_of(addr: &ServerAddr) -> String {
 }
 
 /// A pinned fingerprint as the code names it: 64 hex digits.
-fn cert_in_code(fingerprint: &str) -> Option<String> {
+pub(crate) fn cert_in_code(fingerprint: &str) -> Option<String> {
     let hex = fingerprint.replace(':', "").to_ascii_lowercase();
     let ok = hex.len() == HEX_DIGITS_OF_CERT && hex.bytes().all(|b| b.is_ascii_hexdigit());
     ok.then_some(hex)

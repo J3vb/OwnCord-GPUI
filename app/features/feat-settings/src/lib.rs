@@ -74,7 +74,7 @@ use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
 use owncord_client::standing::StandingApi;
-use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus};
+use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus, VideoViews};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_ui::import_card::{ImportDone, ImportServer};
@@ -116,6 +116,11 @@ pub trait SettingsActions: 'static {
     /// The user's camera for a look at it: the camera is on while the view
     /// lives and is drawn, and nobody else sees it.
     fn camera_preview(&self, window: &mut Window, cx: &mut App) -> AnyView;
+
+    /// What the camera sees, on a device that scans codes.
+    fn scanner(&self) -> Option<VideoViews> {
+        None
+    }
 
     /// The graphics cards to choose from (asked off the UI thread), and why
     /// the picked one is not in use. None where there is no choice.

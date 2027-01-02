@@ -1,6 +1,10 @@
 //! A QR code, encoded by the `qrcode` crate and drawn as squares: dark on
 //! white in every theme, with the quiet zone scanners need. With the texts
-//! beside a code that signs a device in.
+//! beside a code that signs a device in, and the camera that reads one.
+
+mod read;
+mod scan_for;
+mod scanner;
 
 use std::time::Duration;
 
@@ -11,10 +15,12 @@ use gpui::{
 };
 use qrcode::{Color, QrCode as Encoded};
 
+pub use self::scan_for::{OpenScanner, ScanFor};
+pub use self::scanner::Scanner;
 use crate::{Key, Text, Theme};
 
 /// Empty modules around the code (the standard's quiet zone).
-const QUIET: usize = 4;
+pub(crate) const QUIET: usize = 4;
 
 /// An encoded code.
 #[derive(Clone)]
@@ -55,7 +61,7 @@ impl QrCode {
 
     /// The runs of dark modules, as (row, first column, length): one square
     /// each would leave hairlines between them.
-    fn runs(&self) -> Vec<(usize, usize, usize)> {
+    pub(crate) fn runs(&self) -> Vec<(usize, usize, usize)> {
         let mut runs = Vec::new();
         for (y, row) in self.dark.chunks(self.side).enumerate() {
             let mut x = 0;

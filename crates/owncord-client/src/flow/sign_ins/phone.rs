@@ -2,11 +2,9 @@
 
 use std::future::Future;
 
-use owncord_transport::TransportError;
-
+use super::scanned::is_gone;
 use super::{Keep, Resume, SignIns, Step, StepResult, failure};
 use crate::device_codes::sign_in::{Answer, PhoneStep, Waiting};
-use crate::flow::FlowError;
 use crate::types::FailureKind;
 
 impl SignIns {
@@ -37,11 +35,7 @@ impl SignIns {
                 });
                 Ok(Step::Phone(code))
             }
-            Err(FlowError::Transport(TransportError::Http { status: 404, .. }))
-            | Err(FlowError::Refused {
-                error: TransportError::Http { status: 404, .. },
-                ..
-            }) => self.over(FailureKind::NoPhoneSignIn),
+            Err(e) if is_gone(&e) => self.over(FailureKind::NoPhoneSignIn),
             Err(e) => self.stopped(&e),
         }
     }
@@ -103,7 +97,7 @@ impl SignIns {
     }
 
     /// Ends the attempt for `why`.
-    fn over(&self, why: FailureKind) -> StepResult {
+    pub(super) fn over(&self, why: FailureKind) -> StepResult {
         self.with(std::mem::take);
         Err(why.into())
     }

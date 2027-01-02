@@ -27,6 +27,9 @@ pub(crate) const LESS_AFTER: Duration = Duration::from_millis(500);
 /// of a room.
 const PREVIEW: &str = "preview";
 
+/// As [`PREVIEW`], for the scan.
+const SCAN: &str = "scan";
+
 /// One of this client's own videos in the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Own {
@@ -335,6 +338,23 @@ impl Video {
 
     pub(super) fn preview_problem(&self, problem: Option<CameraProblem>) {
         self.stage.preview_problem(problem);
+    }
+
+    /// Whether the user points the camera at a code.
+    pub(super) fn scan_wanted(&self) -> bool {
+        self.stage.scan_wanted()
+    }
+
+    pub(super) fn scan(&mut self) -> TrackFrames {
+        self.stage.scan_problem(None);
+        let feed = self.stage.scan();
+        self.painter.add(SCAN.into(), feed)
+    }
+
+    /// The scan shows nothing from now on, because of `problem`.
+    pub(super) fn no_scan(&self, problem: Option<CameraProblem>) {
+        self.painter.remove(SCAN);
+        self.stage.scan_problem(problem);
     }
 
     /// The room is left: its views wait again.

@@ -10,6 +10,7 @@ use crate::video::{Arrived, Picture, PictureSize, VideoFeed, VideoSource, VideoS
 pub struct FakePictures {
     stage: VideoStage,
     feeds: Vec<(VideoFeed, PictureSize, u8)>,
+    scan: Option<(VideoFeed, Picture)>,
     number: u64,
     mirrored: usize,
 }
@@ -20,6 +21,7 @@ impl FakePictures {
         Self {
             stage: views.stage(),
             feeds: Vec::new(),
+            scan: None,
             number: 0,
             mirrored: 0,
         }
@@ -42,9 +44,15 @@ impl FakePictures {
         self.feeds.push((self.stage.preview(), size, hue));
     }
 
+    /// The camera that looks for a code sees `picture` from now on.
+    pub fn scan(&mut self, picture: Picture) {
+        self.scan = Some((self.stage.scan(), picture));
+    }
+
     /// Ends all pictures.
     pub fn end(&mut self) {
         self.feeds.clear();
+        self.scan = None;
     }
 
     /// The next frame of every source, to the views that are ready for one.
@@ -65,6 +73,16 @@ impl FakePictures {
                     self.number,
                     painted(fit(*sent, draw.size), *hue, self.number),
                 );
+                count += 1;
+            }
+        }
+        if let Some((feed, picture)) = &self.scan {
+            feed.arrived(Arrived {
+                number: self.number,
+                size: picture.size,
+            });
+            for draw in feed.ready(self.number) {
+                feed.deliver(draw, self.number, picture.clone());
                 count += 1;
             }
         }

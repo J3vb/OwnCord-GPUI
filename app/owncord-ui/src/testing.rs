@@ -7,8 +7,11 @@ use gpui::{
     App, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Pixels, Render, Size, TestAppContext,
     VisualTestContext, Window, WindowHandle,
 };
+use owncord_client::test_support::{FakePictures, video_channel};
+use owncord_client::types::{Picture, PictureSize, VideoViews};
 
 use crate::kit::Root;
+use crate::qr::{QUIET, QrCode};
 
 /// Initialises the UI layer in a test app.
 pub fn init(cx: &mut TestAppContext) {
@@ -65,6 +68,59 @@ pub fn press(vcx: &mut VisualTestContext, key: &'static str) {
 #[expect(clippy::expect_used, reason = "a test names a key that exists")]
 fn keystroke(key: &'static str) -> Keystroke {
     Keystroke::parse(key).expect("the name of a key")
+}
+
+/// What a camera sees that looks at a code with `text`: `width` by `height`
+/// pixels of four bytes, the code in the middle and half as large.
+#[expect(clippy::expect_used, reason = "a test gives a text that fits")]
+pub fn pictured(text: &str, width: usize, height: usize) -> Vec<u8> {
+    let code = QrCode::new(text).expect("a text that fits");
+    let scale = (width.min(height) / 2 / code.modules()).max(1);
+    let side = code.modules() * scale;
+    let (left, top) = ((width - side) / 2, (height - side) / 2);
+    let mut bgra = vec![90; width * height * 4];
+    let mut paint = |row: usize, from: usize, modules: usize, shade: u8| {
+        for y in top + row * scale..top + (row + 1) * scale {
+            let at = (y * width + left + from * scale) * 4;
+            bgra[at..at + modules * scale * 4].fill(shade);
+        }
+    };
+    for row in 0..code.modules() {
+        paint(row, 0, code.modules(), 235);
+    }
+    for (row, from, length) in code.runs() {
+        paint(QUIET + row, QUIET + from, length, 25);
+    }
+    bgra
+}
+
+/// The camera of a phone that is held in front of codes.
+pub struct ScannedCamera(FakePictures);
+
+impl ScannedCamera {
+    /// The camera, and where the app gets its pictures.
+    pub fn new() -> (Self, VideoViews) {
+        let (views, stage) = video_channel();
+        drop(stage);
+        (Self(FakePictures::new(&views)), views)
+    }
+
+    /// It sees a code with `text`. The app reads a picture at its next look,
+    /// within half a second.
+    pub fn sees(&mut self, text: &str, vcx: &mut VisualTestContext) {
+        let size = PictureSize {
+            width: 480,
+            height: 640,
+        };
+        let bgra = pictured(text, 480, 640);
+        self.0.scan(Picture { size, bgra });
+        for _ in 0..2 {
+            self.0.step();
+            vcx.run_until_parked();
+            vcx.executor().advance_clock(Duration::from_millis(250));
+            vcx.run_until_parked();
+        }
+    }
 }
 
 /// Runs `turn`, which opens something and closes it again, and fails when the

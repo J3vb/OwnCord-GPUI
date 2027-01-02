@@ -45,6 +45,16 @@ pub(super) async fn wait(h: &Harness, what: &str, mut done: impl FnMut() -> bool
     panic!("not in time: {what}");
 }
 
+/// The time in which a capture thread says that it waits for the user.
+pub(super) async fn asked(h: &Harness) {
+    for _ in 0..20 {
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(10)))
+            .await
+            .unwrap();
+        h.settle().await;
+    }
+}
+
 /// Waits for `last` and returns everything told about the camera until then.
 pub(super) async fn told(h: &mut Harness, owner: VoiceOwner, last: &str) -> Vec<String> {
     let mut all = Vec::new();
@@ -332,13 +342,7 @@ async fn a_camera_waits_for_the_user_s_answer() {
     h.cameras.ask(true);
     switch(&h, a, true);
     told(&mut h, a, "Camera(Starting)").await;
-    // The capture thread says that it waits within this.
-    for _ in 0..20 {
-        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(10)))
-            .await
-            .unwrap();
-        h.settle().await;
-    }
+    asked(&h).await;
     tokio::time::advance(OPEN_LIMIT * 2).await;
     h.settle().await;
     h.cameras.ask(false);

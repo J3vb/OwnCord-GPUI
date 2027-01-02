@@ -1,16 +1,19 @@
-//! This signed-in PC adds a phone to its account: after the password it
-//! shows a code, the phone that scans it shows a number, and the server
-//! signs the phone in once that number was typed here.
+//! This signed-in device adds another one to its account. A PC shows a code
+//! after the password, and the phone that scans it shows a number; the app on
+//! a phone scans the code a new PC shows, and that PC shows the number. The
+//! server signs the new device in once that number was typed here.
 
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    DeviceCodeAdded, DeviceCodeApproval, DeviceCodeRequest, DeviceCodeStatus, PasswordRequest,
+    DeviceCodeAdded, DeviceCodeApproval, DeviceCodeRequest, DeviceCodeScan, DeviceCodeStatus,
+    PasswordRequest,
 };
 use owncord_transport::{RestCalls, TransportError, read_reply};
 use secrecy::SecretString;
 use tokio::time::Instant;
 
+use super::scan::ScannedCode;
 use super::{
     AFTER_SCAN, Failure, MAX_POLL_WAIT, QrText, cert_in_code, failure_of, host_of, wait_for,
 };
@@ -99,12 +102,38 @@ pub struct PhoneSeen {
     pub device: String,
     /// Its address.
     pub ip: String,
+    /// It comes from the same address as this device. A server that does not
+    /// say counts as no.
+    pub same_address: bool,
 }
 
 impl std::fmt::Debug for PhoneSeen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("PhoneSeen([redacted])")
     }
+}
+
+/// Why a scanned code led nowhere.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ScanError {
+    /// It is over or used.
+    #[error("the code is over")]
+    Over,
+    /// It is for the server `theirs`, and this device is signed in to
+    /// `mine`.
+    #[error("the code is for another server")]
+    OtherServer {
+        /// The server of the code.
+        theirs: String,
+        /// The server of this account.
+        mine: String,
+    },
+    /// The server turned it down.
+    #[error("the code was refused")]
+    Refused,
+    /// No usable answer: it may be scanned again.
+    #[error("the code could not be checked")]
+    Failed,
 }
 
 /// The calls of adding a phone. [`AddPhone`] is the production
@@ -116,6 +145,11 @@ pub trait AddPhoneApi: Send + Sync + 'static {
     fn supported(&self) -> BoxFuture<'_, Result<bool, AddPhoneError>>;
     /// Asks for a code.
     fn open(&self, password: SecretString) -> BoxFuture<'_, Result<PhoneCode, AddPhoneError>>;
+    /// Takes the code a new PC shows: the request, and the device that asks.
+    fn scan(
+        &self,
+        code: ScannedCode,
+    ) -> BoxFuture<'_, Result<(PhoneRequestId, PhoneSeen), ScanError>>;
     /// Waits until the request moves on from `since` (`None`: a code nobody
     /// scanned yet). It asks again by itself while the server cannot be
     /// reached, until the request must be over.
@@ -167,12 +201,20 @@ fn not_approved(e: &TransportError) -> AddPhoneError {
     }
 }
 
+/// The device behind a request.
+fn seen_in(request: DeviceCodeRequest) -> PhoneSeen {
+    PhoneSeen {
+        device: request.device,
+        ip: request.ip,
+        same_address: request.same_address,
+    }
+}
+
 /// What a listing says; `None` while nobody scanned the code.
 fn news_of(request: DeviceCodeRequest) -> Result<Option<PhoneNews>, AddPhoneError> {
-    let DeviceCodeRequest { status, device, ip } = request;
-    Ok(Some(match status {
+    Ok(Some(match request.status {
         DeviceCodeStatus::Waiting => return Ok(None),
-        DeviceCodeStatus::Confirm => PhoneNews::Scanned(PhoneSeen { device, ip }),
+        DeviceCodeStatus::Confirm => PhoneNews::Scanned(seen_in(request)),
         DeviceCodeStatus::Approved => PhoneNews::Approved,
         DeviceCodeStatus::Done => PhoneNews::SignedIn,
         DeviceCodeStatus::Refused => return Err(AddPhoneError::Refused),
@@ -184,6 +226,29 @@ impl AddPhone {
     #[must_use]
     pub fn new(calls: RestCalls) -> Self {
         Self { calls }
+    }
+
+    async fn take_scanned(
+        &self,
+        code: ScannedCode,
+    ) -> Result<(PhoneRequestId, PhoneSeen), ScanError> {
+        let addr = self.calls.transport().addr();
+        let asked = DeviceCodeScan {
+            code: code.code.clone(),
+        };
+        let answer = self.calls.post(format!("{CODES}/scan"), asked, None).await;
+        let body = answer.map_err(|e| match failure_of(&e) {
+            Failure::Gone if code.is_for(addr) => ScanError::Over,
+            Failure::Gone => ScanError::OtherServer {
+                theirs: code.host.clone(),
+                mine: host_of(addr),
+            },
+            Failure::Refused => ScanError::Refused,
+            Failure::Again | Failure::Broken => ScanError::Failed,
+        })?;
+        let request: DeviceCodeRequest = decoded(&body).map_err(|_| ScanError::Failed)?;
+        let id = PhoneRequestId::new(&request.id).ok_or(ScanError::Failed)?;
+        Ok((id, seen_in(request)))
     }
 
     async fn wait_for_news(
@@ -261,6 +326,13 @@ impl AddPhoneApi for AddPhone {
                 lasts: Duration::from_secs(added.expires_in.into()),
             })
         })
+    }
+
+    fn scan(
+        &self,
+        code: ScannedCode,
+    ) -> BoxFuture<'_, Result<(PhoneRequestId, PhoneSeen), ScanError>> {
+        Box::pin(self.take_scanned(code))
     }
 
     fn news(

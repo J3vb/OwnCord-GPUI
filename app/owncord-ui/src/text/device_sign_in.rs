@@ -77,4 +77,74 @@ keys! {
     AddPhoneCodeFailed = "Could not get a code. Try again.";
     /// No answer to the number.
     AddPhoneFailed = "Could not sign the phone in. Try again.";
+
+    /// Under the camera's picture.
+    ScanHint = "Point the camera at the code on your computer. Only scan a code on a computer in front of you.";
+    /// Until there is a picture.
+    ScanStarting = "Starting the camera…";
+    /// The user said no to the camera.
+    ScanDenied =
+        "OwnCord may not use the camera. Allow it in your phone's settings and try again.";
+    /// There is no picture, for another reason.
+    ScanFailed = "The camera could not be started.";
+    /// The code is of something else.
+    ScanOther = "That is not an OwnCord sign-in code.";
+    /// The code has a later form.
+    ScanNewer = "That code needs a newer version of this app. Update OwnCord first.";
+    /// Opens the camera again.
+    ScanAgain = "Scan again";
+
+    /// On the sign-in screen: the code a PC shows to be let in.
+    ScanWrongCode = "That code signs a computer in. Sign in on this phone first, then scan it from Settings \u{203a} Account.";
+    /// The heading of a sign-in with a scanned code.
+    ScannedTitle = "Sign in with your computer";
+    /// The code is on its way to its server.
+    ScannedContacting = "Contacting {server}…";
+    /// The heading over the question whether this is the right account.
+    ScannedConfirm = "Sign in as {username}?";
+    /// What the question is about.
+    ScannedConfirmHint = "On {server}. Continue only if this is your account.";
+    /// Yes, it is.
+    ScannedContinue = "Continue";
+    /// The heading over the number.
+    ScannedNumber = "Type this number on your computer";
+    /// What the number is for.
+    ScannedNumberHint = "Your computer asks for it before it signs this phone in.";
+    /// The server does not know the code.
+    ScannedUsed = "The code expired or was already used. Show a new one on your computer.";
+    /// The server's certificate is not the one in the code.
+    ScannedOtherCertificate = "This server shows another certificate than the one in the code, so the sign-in stopped. Someone may be listening in on this network. Try another network, or ask the server owner.";
+
+    /// Account on a phone: the heading of letting a PC in.
+    LetInTitle = "Sign in on a computer";
+    /// The code a phone scans.
+    LetInWrongCode = "That code signs a phone in. Scan the code on the computer's sign-in screen instead.";
+    /// The code is on its way.
+    LetInChecking = "Checking the code…";
+    /// The PC signs in at another server.
+    LetInOtherServer = "That computer is signing in to {host}, but this phone is signed in to {server}. Choose the same server on both.";
+    /// The server does not know the code.
+    LetInUsed = "The code expired or was already used. Scan the new one on that computer.";
+    /// No answer to the code.
+    LetInFailed = "Could not check the code. Try again.";
+    /// Which account the PC gets into.
+    LetInAccount = "Signs in as {username} on {server}";
+    /// Where the PC is.
+    LetInAddress = "Address {ip}";
+    /// Over the number field.
+    LetInNumber = "Type the number on that computer's screen";
+    /// The number field is not two digits.
+    LetInNumberInvalid = "Type the two digits that computer shows.";
+    /// Under it.
+    LetInWarning = "Did someone send you this code? Then cancel. They would get into your account.";
+    /// The same, for a PC on another network.
+    LetInWarningFar = "That computer is on another network than this phone. Continue only if it is in front of you. If someone sent you this code, cancel: they would get into your account.";
+    /// Sends the number.
+    LetInApprove = "Sign in that computer";
+    /// No answer to the number.
+    LetInApproveFailed = "Could not sign that computer in. Try again.";
+    /// The number was right.
+    LetInFinishing = "Waiting for that computer…";
+    /// The PC is in.
+    LetInDone = "That computer is signed in.";
 }

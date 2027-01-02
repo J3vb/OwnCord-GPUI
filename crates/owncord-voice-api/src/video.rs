@@ -106,6 +106,8 @@ enum Key {
     Call(SessionId, VideoSource),
     /// This computer's camera, in a call or not.
     Preview,
+    /// The camera that looks away from the user, for a code in front of it.
+    Scan,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -133,8 +135,8 @@ struct State {
     /// The feed that owns each source now.
     feeds: HashMap<Key, Feed>,
     refused: HashSet<Key>,
-    /// Why the preview shows nothing.
-    preview_problem: Option<CameraProblem>,
+    /// Why the preview or the scan shows nothing.
+    problems: HashMap<Key, CameraProblem>,
     /// The thread that makes pictures.
     painter: Option<Thread>,
     infos: Infos,
@@ -336,6 +338,24 @@ mod tests {
         assert_eq!(view.state(), VideoState::Showing);
         drop(view);
         assert!(!stage.preview_wanted());
+    }
+
+    #[test]
+    fn a_scan_and_a_preview_know_nothing_of_each_other() {
+        let (views, stage) = video_channel();
+        let (preview, scan) = (views.preview(), views.scan());
+        scan.show(Some(size(2, 2)));
+        assert!(stage.scan_wanted() && !stage.preview_wanted());
+        stage.scan_problem(Some(CameraProblem::Busy));
+        assert_eq!(scan.state(), VideoState::NoCamera(CameraProblem::Busy));
+        assert_eq!(preview.state(), VideoState::Waiting);
+        stage.scan_problem(None);
+        let feed = stage.scan();
+        feed.deliver(feed.ready(1)[0], 1, picture(size(2, 2), 1));
+        assert_eq!(scan.state(), VideoState::Showing);
+        assert_eq!(preview.state(), VideoState::Waiting);
+        drop(scan);
+        assert!(!stage.scan_wanted());
     }
 
     #[test]

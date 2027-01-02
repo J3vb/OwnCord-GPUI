@@ -209,6 +209,7 @@ fn failure_text(kind: FailureKind, job: Job, in_totp: bool) -> Key {
         FailureKind::Keychain => Key::ErrorKeychain,
         FailureKind::NoPhoneSignIn => Key::ErrorNoPhoneSignIn,
         FailureKind::NotApproved => Key::ErrorNotApproved,
+        FailureKind::OtherCertificate => Key::ScannedOtherCertificate,
         _ => Key::ErrorServer,
     }
 }

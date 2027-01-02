@@ -5,7 +5,7 @@
 //! ends a request that is still open.
 
 #[path = "add_phone_view.rs"]
-mod view;
+pub(super) mod view;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,12 +14,13 @@ use std::time::Instant;
 use gpui::{App, AppContext as _, Context, SharedString, Subscription, Task, WeakEntity, Window};
 pub(super) use owncord_client::device_codes::add_phone::AddPhoneApi;
 use owncord_client::device_codes::add_phone::{
-    AddPhoneError, PhoneCode, PhoneNews, PhoneRequestId, PhoneSeen, is_device_number,
+    AddPhoneError, PhoneCode, PhoneSeen, is_device_number,
 };
 use owncord_client::types::SecretString;
 use owncord_ui::qr::{self, QrCode};
 use owncord_ui::{FieldEvent, Key, Text, TextField};
 
+use super::request::{Follows, Request, end_request};
 use super::{AccountPage, Form, Part, Row};
 use crate::{SettingsActions, ask_or};
 
@@ -39,14 +40,11 @@ enum Step {
 
 /// The form under the row.
 pub struct AddPhoneForm {
-    page: WeakEntity<AccountPage>,
-    actions: Rc<dyn SettingsActions>,
-    api: Arc<dyn AddPhoneApi>,
+    /// The request of the code shown.
+    request: Request,
     /// The server's address, when no phone can reach it.
     only_here: Option<SharedString>,
     step: Step,
-    /// The request of the code shown.
-    request: Option<PhoneRequestId>,
     password: TextField,
     number: TextField,
     /// The password or the number is on its way.
@@ -54,8 +52,6 @@ pub struct AddPhoneForm {
     problem: Option<Key>,
     /// The number that problem is about: Enter counts as a change too.
     refused: SharedString,
-    /// Waits for what the phone does.
-    news: Option<Task<()>>,
     /// Counts the code's time down.
     tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -136,18 +132,14 @@ impl AddPhoneForm {
         subscriptions.push(cx.observe_window_activation(window, |_, _, cx| cx.notify()));
         subscriptions.push(cx.on_release(Self::cancel));
         Self {
-            page,
-            actions,
             only_here: api.only_here().map(Into::into),
-            api,
+            request: Request::new(page, actions, api),
             step: Step::Password,
-            request: None,
             password,
             number,
             busy: false,
             problem: None,
             refused: SharedString::default(),
-            news: None,
             tick: None,
             _subscriptions: subscriptions,
         }
@@ -177,18 +169,6 @@ impl AddPhoneForm {
         self.reveal(cx);
     }
 
-    fn reveal(&self, cx: &mut Context<Self>) {
-        let page = self.page.clone();
-        cx.defer(move |cx| {
-            page.update(cx, |page, cx| {
-                page.reveal.set(Some(Row::Phone));
-                cx.notify();
-            })
-            .ok();
-        });
-        cx.notify();
-    }
-
     fn refuse(&mut self, why: Key, cx: &mut Context<Self>) {
         self.problem = Some(why);
         self.refused = self.number.value(cx);
@@ -197,27 +177,10 @@ impl AddPhoneForm {
 
     /// The request is over: from the password again, saying `why`.
     fn start_over(&mut self, why: Key, window: &mut Window, cx: &mut Context<Self>) {
-        self.request = None;
-        self.news = None;
+        self.request.forget();
         self.busy = false;
         self.show(Step::Password, window, cx);
         self.problem = Some(why);
-    }
-
-    /// Ends a request nobody approved. An approved one is the phone's.
-    fn cancel(&mut self, cx: &mut App) {
-        let sent = matches!(self.step, Step::Number(_)) && self.busy;
-        if let Some(id) = self.request.take()
-            && !sent
-            && !matches!(self.step, Step::Finishing)
-        {
-            self.end(id, cx);
-        }
-    }
-
-    /// Tells the server that nobody needs `id` any more.
-    fn end(&self, id: PhoneRequestId, cx: &mut App) {
-        end_request(&*self.actions, &self.api, id, cx);
     }
 
     /// The step's button, or Enter in its field.
@@ -227,7 +190,7 @@ impl AddPhoneForm {
         }
         match self.step {
             Step::Password => self.ask_code(window, cx),
-            Step::Number(_) => self.approve(window, cx),
+            Step::Number(_) => self.send_number(window, cx),
             Step::Code { .. } | Step::Finishing => {}
         }
     }
@@ -244,10 +207,14 @@ impl AddPhoneForm {
         self.problem = None;
         self.busy = true;
         cx.notify();
-        let (api, password) = (Arc::clone(&self.api), SecretString::from(typed.to_string()));
+        let (api, password) = (
+            Arc::clone(&self.request.api),
+            SecretString::from(typed.to_string()),
+        );
         let asked = async move { api.open(password).await };
-        let answer = ask_or(&*self.actions, AddPhoneError::Failed, asked, cx);
-        let (actions, api) = (Rc::clone(&self.actions), Arc::clone(&self.api));
+        let Request { actions, api, .. } = &self.request;
+        let (actions, api) = (Rc::clone(actions), Arc::clone(api));
+        let answer = ask_or(&*actions, AddPhoneError::Failed, asked, cx);
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let id = answer.as_ref().ok().map(|code| code.id.clone());
@@ -268,83 +235,17 @@ impl AddPhoneForm {
 
     fn show_code(&mut self, code: PhoneCode, window: &mut Window, cx: &mut Context<Self>) {
         let PhoneCode { id, text, lasts } = code;
+        self.request.id = Some(id);
         let Some(qr) = QrCode::new(text.as_str()) else {
-            self.end(id, cx);
+            self.request.end(cx);
             return self.refuse(Key::QrSignInNoCode, cx);
         };
         let until = cx.background_executor().now() + lasts;
-        self.request = Some(id);
         self.show(Step::Code { qr, until }, window, cx);
         self.wait_for_news(None, window, cx);
     }
 
-    /// Waits until the request moves on from `since`.
-    fn wait_for_news(&mut self, since: Option<PhoneNews>, window: &Window, cx: &mut Context<Self>) {
-        let Some(id) = self.request.clone() else {
-            return;
-        };
-        let api = Arc::clone(&self.api);
-        let asked = async move { api.news(id, since).await };
-        let answer = ask_or(&*self.actions, AddPhoneError::Failed, asked, cx);
-        self.news = Some(cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| this.heard(answer, window, cx))
-                .ok();
-        }));
-    }
-
-    fn heard(
-        &mut self,
-        answer: Result<PhoneNews, AddPhoneError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match answer {
-            Ok(PhoneNews::Scanned(seen)) => {
-                self.show(Step::Number(seen.clone()), window, cx);
-                self.wait_for_news(Some(PhoneNews::Scanned(seen)), window, cx);
-            }
-            Ok(PhoneNews::Approved) => {
-                self.busy = false;
-                self.show(Step::Finishing, window, cx);
-                self.wait_for_news(Some(PhoneNews::Approved), window, cx);
-            }
-            Ok(PhoneNews::SignedIn) => {
-                self.request = None;
-                let page = self.page.clone();
-                window.defer(cx, move |window, cx| {
-                    page.update(cx, |page, cx| page.phone_added(window, cx))
-                        .ok();
-                });
-            }
-            Err(e) => {
-                let why = match (e, &self.step) {
-                    (AddPhoneError::Refused, _) => Key::ErrorNotApproved,
-                    (AddPhoneError::Over, Step::Code { .. }) => Key::ErrorQrExpired,
-                    (AddPhoneError::Over, _) => Key::ErrorQrNumberExpired,
-                    _ => Key::AddPhoneFailed,
-                };
-                // One that cannot be followed any more is not left open.
-                if e == AddPhoneError::Failed {
-                    self.cancel(cx);
-                }
-                // The phone may be signed in although that news did not come.
-                if matches!(self.step, Step::Finishing) {
-                    let page = self.page.clone();
-                    window.defer(cx, move |window, cx| {
-                        page.update(cx, |page, cx| page.load(Part::Devices, window, cx))
-                            .ok();
-                    });
-                }
-                self.start_over(why, window, cx);
-            }
-        }
-    }
-
-    fn approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.request.clone() else {
-            return;
-        };
+    fn send_number(&mut self, window: &Window, cx: &mut Context<Self>) {
         let number = self.number.value(cx).trim().to_owned();
         if !is_device_number(&number) {
             return self.refuse(Key::AddPhoneNumberInvalid, cx);
@@ -352,35 +253,7 @@ impl AddPhoneForm {
         self.problem = None;
         self.busy = true;
         cx.notify();
-        let (api, sent) = (Arc::clone(&self.api), id.clone());
-        let asked = async move { api.approve(sent, number).await };
-        let answer = ask_or(&*self.actions, AddPhoneError::Failed, asked, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                // The news were faster.
-                if this.request != Some(id) || !matches!(this.step, Step::Number(_)) {
-                    return;
-                }
-                this.busy = false;
-                match answer {
-                    Ok(()) => this.show(Step::Finishing, window, cx),
-                    // It may have arrived: the same number can go again.
-                    Err(AddPhoneError::RateLimited) => {
-                        this.refuse(Key::AccountSecurityTooMany, cx);
-                    }
-                    Err(AddPhoneError::Over) => {
-                        this.start_over(Key::ErrorQrNumberExpired, window, cx);
-                    }
-                    Err(AddPhoneError::Refused) => {
-                        this.start_over(Key::ErrorNotApproved, window, cx);
-                    }
-                    Err(_) => this.refuse(Key::AddPhoneFailed, cx),
-                }
-            })
-            .ok();
-        })
-        .detach();
+        self.approve(number, window, cx);
     }
 
     /// Refuse: not this phone.
@@ -392,18 +265,65 @@ impl AddPhoneForm {
     }
 }
 
-fn end_request(
-    actions: &dyn SettingsActions,
-    api: &Arc<dyn AddPhoneApi>,
-    id: PhoneRequestId,
-    cx: &mut App,
-) {
-    let api = Arc::clone(api);
-    let told = async move {
-        api.cancel(id).await;
-        Ok(())
-    };
-    ask_or(actions, AddPhoneError::Failed, told, cx).detach();
+impl Follows for AddPhoneForm {
+    fn request(&mut self) -> &mut Request {
+        &mut self.request
+    }
+
+    fn asks_number(&self) -> bool {
+        matches!(self.step, Step::Number(_))
+    }
+
+    fn finishes(&self) -> bool {
+        matches!(self.step, Step::Finishing)
+    }
+
+    fn scanned(&mut self, seen: PhoneSeen, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(Step::Number(seen), window, cx);
+    }
+
+    fn show_finishing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.busy = false;
+        self.show(Step::Finishing, window, cx);
+    }
+
+    fn signed_in(page: &mut AccountPage, window: &mut Window, cx: &mut Context<AccountPage>) {
+        page.phone_added(window, cx);
+    }
+
+    fn cancel(&mut self, cx: &mut App) {
+        let sent = matches!(self.step, Step::Number(_)) && self.busy;
+        if !sent && !matches!(self.step, Step::Finishing) {
+            self.request.end(cx);
+        }
+    }
+
+    fn ended(&mut self, why: AddPhoneError, window: &mut Window, cx: &mut Context<Self>) {
+        let why = match (why, &self.step) {
+            (AddPhoneError::Refused, _) => Key::ErrorNotApproved,
+            (AddPhoneError::Over, Step::Code { .. }) => Key::ErrorQrExpired,
+            (AddPhoneError::Over, _) => Key::ErrorQrNumberExpired,
+            _ => Key::AddPhoneFailed,
+        };
+        self.start_over(why, window, cx);
+    }
+
+    fn answered(
+        &mut self,
+        answer: Result<(), AddPhoneError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = false;
+        match answer {
+            Ok(()) => self.show(Step::Finishing, window, cx),
+            // It may have arrived: the same number can go again.
+            Err(AddPhoneError::RateLimited) => self.refuse(Key::AccountSecurityTooMany, cx),
+            Err(AddPhoneError::Over) => self.start_over(Key::ErrorQrNumberExpired, window, cx),
+            Err(AddPhoneError::Refused) => self.start_over(Key::ErrorNotApproved, window, cx),
+            Err(_) => self.refuse(Key::AddPhoneFailed, cx),
+        }
+    }
 }
 
 /// The line for a code that did not come.

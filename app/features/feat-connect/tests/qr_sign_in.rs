@@ -1,5 +1,5 @@
 //! Signing in by a phone (UI-170): the code, the number and every way back
-//! to the form.
+//! to the form. And by a code this device scans.
 
 #![allow(
     clippy::unwrap_used,
@@ -16,15 +16,17 @@ use std::time::Duration;
 use feat_connect::qr_sign_in::MAX_CODES;
 use feat_connect::{
     BackendStep, CertPrompt, ConnectBackend, ConnectView, PhoneNumber, PhoneStep, RecoverForm,
-    RegisterForm, Registrations, SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
+    RegisterForm, Registrations, SavedFileNotice, ScannedCode, SignInRequest, SignedInfo,
+    StepFailure, StepTask,
 };
 use gpui::{
     App, AppContext as _, Entity, Modifiers, SharedString, Task, TestAppContext, VisualTestContext,
     px, size,
 };
 use owncord_client::device_codes::QrText;
-use owncord_client::types::{FailureKind, SecretString, SessionId, UserId};
+use owncord_client::types::{FailureKind, SecretString, SessionId, UserId, VideoViews};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
+use owncord_ui::testing::ScannedCamera;
 use owncord_ui::{DestinationRegistry, Key, Text, streamer};
 use owncord_viewmodel::{TimeZone, ViewModels};
 
@@ -38,6 +40,8 @@ struct Fake {
     replies: RefCell<VecDeque<Reply>>,
     /// The session starts already: too late to cancel.
     connecting: Cell<bool>,
+    /// The camera, on a device that scans codes.
+    sees: RefCell<Option<VideoViews>>,
 }
 
 impl Fake {
@@ -58,6 +62,12 @@ struct Shared(Rc<Fake>);
 impl ConnectBackend for Shared {
     fn phone_code(&self, address: &str, cx: &mut App) -> StepTask {
         self.0.step(&format!("code {address}"), cx)
+    }
+    fn scanner(&self) -> Option<VideoViews> {
+        self.0.sees.borrow().clone()
+    }
+    fn scanned_code(&self, code: ScannedCode, cx: &mut App) -> StepTask {
+        self.0.step(&format!("scanned {}", code.host), cx)
     }
     fn wait_for_phone(&self, cx: &mut App) -> StepTask {
         self.0.step("wait", cx)
@@ -218,14 +228,18 @@ fn over() -> Reply {
     Ok(BackendStep::Phone(PhoneStep::Over))
 }
 
-fn line(key: Key) -> Vec<SharedString> {
-    vec![Text::new(key).resolve()]
+/// The ways a request ends after the number, each with what is said.
+fn ends() -> [(Reply, Key); 3] {
+    let no_session = BackendStep::NotConnected(FailureKind::Session);
+    [
+        (over(), Key::ErrorQrNumberExpired),
+        (Err(FailureKind::NotApproved.into()), Key::ErrorNotApproved),
+        (Ok(no_session), Key::ErrorSessionFailed),
+    ]
 }
 
-#[gpui::test]
-fn a_phone_signs_this_pc_in(cx: &mut TestAppContext) {
-    let session = SessionId::new(7).unwrap();
-    let connected = BackendStep::Connected(SignedInfo {
+fn connected(session: SessionId) -> Reply {
+    Ok(BackendStep::Connected(SignedInfo {
         waiting: false,
         notes: Vec::new(),
         session,
@@ -234,8 +248,17 @@ fn a_phone_signs_this_pc_in(cx: &mut TestAppContext) {
         user: None,
         last_channel: None,
         drafts: Vec::new(),
-    });
-    let mut s = Screen::start(cx, [code(), number(), Ok(connected)]);
+    }))
+}
+
+fn line(key: Key) -> Vec<SharedString> {
+    vec![Text::new(key).resolve()]
+}
+
+#[gpui::test]
+fn a_phone_signs_this_pc_in(cx: &mut TestAppContext) {
+    let session = SessionId::new(7).unwrap();
+    let mut s = Screen::start(cx, [code(), number(), connected(session)]);
     // The panel shows while the code is on its way, and keeps its size.
     let card = s.vcx.debug_bounds("qr-card").unwrap();
     s.wait(1);
@@ -300,14 +323,7 @@ fn the_form_comes_back_with_the_reason(cx: &mut TestAppContext) {
     s.wait(1);
     assert!(s.on_form());
     assert_eq!(s.error(), line(Key::ErrorNoPhoneSignIn));
-    for (end, why) in [
-        (over(), Key::ErrorQrNumberExpired),
-        (Err(FailureKind::NotApproved.into()), Key::ErrorNotApproved),
-        (
-            Ok(BackendStep::NotConnected(FailureKind::Session)),
-            Key::ErrorSessionFailed,
-        ),
-    ] {
+    for (end, why) in ends() {
         s.fake.replies.borrow_mut().extend([code(), number(), end]);
         s.press();
         s.wait(2);
@@ -415,4 +431,193 @@ fn an_ended_session_makes_room_for_the_phone(cx: &mut TestAppContext) {
         *s.fake.calls.borrow(),
         ["close 7", "code chat.example:8443"]
     );
+}
+
+/// What the signed-in computer shows.
+const SHOWN: &str = "owncord-signin:add?v=1&h=chat.example%3A8443&c=AAAAAAAAAAAAAAAAAAAAAA";
+
+fn confirm() -> Reply {
+    Ok(BackendStep::Phone(PhoneStep::Confirm {
+        number: PhoneNumber {
+            number: "47".into(),
+            username: "alice".into(),
+        },
+        host: "chat.example:8443".into(),
+    }))
+}
+
+/// A phone, with its camera open over the form.
+struct Phone {
+    s: Screen,
+    camera: ScannedCamera,
+}
+
+impl Phone {
+    fn open(cx: &mut TestAppContext, replies: impl IntoIterator<Item = Reply>) -> Self {
+        let mut s = Screen::open(cx, replies);
+        let (camera, views) = ScannedCamera::new();
+        *s.fake.sees.borrow_mut() = Some(views);
+        s.vcx.update(|window, _| window.refresh());
+        s.vcx.run_until_parked();
+        s.press();
+        Self { s, camera }
+    }
+
+    fn sees(&mut self, text: &str) {
+        self.camera.sees(text, &mut self.s.vcx);
+    }
+
+    fn scans(&mut self) -> bool {
+        (self.s.vcx).read_entity(&self.s.view, |v, _| v.scanner().is_some())
+    }
+
+    /// What the camera's screen says is wrong.
+    fn wrong(&mut self) -> Option<SharedString> {
+        let scanner = (self.s.vcx).read_entity(&self.s.view, |v, _| v.scanner())?;
+        self.s.vcx.read_entity(&scanner, |s, _| s.says().0)
+    }
+
+    fn click(&mut self, name: &'static str) {
+        let at = self.s.vcx.debug_bounds(name).unwrap();
+        self.s.vcx.simulate_click(at.center(), Modifiers::default());
+        self.s.vcx.run_until_parked();
+    }
+
+    /// Why the panel says it stopped.
+    fn stopped(&mut self) -> Option<Vec<SharedString>> {
+        (self.s.vcx).read_entity(&self.s.view, |v, cx| {
+            let panel = v.qr_sign_in()?;
+            panel.read(cx).stopped().map(<[_]>::to_vec)
+        })
+    }
+}
+
+#[gpui::test]
+fn a_scanned_code_signs_this_phone_in(cx: &mut TestAppContext) {
+    let session = SessionId::new(7).unwrap();
+    let mut p = Phone::open(cx, [confirm(), connected(session)]);
+    assert!(p.scans());
+    p.sees(SHOWN);
+    assert!(!p.scans() && p.s.drawn("qr-sign-in"));
+    p.s.wait(3);
+    // The account comes first: no number, and nobody waits for the computer.
+    assert!(!p.s.drawn("qr-sign-in-number"));
+    assert_eq!(p.s.calls().last().unwrap(), "scanned chat.example:8443");
+    p.click("qr-sign-in-next-place");
+    assert!(p.s.drawn("qr-sign-in-number") && !p.s.drawn("qr-sign-in-next-place"));
+    assert_eq!(p.s.number().as_deref(), Some("47"));
+    p.s.wait(1);
+    assert_eq!(p.s.calls(), ["scanned chat.example:8443", "wait"]);
+    let models = p.s.models.clone();
+    p.s.vcx.read_entity(&models, |m, cx| {
+        assert!(m.servers.read(cx).entry(session).is_some());
+    });
+    assert!(p.s.on_form());
+}
+
+/// A code that is not one to sign in with leaves the camera on.
+#[gpui::test]
+fn another_code_is_said_on_the_camera(cx: &mut TestAppContext) {
+    let mut p = Phone::open(cx, []);
+    for (text, why) in [
+        ("https://example.com", Key::ScanOther),
+        (
+            "owncord-signin:ok?v=1&h=chat.example%3A8443&c=AAAAAAAAAAAAAAAAAAAAAA",
+            Key::ScanWrongCode,
+        ),
+        (
+            "owncord-signin:add?v=2&h=chat.example%3A8443&c=AAAAAAAAAAAAAAAAAAAAAA",
+            Key::ScanNewer,
+        ),
+    ] {
+        p.sees(text);
+        assert_eq!(p.wrong(), Some(Text::new(why).resolve()), "{text}");
+    }
+    assert!(p.scans() && p.s.calls().is_empty());
+    p.s.vcx.simulate_keystrokes("escape");
+    p.s.vcx.run_until_parked();
+    assert!(!p.scans() && p.s.on_form());
+}
+
+/// Each end stays on the panel with its reason, and the next scan starts
+/// afresh.
+#[gpui::test]
+fn a_scanned_sign_in_says_why_it_stopped(cx: &mut TestAppContext) {
+    let mut p = Phone::open(cx, [over()]);
+    p.sees(SHOWN);
+    p.s.wait(1);
+    assert_eq!(p.stopped(), Some(line(Key::ScannedUsed)));
+    for (end, why) in ends() {
+        p.s.fake.replies.borrow_mut().extend([confirm(), end]);
+        p.click("qr-sign-in-next-place");
+        assert!(p.scans());
+        p.sees(SHOWN);
+        assert_eq!(p.stopped(), None);
+        p.s.wait(1);
+        p.click("qr-sign-in-next-place");
+        p.s.wait(1);
+        assert_eq!(p.stopped(), Some(line(why)));
+        assert!(p.s.error().is_empty(), "said once");
+    }
+    // The camera gives way to the panel, and the panel to the form.
+    p.click("qr-sign-in-next-place");
+    p.s.vcx.simulate_keystrokes("escape");
+    p.s.vcx.run_until_parked();
+    assert!(!p.scans() && p.stopped().is_some());
+    p.s.vcx.simulate_keystrokes("escape");
+    p.s.vcx.run_until_parked();
+    assert!(p.s.on_form());
+}
+
+/// Edge: whoever does not know the account goes back, and nothing waits for
+/// the computer.
+#[gpui::test]
+fn cancel_leaves_the_account_alone(cx: &mut TestAppContext) {
+    let mut p = Phone::open(cx, [confirm()]);
+    p.sees(SHOWN);
+    p.s.wait(1);
+    p.click("qr-sign-in-back-place");
+    assert!(p.s.on_form());
+    assert_eq!(p.s.calls(), ["scanned chat.example:8443", "cancel"]);
+}
+
+/// The server's certificate is asked about over the panel, and the account
+/// comes after it.
+#[gpui::test]
+fn a_scanned_server_shows_its_certificate_first(cx: &mut TestAppContext) {
+    let prompt = || {
+        Ok(BackendStep::Certificate(CertPrompt {
+            host: "chat.example:8443".into(),
+            fingerprint: "aa:bb".into(),
+            previous: None,
+        }))
+    };
+    let mut p = Phone::open(cx, [prompt(), prompt(), confirm()]);
+    p.sees(SHOWN);
+    p.s.wait(1);
+    let view = p.s.view.clone();
+    (p.s.vcx).update(|window, cx| view.update(cx, |v, cx| v.reject_certificate(window, cx)));
+    p.s.vcx.run_until_parked();
+    assert!(p.s.on_form());
+    p.s.press();
+    p.sees(SHOWN);
+    p.s.wait(1);
+    assert!(p.s.drawn("qr-sign-in"));
+    (p.s.vcx).update(|window, cx| view.update(cx, |v, cx| v.trust_certificate(window, cx)));
+    p.s.wait(1);
+    assert!(p.s.drawn("qr-sign-in-next-place"));
+    assert_eq!(p.s.calls().last().unwrap(), "trust");
+    // The panel has the keyboard, so its way back works.
+    p.s.vcx.simulate_keystrokes("escape");
+    p.s.vcx.run_until_parked();
+    assert!(p.s.on_form());
+}
+
+/// Edge: the answer to a scanned code never shows under a code shown here.
+#[gpui::test]
+fn an_account_nobody_scanned_ends_the_sign_in(cx: &mut TestAppContext) {
+    let mut s = Screen::start(cx, [confirm()]);
+    s.wait(1);
+    assert!(s.on_form());
+    assert_eq!(s.error(), line(Key::ErrorServer));
 }

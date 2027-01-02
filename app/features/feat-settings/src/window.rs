@@ -214,8 +214,8 @@ impl SettingsWindow {
         let privacy = cx.new(|cx| PrivacyPage::new(models.clone(), Rc::clone(&actions), cx));
         let scroll = ScrollHandle::new();
         let account = cx.new(|cx| {
-            let (models, actions) = (models.clone(), Rc::clone(&actions));
-            AccountPage::new(models, actions, scroll.clone(), window, cx)
+            let (models, actions, overlay) = (models.clone(), Rc::clone(&actions), overlay.clone());
+            AccountPage::new(models, actions, overlay, scroll.clone(), window, cx)
         });
         let standing =
             cx.new(|cx| Standing::new(models.clone(), Rc::clone(&actions), overlay.clone(), cx));

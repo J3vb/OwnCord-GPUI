@@ -12,19 +12,18 @@ use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText, device_text, st
 use owncord_viewmodel::{DeviceLabel, device_label};
 
 use super::{AddPhoneForm, Step};
+use crate::account::view::FIELD_WIDTH;
 
-/// Widest the password field gets, as the page's other forms.
-const FIELD_WIDTH: f32 = 360.;
 /// The width of the number field.
-const NUMBER_WIDTH: f32 = 96.;
+pub(in crate::account) const NUMBER_WIDTH: f32 = 96.;
 /// The width of the code.
 const CODE: f32 = 220.;
 
-fn text(key: Key) -> SharedString {
+pub(in crate::account) fn text(key: Key) -> SharedString {
     Text::new(key).resolve()
 }
 
-fn note(content: impl IntoElement, cx: &App) -> gpui::Div {
+pub(in crate::account) fn note(content: impl IntoElement, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     div()
         .text_size(t.text.sm)
@@ -32,7 +31,31 @@ fn note(content: impl IntoElement, cx: &App) -> gpui::Div {
         .child(content)
 }
 
-fn heading(key: Key, cx: &App) -> AnyElement {
+/// `field` under its label.
+pub(in crate::account) fn labelled(
+    label: Key,
+    field: impl IntoElement,
+    name: &'static str,
+    cx: &App,
+) -> AnyElement {
+    let t = Theme::of(cx);
+    div()
+        .w_full()
+        .max_w(px(FIELD_WIDTH))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div()
+                .text_size(t.text.sm)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text(label)),
+        )
+        .child(div().debug_selector(move || name.into()).child(field))
+        .into_any_element()
+}
+
+pub(in crate::account) fn heading(key: Key, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
     div()
         .text_size(t.text.md)
@@ -73,7 +96,6 @@ impl AddPhoneForm {
     }
 
     fn password_step(&self, cx: &Cx) -> Vec<AnyElement> {
-        let t = Theme::of(cx);
         if let Some(host) = &self.only_here {
             let line = Text::new(Key::AddPhoneOnlyHere).arg("host", host.clone());
             return vec![
@@ -82,26 +104,12 @@ impl AddPhoneForm {
                     .into_any_element(),
             ];
         }
-        let field = div()
-            .w_full()
-            .max_w(px(FIELD_WIDTH))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .text_size(t.text.sm)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text(Key::AddPhonePasswordLabel)),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "add-phone-password".into())
-                    .child(self.password.render_password("add-phone-password".into())),
-            );
+        let name = "add-phone-password";
+        let field = self.password.render_password(name.into());
+        let field = labelled(Key::AddPhonePasswordLabel, field, name, cx);
         vec![
             note(text(Key::AddPhonePassword), cx).into_any_element(),
-            field.into_any_element(),
+            field,
             self.send_button(Key::AddPhoneShow, cx),
         ]
     }

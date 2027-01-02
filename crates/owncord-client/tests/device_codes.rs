@@ -16,8 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use owncord_client::device_codes::add_phone::{
-    AddPhone, AddPhoneApi, AddPhoneError, PhoneNews, PhoneRequestId,
+    AddPhone, AddPhoneApi, AddPhoneError, PhoneNews, PhoneRequestId, ScanError,
 };
+use owncord_client::device_codes::scan::ScannedCode;
 use owncord_client::device_codes::sign_in::PhoneStep;
 use owncord_client::flow::{SavedPassword, SignIns, Step, StepResult};
 use owncord_client::types::FailureKind;
@@ -114,13 +115,17 @@ impl SignInRig {
         Self::over(serve(replies).await)
     }
 
-    fn over((address, seen): (String, Seen)) -> Self {
+    fn over(served: (String, Seen)) -> Self {
+        Self::with_pins(served, PinStore::new(None))
+    }
+
+    fn with_pins((address, seen): (String, Seen), pins: PinStore) -> Self {
         let (outputs, events) = output_channel();
         let engine = Arc::new(FakeVoiceEngine::new(outputs));
         let client = Client::start(engine, events, ClientTimings::default(), || {}).unwrap();
         let profiles = Arc::new(ProfileStore::new(None));
         let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
-        let flow = SignInFlow::new(Arc::new(PinStore::new(None)), Some(keychain), POLICY);
+        let flow = SignInFlow::new(Arc::new(pins), Some(keychain), POLICY);
         let flow = Arc::new(flow);
         let sign_ins = SignIns::with_steps(client.handle(), flow.clone(), Arc::clone(&profiles));
         Self {
@@ -149,6 +154,21 @@ impl SignInRig {
 
     async fn code(&self) -> StepResult {
         self.sign_ins.phone_code(self.address.clone()).await
+    }
+
+    /// Takes a code a signed-in PC showed, which may name its certificate.
+    async fn scan(&self, cert: Option<&str>) -> StepResult {
+        let code = ScannedCode::for_test(&self.address, "c0de", cert);
+        self.sign_ins.scanned_code(code).await
+    }
+
+    /// The phone signs in, and nothing is asked after that.
+    async fn signs_in(&self) {
+        let Ok(Step::Connected(done, _)) = self.sign_ins.wait_for_phone().await else {
+            panic!("not signed in");
+        };
+        assert_eq!(done.user.map(UserId::get), Some(7));
+        assert!(self.is_over().await);
     }
 
     /// Whether there is nothing left to wait for.
@@ -189,11 +209,7 @@ async fn a_phone_signs_this_pc_in() {
     };
     assert_eq!((&*shown.number, &*shown.username), ("07", "alex"));
 
-    let Ok(Step::Connected(done, _)) = rig.sign_ins.wait_for_phone().await else {
-        panic!("not signed in");
-    };
-    assert_eq!(done.user.map(UserId::get), Some(7));
-    assert!(rig.is_over().await);
+    rig.signs_in().await;
     let saved = rig.profiles.list();
     assert_eq!(saved.len(), 1);
     assert_eq!((&*saved[0].username, saved[0].remembered), ("alex", None));
@@ -305,6 +321,107 @@ async fn a_request_that_is_over_leaves_nothing_pending() {
     assert!(matches!(gone, Ok(Step::Phone(PhoneStep::Over))));
 }
 
+const CLAIMED: (u16, &str) = (
+    200,
+    r#"{"secret":"s3cret","number":"07","username":"alex"}"#,
+);
+const INFO: (u16, &str) = (200, r#"{"name":"x","qr_sign_in":true}"#);
+
+/// The code of a signed-in PC: whose account it is, then a session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scanned_code_signs_this_device_in() {
+    let rig = SignInRig::new(vec![CLAIMED, CONFIRM, APPROVED]).await;
+    let Ok(Step::Phone(PhoneStep::Confirm { number, host })) = rig.scan(None).await else {
+        panic!("no question");
+    };
+    assert_eq!((&*number.number, &*number.username), ("07", "alex"));
+    assert!(host.starts_with("127.0.0.1:"), "{host}");
+    // Nothing is asked before the user said that it is their account.
+    assert_eq!(seen(&rig.seen).len(), 1);
+
+    rig.signs_in().await;
+    assert_eq!(rig.profiles.list().len(), 1);
+    let polls = r#"POST /api/v1/auth/device-code/poll - {"secret":"s3cret"}"#;
+    assert_eq!(
+        seen(&rig.seen)[..3],
+        [
+            r#"POST /api/v1/auth/device-code/claim - {"code":"c0de"}"#,
+            polls,
+            polls
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scanned_code_that_leads_nowhere_says_why() {
+    let rig = SignInRig::new(vec![
+        (404, r#"{"error":"NOT_FOUND","message":"not found"}"#),
+        (403, r#"{"error":"FORBIDDEN","message":"no entry"}"#),
+        (200, r#"{"secret":"s3cret","number":"7","username":"alex"}"#),
+        (0, ""),
+    ])
+    .await;
+    let used = rig.scan(None).await;
+    assert!(matches!(used, Ok(Step::Phone(PhoneStep::Over))));
+    let refused = rig.scan(None).await.err().unwrap();
+    assert_eq!(refused.said.unwrap().message.as_deref(), Some("no entry"));
+    // A number nobody could type on the PC is no answer.
+    assert!(rig.scan(None).await.is_err());
+    let away = rig.scan(None).await.err().unwrap();
+    assert!(matches!(away.kind, FailureKind::Unreachable(_)));
+    assert!(rig.is_over().await);
+}
+
+/// The code goes only to the server whose certificate it names.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scanned_code_goes_to_no_other_certificate() {
+    let (this, other) = ("0a".repeat(32), "0b".repeat(32));
+    for (named, goes) in [(this.as_str(), true), (other.as_str(), false)] {
+        let served = serve(vec![INFO, CLAIMED]).await;
+        let addr = ServerAddr::parse(&served.0, POLICY).unwrap();
+        let trusted = PinSnapshot {
+            certs: [(addr.key().as_str().to_owned(), vec!["0a"; 32].join(":"))].into(),
+            ..PinSnapshot::default()
+        };
+        let pins = PinStore::from_snapshot(trusted, None).unwrap();
+        let rig = SignInRig::with_pins(served, pins);
+        let step = rig.scan(Some(named)).await;
+        let asked = seen(&rig.seen);
+        assert!(asked[0].starts_with("GET /api/v1/server-info"), "{asked:?}");
+        if goes {
+            assert!(matches!(step, Ok(Step::Phone(PhoneStep::Confirm { .. }))));
+            assert_eq!(asked.len(), 2);
+        } else {
+            assert_eq!(step.err().unwrap().kind, FailureKind::OtherCertificate);
+            assert_eq!(asked.len(), 1);
+            assert!(rig.is_over().await);
+        }
+    }
+}
+
+/// Edge: the user cancels while the server shows its certificate. The code
+/// stays unused, and a certificate that is not the one of the code is no
+/// news for the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_scan_does_not_use_the_code() {
+    let gate = Arc::new(Semaphore::new(0));
+    let served = serve_held(vec![INFO, CLAIMED], Arc::clone(&gate)).await;
+    let rig = Arc::new(SignInRig::over(served));
+    let scanning = tokio::spawn({
+        let rig = Arc::clone(&rig);
+        async move { rig.scan(Some(&"0a".repeat(32))).await }
+    });
+    while rig.seen.lock().unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let cancelled = rig.sign_ins.cancel().expect("nothing answered yet");
+    gate.add_permits(2);
+    let step = scanning.await.unwrap();
+    cancelled.await;
+    assert_eq!(step.err().unwrap().kind, FailureKind::Session);
+    assert_eq!(seen(&rig.seen).len(), 1, "no claim");
+}
+
 async fn add_phone(replies: Vec<(u16, &'static str)>) -> (AddPhone, Seen) {
     let (address, seen) = serve(replies).await;
     let addr = ServerAddr::parse(&address, POLICY).unwrap();
@@ -326,7 +443,7 @@ fn password() -> SecretString {
 async fn a_phone_is_added_with_the_password_and_its_number() {
     let scanned = r#"{"id":"r3q","status":"confirm","device":"OwnCord-Client/3","ip":"192.0.2.9","same_address":true,"expires_in":170}"#;
     let (api, log) = add_phone(vec![
-        (200, r#"{"name":"x","qr_sign_in":true}"#),
+        INFO,
         ADDED,
         (0, ""),
         (200, scanned),
@@ -358,6 +475,55 @@ async fn a_phone_is_added_with_the_password_and_its_number() {
             asked,
         ]
     );
+}
+
+/// The app on a phone scans the code of a new PC, which shows the number.
+#[tokio::test]
+async fn a_pc_is_let_in_with_its_code() {
+    let asks = r#"{"id":"r3q","status":"confirm","device":"OwnCord-Client/3","ip":"192.0.2.9","same_address":true,"expires_in":170}"#;
+    let old = r#"{"id":"r3q","status":"confirm","device":"x","ip":"192.0.2.9","expires_in":170}"#;
+    let (api, log) = add_phone(vec![(200, asks), (200, old)]).await;
+    let code = ScannedCode::for_test("chat.example.com", "c0de", None);
+    let (id, pc) = api.scan(code.clone()).await.unwrap();
+    assert_eq!(Some(id), PhoneRequestId::new("r3q"));
+    assert_eq!((&*pc.device, &*pc.ip), ("OwnCord-Client/3", "192.0.2.9"));
+    assert!(pc.same_address);
+    // A server that does not say where it is counts as another network.
+    assert!(!api.scan(code).await.unwrap().1.same_address);
+    assert_eq!(
+        seen(&log)[0],
+        r#"POST /api/v1/users/me/device-codes/scan Bearer t0ken {"code":"c0de"}"#
+    );
+}
+
+#[tokio::test]
+async fn a_code_of_a_pc_that_leads_nowhere_says_why() {
+    let bad_id = r#"{"id":"../../logout","status":"confirm","device":"x","ip":"192.0.2.9"}"#;
+    let (api, _) = add_phone(vec![
+        (404, ""),
+        (404, ""),
+        (403, ""),
+        (500, ""),
+        (200, bad_id),
+        (0, ""),
+    ])
+    .await;
+    let here = api.only_here().unwrap();
+    let other = ScanError::OtherServer {
+        theirs: "other.example".into(),
+        mine: here.clone(),
+    };
+    for (host, want) in [
+        (&*here, ScanError::Over),
+        ("other.example", other),
+        (&*here, ScanError::Refused),
+        (&*here, ScanError::Failed),
+        (&*here, ScanError::Failed),
+        (&*here, ScanError::Failed),
+    ] {
+        let code = ScannedCode::for_test(host, "c0de", None);
+        assert_eq!(api.scan(code).await.err(), Some(want));
+    }
 }
 
 /// The code names the certificate this PC trusts for the server.

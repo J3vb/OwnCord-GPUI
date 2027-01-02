@@ -1,5 +1,7 @@
 //! The certificate prompt: what is shown, trusted and pinned.
 
+use feat_connect::PhoneStep;
+
 use super::*;
 
 /// The password stays pending only while a certificate prompt waits to
@@ -120,6 +122,74 @@ fn only_the_certificate_shown_is_trusted(cx: &mut TestAppContext) {
     ));
     assert_eq!(*s.steps.trusted.lock().unwrap(), ["AA"]);
     assert!(nothing_pending(&s.backend));
+}
+
+/// A certificate as the system names it, and as a code does.
+const SHOWN: &str = "0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:\
+                     0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A:0A";
+
+fn code(cert: &str) -> ScannedCode {
+    ScannedCode::for_test("chat.example", "0123456789abcdef", Some(&cert.repeat(32)))
+}
+
+/// A scanned code never goes to a server with another certificate than the
+/// one it names, and the next sign-in there does not offer that one either.
+#[gpui::test]
+fn a_scanned_code_goes_only_to_the_server_it_names(cx: &mut TestAppContext) {
+    let s = setup(
+        cx,
+        FakeSteps::new(vec![Password::Cert(SHOWN), Password::Cert(SHOWN)], vec![]),
+    );
+    let other = Err(FailureKind::OtherCertificate.into());
+    let scan = |cert: &str, cx: &mut TestAppContext| {
+        let seen = Account::Cert(SHOWN);
+        s.steps.account.lock().unwrap().push_back(seen);
+        let (b, code) = (s.backend.clone(), code(cert));
+        run(cx, |cx| b.scanned_code(code, cx))
+    };
+    let sign_in = |cx: &mut TestAppContext| {
+        let b = s.backend.clone();
+        run(cx, |cx| b.sign_in(request(), cx))
+    };
+    assert_eq!(scan("bb", cx), other);
+    assert!(nothing_pending(&s.backend));
+    assert_eq!(sign_in(cx), other);
+    assert_eq!(*s.steps.asked.lock().unwrap(), ["server_info"]);
+
+    // A new code of that server counts from now on. Its certificate is
+    // asked about like any other.
+    assert!(matches!(scan("0a", cx), Ok(BackendStep::Certificate(_))));
+    assert!(s.steps.trusted.lock().unwrap().is_empty());
+    let asked = sign_in(cx);
+    assert!(
+        matches!(asked, Ok(BackendStep::Certificate(_))),
+        "{asked:?}"
+    );
+    assert!(!s.steps.asked.lock().unwrap().contains(&"claim"));
+}
+
+/// Once its certificate is trusted, the scan goes on by itself.
+#[gpui::test]
+fn a_scan_goes_on_after_the_certificate_is_trusted(cx: &mut TestAppContext) {
+    let s = setup(cx, FakeSteps::new(vec![], vec![]));
+    let answers = [Account::Cert(SHOWN), Account::Ok];
+    s.steps.account.lock().unwrap().extend(answers);
+    s.steps.claims.lock().unwrap().push_back("47");
+    let b = s.backend.clone();
+    let Ok(BackendStep::Certificate(prompt)) = run(cx, |cx| b.scanned_code(code("0a"), cx)) else {
+        panic!("a certificate prompt");
+    };
+    let b = s.backend.clone();
+    let step = run(cx, |cx| b.trust_certificate(prompt.fingerprint, cx));
+    let Ok(BackendStep::Phone(PhoneStep::Confirm { number, host })) = step else {
+        panic!("the question whose account it is");
+    };
+    assert_eq!(
+        (number.number.as_str(), host.as_str()),
+        ("47", "chat.example")
+    );
+    let asked = ["server_info", "server_info", "claim"];
+    assert_eq!(*s.steps.asked.lock().unwrap(), asked);
 }
 
 #[derive(Default)]

@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, Render, SharedString,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions, div,
     prelude::FluentBuilder as _, px,
 };
@@ -27,6 +27,7 @@ use owncord_ui::dialog::field_label;
 use owncord_ui::fonts::mono_font;
 use owncord_ui::import_card::ImportCard;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::qr::OpenScanner;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
     Button, ButtonKind, CertificateCard, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OnChoice,
@@ -101,6 +102,7 @@ pub struct ConnectView {
     dialog: Option<Dialog>,
     /// A phone's code in place of the form.
     pub(crate) qr: Option<Entity<QrSignIn>>,
+    pub(crate) scan: Option<OpenScanner>,
     /// The address and username a registration or recovery was sent with; the
     /// dialog's fields may have changed since.
     sent: (SharedString, SharedString),
@@ -240,6 +242,7 @@ impl ConnectView {
             cert: None,
             dialog: None,
             qr: None,
+            scan: None,
             sent: Default::default(),
             looked_up: String::new(),
             servers,
@@ -497,6 +500,7 @@ impl ConnectView {
         let Some(server) = self.servers.iter().find(|s| s.key == key).cloned() else {
             return;
         };
+        self.leave_stopped_scan(cx);
         // A code asked for by the server before is not for this one.
         self.leave_code_step(window, cx);
         self.question.typing = false;
@@ -847,6 +851,10 @@ impl ConnectView {
         &self.backend
     }
 
+    pub(crate) fn overlay(&self) -> &Entity<OverlayHost> {
+        &self.overlay
+    }
+
     /// The register dialog shown, if any (tests).
     pub fn register_dialog(&self) -> Option<Entity<RegisterDialog>> {
         match &self.dialog {
@@ -922,10 +930,11 @@ impl ConnectView {
 
     /// The focus goes to the dialog, or to the form without one.
     fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = match &self.dialog {
-            Some(Dialog::Register(d)) => d.read(cx).first_field(cx),
-            Some(Dialog::Recover(d)) => d.read(cx).first_field(cx),
-            None => self.host.clone(),
+        let field = match (&self.dialog, &self.qr) {
+            (Some(Dialog::Register(d)), _) => d.read(cx).first_field(cx),
+            (Some(Dialog::Recover(d)), _) => d.read(cx).first_field(cx),
+            (None, Some(panel)) => return window.focus(&panel.focus_handle(cx), cx),
+            (None, None) => self.host.clone(),
         };
         field.focus(window, cx);
     }
@@ -1147,7 +1156,7 @@ impl ConnectView {
 
     /// Gives up on the sign-in under way: back to the form.
     pub fn cancel_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.stop_sign_in(window, cx) {
+        if self.leave_stopped_scan(cx) || self.stop_sign_in(window, cx) {
             if self.dialog.is_some() {
                 self.refocus(window, cx);
             } else {
@@ -1205,6 +1214,7 @@ impl ConnectView {
     pub fn reject_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.flow.back_to_form() {
             self.cert = None;
+            self.qr = None;
             self.backend.abandon(cx);
             self.close_prompts(cx);
             self.refocus(window, cx);
@@ -1226,6 +1236,7 @@ impl ConnectView {
     }
 
     pub(crate) fn run(&mut self, task: StepTask, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_stopped_scan(cx);
         self.follow_step(cx);
         cx.notify();
         self.step = None;

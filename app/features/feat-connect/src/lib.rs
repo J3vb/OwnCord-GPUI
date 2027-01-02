@@ -25,7 +25,7 @@ use owncord_viewmodel::{RouteKind, ViewModels};
 pub use backend::{
     BackendStep, ConnectBackend, Discovery, ImportDone, ImportRowState, ImportServer, LaunchTask,
     NoteToast, PhoneNumber, PhoneStep, RecoverForm, RegisterForm, Registrations, SavedFileNotice,
-    SignInNote, SignInRequest, SignedInfo, StepFailure, StepTask,
+    ScannedCode, SignInNote, SignInRequest, SignedInfo, StepFailure, StepTask,
 };
 pub use flow::{ConnectFlow, Job, MAX_SIGN_OUT_WAITS, Next, Stage};
 pub use owncord_ui::certificate::{self as cert, CertPrompt};

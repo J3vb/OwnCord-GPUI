@@ -18,6 +18,7 @@ fn request(quality: CameraQuality) -> CaptureRequest {
     CaptureRequest {
         device: Some(DeviceId("cam-1".into())),
         quality,
+        away: false,
     }
 }
 

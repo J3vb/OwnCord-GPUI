@@ -2,6 +2,7 @@
 
 mod camera;
 mod camera_flow;
+mod camera_scan;
 mod camera_switch;
 mod closing;
 mod engine_panic;

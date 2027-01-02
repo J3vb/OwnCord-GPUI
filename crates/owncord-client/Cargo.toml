@@ -18,6 +18,10 @@ release-tool = []
 name = "release"
 required-features = ["release-tool"]
 
+[[test]]
+name = "device_codes"
+required-features = ["test-support"]
+
 [dependencies]
 owncord-proto.workspace = true
 owncord-text.workspace = true

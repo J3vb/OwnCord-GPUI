@@ -69,6 +69,9 @@
   start. A picture is turned upright before it goes on, so its sides swap when
   the app turns with the phone. The publication takes that as it is
   (`VideoSpec::fits`), and the others keep the picture.
+- **Reading a code** (D-718) is a capture of its own (`engine/task/camera/`):
+  the back camera of the phone. It works without a call, and it never takes the
+  camera from one: the scanner then says that it could not start.
 - **One place decides.** `EngineTask::camera` (`engine/task/camera.rs`) runs
   after every step of the engine and compares what is wanted (on, a preview
   open, the settings, the right to send it) with what is there (the capture,

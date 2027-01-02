@@ -1,7 +1,6 @@
 //! Account > Security (UI-41): username, two-factor, recovery kit,
-//! password, signed-in devices, API tokens and deleting the account, as
-//! the current client's Account tab (J3vb/OwnCord
-//! `Client/src/features/settings/AccountTab.ts` and the files it uses).
+//! password, signed-in devices, API tokens and deleting the account, as in
+//! J3vb/OwnCord `Client/src/features/settings/AccountTab.ts`.
 //!
 //! One form is open at a time, under its row. A secret shown once, and a
 //! request that will answer with one, hold the page: other rows stay off
@@ -10,7 +9,10 @@
 //! secret goes to [`KeptSecret`](crate::KeptSecret).
 
 mod add_phone;
+mod ended;
 mod hold;
+mod let_in;
+mod request;
 mod view;
 mod words;
 
@@ -31,12 +33,13 @@ use owncord_client::account::{
 };
 use owncord_client::types::{ExposeSecret as _, SecretString, SessionId};
 use owncord_client::username_input::check_new_username;
-use owncord_ui::qr::QrCode;
-use owncord_ui::{FieldEvent, Key, Text, TextField, Toast, ToastKind, UserText};
+use owncord_ui::qr::{OpenScanner, QrCode};
+use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
 use self::add_phone::{AddPhoneApi, AddPhoneForm};
 pub use self::hold::Hold;
+use self::let_in::{LetInForm, PHONE_ROW};
 use self::words::{name_problem, problem};
 use crate::kept_secret::{SecretKind, expect, keep, on_page};
 use crate::pages::Setting;
@@ -64,7 +67,7 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new("", Key::AccountSignedInTitle),
     Setting::new("", Key::AccountSignedInAll),
     Setting::new("", Key::AccountTokensTitle),
-    Setting::new("", Key::AddPhone),
+    Setting::new("", PHONE_ROW),
     Setting::new("", Key::StatusShowMeAs),
     Setting::new("", Key::AccountDeleteTitle),
 ];
@@ -124,6 +127,7 @@ enum Form {
         end_all: bool,
     },
     AddPhone(Entity<AddPhoneForm>),
+    LetIn(Entity<LetInForm>),
     Delete,
 }
 
@@ -140,7 +144,7 @@ impl Form {
             Self::KitStart | Self::KitSecret(_) => Row::Kit,
             Self::Password => Row::Password,
             Self::Devices { .. } => Row::Devices,
-            Self::AddPhone(_) => Row::Phone,
+            Self::AddPhone(_) | Self::LetIn(_) => Row::Phone,
             Self::Delete => Row::Delete,
         }
     }
@@ -172,6 +176,8 @@ pub struct AccountPage {
     api: Option<Arc<dyn AccountApi>>,
     /// Set when the server can sign a phone in.
     phones: Option<Arc<dyn AddPhoneApi>>,
+    overlay: Entity<OverlayHost>,
+    scan: Option<OpenScanner>,
     two_factor: Load<bool>,
     kit: Load<RecoveryKitStatus>,
     devices: Load<Vec<SignedInDevice>>,
@@ -218,6 +224,7 @@ impl AccountPage {
     pub fn new(
         models: Entity<ViewModels>,
         actions: Rc<dyn SettingsActions>,
+        overlay: Entity<OverlayHost>,
         scroll: ScrollHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -256,6 +263,8 @@ impl AccountPage {
             visit: 0,
             api: None,
             phones: None,
+            overlay,
+            scan: None,
             two_factor: Load::Idle,
             kit: Load::Idle,
             devices: Load::Idle,
@@ -299,6 +308,7 @@ impl AccountPage {
         }
         self.keep_secret(cx);
         self.leave_devices(cx);
+        self.close_scan(window, cx);
         self.session = session;
         self.visit += 1;
         self.api = session.and_then(|s| self.actions.account(s, cx));
@@ -534,6 +544,7 @@ impl AccountPage {
             }
             Form::TotpSetup(_) => self.code.focus(window, cx),
             Form::AddPhone(form) => form.read(cx).password_field().focus(window, cx),
+            Form::LetIn(form) => window.focus(&form.read(cx).focus.clone(), cx),
             Form::TotpStart
             | Form::TotpOff
             | Form::NewCodes
@@ -596,7 +607,7 @@ impl AccountPage {
             },
             Row::Password => Form::Password,
             Row::Devices => Form::Devices { end_all: false },
-            Row::Phone => return self.open_add_phone(window, cx),
+            Row::Phone => return self.open_phone(window, cx),
             Row::Delete => Form::Delete,
         };
         self.open(form, window, cx);
@@ -667,6 +678,7 @@ impl AccountPage {
                 | Form::Codes(_)
                 | Form::KitSecret(_)
                 | Form::AddPhone(_)
+                | Form::LetIn(_)
                 | Form::Devices { end_all: false },
             )
             | None => {}
@@ -1077,63 +1089,6 @@ impl AccountPage {
             window,
             cx,
         );
-    }
-
-    /// Signs one device out; its row goes at once and comes back when the
-    /// server refuses.
-    pub fn sign_out_device(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(gone) = take_row(&mut self.devices, |d| d.id == id) else {
-            return;
-        };
-        self.call(
-            move |api| async move { api.sign_out_device(id).await },
-            |this, answer, current, _, cx| match answer {
-                _ if !current => {}
-                Ok(()) => this.finish(Row::Devices, Key::AccountSignedInEnded, cx),
-                Err(AccountError::NotFound) => {}
-                Err(_) => {
-                    put_back(&mut this.devices, gone, |a, b| a.id == b.id);
-                    this.not_ended(Key::AccountSignedInEndFailed, cx);
-                }
-            },
-            window,
-            cx,
-        );
-        self.problem = None;
-        cx.notify();
-    }
-
-    /// Revokes one API token, as [`Self::sign_out_device`].
-    pub fn revoke_token(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(gone) = take_row(&mut self.tokens, |t| t.id == id) else {
-            return;
-        };
-        self.call(
-            move |api| async move { api.revoke_api_token(id).await },
-            |this, answer, current, _, cx| match answer {
-                _ if !current => {}
-                Ok(()) => this.finish(Row::Devices, Key::AccountTokensRevoked, cx),
-                Err(AccountError::NotFound) => {}
-                Err(_) => {
-                    put_back(&mut this.tokens, gone, |a, b| a.id == b.id);
-                    this.not_ended(Key::AccountTokensRevokeFailed, cx);
-                }
-            },
-            window,
-            cx,
-        );
-        self.problem = None;
-        cx.notify();
-    }
-
-    /// The server kept a row of the devices: said there, or in a notice when
-    /// something else is open by now.
-    fn not_ended(&mut self, line: Key, cx: &mut Context<Self>) {
-        if matches!(self.form, Some(Form::Devices { .. })) {
-            self.problem = Some(line);
-        } else {
-            Toast::new(ToastKind::Error, Text::new(line)).show(cx);
-        }
     }
 
     /// Copies one of the form's secrets.

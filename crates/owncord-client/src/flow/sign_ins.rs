@@ -10,6 +10,9 @@
 mod keeping;
 mod notes;
 mod phone;
+mod scanned;
+#[cfg(any(test, feature = "test-support"))]
+mod test_looks;
 
 pub use notes::SignInNote;
 
@@ -32,6 +35,7 @@ use super::{
     SignInSteps, Target,
 };
 use crate::client::{ClientHandle, TeardownKind};
+use crate::device_codes::scan::ScannedCode;
 use crate::device_codes::sign_in::{PhoneStep, Waiting};
 use crate::error::ClientError;
 use crate::platform::deep_link::InviteInput;
@@ -158,6 +162,7 @@ enum Resume {
     },
     LookUp,
     Phone,
+    Scanned(ScannedCode),
     Register(Registration),
     Recover {
         username: String,
@@ -323,6 +328,9 @@ pub struct SignIns {
     /// own state, so the two never mix.
     latest: Arc<Mutex<Arc<Attempt>>>,
     launches: Arc<Mutex<Launches>>,
+    /// By server key: the certificate a scanned code named while the server
+    /// showed another one.
+    other_certs: Arc<Mutex<HashMap<String, String>>>,
     /// Held to remove what a log out left behind, shared by sign-ins: a
     /// removal never takes what a new one just saved.
     pub(super) removals: Arc<RwLock<()>>,
@@ -352,6 +360,7 @@ impl SignIns {
             attempt: Arc::default(),
             latest: Arc::default(),
             launches: Arc::default(),
+            other_certs: Arc::default(),
             removals: Arc::default(),
             deleted: Arc::default(),
             paths,
@@ -1101,14 +1110,6 @@ impl SignIns {
         }
     }
 
-    fn cert_step(&self, e: &FlowError) -> Option<Step> {
-        let FlowError::Certificate(p) = e else {
-            return None;
-        };
-        self.with(|s| s.cert = Some(p.clone()));
-        Some(Step::Certificate(p.clone()))
-    }
-
     /// Sends a stopped step (again).
     async fn resume(self, step: Resume) -> StepResult {
         match step {
@@ -1120,6 +1121,7 @@ impl SignIns {
             Resume::Password { username, password } => self.password_step(username, password).await,
             Resume::LookUp => self.look_up_step().await,
             Resume::Phone => self.phone_step().await,
+            Resume::Scanned(code) => self.scanned_step(code).await,
             Resume::Register(registration) => self.register_step(registration).await,
             Resume::Recover {
                 username,
@@ -1142,8 +1144,8 @@ impl SignIns {
     /// resumes it; any other failure ends the attempt and clears everything
     /// pending.
     fn stopped(&self, e: &FlowError) -> StepResult {
-        if let Some(prompt) = self.cert_step(e) {
-            return Ok(prompt);
+        if let FlowError::Certificate(pending) = e {
+            return self.cert_question(pending);
         }
         let target = self.with(std::mem::take).target;
         let mut failed = failure(e);
@@ -1423,67 +1425,5 @@ fn registrations_of(info: &ServerInfo) -> Registrations {
     Registrations {
         mode: info.registration_mode,
         retention_days: info.retention.map(|r| r.messages_days),
-    }
-}
-
-/// What the tests of the app look into.
-#[cfg(any(test, feature = "test-support"))]
-impl SignIns {
-    /// A new attempt, as the next sign-in makes one.
-    #[must_use]
-    pub fn new_attempt(&self) -> Self {
-        self.fresh()
-    }
-
-    /// The newest attempt.
-    #[must_use]
-    pub fn newest_attempt(&self) -> Self {
-        self.current()
-    }
-
-    /// Whether this attempt holds nothing.
-    #[must_use]
-    pub fn nothing_pending(&self) -> bool {
-        self.with(|s| {
-            s.target.is_none()
-                && s.resume.is_none()
-                && s.totp.is_none()
-                && s.signed.is_none()
-                && s.cert.is_none()
-                && s.phone.is_none()
-                && matches!(s.keep, Keep::Nothing)
-        })
-    }
-
-    /// Whether a step of this attempt can be sent again.
-    #[must_use]
-    pub fn step_pending(&self) -> bool {
-        self.with(|s| s.resume.is_some())
-    }
-
-    /// Makes this attempt hold a sign-in that waits to connect.
-    pub fn hold_signed_in(&self, target: Target, signed: SignedIn) {
-        self.with(|s| {
-            s.target = Some(target);
-            s.signed = Some(signed);
-        });
-    }
-
-    /// The account whose saved password this attempt sent.
-    #[must_use]
-    pub fn saved_from(&self) -> Option<UserId> {
-        self.with(|s| s.saved_from)
-    }
-
-    /// Sets [`Self::saved_from`].
-    pub fn set_saved_from(&self, user: Option<UserId>) {
-        self.with(|s| s.saved_from = user);
-    }
-
-    /// Counts a step of the newest attempt as running until the result is
-    /// dropped.
-    #[must_use]
-    pub fn hold_step(&self) -> impl Drop {
-        Running::start(self.newest())
     }
 }

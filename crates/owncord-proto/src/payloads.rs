@@ -69,8 +69,9 @@ pub use connection::{
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
 };
 pub use device_code::{
-    DeviceCodeAdded, DeviceCodeApproval, DeviceCodeOpened, DeviceCodeOutcome, DeviceCodePoll,
-    DeviceCodePollRequest, DeviceCodeRequest, DeviceCodeStatus, is_device_number,
+    DeviceCodeAdded, DeviceCodeApproval, DeviceCodeClaimed, DeviceCodeOpened, DeviceCodeOutcome,
+    DeviceCodePoll, DeviceCodePollRequest, DeviceCodeRequest, DeviceCodeScan, DeviceCodeStatus,
+    is_device_number,
 };
 pub use dm_requests::{
     DmRequest, DmRequestItem, DmRequestList, DmRequestPreview, DmRequestSender, DmRequestState,

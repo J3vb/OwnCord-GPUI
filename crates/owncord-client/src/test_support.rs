@@ -23,6 +23,7 @@ pub use crate::flow::earlier_run::EarlierRun;
 pub use account::SlowAccount;
 pub use local::{local_sign_in, local_transport};
 pub use no_store::{sign_ins_without_store, signed_in_as, steps_without_store};
+pub use owncord_proto::payloads::DeviceCodeClaimed;
 pub use owncord_voice_api::{
     FakePictures, FakeVoiceEngine, VoiceDirective, VoiceOutput, VoiceOutputKind, output_channel,
     test_security, video_channel,

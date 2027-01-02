@@ -44,21 +44,40 @@ impl VideoStage {
 
     /// Whether a preview of the camera is visible.
     pub fn preview_wanted(&self) -> bool {
+        self.visible(Key::Preview)
+    }
+
+    /// Whether the user points the camera at a code.
+    pub fn scan_wanted(&self) -> bool {
+        self.visible(Key::Scan)
+    }
+
+    fn visible(&self, key: Key) -> bool {
         let state = self.0.state();
         state
             .views
             .values()
-            .any(|v| v.key == Key::Preview && v.size.is_some())
+            .any(|v| v.key == key && v.size.is_some())
     }
 
     /// Why the preview shows nothing, or `None` when it can.
     pub fn preview_problem(&self, problem: Option<CameraProblem>) {
+        self.problem(Key::Preview, problem);
+    }
+
+    /// As [`Self::preview_problem`], for the scan.
+    pub fn scan_problem(&self, problem: Option<CameraProblem>) {
+        self.problem(Key::Scan, problem);
+    }
+
+    fn problem(&self, key: Key, problem: Option<CameraProblem>) {
         let mut state = self.0.state();
-        if state.preview_problem != problem {
-            state.preview_problem = problem;
-            state
-                .views_of(Key::Preview)
-                .for_each(|v| v.wake.notify_one());
+        let before = match problem {
+            Some(problem) => state.problems.insert(key, problem),
+            None => state.problems.remove(&key),
+        };
+        if before != problem {
+            state.views_of(key).for_each(|v| v.wake.notify_one());
         }
     }
 
@@ -76,6 +95,11 @@ impl VideoStage {
     /// Starts feeding the preview, in place of the feed it had.
     pub fn preview(&self) -> VideoFeed {
         self.start(Key::Preview)
+    }
+
+    /// As [`Self::preview`], for the scan.
+    pub fn scan(&self) -> VideoFeed {
+        self.start(Key::Scan)
     }
 
     fn start(&self, key: Key) -> VideoFeed {

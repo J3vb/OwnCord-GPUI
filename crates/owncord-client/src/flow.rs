@@ -221,6 +221,9 @@ pub enum FailureKind {
     NoPhoneSignIn,
     /// The phone did not approve the sign-in.
     NotApproved,
+    /// The server showed another certificate than the one a scanned code
+    /// names for it.
+    OtherCertificate,
 }
 
 /// What the keychain answered for a remembered password.
