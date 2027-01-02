@@ -222,7 +222,25 @@ fn both_ways_to_capture_give_the_whole_screen() {
     if let Some(mut duplication) = needs("desktop duplication", duplication) {
         let grab = first(|| duplication.newest(), &link);
         assert_eq!(grab.content, screen.size);
+        the_device_stays_free(&gpu, &link);
     }
+}
+
+/// The scaling and the encoder use the device while the thread of Desktop
+/// Duplication looks for the next picture, also when the screen stands still.
+fn the_device_stays_free(gpu: &Gpu, link: &Link) {
+    let mut waited: Vec<Duration> = (0..40)
+        .map(|_| {
+            link.bell.wait(Duration::from_millis(10));
+            let start = Instant::now();
+            // SAFETY: a plain call on a live context.
+            unsafe { gpu.context.Flush() };
+            start.elapsed()
+        })
+        .collect();
+    waited.sort_unstable();
+    let usual = waited[waited.len() / 2];
+    assert!(usual < Duration::from_millis(10), "{waited:?}");
 }
 
 fn drain(encoder: &mut Encoder, into: &mut Vec<Encoded>) {

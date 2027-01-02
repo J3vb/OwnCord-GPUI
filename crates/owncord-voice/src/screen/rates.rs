@@ -46,7 +46,7 @@ pub(crate) fn bitrate(share: &ScreenShare) -> u64 {
     }
 }
 
-fn shape(share: &ScreenShare) -> Shape {
+pub(super) fn shape(share: &ScreenShare) -> Shape {
     Shape {
         max: largest(share.quality),
         fps: rate(share),
@@ -64,16 +64,17 @@ pub(super) fn source_id(source: ScreenSource) -> Option<SourceId> {
     }
 }
 
-/// What a share asks of the system; `None` for a source it cannot name.
-pub(super) fn request(share: &ScreenShare, rests: bool) -> Option<Request> {
+/// What a share asks of the system; `None` for a source it cannot name. One
+/// that gives video is told on its own when it rests.
+pub(super) fn request(share: &ScreenShare, output: Output, rests: bool) -> Option<Request> {
     let mut shape = shape(share);
-    if rests {
+    if rests && output == Output::Pictures {
         shape.fps = shape.fps.min(REST_FPS);
     }
     Some(Request {
         source: source_id(share.source)?,
         shape,
-        output: Output::Pictures,
+        output,
         cursor: share.cursor,
         method: Method::Auto,
         priority: true,

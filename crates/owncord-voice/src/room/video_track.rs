@@ -18,6 +18,7 @@ use livekit::webrtc::video_source::native::NativeVideoSource;
 use owncord_voice_api::{GivesWay, PictureSize, ShareMode, ShareTest, VideoFormat};
 
 use super::livekit::{Checked, Gate, withdraw};
+use super::ready_video::ReadySink;
 use super::stream_stats::{self, StreamCounters};
 use super::{BoxFuture, LocalVideo};
 use crate::outlets::PictureSink;
@@ -33,6 +34,17 @@ pub(crate) enum Copies {
     On,
 }
 
+/// Who makes a video out of its pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Maker {
+    /// libwebrtc, on the processor.
+    Software,
+    /// libwebrtc, on the graphics card.
+    Hardware,
+    /// Our own pipeline: it comes ready-made (`docs/architecture/screen-share.md`).
+    Ready,
+}
+
 /// How one of this client's videos is sent. Most of it changes in place; what
 /// does not needs a new publication ([`VideoSpec::fits`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,8 +54,7 @@ pub(crate) struct VideoSpec {
     /// The test mode of a shared screen.
     pub(crate) test: Option<ShareTest>,
     pub(crate) format: VideoFormat,
-    /// The graphics card encodes it.
-    pub(crate) hardware: bool,
+    pub(crate) maker: Maker,
     pub(crate) size: PictureSize,
     pub(crate) fps: u32,
     /// The most to send, in bit/s.
@@ -80,7 +91,7 @@ impl VideoSpec {
     /// another number of copies only when the user switches them on or off
     /// ([`Self::settled`]). What the encoder takes it for is fixed too.
     pub(crate) fn fits(&self, other: &Self) -> bool {
-        let same = (self.format, self.hardware) == (other.format, other.hardware);
+        let same = (self.format, self.maker) == (other.format, other.maker);
         if self.screen.is_none() || other.screen.is_none() {
             let sides = |PictureSize { width, height }| (width.min(height), width.max(height));
             let of = |s: &Self| (s.screen, sides(s.size), s.copies);
@@ -127,7 +138,8 @@ impl VideoSpec {
     /// The smaller copies, smallest first: never larger than the picture,
     /// nor with a higher rate.
     fn copies(&self) -> Vec<VideoPreset> {
-        if matches!(self.copies, Copies::Off | Copies::NoRoom) || self.layers().is_some() {
+        let none = matches!(self.copies, Copies::Off | Copies::NoRoom);
+        if none || self.layers().is_some() || self.maker == Maker::Ready {
             return Vec::new();
         }
         let short = self.size.height.min(self.size.width);
@@ -220,10 +232,10 @@ impl VideoSpec {
                 VideoFormat::H264 => VideoCodec::H264,
                 VideoFormat::Vp9 => VideoCodec::VP9,
             },
-            video_encoder: if self.hardware {
-                VideoEncoderBackend::Nvenc
-            } else {
-                VideoEncoderBackend::Software
+            video_encoder: match self.maker {
+                Maker::Software => VideoEncoderBackend::Software,
+                Maker::Hardware => VideoEncoderBackend::Nvenc,
+                Maker::Ready => VideoEncoderBackend::PreEncoded,
             },
             video_encoding: Some(VideoEncoding {
                 max_bitrate: self.bitrate,
@@ -244,7 +256,10 @@ impl VideoSpec {
         };
         // Until its first picture, the source feeds the track black ones of
         // its own; the camera's come only through `VideoSink`.
-        let source = NativeVideoSource::new(size, self.is_still());
+        let source = match self.maker {
+            Maker::Ready => NativeVideoSource::new_encoded(size),
+            _ => NativeVideoSource::new(size, self.is_still()),
+        };
         let name = if self.screen.is_some() {
             "screen"
         } else {
@@ -256,10 +271,12 @@ impl VideoSpec {
     }
 }
 
-/// A published camera: its track and its source.
+/// A published camera or screen: its track, and what feeds it.
 pub(super) struct LiveKitVideo {
     room: Arc<Room>,
-    sink: Arc<VideoSink>,
+    track: LocalVideoTrack,
+    gate: Arc<Gate>,
+    sink: Arc<dyn PictureSink>,
 }
 
 impl LiveKitVideo {
@@ -268,14 +285,23 @@ impl LiveKitVideo {
         track: LocalVideoTrack,
         source: NativeVideoSource,
         checked: Checked,
+        maker: Maker,
     ) -> Self {
-        let gate = Gate::new(&room, checked, track.rtc_track().id());
-        let sink = Arc::new(VideoSink {
-            track,
+        let gate = Arc::new(Gate::new(&room, checked, track.rtc_track().id()));
+        let pictures = VideoSink {
             source,
+            gate: gate.clone(),
+        };
+        let sink: Arc<dyn PictureSink> = match maker {
+            Maker::Ready => Arc::new(ReadySink::new(pictures)),
+            _ => Arc::new(pictures),
+        };
+        Self {
+            room,
+            track,
             gate,
-        });
-        Self { room, sink }
+            sink,
+        }
     }
 }
 
@@ -285,7 +311,7 @@ impl LocalVideo for LiveKitVideo {
     }
 
     fn follow(&self, spec: &VideoSpec) -> bool {
-        let changed = self.sink.track.change_sending(|now| {
+        let changed = self.track.change_sending(|now| {
             let want = spec.streams(now.encodings.len());
             let mut changed = false;
             for (now, want) in now.encodings.iter_mut().zip(&want) {
@@ -315,7 +341,7 @@ impl LocalVideo for LiveKitVideo {
     }
 
     fn counters(&self) -> BoxFuture<Option<StreamCounters>> {
-        let track = self.sink.track.clone();
+        let track = self.track.clone();
         Box::pin(async move { stream_stats::counters(track.get_stats()).await })
     }
 
@@ -323,22 +349,20 @@ impl LocalVideo for LiveKitVideo {
         self.room
             .local_participant()
             .track_publications()
-            .contains_key(&self.sink.track.sid())
+            .contains_key(&self.track.sid())
     }
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            let VideoSink { track, gate, .. } = &*self.sink;
-            withdraw(&self.room, gate, track.sid()).await;
+            withdraw(&self.room, &self.gate, self.track.sid()).await;
         })
     }
 }
 
 /// Feeds the track's source while its [`Gate`] is open.
-struct VideoSink {
-    track: LocalVideoTrack,
-    source: NativeVideoSource,
-    gate: Gate,
+pub(super) struct VideoSink {
+    pub(super) source: NativeVideoSource,
+    pub(super) gate: Arc<Gate>,
 }
 
 impl PictureSink for VideoSink {
@@ -361,7 +385,7 @@ mod tests {
             screen: None,
             test: None,
             format: VideoFormat::Vp8,
-            hardware: false,
+            maker: Maker::Software,
             size: PictureSize { width, height },
             fps: 30,
             bitrate,

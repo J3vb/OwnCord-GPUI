@@ -46,6 +46,9 @@ use settings::{kind, room_for, set, settings, streams, tell};
 pub(super) const UNDER_WAY: usize = 4;
 /// An encoder that does nothing for this long hangs.
 const STUCK: Duration = Duration::from_secs(2);
+/// One that cannot change its bit rate is made again for another one, which
+/// costs a keyframe: not sooner than this after it was made.
+pub(super) const ENCODERS_APART: Duration = Duration::from_secs(5);
 /// Pictures between two keyframes nobody asked for.
 const KEYFRAMES_APART: u32 = 3000;
 
@@ -108,7 +111,7 @@ pub(super) struct Encoder {
     pub(super) name: String,
     rewriter: Rewriter,
     ahead: VecDeque<Ahead>,
-    made: Instant,
+    pub(super) made: Instant,
     stamp: i64,
     /// Since when it takes nothing.
     full: Option<Instant>,
