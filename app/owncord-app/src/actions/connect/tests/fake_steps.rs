@@ -58,6 +58,8 @@ pub(super) struct FakeSteps {
     /// called.
     pub(super) account: Mutex<VecDeque<Account>>,
     pub(super) asked: Mutex<Vec<&'static str>>,
+    /// The number each scanned code is answered with.
+    pub(super) claims: Mutex<VecDeque<&'static str>>,
     /// What each `connect` was told about remembering the account.
     pub(super) remembered: Mutex<Vec<bool>>,
     /// Sign-ins a later start was asked to remove.
@@ -88,6 +90,7 @@ impl FakeSteps {
             locked: Mutex::default(),
             account: Mutex::default(),
             asked: Mutex::default(),
+            claims: Mutex::default(),
             info: Mutex::default(),
             icon: Mutex::default(),
             remembered: Mutex::default(),
@@ -121,7 +124,7 @@ impl FakeSteps {
         match next {
             Some(Account::Ok | Account::SignedIn) => Ok(()),
             Some(Account::Cert(fp)) => Err(FlowError::Certificate(pending_cert(
-                "chat.example:443",
+                "chat.example",
                 fp,
                 None,
             ))),
@@ -179,6 +182,23 @@ impl SignInSteps for FakeSteps {
         Box::pin(async move { answer.map(|()| ServerInfo::default()) })
     }
 
+    fn claim_device_code<'a>(
+        &'a self,
+        _target: &'a Target,
+        _code: SecretString,
+    ) -> StepFuture<'a, Result<DeviceCodeClaimed, FlowError>> {
+        self.asked.lock().unwrap().push("claim");
+        let number = self.claims.lock().unwrap().pop_front();
+        Box::pin(std::future::ready(match number {
+            Some(number) => Ok(DeviceCodeClaimed {
+                secret: "collects".into(),
+                number: number.to_owned(),
+                username: "alex".to_owned(),
+            }),
+            None => Err(FlowError::Client(ClientError::Busy)),
+        }))
+    }
+
     fn target(&self, address: &str) -> Result<Target, FlowError> {
         self.flow.target(address)
     }
@@ -201,7 +221,7 @@ impl SignInSteps for FakeSteps {
                 Some(Password::Totp) => Ok(FakeSignIn::password_step(true).await.unwrap()),
                 Some(Password::SignedIn) => Ok(FakeSignIn::password_step(false).await.unwrap()),
                 Some(Password::Cert(fp)) => Err(FlowError::Certificate(pending_cert(
-                    "chat.example:443",
+                    "chat.example",
                     fp,
                     None,
                 ))),
@@ -229,7 +249,7 @@ impl SignInSteps for FakeSteps {
                     ..Self::signed().await
                 })),
                 Some(Session::Cert(fp)) => Err(FlowError::Certificate(pending_cert(
-                    "chat.example:443",
+                    "chat.example",
                     fp,
                     None,
                 ))),

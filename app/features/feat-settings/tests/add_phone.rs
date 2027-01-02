@@ -10,57 +10,35 @@
 
 mod common;
 
-use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
+use common::bounds;
 use common::fake_phones::FakePhones;
-use common::{Fake, bounds, click, open_tab};
-use feat_settings::SettingsWindow;
-use gpui::{Entity, TestAppContext, VisualTestContext};
-use owncord_client::device_codes::add_phone::{AddPhoneError, PhoneNews};
+use common::phone_page::PhonePage;
+use gpui::TestAppContext;
+use owncord_client::device_codes::add_phone::AddPhoneError;
 use owncord_ui::streamer;
-use owncord_viewmodel::{SettingsTab, ViewModels};
+use owncord_viewmodel::SettingsTab;
 
-struct Page {
-    phones: Arc<FakePhones>,
-    fake: Rc<Fake>,
-    vcx: VisualTestContext,
-    models: Entity<ViewModels>,
-    _view: Entity<SettingsWindow>,
+struct Page(PhonePage);
+
+impl std::ops::Deref for Page {
+    type Target = PhonePage;
+
+    fn deref(&self) -> &PhonePage {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Page {
+    fn deref_mut(&mut self) -> &mut PhonePage {
+        &mut self.0
+    }
 }
 
 impl Page {
     fn open(cx: &mut TestAppContext, phones: FakePhones) -> Self {
-        let (view, fake, mut vcx, models) = common::open(cx);
-        let phones = Arc::new(phones);
-        fake.account.phones(&phones);
-        open_tab(&mut vcx, &models, SettingsTab::Account);
-        vcx.update(|window, _| window.activate_window());
-        vcx.run_until_parked();
-        Self {
-            phones,
-            fake,
-            vcx,
-            models,
-            _view: view,
-        }
-    }
-
-    fn drawn(&mut self, name: &'static str) -> bool {
-        self.vcx.run_until_parked();
-        self.vcx.debug_bounds(name).is_some()
-    }
-
-    fn click(&mut self, name: &'static str) {
-        click(&mut self.vcx, name);
-        self.vcx.run_until_parked();
-    }
-
-    fn enter(&mut self, text: &str) {
-        self.vcx.simulate_input(text);
-        self.vcx.simulate_keystrokes("enter");
-        self.vcx.run_until_parked();
+        Self(PhonePage::open(cx, phones))
     }
 
     /// The code shows, scanned by nobody yet.
@@ -103,11 +81,7 @@ fn a_phone_is_added_with_the_keyboard_alone(cx: &mut TestAppContext) {
     p.vcx.simulate_keystrokes("enter");
     assert!(p.drawn("add-phone-finishing"));
 
-    let listings = p.fake.account.listings();
-    p.phones.say(Ok(PhoneNews::Approved));
-    p.phones.say(Ok(PhoneNews::SignedIn));
-    assert!(p.drawn("account-done") && !p.drawn("add-phone"));
-    assert_eq!(p.fake.account.listings(), listings + 1);
+    p.signs_in("add-phone");
     assert_eq!(
         p.phones.calls(),
         [
@@ -138,13 +112,10 @@ fn closing_the_form_ends_an_open_request(cx: &mut TestAppContext) {
     p.click("account-phone");
     p.phones.hold(true);
     p.enter("hunter22");
-    let models = p.models.clone();
-    open_tab(&mut p.vcx, &models, SettingsTab::Appearance);
-    p.phones.hold(false);
-    p.vcx.run_until_parked();
+    p.leaves_before_the_answer();
     assert_eq!(p.phones.calls().last().unwrap(), "cancel r3");
 
-    open_tab(&mut p.vcx, &models, SettingsTab::Account);
+    p.show(SettingsTab::Account);
     p.click("account-phone");
     p.show_number();
     p.enter("74");

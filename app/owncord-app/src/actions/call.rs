@@ -26,6 +26,10 @@ use crate::window::main::native;
 /// Whether this client can share a screen of the system it runs on.
 pub(crate) const CAN_SHARE_SCREENS: bool = cfg!(any(windows, target_os = "linux"));
 
+/// Whether codes are scanned here, as the phone app does: a device that is
+/// held in the hand. A PC shows its code instead.
+pub(crate) const SCANS_CODES: bool = cfg!(target_os = "ios");
+
 /// The production call actions; what the shell does too goes through its
 /// own actions.
 pub struct ClientCall {

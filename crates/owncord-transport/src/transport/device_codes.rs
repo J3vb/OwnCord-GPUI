@@ -2,7 +2,8 @@
 //! session yet.
 
 use owncord_proto::payloads::{
-    DeviceCodeOpened, DeviceCodeOutcome, DeviceCodePoll, DeviceCodePollRequest,
+    DeviceCodeClaimed, DeviceCodeOpened, DeviceCodeOutcome, DeviceCodePoll, DeviceCodePollRequest,
+    DeviceCodeScan,
 };
 use owncord_proto::{DecodeError, DecodeErrorKind};
 use secrecy::SecretString;
@@ -26,6 +27,24 @@ impl Transport {
         Ok(read_reply("device code", &body)?)
     }
 
+    /// Joins the request behind the `code` a signed-in device shows
+    /// (`POST /api/v1/auth/device-code/claim`). A code can be joined once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::login`]; a code that is over or used answers 404.
+    pub async fn claim_device_code(
+        &self,
+        code: SecretString,
+    ) -> Result<DeviceCodeClaimed, SignInError> {
+        let request = DeviceCodeScan { code };
+        let body = self
+            .post_sign_in("/api/v1/auth/device-code/claim", &request, None)
+            .await?;
+        let reply: DeviceCodeClaimed = read_reply("device code", &body)?;
+        (reply.checked()).ok_or_else(|| unreadable().into())
+    }
+
     /// Asks how the request behind `secret` stands
     /// (`POST /api/v1/auth/device-code/poll`). An answer with a session is
     /// the last one to ask for: asking again replaces that session.
@@ -42,8 +61,11 @@ impl Transport {
             .post_sign_in("/api/v1/auth/device-code/poll", &request, None)
             .await?;
         let reply: DeviceCodePoll = read_reply("device code", &body)?;
-        reply
-            .into_outcome()
-            .ok_or_else(|| DecodeError::new("device code", DecodeErrorKind::Shape, "").into())
+        reply.into_outcome().ok_or_else(|| unreadable().into())
     }
+}
+
+/// A reply that lacks what its kind needs.
+fn unreadable() -> DecodeError {
+    DecodeError::new("device code", DecodeErrorKind::Shape, "")
 }

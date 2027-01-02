@@ -138,6 +138,8 @@ fn the_device_pages_reach_the_engine(cx: &mut TestAppContext) {
         |d| matches!(d, VoiceDirective::PreviewMicrophone(MicPreview::Level)),
     );
     assert_eq!(settings.can_share_screens(), rig.call.can_share_screens());
+    // Only a phone points its camera at a code.
+    assert_eq!(settings.scanner().is_some(), cfg!(target_os = "ios"));
     let (cards, _) = rig.cx.update(|cx| settings.graphics_cards(cx));
     let (same, _) = rig.cx.update(graphics::choices);
     assert_eq!(rig.answer(|_| cards), rig.answer(|_| same));

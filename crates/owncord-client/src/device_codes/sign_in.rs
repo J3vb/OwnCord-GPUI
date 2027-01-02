@@ -1,11 +1,11 @@
-//! This PC gets signed in by a phone that is signed in: the PC shows a code,
-//! then the number the phone asks for, and collects its session. The steps
-//! run as an attempt of [`SignIns`](crate::flow::SignIns), which holds the
+//! This device gets signed in by one that is signed in: it shows a code, or
+//! scans the one the other shows, then shows the number the other asks for,
+//! and collects its session. The steps run as an attempt of [`SignIns`](crate::flow::SignIns), which holds the
 //! secret; the screen gets a [`PhoneStep`].
 
 use std::time::Duration;
 
-use owncord_proto::payloads::{DeviceCodeOpened, DeviceCodeOutcome};
+use owncord_proto::payloads::{DeviceCodeClaimed, DeviceCodeOpened, DeviceCodeOutcome};
 use owncord_transport::ServerAddr;
 use secrecy::SecretString;
 use tokio::time::Instant;
@@ -14,7 +14,7 @@ use super::{AFTER_SCAN, Failure, QrText, failure_of, host_of, wait_for};
 use crate::flow::FlowError;
 use crate::signin::SignedIn;
 
-/// What the sign-in screen shows while a phone signs this PC in.
+/// What the sign-in screen shows while another device signs this one in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhoneStep {
     /// A code to scan.
@@ -28,16 +28,24 @@ pub enum PhoneStep {
     },
     /// The phone scanned it and asks for this number.
     Number(PhoneNumber),
+    /// A scanned code was taken. The user first says that this is their
+    /// account; then the number shows and the wait starts.
+    Confirm {
+        /// The account, and the number for after the answer.
+        number: PhoneNumber,
+        /// The server it is on.
+        host: String,
+    },
     /// The time is up, or the server knows the request no more.
     Over,
 }
 
-/// The number to type on the phone. `Debug` hides it.
+/// The number to type on the other device. `Debug` hides it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PhoneNumber {
     /// Two digits.
     pub number: String,
-    /// The account the phone is signed in to.
+    /// The account the other device is signed in to.
     pub username: String,
 }
 
@@ -89,6 +97,26 @@ impl Waiting {
             next: wait_for(None),
         };
         (waiting, code)
+    }
+
+    /// The wait for a PC whose code was scanned at the server `addr`, and
+    /// the question for the user.
+    pub(crate) fn claimed(claimed: DeviceCodeClaimed, addr: &ServerAddr) -> (Self, PhoneStep) {
+        let DeviceCodeClaimed {
+            secret,
+            number,
+            username,
+        } = claimed;
+        let waiting = Self {
+            secret,
+            until: Instant::now() + AFTER_SCAN,
+            last: false,
+            number_shown: true,
+            next: wait_for(None),
+        };
+        let number = PhoneNumber { number, username };
+        let host = host_of(addr);
+        (waiting, PhoneStep::Confirm { number, host })
     }
 
     /// Waits until it is time to ask; the secret to ask with, or `None` when
@@ -204,6 +232,29 @@ mod tests {
         let start = Instant::now();
         while waiting.turn().await.is_some() {
             assert!(waiting.heard(confirm()).is_none(), "the number shows once");
+        }
+        assert_eq!(start.elapsed(), AFTER_SCAN);
+    }
+
+    /// The number of a scanned code is known from the start: the answers
+    /// that repeat it say nothing new, and the time runs from the scan.
+    #[tokio::test(start_paused = true)]
+    async fn a_scanned_code_waits_for_the_approval_only() {
+        let addr = ServerAddr::parse("Chat.Example.com", AddrPolicy::default()).unwrap();
+        let claimed = DeviceCodeClaimed {
+            secret: "secret".into(),
+            number: "42".into(),
+            username: "alex".into(),
+        };
+        let (mut waiting, step) = Waiting::claimed(claimed, &addr);
+        assert!(matches!(
+            step,
+            PhoneStep::Confirm { number: n, host }
+                if n.number == "42" && n.username == "alex" && host == "chat.example.com"
+        ));
+        let start = Instant::now();
+        while waiting.turn().await.is_some() {
+            assert!(waiting.heard(confirm()).is_none(), "the number is known");
         }
         assert_eq!(start.elapsed(), AFTER_SCAN);
     }

@@ -19,6 +19,8 @@ use owncord_ui::{
 };
 use owncord_viewmodel::{device_label, server_time_label};
 
+use super::add_phone::view::labelled;
+use super::let_in::phone_words;
 use super::{AccountPage, Copy, Form, Row, Setup, grouped};
 
 use crate::kept_secret::code_box;
@@ -28,7 +30,7 @@ use crate::profile::counter;
 use crate::search::marked;
 
 /// Widest a form's fields get (the 41A drawing).
-const FIELD_WIDTH: f32 = 360.;
+pub(super) const FIELD_WIDTH: f32 = 360.;
 /// The width of a row's icon and the space after it: forms line up with
 /// the row's title.
 const INDENT: f32 = 26.;
@@ -57,13 +59,14 @@ struct Line {
 }
 
 impl Line {
-    fn add_phone() -> Self {
+    fn add_phone(scans: bool) -> Self {
+        let (title, action) = phone_words(scans);
         Self {
             row: Row::Phone,
-            title: Key::AddPhone,
+            title,
             state: State::Unknown,
             result: SharedString::default(),
-            action: Key::AddPhone,
+            action,
             next: false,
         }
     }
@@ -303,7 +306,7 @@ impl AccountPage {
             next: false,
         });
         lines.push(self.devices_line(cx));
-        lines.extend(self.phones.as_ref().map(|_| Line::add_phone()));
+        lines.extend(self.phones.as_ref().map(|_| Line::add_phone(self.scans())));
         lines
     }
 
@@ -486,25 +489,7 @@ impl AccountPage {
     }
 
     fn field(&self, label: Key, field: &TextField, name: &'static str, cx: &Cx) -> AnyElement {
-        let t = Theme::of(cx);
-        div()
-            .w_full()
-            .max_w(px(FIELD_WIDTH))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .text_size(t.text.sm)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text(label)),
-            )
-            .child(
-                div()
-                    .debug_selector(move || name.into())
-                    .child(field.render(name.into())),
-            )
-            .into_any_element()
+        labelled(label, field.render(name.into()), name, cx)
     }
 
     /// A form's buttons: the one that sends it, then `Cancel` when there is
@@ -607,6 +592,7 @@ impl AccountPage {
             Form::Password => self.new_password_form(cx),
             Form::Devices { end_all } => self.devices_form(*end_all, cx),
             Form::AddPhone(form) => form.clone().into_any_element(),
+            Form::LetIn(form) => form.clone().into_any_element(),
             Form::Delete => self.password_form(
                 Some(Key::AccountDeleteWarning),
                 Key::AccountDeleteConfirm,

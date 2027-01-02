@@ -8,13 +8,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, SharedString, Task};
+pub use owncord_client::device_codes::scan::ScannedCode;
 pub use owncord_client::device_codes::sign_in::{PhoneNumber, PhoneStep};
 use owncord_client::flow::SecretStore;
 pub use owncord_client::flow::{KeepChoice, SignInForm as SignInRequest};
 pub use owncord_client::flow::{Registrations, SignInNote, StepFailure};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_list::ListedServer;
-use owncord_client::types::{ChannelId, FailureKind, SavedDraft, SecretString, SessionId, UserId};
+use owncord_client::types::{
+    ChannelId, FailureKind, SavedDraft, SecretString, SessionId, UserId, VideoViews,
+};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
 use owncord_ui::{CertPrompt, Key, Text, Toast, ToastKind};
@@ -194,6 +197,15 @@ pub trait ConnectBackend: 'static {
     /// Asks the server at `address` for a code a signed-in phone can scan;
     /// leads to [`PhoneStep::Code`].
     fn phone_code(&self, _address: &str, _cx: &mut App) -> StepTask {
+        Task::ready(Err(FailureKind::NoPhoneSignIn.into()))
+    }
+    /// What the camera sees, on a device that scans codes.
+    fn scanner(&self) -> Option<VideoViews> {
+        None
+    }
+    /// Takes a code this device scanned; leads to [`PhoneStep::Confirm`].
+    /// Go on with [`Self::wait_for_phone`].
+    fn scanned_code(&self, _code: ScannedCode, _cx: &mut App) -> StepTask {
         Task::ready(Err(FailureKind::NoPhoneSignIn.into()))
     }
     /// Waits for what the phone does after the [`BackendStep::Phone`] just

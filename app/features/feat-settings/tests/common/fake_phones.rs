@@ -9,8 +9,9 @@ use std::time::Duration;
 use owncord_client::account::BoxFuture;
 use owncord_client::device_codes::QrText;
 use owncord_client::device_codes::add_phone::{
-    AddPhoneApi, AddPhoneError, PhoneCode, PhoneNews, PhoneRequestId, PhoneSeen,
+    AddPhoneApi, AddPhoneError, PhoneCode, PhoneNews, PhoneRequestId, PhoneSeen, ScanError,
 };
+use owncord_client::device_codes::scan::ScannedCode;
 use owncord_client::types::{ExposeSecret as _, SecretString};
 
 type Answer<T> = Result<T, AddPhoneError>;
@@ -20,6 +21,8 @@ struct State {
     calls: Vec<String>,
     codes: u32,
     refuses: Option<AddPhoneError>,
+    not_taken: Option<ScanError>,
+    far: bool,
     news: VecDeque<Answer<PhoneNews>>,
     held: bool,
     wakers: Vec<Waker>,
@@ -68,10 +71,17 @@ impl FakePhones {
 
     /// A phone scanned the code.
     pub fn scanned(&self) {
-        self.say(Ok(PhoneNews::Scanned(PhoneSeen {
-            device: "OwnCord-Client/3.1.0".into(),
-            ip: "203.0.113.9".into(),
-        })));
+        self.say(Ok(PhoneNews::Scanned(seen(false))));
+    }
+
+    /// The next scanned code is answered with `e`.
+    pub fn not_taken(&self, e: ScanError) {
+        self.state.lock().unwrap().not_taken = Some(e);
+    }
+
+    /// Computers ask from another network from now on.
+    pub fn far(&self) {
+        self.state.lock().unwrap().far = true;
     }
 
     /// Answers to a password or a number wait until this is `false`.
@@ -105,6 +115,14 @@ impl FakePhones {
     }
 }
 
+fn seen(far: bool) -> PhoneSeen {
+    PhoneSeen {
+        device: "OwnCord-Client/3.1.0".into(),
+        ip: "203.0.113.9".into(),
+        same_address: !far,
+    }
+}
+
 fn plain(id: &PhoneRequestId) -> String {
     let id = format!("{id:?}");
     id.split('"').nth(1).unwrap().to_owned()
@@ -129,6 +147,23 @@ impl AddPhoneApi for FakePhones {
                 lasts: Duration::from_secs(120),
             })
         })
+    }
+    fn scan(
+        &self,
+        code: ScannedCode,
+    ) -> BoxFuture<'_, Result<(PhoneRequestId, PhoneSeen), ScanError>> {
+        self.call(format!("scan {}", code.host));
+        Box::pin(self.until(|s| {
+            if s.held {
+                return None;
+            }
+            if let Some(e) = s.not_taken.take() {
+                return Some(Err(e));
+            }
+            s.codes += 1;
+            let id = PhoneRequestId::new(&format!("r{}", s.codes)).unwrap();
+            Some(Ok((id, seen(s.far))))
+        }))
     }
     fn news(&self, _: PhoneRequestId, _: Option<PhoneNews>) -> BoxFuture<'_, Answer<PhoneNews>> {
         Box::pin(self.until(|s| s.news.pop_front()))

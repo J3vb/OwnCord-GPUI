@@ -28,6 +28,13 @@ impl VideoViews {
         self.view(Key::Preview)
     }
 
+    /// A view of the camera that looks away from the user, to read a code
+    /// with. That camera is on while such a view is visible and nothing else
+    /// uses a camera.
+    pub fn scan(&self) -> VideoView {
+        self.view(Key::Scan)
+    }
+
     /// The engine's end of these views, for a test that plays the engine.
     #[cfg(any(test, feature = "test-support"))]
     pub fn stage(&self) -> VideoStage {
@@ -118,12 +125,11 @@ impl VideoView {
         match state.views.get(&self.id) {
             Some(view) if view.showing => VideoState::Showing,
             Some(view) if state.refused.contains(&view.key) => VideoState::Refused,
-            Some(View {
-                key: Key::Preview, ..
-            }) => state
-                .preview_problem
-                .map_or(VideoState::Waiting, VideoState::NoCamera),
-            _ => VideoState::Waiting,
+            Some(view) => state
+                .problems
+                .get(&view.key)
+                .map_or(VideoState::Waiting, |p| VideoState::NoCamera(*p)),
+            None => VideoState::Waiting,
         }
     }
 

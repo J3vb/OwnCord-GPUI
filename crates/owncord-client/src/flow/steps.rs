@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use owncord_proto::payloads::{DeviceCodeOpened, DeviceCodeOutcome, ServerInfo};
+use owncord_proto::payloads::{DeviceCodeClaimed, DeviceCodeOpened, DeviceCodeOutcome, ServerInfo};
 use owncord_proto::{SessionId, UserId};
 use owncord_transport::{PendingCert, TransportError};
 use secrecy::SecretString;
@@ -67,6 +67,14 @@ pub trait SignInSteps: Send + Sync + 'static {
         _target: &'a Target,
         _secret: SecretString,
     ) -> StepFuture<'a, Result<DeviceCodeOutcome, FlowError>> {
+        Box::pin(std::future::ready(Err(no_route())))
+    }
+    /// Joins the request behind a code a signed-in PC shows.
+    fn claim_device_code<'a>(
+        &'a self,
+        _target: &'a Target,
+        _code: SecretString,
+    ) -> StepFuture<'a, Result<DeviceCodeClaimed, FlowError>> {
         Box::pin(std::future::ready(Err(no_route())))
     }
     /// See [`SignInFlow::kept_session`].
@@ -230,6 +238,14 @@ impl SignInSteps for SignInFlow {
         secret: SecretString,
     ) -> StepFuture<'a, Result<DeviceCodeOutcome, FlowError>> {
         Box::pin(async move { Ok(target.transport.poll_device_code(secret).await?) })
+    }
+
+    fn claim_device_code<'a>(
+        &'a self,
+        target: &'a Target,
+        code: SecretString,
+    ) -> StepFuture<'a, Result<DeviceCodeClaimed, FlowError>> {
+        Box::pin(async move { Ok(target.transport.claim_device_code(code).await?) })
     }
 
     fn kept_session<'a>(

@@ -44,6 +44,8 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 [third_party]
 # QR codes (two-factor setup): drawn by owncord-ui only.
 "qrcode" = ["owncord-ui"]
+# Reading one from the camera (D-718).
+"rqrr" = ["owncord-ui"]
 # GPUI: app crates only; the gpui-kit family only in owncord-ui (D-01, D-02).
 "gpui*" = ["owncord-bridge", "owncord-viewmodel", "owncord-ui", "owncord-services", "feat-*", "owncord-app"]
 "gpui-kit" = ["owncord-ui"]

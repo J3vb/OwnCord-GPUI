@@ -369,7 +369,7 @@ impl Surface {
     /// The map, while it is of use.
     pub(crate) fn zoom_map(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let z = self.zooming.as_ref().filter(|z| z.map && z.zoom.is_in())?;
-        let (image, shape) = self.image.clone().zip(self.shape)?;
+        let (image, shape) = self.picture.image().cloned().zip(self.shape)?;
         let at = map_size(z.bounds.get().size, shape)?;
         let t = *Theme::of(cx);
         let (from, by) = z.zoom.part(z.bounds.get(), shape);

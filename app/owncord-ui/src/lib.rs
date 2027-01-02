@@ -31,6 +31,7 @@ pub mod errors;
 pub mod finger;
 pub mod fonts;
 pub mod forum_tag;
+pub mod held_picture;
 pub mod import_card;
 mod kept_text;
 pub mod kit;

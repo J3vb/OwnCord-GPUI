@@ -5,6 +5,8 @@
 //! the parts in line: the capture, its publication, what the screen shows
 //! and what the client is told. Nothing else starts or stops them.
 
+mod scan;
+
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -15,6 +17,7 @@ use owncord_voice_api::{
 };
 use tokio::time::Instant;
 
+use self::scan::Scan;
 use super::super::video::Own;
 use super::super::video_format::FormatPick;
 use super::publish_video::{CallVideo, budget, budgeted};
@@ -53,6 +56,7 @@ pub(super) struct LocalCamera {
     /// A capture ended since the preview was started: its last picture must
     /// not stand for the next camera, or for one that stopped.
     stale_preview: bool,
+    scan: Scan,
 }
 
 /// How `capture` does. One that still opens when it is `due` hangs.
@@ -81,6 +85,7 @@ impl LocalCamera {
             own: None,
             preview: None,
             stale_preview: false,
+            scan: Scan::default(),
         }
     }
 
@@ -93,10 +98,15 @@ impl LocalCamera {
             }
         }
         let next_due = self.next.as_ref().map(|(_, due)| *due);
-        let due = self.due.into_iter().chain(next_due).min();
+        let (scan, scan_due) = match &mut self.scan.capture {
+            Some((capture, due)) => (Some(capture), Some(*due)),
+            None => (None, None),
+        };
+        let due = [self.due, next_due, scan_due].into_iter().flatten().min();
         tokio::select! {
             () = change(self.capture.as_mut()) => {}
             () = change(self.next.as_mut().map(|(next, _)| next)) => {}
+            () = change(scan) => {}
             () = sleep_until(due) => {}
         }
     }
@@ -105,6 +115,7 @@ impl LocalCamera {
         CaptureRequest {
             device: self.device.clone(),
             quality: self.settings.camera,
+            away: false,
         }
     }
 
@@ -155,7 +166,7 @@ impl LocalCamera {
         }
         if self.capture.is_none() {
             self.due = Some(Instant::now() + OPEN_LIMIT);
-            self.capture = Some(self.start());
+            self.capture = Some(self.start(self.request()));
         }
         self.capture.as_ref().map(Capture::state)
     }
@@ -189,7 +200,7 @@ impl LocalCamera {
         }
         let Some((next, due)) = self.next.take() else {
             let due = Instant::now() + OPEN_LIMIT;
-            self.next = Some((self.start(), due));
+            self.next = Some((self.start(self.request()), due));
             return;
         };
         match state_of(&next, Some(due)) {
@@ -221,10 +232,10 @@ impl LocalCamera {
         out.push(VoiceOutputKind::Error(error));
     }
 
-    /// Opens the chosen camera.
-    fn start(&mut self) -> Capture {
+    /// Opens a camera.
+    fn start(&mut self, request: CaptureRequest) -> Capture {
         let last = std::mem::take(&mut self.last);
-        Capture::start(self.cameras.clone(), self.request(), last)
+        Capture::start(self.cameras.clone(), request, last)
     }
 
     fn take_over(&mut self, (next, due): (Capture, Instant)) {
@@ -257,6 +268,7 @@ impl LocalCamera {
     /// Ends the captures and waits for their threads, a while.
     pub(super) async fn close(&mut self) {
         self.end();
+        self.end_scan();
         let last = std::mem::take(&mut self.last);
         let closed = tokio::task::spawn_blocking(move || closed(&last));
         if !matches!(closed.await, Ok(true)) {
@@ -381,7 +393,12 @@ impl EngineTask {
         }
         let on = |call: &Option<Call>| call.as_ref().is_some_and(|c| c.camera.on);
         let in_call = on(&self.call);
-        let capture = self.camera.run(in_call || preview, in_call, &mut out);
+        let in_use = in_call || preview;
+        if in_use {
+            // Its camera closes before another one opens.
+            self.camera.end_scan();
+        }
+        let capture = self.camera.run(in_use, in_call, &mut out);
         let mut problem = None;
         if let Some(CaptureState::Ended(why)) = capture {
             problem = Some(why);
@@ -393,6 +410,7 @@ impl EngineTask {
 
         self.publish_camera(capture, now);
         self.show_camera(on(&self.call), preview);
+        self.scan_camera(in_use);
 
         if let Some(call) = self.call.as_mut() {
             let state = match (call.camera.on, call.own_video(Own::Camera)) {

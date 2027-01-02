@@ -4,6 +4,7 @@
 //! `Client/src/features/device-sign-in/signInCodePanel.ts`). Whatever ends
 //! it brings the form back, with the reason.
 
+pub(crate) mod scanned;
 mod view;
 
 use std::time::Instant;
@@ -24,7 +25,7 @@ pub const MAX_CODES: u8 = 5;
 
 /// What the panel shows.
 enum Shows {
-    /// A code is on its way.
+    /// A code is on its way, or the answer to a scanned one.
     Nothing,
     Code {
         qr: QrCode,
@@ -32,6 +33,13 @@ enum Shows {
         until: Instant,
     },
     Number(PhoneNumber),
+    /// A scanned code is for this account; the number waits for the answer.
+    Confirm {
+        number: PhoneNumber,
+        host: String,
+    },
+    /// The sign-in with a scanned code ended, and why.
+    Stopped(Vec<SharedString>),
 }
 
 /// The panel in place of the form.
@@ -39,6 +47,8 @@ pub struct QrSignIn {
     screen: WeakEntity<ConnectView>,
     /// The server the codes are for, whatever the form says meanwhile.
     address: SharedString,
+    /// This device scanned a code, and shows none.
+    scanned: bool,
     shows: Shows,
     /// The codes shown so far.
     codes: u8,
@@ -58,6 +68,7 @@ impl QrSignIn {
         Self {
             screen,
             address,
+            scanned: false,
             shows: Shows::Nothing,
             codes: 0,
             focus: cx.focus_handle(),
@@ -75,6 +86,14 @@ impl QrSignIn {
     pub fn number(&self) -> Option<&str> {
         match &self.shows {
             Shows::Number(shown) => Some(&shown.number),
+            _ => None,
+        }
+    }
+
+    /// Why a scanned sign-in ended, if it did (tests).
+    pub fn stopped(&self) -> Option<&[SharedString]> {
+        match &self.shows {
+            Shows::Stopped(why) => Some(why),
             _ => None,
         }
     }
@@ -139,6 +158,9 @@ impl ConnectView {
         cx: &mut Context<Self>,
     ) {
         let panel = self.qr_panel(window, cx);
+        if panel.read(cx).scanned {
+            return self.scanned_step(&panel, step, cx);
+        }
         let shows = match step {
             PhoneStep::Code { text, host, lasts } => {
                 let Some(qr) = QrCode::new(text.as_str()) else {
@@ -149,6 +171,8 @@ impl ConnectView {
                 Shows::Code { qr, host, until }
             }
             PhoneStep::Number(number) => Shows::Number(number),
+            // The answer to a scanned code, and none was scanned here.
+            PhoneStep::Confirm { .. } => return self.end_phone(Key::ErrorServer, cx),
             PhoneStep::Over => {
                 if let Some(why) = panel.read(cx).end() {
                     return self.end_phone(why, cx);
@@ -176,7 +200,7 @@ impl ConnectView {
 
     /// After a step: the panel goes once no step of its sign-in runs.
     pub(crate) fn close_qr(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.flow.is_busy() || self.qr.take().is_none() {
+        if self.flow.is_busy() || self.scanned_stays(cx) || self.qr.take().is_none() {
             return;
         }
         if self.shown && self.flow.stage() == &Stage::Form {

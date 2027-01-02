@@ -9,9 +9,10 @@ use std::rc::Rc;
 use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
+use feat_connect::BackendStep;
 use gpui::{AppContext as _, TestAppContext};
 use owncord_bridge::{RuntimeSlot, Tokio};
-use owncord_client::test_support::FakeSignIn;
+use owncord_client::test_support::{DeviceCodeClaimed, FakeSignIn};
 use owncord_client::types::{ServerRetention, SessionId, Unreached};
 use owncord_client::{Client, ClientTimings};
 use owncord_testserver::pending_cert;

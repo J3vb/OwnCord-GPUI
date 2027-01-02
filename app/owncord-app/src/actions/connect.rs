@@ -4,6 +4,7 @@
 //! a log out clears are the client's; this adds the screen's part: tasks,
 //! notices, toasts, server icons and the import.
 
+mod certificate;
 mod discover;
 mod faces;
 mod import;
@@ -14,11 +15,11 @@ mod notice;
 
 use std::future::Future;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use feat_connect::{
-    BackendStep, CertPrompt, ConnectBackend, Discovery, ImportDone, ImportServer, LaunchTask,
-    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInRequest, StepFailure,
+    CertPrompt, ConnectBackend, Discovery, ImportDone, ImportServer, LaunchTask, RecoverForm,
+    RegisterForm, Registrations, SavedFileNotice, ScannedCode, SignInRequest, StepFailure,
     StepTask,
 };
 use gpui::{App, Entity, SharedString, WeakEntity};
@@ -29,7 +30,9 @@ use owncord_client::import::ImportTarget;
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_icons::ServerIcons;
 use owncord_client::server_list::PublicServers;
-use owncord_client::types::{FailureKind, PendingCert, SecretString, SessionId, UserId};
+use owncord_client::types::{
+    FailureKind, PendingCert, SecretString, SessionId, UserId, VideoViews,
+};
 use owncord_client::{
     AppPaths, ClientHandle, Persistence, ProfileError, ProfileStore, Registration, SavedServer,
     ServerHealth,
@@ -37,8 +40,9 @@ use owncord_client::{
 use owncord_ui::ServerPictures;
 use owncord_viewmodel::ServerList;
 
+use crate::actions::call::SCANS_CODES;
 use crate::actions::connect::import::Import;
-use crate::actions::connect::steps::{backend_step, cert_prompt};
+use crate::actions::connect::steps::backend_step;
 
 use notice::{notice, show_notes};
 
@@ -324,17 +328,7 @@ impl ConnectBackend for ClientConnect {
     }
 
     fn certificate(&self, address: &str, cx: &mut App) -> gpui::Task<Option<CertPrompt>> {
-        if self.blocked() {
-            return gpui::Task::ready(None);
-        }
-        let task = spawn_tokio(cx, self.sign_ins.certificate_of(address.to_owned()));
-        let offered = Arc::clone(&self.offered);
-        cx.spawn(async move |_| {
-            let pending = task.await.ok().flatten()?;
-            let prompt = cert_prompt(&pending);
-            *offered.lock().unwrap_or_else(PoisonError::into_inner) = Some(pending);
-            Some(prompt)
-        })
+        self.offer_certificate(address, cx)
     }
 
     fn vouch(&self, invite: &InviteInput) {
@@ -342,17 +336,7 @@ impl ConnectBackend for ClientConnect {
     }
 
     fn trust_offered(&self, shown: &CertPrompt, cx: &mut App) -> StepTask {
-        // Only the certificate the user saw is pinned.
-        let mut offered = self.offered.lock().unwrap_or_else(PoisonError::into_inner);
-        let pending = offered.take();
-        drop(offered);
-        let Some(pending) = pending.filter(|p| cert_prompt(p) == *shown) else {
-            return gpui::Task::ready(Err(FailureKind::Certificate.into()));
-        };
-        let trust = self.sign_ins.trust(pending);
-        ask(cx, FailureKind::Certificate.into(), async move {
-            trust.await.map(|()| BackendStep::Trusted)
-        })
+        self.trust_shown(shown, cx)
     }
 
     fn phone_code(&self, address: &str, cx: &mut App) -> StepTask {
@@ -360,6 +344,17 @@ impl ConnectBackend for ClientConnect {
             return refused();
         }
         self.spawn(cx, self.sign_ins.phone_code(address.to_owned()))
+    }
+
+    fn scanner(&self) -> Option<VideoViews> {
+        SCANS_CODES.then(|| self.client.video())
+    }
+
+    fn scanned_code(&self, code: ScannedCode, cx: &mut App) -> StepTask {
+        if self.blocked() {
+            return refused();
+        }
+        self.spawn(cx, self.sign_ins.scanned_code(code))
     }
 
     fn wait_for_phone(&self, cx: &mut App) -> StepTask {

@@ -1,11 +1,13 @@
-//! Signing in with a QR code, both ways, with a phone made of plain requests.
+//! Signing in with a QR code, both ways, with a phone made of plain requests
+//! and with this client on both sides.
 //! The server at the pinned commit cannot do it: there both ways are refused.
 //! The nightly run against OwnCord's `dev` goes all the way.
 
 use std::sync::Arc;
 
 use owncord_client::device_codes::QrText;
-use owncord_client::device_codes::add_phone::{AddPhoneError, PhoneNews};
+use owncord_client::device_codes::add_phone::{AddPhoneError, PhoneNews, ScanError};
+use owncord_client::device_codes::scan::{self, Scanned};
 use owncord_client::device_codes::sign_in::PhoneStep;
 use owncord_client::flow::{SignIns, Step};
 use owncord_client::types::FailureKind;
@@ -26,6 +28,12 @@ fn scanned(text: &QrText) -> Value {
     let (_, query) = text.as_str().split_once('?').unwrap();
     let code = query.split('&').find_map(|part| part.strip_prefix("c="));
     json!({ "code": code.unwrap() })
+}
+
+/// The sign-in of a device that knows no server yet.
+fn signed_out(device: &Device, profiles: &Arc<ProfileStore>) -> SignIns {
+    let flow = SignInFlow::new(Arc::new(PinStore::new(None)), None, AddrPolicy::default());
+    SignIns::with_steps(device.h(), Arc::new(flow), Arc::clone(profiles))
 }
 
 /// A new phone scans the code of a signed-in PC, and is signed in once the
@@ -87,9 +95,8 @@ async fn a_phone_signs_a_pc_in() {
     let phone = password_sign_in(&t, "alice").await;
 
     let pc = Device::new("pc");
-    let flow = SignInFlow::new(Arc::new(PinStore::new(None)), None, AddrPolicy::default());
     let profiles = Arc::new(ProfileStore::new(None));
-    let sign_ins = SignIns::with_steps(pc.h(), Arc::new(flow), Arc::clone(&profiles));
+    let sign_ins = signed_out(&pc, &profiles);
     let address = format!("https://127.0.0.1:{}", server.port);
     let Ok(Step::Certificate(cert)) = sign_ins.phone_code(address).await else {
         panic!("the certificate is new");
@@ -117,4 +124,68 @@ async fn a_phone_signs_a_pc_in() {
     };
     assert_eq!(profiles.list()[0].username, "alice");
     pc.shutdown().await;
+}
+
+/// This client on both sides: it signs in by a code it scanned, and it lets
+/// another device in whose code it scanned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn this_client_scans_both_codes() {
+    let server = Server::start().await;
+    server.seed().await;
+    let t = server.transport(server.port).await;
+    if !t.server_info().await.unwrap().qr_sign_in {
+        return;
+    }
+    let token = password_sign_in(&t, "alice").await;
+    let account = Account::new(RestCalls::new(t.clone(), token), Arc::new(NoHooks));
+    let phones = account.phones().unwrap();
+
+    let shown = phones.open(PASSWORD.into()).await.unwrap();
+    let Scanned::SignsIn(code) = scan::read(shown.text.as_str()) else {
+        panic!("not a code that signs in");
+    };
+    let new = Device::new("new");
+    let profiles = Arc::new(ProfileStore::new(None));
+    let sign_ins = signed_out(&new, &profiles);
+    let Ok(Step::Certificate(cert)) = sign_ins.scanned_code(code.clone()).await else {
+        panic!("the certificate is new");
+    };
+    let step = (sign_ins.trust_certificate(cert.fingerprint().to_owned())).await;
+    let Ok(Step::Phone(PhoneStep::Confirm { number, .. })) = step else {
+        panic!("no question whose account it is");
+    };
+    assert_eq!(number.username, "alice");
+    phones.approve(shown.id, number.number).await.unwrap();
+    let Ok(Step::Connected(..)) = sign_ins.wait_for_phone().await else {
+        panic!("not signed in");
+    };
+    assert_eq!(profiles.list()[0].username, "alice");
+    let again = sign_ins.scanned_code(code).await;
+    assert!(matches!(again, Ok(Step::Phone(PhoneStep::Over))));
+    new.shutdown().await;
+
+    let other = Device::new("other");
+    let sign_ins = signed_out(&other, &Arc::new(ProfileStore::new(None)));
+    let address = format!("https://127.0.0.1:{}", server.port);
+    let Ok(Step::Certificate(cert)) = sign_ins.phone_code(address).await else {
+        panic!("the certificate is new");
+    };
+    let step = (sign_ins.trust_certificate(cert.fingerprint().to_owned())).await;
+    let Ok(Step::Phone(PhoneStep::Code { text, .. })) = step else {
+        panic!("no code to scan");
+    };
+    let Scanned::LetsIn(code) = scan::read(text.as_str()) else {
+        panic!("not a code that lets a device in");
+    };
+    let (id, _) = phones.scan(code.clone()).await.unwrap();
+    assert_eq!(phones.scan(code).await.unwrap_err(), ScanError::Over);
+    let Ok(Step::Phone(PhoneStep::Number(shown))) = sign_ins.wait_for_phone().await else {
+        panic!("no number to type");
+    };
+    phones.approve(id, shown.number).await.unwrap();
+    let Ok(Step::Connected(..)) = sign_ins.wait_for_phone().await else {
+        panic!("not signed in");
+    };
+    other.shutdown().await;
 }

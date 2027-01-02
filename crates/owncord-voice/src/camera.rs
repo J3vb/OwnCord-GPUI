@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use livekit::webrtc::prelude::I420Buffer;
 pub use owncord_platform::camera::{CameraError, CameraFrame, CameraRequest, Chroma};
-use owncord_voice_api::{CameraProblem, CameraQuality, DeviceId, DeviceInfo, PictureSize};
+use owncord_voice_api::{CameraProblem, CameraQuality, DeviceId, DeviceInfo, Facing, PictureSize};
 use tokio::sync::watch;
 
 pub use self::system::SystemCameras;
@@ -103,6 +103,8 @@ pub(crate) fn shape(quality: CameraQuality) -> (PictureSize, u32) {
 pub(crate) struct CaptureRequest {
     pub(crate) device: Option<DeviceId>,
     pub(crate) quality: CameraQuality,
+    /// The one that looks away from the user instead, where there is one.
+    pub(crate) away: bool,
 }
 
 /// How a capture does.
@@ -275,6 +277,16 @@ impl Job {
         Ok(true)
     }
 
+    /// The camera to open.
+    fn device(&self) -> Option<DeviceId> {
+        let away = self.request.away.then(|| {
+            let listed = self.cameras.list();
+            listed.into_iter().find(|c| c.facing == Some(Facing::Back))
+        });
+        let away = away.flatten().map(|c| c.id);
+        away.or_else(|| self.request.device.clone())
+    }
+
     /// Captures until it is stopped, or the state it ends in by itself.
     fn capture(&self) -> Result<(), CaptureState> {
         let ended = |error: CameraError| {
@@ -286,7 +298,7 @@ impl Job {
         }
         let (largest, fps) = shape(self.request.quality);
         let request = CameraRequest {
-            device: self.request.device.as_ref().map(|d| d.0.to_string()),
+            device: self.device().map(|d| d.0.to_string()),
             width: largest.width,
             height: largest.height,
             fps,

@@ -16,6 +16,7 @@ pub mod fake_phones;
 mod fake_standing;
 pub mod fake_updates;
 mod fake_uploads;
+pub mod phone_page;
 pub mod shares;
 
 pub use fake_account::FakeAccount;
@@ -46,7 +47,7 @@ use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{
-    DeviceId, DeviceInfo, DeviceKind, MicLevel, SessionId, UserId, UserStatus,
+    DeviceId, DeviceInfo, DeviceKind, MicLevel, SessionId, UserId, UserStatus, VideoViews,
 };
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
@@ -111,6 +112,8 @@ pub struct Fake {
     pub keys: std::cell::OnceCell<Rc<FakeKeys>>,
     /// The camera; each preview holds a clone.
     pub camera: Rc<()>,
+    /// What the camera sees, on a device that scans codes.
+    pub sees: RefCell<Option<VideoViews>>,
     /// The graphics cards of the PC, and what is wrong with the picked one.
     pub cards: RefCell<(Vec<GraphicsCard>, Option<CardProblem>)>,
 }
@@ -155,6 +158,9 @@ impl Actions {
 impl SettingsActions for Actions {
     fn store(&self) -> Arc<SettingsStore> {
         Arc::clone(&self.0.store)
+    }
+    fn scanner(&self) -> Option<VideoViews> {
+        self.0.sees.borrow().clone()
     }
     fn audio_devices(&self, _: &mut App) -> Task<Vec<DeviceInfo>> {
         Task::ready(self.0.devices.borrow().clone())
@@ -398,6 +404,7 @@ pub fn device(id: &str, name: &str, kind: DeviceKind) -> DeviceInfo {
 /// two-factor or a recovery kit.
 pub fn fake() -> Fake {
     Fake {
+        sees: RefCell::default(),
         store: Arc::new(SettingsStore::new()),
         log_outs: RefCell::default(),
         statuses: RefCell::default(),
