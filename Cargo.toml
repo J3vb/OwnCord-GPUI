@@ -101,7 +101,7 @@ livekit = { version = "=0.13.0", default-features = false, features = ["native"]
 # The SDK's process-global signalling hook (G-012), the exact version
 # livekit =0.13.0 resolves, so both see the same registration. Its own
 # clients stay off (deny.toml).
-livekit-net = { version = "=0.2.0", default-features = false }
+livekit-net = { version = "=0.2.1", default-features = false }
 # Audio devices (section 9.5, D-57), only in owncord-voice: WASAPI on
 # Windows; on Linux the pure-Rust PulseAudio protocol host with ALSA as the
 # fallback (needs libasound2-dev to build). The current client's line.
@@ -113,7 +113,7 @@ nnnoiseless = { version = "0.5.2", default-features = false }
 rtrb = "0.3.6"
 # Audio clips in messages (D-156): pure Rust decoders, owncord-client only.
 symphonia = { version = "=0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis", "wav", "pcm", "mkv", "aac"] }
-opus-pure = "=0.2.6"
+opus-pure = "=0.2.7"
 # The pictures of a video in a message, one decoder per format (D-700).
 rusty_h264-decoder = "=1.0.0"
 rusty_h264-common = { version = "=1.0.0", default-features = false, features = ["std"] }
@@ -167,7 +167,7 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2
 rusty-leveldb = "4.0.2"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 # OS keychain (D-16): keyring-core with one store crate per OS.
-keyring-core = "=1.1.0"
+keyring-core = "=1.1.1"
 # Where a panic came from (owncord-platform only).
 backtrace = "0.3.77"
 # O_NOFOLLOW for owner-only permissions on Unix (owncord-platform only).
