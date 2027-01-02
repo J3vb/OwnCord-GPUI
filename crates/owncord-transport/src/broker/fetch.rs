@@ -15,13 +15,46 @@ use super::cache::{Cached, Reservation};
 use super::clients::{CLIENT_IDLE, ClientKey};
 use super::destination::{NoResolver, VettedResolver, vet_addrs, vet_url};
 use super::page::{is_json, sniff_image};
-use super::{Broker, Failure, IMAGE_TYPES, MAX_REDIRECTS, USER_AGENT, lock};
+use super::server_list::LIST_USER_AGENT;
+use super::{Broker, Failure, IMAGE_TYPES, Limits, MAX_REDIRECTS, USER_AGENT, lock};
 use crate::web_pki::web_pki_config;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Want {
     Page,
     Image,
+    List,
+}
+
+impl Want {
+    fn accept(self) -> &'static str {
+        match self {
+            Self::Page => "text/html, application/json;q=0.9",
+            Self::Image => "image/*",
+            Self::List => "application/json, text/plain",
+        }
+    }
+
+    fn user_agent(self) -> &'static str {
+        match self {
+            Self::Page | Self::Image => USER_AGENT,
+            Self::List => LIST_USER_AGENT,
+        }
+    }
+
+    /// The most bytes a body of `content_type` may have, and whether a longer
+    /// one is cut there instead of refused.
+    fn cap(self, limits: &Limits, content_type: &str) -> Result<(usize, bool), Failure> {
+        match self {
+            Self::Page if content_type == "text/html" => Ok((limits.html_bytes, true)),
+            Self::Page if is_json(content_type) => Ok((limits.json_bytes, false)),
+            Self::Image if IMAGE_TYPES.contains(&content_type) => Ok((limits.image_bytes, false)),
+            Self::List if is_json(content_type) || content_type == "text/plain" => {
+                Ok((limits.list_bytes, false))
+            }
+            _ => Err(Failure::WrongType),
+        }
+    }
 }
 
 pub(super) struct Fetched {
@@ -53,6 +86,7 @@ impl Broker {
         let deadline = match want {
             Want::Page => self.limits.page_deadline,
             Want::Image => self.limits.image_deadline,
+            Want::List => self.limits.list_deadline,
         };
         let own_gate = self
             .current(partition, generation)
@@ -101,7 +135,6 @@ impl Broker {
             .no_zstd()
             .no_hickory_dns()
             .referer(false)
-            .user_agent(USER_AGENT)
             .pool_idle_timeout(CLIENT_IDLE)
             .https_only(!self.policy.allow_http);
         let builder = match url.host() {
@@ -154,7 +187,7 @@ impl Broker {
         Ok(client)
     }
 
-    async fn follow(
+    pub(super) async fn follow(
         &self,
         partition: &str,
         generation: u64,
@@ -169,13 +202,10 @@ impl Broker {
         loop {
             let addrs = vet_addrs(&self.policy, &url).await?;
             let client = self.client_for(partition, generation, &url, addrs)?;
-            let accept = match want {
-                Want::Page => "text/html, application/json;q=0.9",
-                Want::Image => "image/*",
-            };
             let mut resp = client
                 .get(url.clone())
-                .header(reqwest::header::ACCEPT, accept)
+                .header(reqwest::header::ACCEPT, want.accept())
+                .header(reqwest::header::USER_AGENT, want.user_agent())
                 .timeout(deadline.saturating_sub(started.elapsed()))
                 .send()
                 .await
@@ -216,14 +246,7 @@ impl Broker {
                         .to_ascii_lowercase()
                 })
                 .unwrap_or_default();
-            let (cap, truncate) = match want {
-                Want::Page if content_type == "text/html" => (self.limits.html_bytes, true),
-                Want::Page if is_json(&content_type) => (self.limits.json_bytes, false),
-                Want::Image if IMAGE_TYPES.contains(&content_type.as_str()) => {
-                    (self.limits.image_bytes, false)
-                }
-                _ => return Err(Failure::WrongType),
-            };
+            let (cap, truncate) = want.cap(&self.limits, &content_type)?;
             // A declared length is a hint, not a limit (the read below is),
             // but a body that announces itself too large is refused unread.
             if !truncate

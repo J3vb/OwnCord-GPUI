@@ -1,8 +1,8 @@
-//! The Import button of the import card (UI-34): the current client's data is
-//! read in full now, off the UI thread.
+//! The import card (UI-34) and its Import button: the current client's data is
+//! read in full then, off the UI thread.
 
-use gpui::{Context, Window};
-use owncord_ui::import_card::{ImportCard, ImportDone, ImportRowState};
+use gpui::{AnyElement, App, Context, Window};
+use owncord_ui::import_card::{self, ImportCard, ImportDone, ImportRowState};
 
 use super::ConnectView;
 
@@ -54,5 +54,46 @@ impl ConnectView {
         }
         self.import_card = ImportCard::Done(done);
         cx.notify();
+    }
+
+    /// The offer to import from the current client, or what came of it.
+    pub(super) fn import_part(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let me = cx.entity().downgrade();
+        match &self.import_card {
+            ImportCard::Hidden => None,
+            ImportCard::Offer => {
+                let (later, now) = (me.clone(), me.clone());
+                Some(import_card::offer(
+                    &self.import_offer,
+                    self.is_busy() || self.importing,
+                    move |_, cx| {
+                        later.update(cx, |v, cx| v.decline_import(cx)).ok();
+                    },
+                    move |window, cx| {
+                        now.update(cx, |v, cx| v.import_now(window, cx)).ok();
+                    },
+                    cx,
+                ))
+            }
+            ImportCard::Done(done) => {
+                let close = me.clone();
+                let close = move |_: &mut Window, cx: &mut App| {
+                    close.update(cx, |v, cx| v.close_import(cx)).ok();
+                };
+                Some(import_card::done(done, close, cx))
+            }
+        }
+    }
+
+    /// The link that brings the offer back.
+    pub(super) fn import_link(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let hidden = self.import_card == ImportCard::Hidden && !self.import_offer.is_empty();
+        (hidden && !self.is_busy()).then(|| {
+            let me = cx.entity().downgrade();
+            let open = move |_: &mut Window, cx: &mut App| {
+                me.update(cx, |v, cx| v.open_import(cx)).ok();
+            };
+            import_card::link(open, cx)
+        })
     }
 }

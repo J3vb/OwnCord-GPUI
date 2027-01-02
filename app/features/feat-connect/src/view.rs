@@ -25,7 +25,7 @@ use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
 use owncord_ui::dialog::field_label;
 use owncord_ui::fonts::mono_font;
-use owncord_ui::import_card::{self, ImportCard};
+use owncord_ui::import_card::ImportCard;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
@@ -33,7 +33,9 @@ use owncord_ui::{
     OverlayHost, Reveal, Text, TextField, Theme, Toast, ToastKind, UserText, ask_remove_server,
     streamer,
 };
-use owncord_viewmodel::{ChannelTree, ComeBack, DraftKey, OnConnect, Route, RouteKind, ViewModels};
+use owncord_viewmodel::{
+    ChannelTree, ComeBack, DraftKey, OnConnect, Route, RouteKind, ServerList, ViewModels,
+};
 
 use crate::backend::NoteToast;
 use crate::backend::{
@@ -47,11 +49,13 @@ use crate::register::RegisterDialog;
 use crate::servers::ServerDialog;
 use certificate_question::CertificateQuestion;
 use connected::{Greeting, take_in};
+use discover::Browse;
 use narrow::Room;
 
 mod certificate_question;
 mod code_step;
 mod connected;
+mod discover;
 mod local_server;
 mod login_choices;
 mod narrow;
@@ -110,6 +114,8 @@ pub struct ConnectView {
     servers: Vec<SavedServer>,
     /// The row of a list without a saved server.
     local: SavedServer,
+    /// The Discover tab beside them.
+    browse: Browse,
     selected: Option<String>,
     /// Whether the list folded over the form of a narrow window is open.
     list_open: bool,
@@ -210,6 +216,7 @@ impl ConnectView {
                 if again {
                     this.shown_again(window, cx);
                 }
+                this.follow_discovery_setting(cx);
             }),
         );
         let shown = navigator.read(cx).main().kind() == RouteKind::Connect;
@@ -220,13 +227,10 @@ impl ConnectView {
         }));
         cx.defer_in(window, Self::follow_route);
         let servers = backend.saved_servers();
+        let browse = Browse::new(&mut subs, window, cx);
         let notices = backend.saved_file_notices();
         let list = models.read(cx).servers.clone();
-        subs.push(cx.observe(&list, |this, _, cx| {
-            this.show_opening(cx);
-            this.follow_greeted(cx);
-            cx.notify();
-        }));
+        subs.push(cx.observe(&list, Self::servers_changed));
         subs.push(cx.on_release(|this: &mut Self, cx| {
             // Nobody answers a code or a prompt now.
             (this.backend.letting_go())(cx);
@@ -248,6 +252,7 @@ impl ConnectView {
             looked_up: String::new(),
             servers,
             local: local_server::local_server(),
+            browse,
             selected: None,
             list_open: false,
             boxes: KeepChoice {
@@ -275,6 +280,13 @@ impl ConnectView {
             _import_read: Self::read_import_offer(cx),
             _subscriptions: subs,
         }
+    }
+
+    /// Something changed about the servers that are open.
+    fn servers_changed(&mut self, _: Entity<ServerList>, cx: &mut Context<Self>) {
+        self.show_opening(cx);
+        self.follow_greeted(cx);
+        cx.notify();
     }
 
     /// Asks the saved servers how they are, now and then on the schedule,
@@ -374,6 +386,7 @@ impl ConnectView {
     fn shown_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.way_back_kept.set(false);
         self.list_open = false;
+        self.browse.close();
         self.servers = self.backend.saved_servers();
         if self.import_card == ImportCard::Offer && self.backend.import_answered() {
             self.import_card = ImportCard::Hidden;
@@ -538,6 +551,7 @@ impl ConnectView {
             self.dialog_gone(window, cx);
         }
         self.close_prompts(cx);
+        self.browse.close();
         self.flow.clear_error();
         self.servers = self.backend.saved_servers();
         match wish {
@@ -1391,7 +1405,11 @@ impl ConnectView {
                 let reject: OnChoice = Rc::new(move |window, cx| {
                     no.update(cx, |v, cx| v.reject_certificate(window, cx)).ok();
                 });
-                let card = cx.new(|cx| CertificateCard::new(prompt, accept, reject, window, cx));
+                let list = self.backend.discovery();
+                let listed = list.and_then(|d| d.listed(&prompt.host, &prompt.fingerprint));
+                let card = cx.new(|cx| {
+                    CertificateCard::new(prompt, accept, reject, window, cx).with_listed(listed)
+                });
                 let on_dismiss = Box::new(move |window: &mut Window, cx: &mut App| {
                     me.update(cx, |v, cx| v.reject_certificate(window, cx)).ok();
                 });
@@ -1552,47 +1570,6 @@ impl ConnectView {
         )
         .disabled(self.is_busy())
         .with_menu(auto.into_iter().chain([edit, remove.danger()]).collect())
-    }
-
-    /// The offer to import from the current client, or what came of it.
-    fn import_part(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let me = cx.entity().downgrade();
-        match &self.import_card {
-            ImportCard::Hidden => None,
-            ImportCard::Offer => {
-                let (later, now) = (me.clone(), me.clone());
-                Some(import_card::offer(
-                    &self.import_offer,
-                    self.is_busy() || self.importing,
-                    move |_, cx| {
-                        later.update(cx, |v, cx| v.decline_import(cx)).ok();
-                    },
-                    move |window, cx| {
-                        now.update(cx, |v, cx| v.import_now(window, cx)).ok();
-                    },
-                    cx,
-                ))
-            }
-            ImportCard::Done(done) => {
-                let close = me.clone();
-                let close = move |_: &mut Window, cx: &mut App| {
-                    close.update(cx, |v, cx| v.close_import(cx)).ok();
-                };
-                Some(import_card::done(done, close, cx))
-            }
-        }
-    }
-
-    /// The link that brings the offer back.
-    fn import_link(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let hidden = self.import_card == ImportCard::Hidden && !self.import_offer.is_empty();
-        (hidden && !self.is_busy()).then(|| {
-            let me = cx.entity().downgrade();
-            let open = move |_: &mut Window, cx: &mut App| {
-                me.update(cx, |v, cx| v.open_import(cx)).ok();
-            };
-            import_card::link(open, cx)
-        })
     }
 
     fn add_button(&self, cx: &Context<Self>) -> Button {
@@ -2145,6 +2122,7 @@ impl Render for ConnectView {
         let content = match self.stage() {
             Stage::Totp | Stage::Verifying => self.totp_form(cx),
             _ if let Some(qr) = &self.qr => qr.clone().into_any_element(),
+            _ if self.browsing() => self.listed_details(room, cx),
             _ => self.sign_in_form(room, cx),
         };
         let page = if let Some(greeting) = self.greeting.as_ref().filter(|g| g.up) {

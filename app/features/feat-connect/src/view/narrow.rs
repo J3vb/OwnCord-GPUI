@@ -13,6 +13,7 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, OcLogo, Text, Theme, UserText, pressable, sign_in, streamer};
 
 use super::ConnectView;
+use super::discover::under_tabs;
 
 /// Under this width, that of a small window at 200 %, only what signs in
 /// stays.
@@ -79,7 +80,8 @@ impl ConnectView {
         let part = |id: &'static str, el: gpui::Div| self.reveal.part(id, el, cx);
         let back =
             (self.way_back_button(cx)).map(|b| part("back", b.px(px(0.)).pt(px(0.)).mb(px(12.))));
-        let import = self.import_part(cx).map(|card| {
+        let browsing = self.browsing();
+        let import = (self.import_part(cx).filter(|_| !browsing)).map(|card| {
             // The card brings an edge of its own.
             part("import", div().mt(px(8.)).mx(px(-8.)).child(card))
         });
@@ -147,7 +149,16 @@ impl ConnectView {
             .border_1()
             .border_color(c.border)
             .bg(c.bg_secondary)
-            .overflow_hidden();
+            .overflow_hidden()
+            .children(self.server_tabs(cx).map(|tabs| {
+                let head = under_tabs(div().px(px(12.)), cx);
+                self.reveal.part("tabs", head, cx).child(tabs)
+            }));
+        if self.browsing() {
+            let bar = self.reveal.part("discover-bar", self.filter_bar(cx), cx);
+            let foot = self.reveal.part("discover-foot", self.listed_foot(cx), cx);
+            return frame.child(bar).child(self.card_column(cx)).child(foot);
+        }
         let add = |cx: &Context<Self>| self.add_button(cx).leading_icon(IconName::Plus);
         if self.servers.is_empty() {
             return frame.child(self.local_list(room, cx));

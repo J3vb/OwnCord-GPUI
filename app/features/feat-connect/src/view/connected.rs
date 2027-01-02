@@ -1,5 +1,5 @@
 //! What the screen shows between a finished sign-in and the moment the
-//! server sent its channels and people (UI-260), after J3vb/OwnCord
+//! server sent its channels and people (UI-263), after J3vb/OwnCord
 //! (AGPL-3.0) `Client/src/features/connection/ConnectedOverlay.ts` and
 //! `Client/src/styles/login.css` (`.connected-*`).
 

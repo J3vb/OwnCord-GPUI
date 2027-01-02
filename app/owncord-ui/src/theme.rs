@@ -427,6 +427,22 @@ pub fn folder_color(at: u8) -> Hsla {
         .unwrap_or(FOLDER_COLORS[0]))
 }
 
+/// The tiles of the public server list, which has no pictures (`ICON_COLORS`
+/// in `Client/src/features/connection/serverIcon.ts`).
+const LISTED_COLORS: [u32; 8] = [
+    0x5865f2, 0x57f287, 0xfee75c, 0xeb459e, 0xed4245, 0x3ba55d, 0xfaa61a, 0x5865f2,
+];
+
+/// The tile colour of the listed server `name`, the same one in both clients.
+pub fn listed_color(name: &str) -> Hsla {
+    let hash = name.encode_utf16().fold(0_i32, |hash, unit| {
+        hash.wrapping_mul(31).wrapping_add(i32::from(unit))
+    });
+    let len = u32::try_from(LISTED_COLORS.len()).unwrap_or(1);
+    let i = usize::try_from(hash.unsigned_abs() % len).unwrap_or(0);
+    c(LISTED_COLORS.get(i).copied().unwrap_or(LISTED_COLORS[0]))
+}
+
 /// The avatar colour of `name`: FNV-1a over UTF-16 code units with a final
 /// avalanche, as `pickAvatarColor` does, so both clients agree.
 pub fn avatar_color(name: &str) -> Hsla {
@@ -505,6 +521,16 @@ mod tests {
         ];
         for (name, hex) in samples {
             assert_eq!(avatar_color(name), c(hex), "{name:?}");
+        }
+        // What `listedServerIcon` of its serverIcon.ts gives.
+        let listed = [
+            ("Game Night", 0xFE_E7_5C),
+            ("Studio Corner", 0x58_65_F2),
+            ("Night Shift Coders", 0xED_42_45),
+            ("Boekenclub", 0xFE_E7_5C),
+        ];
+        for (name, hex) in listed {
+            assert_eq!(listed_color(name), c(hex), "{name:?}");
         }
         assert_eq!(avatar_initial("mira"), "M");
         assert_eq!(avatar_initial(""), "?");

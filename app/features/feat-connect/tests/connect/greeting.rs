@@ -1,5 +1,5 @@
 //! "Connected!" between a finished sign-in and the server's own page
-//! (UI-260).
+//! (UI-263).
 
 use owncord_client::types::{
     AttemptId, ConnectionState, DeltaGroup, DeltaKind, Rev, ServerPolicies, TerminalReason,
@@ -246,10 +246,12 @@ fn a_late_sign_in_leaves_the_newer_one_alone(cx: &mut TestAppContext) {
 fn a_user_who_went_elsewhere_stays_there(cx: &mut TestAppContext) {
     let (view, models, mut vcx) = greeted(cx, &Rc::new(Fake::default()));
     let other = SessionId::new(8).unwrap();
-    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
-    navigator.update(&mut vcx, |n, cx| {
-        n.open_server(other);
-        cx.notify();
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_server(other);
+            cx.notify();
+        });
     });
     vcx.run_until_parked();
     let other = Route::Server { session: other };

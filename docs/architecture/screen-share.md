@@ -181,7 +181,7 @@ stands for its number of pixels (D-295): at 1080p an ultrawide 5120x1440 screen
 goes out as 2714x762, and an upright 1080x1920 one as it is. H.264 encoders stop
 at about 4096 pixels wide, so at full size that ultrawide goes out as 3840x1080.
 
-The test modes (D-720) reach libwebrtc's own encoders: whether the track is a
+The test modes (D-721) reach libwebrtc's own encoders: whether the track is a
 screen cast, and what gives way.
 
 ## 6. When something fails

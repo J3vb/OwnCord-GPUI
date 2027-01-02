@@ -32,6 +32,8 @@ use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::{DestinationRegistry, Key, testing};
 use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, ViewModels, fixtures};
 
+#[path = "connect/discover.rs"]
+mod discover;
 #[path = "connect/kept.rs"]
 mod kept;
 
@@ -51,6 +53,7 @@ struct Fake {
     servers: RefCell<Vec<SavedServer>>,
     notices: Vec<SavedFileNotice>,
     health: RefCell<HashMap<String, ServerHealth>>,
+    health_after: RefCell<HashMap<String, Duration>>,
     /// Addresses that never answer the question how they are.
     silent: RefCell<Vec<String>>,
     /// (use_saved, remember, auto_login) of each sign-in.
@@ -73,6 +76,9 @@ struct Fake {
     /// Where remembered sign-ins are kept, and whether a file can be made.
     store: Cell<Option<SecretStore>>,
     no_files: Cell<bool>,
+    list: Option<Rc<discover::List>>,
+    /// The addresses that were asked how they are.
+    health_asked: RefCell<Vec<String>>,
 }
 
 impl Fake {
@@ -263,18 +269,24 @@ impl ConnectBackend for Shared {
     fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
         self.0.notices.clone()
     }
+    fn discovery(&self) -> Option<Rc<dyn feat_connect::Discovery>> {
+        (self.0.list.clone().filter(|l| !l.off.get())).map(|list| list as _)
+    }
     fn check_health(&self, address: &str, cx: &mut App) -> Task<ServerHealth> {
+        self.0.health_asked.borrow_mut().push(address.to_owned());
         if self.0.silent.borrow().iter().any(|a| a == address) {
             return cx.spawn(async |_| std::future::pending().await);
         }
-        Task::ready(
-            self.0
-                .health
-                .borrow()
-                .get(address)
-                .copied()
-                .unwrap_or(ServerHealth::Untrusted),
-        )
+        let health = self.0.health.borrow().get(address).copied();
+        let health = health.unwrap_or(ServerHealth::Untrusted);
+        let Some(wait) = self.0.health_after.borrow().get(address).copied() else {
+            return Task::ready(health);
+        };
+        let timer = cx.background_executor().timer(wait);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            health
+        })
     }
     fn set_auto_login(&self, key: &str, on: bool, _cx: &mut App) -> Task<bool> {
         let mut servers = self.0.servers.borrow_mut();
@@ -347,6 +359,9 @@ impl ConnectBackend for Shared {
         let key = address.trim().to_lowercase();
         if self.0.servers.borrow().iter().any(|s| s.key == key) {
             return Err(ProfileError::Duplicate);
+        }
+        if self.0.list.as_ref().is_some_and(|l| l.full.get()) {
+            return Err(ProfileError::Full);
         }
         self.0.servers.borrow_mut().push(saved(&key, name, ""));
         Ok(key)
