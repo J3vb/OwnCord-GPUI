@@ -52,12 +52,14 @@ mod composer;
 mod connect;
 mod device_sign_in;
 mod diagnostics;
+mod discover;
 mod dms;
 mod forums;
 mod forward;
 mod games;
 mod invites;
 mod keybinds;
+mod languages;
 mod manage;
 mod media;
 mod members;
@@ -86,6 +88,8 @@ mod voice_messages;
 mod watching;
 #[cfg(test)]
 mod wording;
+
+pub use discover::{language_name, region_text, tag_text};
 
 /// UI text: a key and its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]

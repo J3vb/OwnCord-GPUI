@@ -58,6 +58,7 @@ pub mod recorder;
 mod saved_choices;
 mod sealed_secrets;
 pub mod server_icons;
+pub mod server_list;
 pub mod servers;
 pub mod settings;
 pub mod signin;

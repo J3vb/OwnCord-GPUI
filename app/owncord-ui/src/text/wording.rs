@@ -6,10 +6,10 @@
 use std::collections::BTreeSet;
 
 use super::{
-    Key, age, busy, calls, channels, composer, connect, device_sign_in, diagnostics, dms, forums,
-    forward, games, invites, keybinds, manage, media, members, messages, moderation, music, people,
-    polls, profile, report, search, servers, settings, share, shell, songs, sounds, standing,
-    streamer, themes, updates, video, voice, voice_keys_trust, voice_messages, watching,
+    Key, age, busy, calls, channels, composer, connect, device_sign_in, diagnostics, discover, dms,
+    forums, forward, games, invites, keybinds, manage, media, members, messages, moderation, music,
+    people, polls, profile, report, search, servers, settings, share, shell, songs, sounds,
+    standing, streamer, themes, updates, video, voice, voice_keys_trust, voice_messages, watching,
 };
 
 /// Every text, by area. An area that is missing here is unused code to
@@ -23,6 +23,7 @@ const AREAS: &[&[Key]] = &[
     connect::ALL,
     device_sign_in::ALL,
     diagnostics::ALL,
+    discover::ALL,
     dms::ALL,
     forums::ALL,
     forward::ALL,

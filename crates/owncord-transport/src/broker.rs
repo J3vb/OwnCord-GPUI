@@ -33,6 +33,9 @@
 //! at once: [`Broker::open_partition`] opens one, [`Broker::end_partition`]
 //! drops it, and a call for a partition that is not open is refused.
 //!
+//! The public server list comes through here too ([`Broker::server_list`]), by
+//! the same rules but outside every partition: no server is told of it.
+//!
 //! The server's own files are NOT fetched here: they go through the pinned
 //! [`crate::Transport`]. The two paths have opposite trust models, and there
 //! is deliberately no "is this the server?" branch in the broker.
@@ -52,6 +55,7 @@ mod destination;
 mod fetch;
 mod handles;
 mod page;
+mod server_list;
 mod unused;
 
 #[cfg(fuzzing)]
@@ -64,6 +68,7 @@ use fetch::{Got, Want};
 use handles::{Handles, Live, MAX_URL_BYTES, State};
 pub use handles::{ImageHandle, ImageRef};
 use page::reduce_page;
+pub use server_list::{ListedRow, parse_server_list};
 
 // --- Policy constants --------------------------------------------------------
 
@@ -99,6 +104,8 @@ struct Limits {
     json_bytes: usize,
     /// An image larger than this is refused.
     image_bytes: usize,
+    /// A server list larger than this is refused.
+    list_bytes: usize,
     /// Bytes all in-flight fetches may hold at once (the aggregate
     /// cross-caller budget).
     in_flight_bytes: usize,
@@ -107,6 +114,7 @@ struct Limits {
     cache_bytes: usize,
     page_deadline: Duration,
     image_deadline: Duration,
+    list_deadline: Duration,
 }
 
 impl Limits {
@@ -114,10 +122,12 @@ impl Limits {
         html_bytes: 50_000,
         json_bytes: 64 * 1024,
         image_bytes: 16 * 1024 * 1024,
+        list_bytes: 1_000_000,
         in_flight_bytes: 64 * 1024 * 1024,
         cache_bytes: 24 * 1024 * 1024,
         page_deadline: Duration::from_secs(5),
         image_deadline: Duration::from_secs(15),
+        list_deadline: Duration::from_secs(15),
     };
 }
 

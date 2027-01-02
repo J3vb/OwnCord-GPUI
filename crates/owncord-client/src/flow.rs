@@ -13,6 +13,7 @@ mod account_hooks;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod earlier_run;
 mod health;
+pub(crate) use health::needs_update;
 mod identity_key;
 mod kept_tokens;
 mod removals;

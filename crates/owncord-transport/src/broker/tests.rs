@@ -23,6 +23,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 
+mod server_list;
+
 // --- The shared corpus ------------------------------------------------
 
 #[derive(serde::Deserialize)]
@@ -174,10 +176,12 @@ fn small_limits() -> Limits {
         html_bytes: 64,
         json_bytes: 256,
         image_bytes: 32,
+        list_bytes: 1024,
         in_flight_bytes: 1024,
         cache_bytes: 1024,
         page_deadline: Duration::from_secs(2),
         image_deadline: Duration::from_secs(2),
+        list_deadline: Duration::from_secs(2),
     }
 }
 

@@ -165,6 +165,8 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 
 - **EXT-1** Nothing fetched from third parties until the user opted in per
   server profile; consent is checked in the client data layer, not per view.
+  The public server list belongs to no server; it is fetched when the user
+  opens the Discover tab (D-720).
   Of the servers a media server names to help a call, only relays are used (D-507).
 - **EXT-2** HTTPS on 443 only; resolve, vet every address against the shared
   block list, dial only vetted addresses, manual redirects (max 3, re-checked).

@@ -59,6 +59,18 @@ impl Button {
         button
     }
 
+    /// Looks like a field beside it, `height` high: for a choice in the bar
+    /// of a list.
+    #[must_use]
+    pub fn as_field(self, height: f32, cx: &App) -> Self {
+        let t = Theme::of(cx);
+        let mut button = self.small().outlined(false, cx);
+        button.inner = (button.inner.h(px(height)).px(px(10.)))
+            .rounded(t.radius.sm)
+            .bg(t.colors.bg_input);
+        button
+    }
+
     /// `height` high, with strong words.
     #[must_use]
     pub fn high(mut self, height: f32, cx: &App) -> Self {

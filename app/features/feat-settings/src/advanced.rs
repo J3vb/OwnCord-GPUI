@@ -24,6 +24,11 @@ const DEVELOPER_MODE: Setting = Setting::noted(
     Key::DeveloperMode,
     Key::DeveloperModeDesc,
 );
+const SERVER_DISCOVERY: Setting = Setting::noted(
+    registry::SERVER_DISCOVERY,
+    Key::ServerDiscovery,
+    Key::ServerDiscoveryDesc,
+);
 /// Kept by the system, not in the settings file.
 const LAUNCH_AT_LOGIN: Setting = Setting::noted("", Key::LaunchAtLogin, Key::LaunchAtLoginDesc);
 const CLOSE_TO_TRAY: Setting = Setting::noted(
@@ -56,6 +61,7 @@ const ALL: &[Setting] = &[
     crate::your_games::SHARE,
     crate::your_players::SHARE,
     DEVELOPER_MODE,
+    SERVER_DISCOVERY,
     LAUNCH_AT_LOGIN,
     CLOSE_TO_TRAY,
     START_MINIMIZED,
@@ -349,7 +355,9 @@ impl SettingsWindow {
         let switch = |setting: Setting, cx: &mut Context<Self>| {
             setting.row(self.switch(setting.key, window, cx), cx)
         };
-        let rows: Vec<AnyElement> = std::iter::once(switch(DEVELOPER_MODE, cx))
+        let rows: Vec<AnyElement> = [DEVELOPER_MODE, SERVER_DISCOVERY]
+            .map(|setting| switch(setting, cx))
+            .into_iter()
             .chain(self.login_row(window, cx))
             .chain([switch(CLOSE_TO_TRAY, cx), switch(START_MINIMIZED, cx)])
             .collect();
