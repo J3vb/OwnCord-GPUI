@@ -1,7 +1,8 @@
 //! Cameras (design note `docs/architecture/voice-video.md`, D-282, D-283):
-//! lists them and reads frames from one, over GStreamer on Linux and Media
-//! Foundation on Windows. Frames come out as raw 4:2:0 pictures; what is
-//! sent, shown or scaled is up to the caller.
+//! lists them and reads frames from one, over GStreamer on Linux, Media
+//! Foundation on Windows and AVFoundation on the iPhone (D-717). Frames come
+//! out as raw 4:2:0 pictures; what is sent, shown or scaled is up to the
+//! caller.
 //!
 //! Every call here may block (opening a camera takes up to seconds), so a
 //! caller gives a camera a thread of its own. A [`Camera`] stays on the
@@ -17,10 +18,23 @@ use linux as os;
 mod windows;
 #[cfg(windows)]
 use windows as os;
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "ios")]
+mod ios;
+#[cfg(target_os = "ios")]
+use ios as os;
+#[cfg(not(any(windows, target_os = "linux", target_os = "ios")))]
 mod other;
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "ios")))]
 use other as os;
+
+/// Which way a camera of a phone looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Facing {
+    /// At the user.
+    Front,
+    /// Away from the user.
+    Back,
+}
 
 /// One camera, colour cameras first in a listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +47,8 @@ pub struct CameraDevice {
     /// It has only greyscale formats: a face-unlock sensor, which shares
     /// the colour camera's name and gives no usable picture.
     pub infrared: bool,
+    /// Which way it looks, where the OS says so: on a phone.
+    pub facing: Option<Facing>,
 }
 
 /// What to open.
@@ -163,6 +179,17 @@ pub fn cameras() -> Result<Vec<CameraDevice>, CameraError> {
     Ok(found)
 }
 
+/// Whether the user still has to say if the app may use the camera. The
+/// first time, this makes the system ask, over the app. Only a phone asks so;
+/// until the answer, [`Camera::open`] says [`CameraError::Denied`].
+#[must_use]
+pub fn asking() -> bool {
+    #[cfg(target_os = "ios")]
+    return os::asking();
+    #[cfg(not(target_os = "ios"))]
+    false
+}
+
 /// An open camera.
 pub struct Camera(os::Reader);
 
@@ -250,6 +277,7 @@ mod tests {
             id: id.to_owned(),
             name: id.to_uppercase(),
             infrared: false,
+            facing: None,
         }
     }
 

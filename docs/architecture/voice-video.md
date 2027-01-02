@@ -40,14 +40,14 @@
   repair data (`room/receive_video.rs`, D-680), so that a lost packet does not
   need a new picture. The switch counts for tracks that are there already.
 
-## This user's camera (D-282, D-283)
+## This user's camera (D-282, D-283, D-717)
 
 - **Capture.** `owncord-platform::camera` lists and opens cameras (GStreamer
-  on Linux, Media Foundation on Windows) and hands out borrowed I420 or NV12
-  pictures. `camera.rs` runs one thread per capture (`Capture`): it scales a
-  picture to the chosen quality when it is larger, takes the full range of a
-  JPEG camera to that of video (G-862), and gives it to the publication, the
-  user's own tile and the preview. The first picture may
+  on Linux, Media Foundation on Windows, AVFoundation on the iPhone) and hands
+  out borrowed I420 or NV12 pictures. `camera.rs` runs one thread per capture
+  (`Capture`): it scales a picture to the chosen quality when it is larger,
+  takes the full range of a JPEG camera to that of video (G-862), and gives it
+  to the publication, the user's own tile and the preview. The first picture may
   take 10 s; after it, 2 s without one are logged. The diagnostics have a line
   when a camera that is on sends no pictures any more, and one when it does
   again (`engine/camera_flow.rs`). A new capture first waits
@@ -62,6 +62,13 @@
   cases `VoiceError::CameraKept` tells it: the client puts the setting back
   and the user reads it. Another quality of the same camera, and a choice in
   the preview without a call, close the camera first.
+- **On a phone** (D-717) one camera runs at a time, so a switch always takes
+  that second way: the first goes off, the other opens alone. The system asks the
+  user once whether the app may use the camera. The capture waits for the answer
+  (`CaptureState::Asking`, 60 s), and only then the 10 s for a first picture
+  start. A picture is turned upright before it goes on, so its sides swap when
+  the app turns with the phone. The publication takes that as it is
+  (`VideoSpec::fits`), and the others keep the picture.
 - **One place decides.** `EngineTask::camera` (`engine/task/camera.rs`) runs
   after every step of the engine and compares what is wanted (on, a preview
   open, the settings, the right to send it) with what is there (the capture,
@@ -117,6 +124,12 @@
   settings page has the same picture without the call (`CameraCheck`), which
   goes with the page. Mirroring is a property of the view, never of what is
   sent.
+- Flip, beside the camera button, is there while the camera is on and the
+  computer or phone says that it has both a front and a back camera. It picks the
+  first camera of the other side, as the list of cameras would.
+- An app that leaves the front of the phone loses the camera to the system.
+  `CameraAway` (`background.rs`) turns it off for the others too, also one that
+  goes on only then, and on again when the app is back in the same call.
 - `popout.rs` keeps the windows in step with `CallGrid`. A window the user
   closes is brought back in the grid; the call's own window holds a second
   `CallView`, and the main pane shows where the call went.

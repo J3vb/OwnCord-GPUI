@@ -72,14 +72,16 @@ const TWO_COPIES_FROM: u32 = 960;
 
 impl VideoSpec {
     /// Whether `other` can go out on a publication made with this one. The
-    /// format and the number of copies are fixed. A window changes its size
-    /// all the time, which its track takes as it is; and a shared screen gets
+    /// format and the number of copies are fixed. A phone that is turned swaps
+    /// the sides of its camera's pictures, and a window changes its size all
+    /// the time: the track takes both as they are. A shared screen gets
     /// another number of copies only when the user switches them on or off
     /// ([`Self::settled`]).
     pub(crate) fn fits(&self, other: &Self) -> bool {
         let same = (self.format, self.hardware) == (other.format, other.hardware);
         if self.screen.is_none() || other.screen.is_none() {
-            let of = |s: &Self| (s.screen, s.size, s.copies);
+            let sides = |PictureSize { width, height }| (width.min(height), width.max(height));
+            let of = |s: &Self| (s.screen, sides(s.size), s.copies);
             return same && of(self) == of(other);
         }
         let switched = matches!(
@@ -111,7 +113,7 @@ impl VideoSpec {
 
     /// The layers inside one VP9 stream, which replace the copies.
     fn layers(&self) -> Option<&'static str> {
-        (self.format == VideoFormat::Vp9).then_some(match self.size.height {
+        (self.format == VideoFormat::Vp9).then_some(match self.size.height.min(self.size.width) {
             // A screen's text is no use smaller.
             _ if self.screen.is_some() => "L1T3",
             0..=360 => "L1T3",
@@ -446,11 +448,26 @@ mod tests {
         assert!(share.fits(&motion));
         assert!(spec(1280, 720, 1).fits(&spec(1280, 720, 2)));
         assert!(!spec(1280, 720, 1).fits(&spec(640, 480, 1)));
+        assert!(!spec(1280, 720, 1).fits(&spec(960, 720, 1)));
         let format = VideoSpec {
             format: VideoFormat::H264,
             ..share
         };
         assert!(!share.fits(&format));
+    }
+
+    #[test]
+    fn an_upright_camera_is_sent_as_one_that_lies_down() {
+        for format in [VideoFormat::Vp8, VideoFormat::Vp9] {
+            let of = |width, height| VideoSpec {
+                format,
+                ..spec(width, height, 1_700_000)
+            };
+            let (upright, lying) = (of(720, 1280), of(1280, 720));
+            assert!(upright.fits(&lying) && lying.fits(&upright), "{format:?}");
+            assert_eq!(streams(upright), streams(lying), "{format:?}");
+            assert_eq!(upright.layers(), lying.layers());
+        }
     }
 
     /// The number of streams of a share is settled when it is published:

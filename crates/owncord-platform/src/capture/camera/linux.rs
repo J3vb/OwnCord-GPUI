@@ -70,6 +70,7 @@ pub(super) fn cameras() -> Result<Vec<CameraDevice>, CameraError> {
                 name: if name.is_empty() { id.clone() } else { name },
                 id,
                 infrared: d.caps().is_some_and(|c| greyscale_only(&c)),
+                facing: None,
             }
         })
         .collect();

@@ -104,6 +104,7 @@ fn the_system_default_says_which_device_it_is(cx: &mut TestAppContext) {
     let (view, fake, mut vcx, models) = open(cx);
     let headset = |is_default| owncord_client::types::DeviceInfo {
         is_default,
+        facing: None,
         ..device("headset", "Headset", DeviceKind::AudioOutput)
     };
     fake.devices.borrow_mut().push(headset(true));

@@ -60,6 +60,8 @@ pub struct CameraPreview {
     cameras: Vec<DeviceInfo>,
     /// A call was held at the last change.
     held: bool,
+    /// The camera was on then.
+    on: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -106,10 +108,13 @@ impl CameraPreview {
                 let voice = voice.read(cx);
                 let (held, call) = (voice.held(), voice.place());
                 let moved = this.open.as_ref().is_some_and(|o| o.call != call);
-                if !held || moved || camera_on(&this.models, cx) {
+                let on = camera_on(&this.models, cx);
+                if !held || moved || on {
                     this.close(cx);
                 }
-                if std::mem::replace(&mut this.held, held) != held && held {
+                let joined = !std::mem::replace(&mut this.held, held) && held;
+                let started = !std::mem::replace(&mut this.on, on) && on;
+                if joined || started {
                     this.reload_cameras(cx);
                 }
             }),
@@ -125,6 +130,7 @@ impl CameraPreview {
             windows: HashMap::new(),
             cameras: Vec::new(),
             held: false,
+            on: false,
             focus: cx.focus_handle(),
             _subscriptions: subs,
         }

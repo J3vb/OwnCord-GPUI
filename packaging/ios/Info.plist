@@ -74,6 +74,8 @@
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Others in a voice channel or a call hear you through the microphone.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Others in a voice channel or a call see you through the camera.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Your OwnCord server can be on your own network.</string>
 	<!-- The Files app shows the Documents folder, where saved files go (D-716). -->
