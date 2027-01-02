@@ -240,7 +240,7 @@ impl Render for ShortcutList {
             }))
             .on_key_down(cx.listener(|this, ev, _, cx| this.scroll_key(ev, cx)))
             .on_key_up(cx.listener(|this, _, _, _| this.key_up = true))
-            .max_h(window.viewport_size().height * 0.8)
+            .max_h(owncord_ui::room(window).height * 0.8)
             .flex()
             .flex_col()
             .child(

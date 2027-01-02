@@ -25,7 +25,7 @@ const SETTLE: Duration = Duration::from_millis(160);
 
 /// Where a list comes in.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum Side {
+pub(in crate::views) enum Edge {
     /// The channels.
     Left,
     /// The members, or the profile beside a direct message.
@@ -37,7 +37,7 @@ pub(super) enum Held {
     /// A list, between hidden (0) and shown (1) over `way` pixels. `still`
     /// where the user wants no motion: it is there or it is not.
     List {
-        side: Side,
+        side: Edge,
         opening: bool,
         way: f32,
         still: bool,
@@ -51,7 +51,7 @@ pub(super) enum Held {
 
 /// What letting go does.
 pub(super) enum Lets {
-    Show(Side, bool),
+    Show(Edge, bool),
     Reply(Arc<MessageRow>),
     Nothing,
 }
@@ -83,7 +83,7 @@ impl Live {
     /// How far towards what the swipe is for.
     fn toward(&self, dx: f32) -> f32 {
         match self.held {
-            Held::List { side, opening, .. } if (side == Side::Left) == opening => dx,
+            Held::List { side, opening, .. } if (side == Edge::Left) == opening => dx,
             _ => -dx,
         }
     }
@@ -187,7 +187,7 @@ mod tests {
 
     fn list(opening: bool, still: bool) -> Live {
         Live::new(Held::List {
-            side: Side::Left,
+            side: Edge::Left,
             opening,
             way: WAY,
             still,

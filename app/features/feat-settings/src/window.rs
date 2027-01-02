@@ -1179,7 +1179,7 @@ impl Render for SettingsWindow {
         self.give_focus_back(window, cx);
         let t = *Theme::of(cx);
         let c = t.colors;
-        let area = window.viewport_size();
+        let area = owncord_ui::room(window);
         let (w, h) = window_size(f32::from(area.width), f32::from(area.height));
         self.measure(w, window, cx);
         let folded = narrow(cx);

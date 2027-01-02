@@ -115,7 +115,7 @@ impl Render for PingView {
             ))
             .child(signal_bars(Some(ping.quality), 16., cx))
             // The narrow top bar has room for the bars alone.
-            .when(ServerShell::fold(window) != Fold::Narrow, |d| {
+            .when(ServerShell::fold(window, cx) != Fold::Narrow, |d| {
                 d.child(Text::new(Key::VoicePing).arg("ms", ms).resolve())
             })
     }

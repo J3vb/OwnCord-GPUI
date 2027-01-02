@@ -95,7 +95,7 @@ impl ProfilePage {
         });
         let color = self.editor.current(cx).banner_color;
         let strip = color.as_deref().and_then(parse_hex).unwrap_or(c.accent);
-        let area = window.viewport_size();
+        let area = owncord_ui::room(window);
         let menu = if narrow(cx) { 0. } else { MENU };
         let width = window_size(f32::from(area.width), f32::from(area.height)).0 - menu - EDGES;
 

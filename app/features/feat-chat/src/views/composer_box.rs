@@ -16,6 +16,7 @@ use owncord_ui::kit::Pasting;
 use owncord_viewmodel::DraftKey;
 
 use super::chat_bar::{ChatBar, TOOL, note_place};
+use super::shell::ServerShell;
 use super::upload_tray::{Gate, Pane, UploadTray};
 use super::voice_bar::VoiceBar;
 
@@ -62,14 +63,15 @@ impl UploadTray {
             })
             .unwrap_or(false)
         });
-        let tag = (self.tag(at, cx).filter(|_| main)).map(|name| tag(name, cx));
+        let phone = ServerShell::on_phone(window, cx);
+        let tag = (self.tag(at, cx).filter(|_| main && !phone)).map(|name| tag(name, cx));
         let under_files = !self.files(cx).is_empty();
         div()
             .id(SharedString::from(self.name("message-field")))
             .relative()
             .flex()
             .items_end()
-            .p(px(4.))
+            .p(px(if phone { 2. } else { 4. }))
             .rounded(t.radius.md)
             .when(under_files, |d| d.rounded_t_none())
             .border_1()
@@ -98,10 +100,15 @@ impl UploadTray {
         let mic = (ChatBar::get(cx).voice && gate.refused.is_none())
             .then(|| VoiceBar::button(&self.voice, cx))
             .flatten();
+        let layout = Theme::of(cx).layout;
+        // A finger needs the room of one of the two: the microphone while
+        // there is nothing to send.
+        let mic_only = layout.touch && mic.is_some() && !self.has_something(cx);
+        let mic = mic.filter(|_| mic_only || !layout.touch);
         div()
             .relative()
             .flex_none()
-            .h(px(TOOL.0))
+            .h(layout.row(px(TOOL.0)))
             .flex()
             .items_center()
             .child(note_place(&self.buttons))
@@ -109,7 +116,12 @@ impl UploadTray {
             .child(div().w(px(30.)).child(self.ring.clone()))
             .children(self.bar_buttons(at.session, cx))
             .children(mic)
-            .child(self.send_button(main, cx))
+            .when(!mic_only, |d| d.child(self.send_button(main, cx)))
+    }
+
+    /// Whether the box holds something to send.
+    pub(super) fn has_something(&self, cx: &App) -> bool {
+        !self.composer.value(cx).is_empty() || !self.files(cx).is_empty()
     }
 }
 

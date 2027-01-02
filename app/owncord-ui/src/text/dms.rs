@@ -76,6 +76,8 @@ keys! {
     DmStart = "This is the beginning of your direct message history with {name}.";
     /// The Direct panel's "People" tab.
     DmPeople = "People";
+    /// Its row in the channel list of a phone.
+    DmRequestsRow = "Message requests";
     /// The "Online" chip of the People tab, "Online {count}".
     DmPeopleOnline = "Online {count}";
     /// The "All" chip of the People tab, "All {count}".

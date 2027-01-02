@@ -75,6 +75,7 @@ pub(super) struct Keep {
 pub(super) fn settings(base: &Base, card: Card, keep: &mut Keep, cx: &mut App) {
     let settings = || base.client.settings();
     owncord_ui::init(cx);
+    owncord_ui::Theme::set_touch(cfg!(target_os = "ios"), cx);
     cx.set_global(card);
     owncord_services::init_themes(Arc::clone(&base.persistence.themes), cx);
     crate::follow::theme_keep::init(cx);

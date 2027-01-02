@@ -1245,6 +1245,7 @@ pub fn main_pane(
     let content = shell.content_view(window, cx);
     let page = shell.content(cx) == Some(MainContent::Moderation);
     let shell = &*shell;
+    let call_bar = shell.call_bar(window, cx);
     let t = *Theme::of(cx);
     let c = t.colors;
     let channel = shell.shown_channel(cx).and_then(|id| {
@@ -1276,11 +1277,19 @@ pub fn main_pane(
     let welcome = (dm.is_none() && content.is_none())
         .then(|| super::welcome::bar(&shell.models, cx))
         .flatten();
-    let menu = (ServerShell::fold(window) == super::shell::Fold::Narrow)
+    let menu = (ServerShell::fold(window, cx) == super::shell::Fold::Narrow)
         .then(|| super::chrome::sidebar_menu(cx));
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::is_offline(&shell.models, cx);
     let main = div().flex_1().min_h_0().when(offline, |d| d.opacity(0.6));
+    // A phone's header keeps its room for the name.
+    let phone = ServerShell::on_phone(window, cx);
+    let topic = topic.filter(|_| !phone);
+    let (beside, between) = if phone {
+        (t.space.s1, t.space.s1)
+    } else {
+        (t.space.s4, t.space.s3)
+    };
     let bar = super::age_gate::bar(shell, cx);
     let (body, zone) = match content {
         Some(view) => {
@@ -1311,10 +1320,10 @@ pub fn main_pane(
             div()
                 .h(t.layout.header_height)
                 .flex_none()
-                .px(t.space.s4)
+                .px(beside)
                 .flex()
                 .items_center()
-                .gap(t.space.s3)
+                .gap(between)
                 .border_b_1()
                 .border_color(gpui::black().opacity(0.2))
                 .children(menu)
@@ -1325,6 +1334,7 @@ pub fn main_pane(
                 .child(super::channel_tools::channel_tools(shell, window, cx))
         }))
         .children(welcome)
+        .children(call_bar)
         .child(body)
         .children(zone)
 }
@@ -1346,6 +1356,11 @@ fn chat_body(
     let keys = (pick.is_none() && call.is_none() && !shell.input.composer.is_locked())
         .then(|| super::chat_bar::key_hints(window, cx))
         .flatten();
+    let beside = if ServerShell::on_phone(window, cx) {
+        px(6.)
+    } else {
+        t.space.s4
+    };
     let messages = messages.when_some(shell.open.as_ref(), |d, open| d.child(open.pane.clone()));
     let chat = div().min_h_0().min_w_0().flex().flex_col();
     let chat = match super::age_gate::question(shell, cx) {
@@ -1361,7 +1376,7 @@ fn chat_body(
                     .debug_selector(|| "composer".into())
                     .relative()
                     .flex_none()
-                    .px(t.space.s4)
+                    .px(beside)
                     .pb(keys.as_ref().map_or(t.space.s4, |_| t.space.s5))
                     .child(shell.input.message_box.clone())
                     .children(shell.input.posting.line(&shell.input.composer, cx))

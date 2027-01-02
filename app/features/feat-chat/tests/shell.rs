@@ -1318,6 +1318,8 @@ mod pane_box;
 mod panels;
 #[path = "shell/people.rs"]
 mod people;
+#[path = "shell/phone.rs"]
+mod phone;
 #[path = "shell/picker_keys.rs"]
 mod picker_keys;
 #[path = "shell/pics.rs"]

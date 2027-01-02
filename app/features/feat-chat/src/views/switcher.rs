@@ -396,7 +396,7 @@ pub(super) fn switcher(
     }
     let t = *Theme::of(cx);
     let c = t.colors;
-    let height = f32::from(window.viewport_size().height);
+    let height = f32::from(owncord_ui::room(window).height);
     let count = shell.jump_results(cx).len();
     let messages = shell.offers_message_search(cx);
     let last = (count + usize::from(messages)).saturating_sub(1);

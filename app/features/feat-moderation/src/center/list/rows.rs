@@ -45,7 +45,7 @@ impl ModerationCenter {
         let stale = if q.stale() { STALE } else { 0. };
         #[expect(clippy::cast_precision_loss, reason = "a short list")]
         let full = px(rows.len() as f32 * ROW + stale);
-        let height = full.min(window.viewport_size().height * LIST_SHARE);
+        let height = full.min(owncord_ui::room(window).height * LIST_SHARE);
         let list = div().id("mod-list").flex_none().h(height);
         self.rows.sync_focusable(ids, cx);
         let (me, queue) = (cx.weak_entity(), queue.clone());

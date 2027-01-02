@@ -9,7 +9,7 @@ use owncord_ui::{Theme, theme::ThemeTokens};
 
 use super::super::cached::CachedColumn;
 use super::super::conversation::Conversation;
-use super::swipe::Side;
+use super::swipe::Edge;
 use super::{Fold, ServerShell};
 use crate::actions::ToggleMembers;
 
@@ -33,9 +33,12 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> [Option<AnyElement>; 2] {
+        if Self::on_phone(window, cx) {
+            return [None, None];
+        }
         let t = *Theme::of(cx);
         let gap = t.layout.frame_gap;
-        let members = self.list_off(Side::Right, window, cx).map(|off| {
+        let members = self.list_off(Edge::Right, window, cx).map(|off| {
             over(&t)
                 .debug_selector(|| "member-overlay".into())
                 .right(gap - off)
@@ -44,7 +47,7 @@ impl ServerShell {
                 .child(self.right_column(window, cx))
                 .into_any_element()
         });
-        let sidebar = self.list_off(Side::Left, window, cx).map(|off| {
+        let sidebar = self.list_off(Edge::Left, window, cx).map(|off| {
             let width = t.layout.sidebar_width;
             over(&t)
                 .debug_selector(|| "sidebar-overlay".into())
@@ -64,10 +67,10 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.close_popout(cx);
-        if Self::fold(window) != Fold::Wide {
+        if Self::fold(window, cx) != Fold::Wide {
             self.members_overlay = !self.members_overlay;
             self.sidebar_overlay = false;
-            if self.members_overlay && Self::fold(window) == Fold::Narrow {
+            if self.members_overlay && Self::fold(window, cx) == Fold::Narrow {
                 self.close_thread(cx);
             }
             cx.notify();
@@ -90,7 +93,7 @@ impl ServerShell {
 
     /// Closes the channel and the member list where they are over the chat.
     /// Returns whether one was open.
-    pub(super) fn close_lists(&mut self) -> bool {
+    pub(in crate::views) fn close_lists(&mut self) -> bool {
         let sidebar = std::mem::take(&mut self.sidebar_overlay);
         std::mem::take(&mut self.members_overlay) || sidebar
     }
@@ -110,7 +113,7 @@ impl ServerShell {
             cx.stop_propagation();
             return;
         }
-        let sidebar = self.sidebar_overlay || Self::fold(window) != Fold::Narrow;
+        let sidebar = self.sidebar_overlay || Self::fold(window, cx) != Fold::Narrow;
         if self.switcher.open || self.search_window.is_some() {
             self.close_switcher(window, cx);
             self.close_search(window, cx);

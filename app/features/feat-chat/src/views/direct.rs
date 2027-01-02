@@ -7,6 +7,7 @@
 //! line and nothing else of the shell.
 
 mod escape;
+mod on_phone;
 mod presses;
 mod tab_drag;
 
@@ -16,7 +17,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, Styled as _, Subscription, WeakEntity, Window,
-    div, px,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::theme::DM_POPUP_FROM;
@@ -252,8 +253,8 @@ impl DirectDock {
     /// Whether `window` is too narrow for tabs and the popup: a pick in the
     /// Direct panel then opens the conversation in the main chat (as the
     /// current client).
-    pub(crate) fn narrow(window: &Window) -> bool {
-        window.viewport_size().width < DM_POPUP_FROM
+    pub(crate) fn narrow(window: &Window, cx: &App) -> bool {
+        window.viewport_size().width < DM_POPUP_FROM || ServerShell::on_phone(window, cx)
     }
 
     /// The popup's conversation (tests).
@@ -557,7 +558,7 @@ impl DirectDock {
 impl Render for DirectDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let narrow = Self::narrow(window);
+        let narrow = Self::narrow(window, cx);
         let nav = self.models.read(cx).navigator.read(cx);
         let session = nav.session();
         let (open_dm, direct_open) = (nav.open_dm(), nav.direct_open());
@@ -589,9 +590,7 @@ impl Render for DirectDock {
         self.menu_bounds.set(empty);
         let now = now_unix();
         let waiting = self.waiting(cx);
-        // Each unread message counts, and each request that waits.
-        let number = session.map_or(0, |s| self.models.read(cx).unread_counts(s, cx).direct);
-        let number = number.saturating_add(u32::try_from(waiting).unwrap_or(u32::MAX));
+        let (number, ringing) = self.counts(cx);
         let label = Text::new(Key::Direct).resolve();
         let label = name_width(&label, t.text.md, FontWeight::SEMIBOLD, window);
         let direct_w = direct_width(label.into(), number);
@@ -642,13 +641,13 @@ impl Render for DirectDock {
         let more_button = more.then(|| self.more(&hidden, cx));
         let place = (bottom, direct_w + DIRECT_GAP);
         let more_menu = (more && self.more_open).then(|| self.more_menu(&hidden, place, cx));
-        let ringing = session.is_some_and(|s| {
-            let calls = self.models.read(cx).calls.read(cx);
-            calls.of(s).is_some_and(|c| c.incoming.is_some())
-        });
         // At a high zoom in a small window: else it covers the settings button.
         let small = (1. ..direct_w).contains(&self.width.get());
-        let button = session.map(|_| self.direct_button((direct_w, small), number, ringing, cx));
+        // A phone has it in the top bar.
+        let phone = ServerShell::on_phone(window, cx);
+        let button = session
+            .filter(|_| !phone)
+            .map(|_| self.direct_button((direct_w, small), number, ringing, cx));
         let panel = session.filter(|_| direct_open).map(|session| {
             // A low or zoomed window has less room than the panel's height.
             let place = (bottom, px(self.popup_room(0., window, cx).h));
@@ -664,7 +663,13 @@ impl Render for DirectDock {
             .debug_selector(|| "direct-dock".into())
             .relative()
             .flex_1()
-            .min_w(px(DIRECT_ICON_W))
+            .map(|d| {
+                if phone {
+                    d.flex_none().w_0()
+                } else {
+                    d.min_w(px(DIRECT_ICON_W))
+                }
+            })
             .h_full()
             .flex()
             .items_center()

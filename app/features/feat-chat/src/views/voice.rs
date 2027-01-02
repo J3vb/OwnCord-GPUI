@@ -33,16 +33,20 @@ use owncord_viewmodel::{
 
 use super::call_server::CallServer;
 use super::connection_card::ConnectionCard;
+use super::shell::ServerShell;
 use super::voice_rooms::each_second;
 use crate::ChatActions;
 
+mod call_bar;
 mod chip;
 mod controls;
 mod grant_mic;
 mod link;
+mod phone;
 mod signal;
 mod strip;
 
+pub(super) use call_bar::CallBar;
 pub(super) use chip::secured_chip;
 
 /// What the panel shows apart from the timer, to redraw only on change.
@@ -80,7 +84,8 @@ pub enum CallLook {
     /// The sidebar's three rows (UI-11).
     Panel,
     /// The narrow layout's one line in the bottom bar (UI-10): state dot,
-    /// channel, lock, timer, what the user shares, leave.
+    /// channel, lock, timer, what the user shares, leave. A phone has a row
+    /// over the full width instead (UI-270).
     Strip,
 }
 
@@ -227,6 +232,9 @@ impl Render for VoicePanelView {
         self.tick = Some(each_second::next(now, cx));
         panel.elapsed = each_second::on_the_second(panel.elapsed, now);
         if self.look == CallLook::Strip {
+            if ServerShell::on_phone(window, cx) {
+                return self.phone_row(&panel, cx).into_any_element();
+            }
             return self.strip(&panel, cx).into_any_element();
         }
         let t = *Theme::of(cx);

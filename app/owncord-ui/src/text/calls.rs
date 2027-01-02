@@ -59,6 +59,12 @@ keys! {
     CallIsCalling = "{name} is calling…";
     /// "Voice call".
     CallVoiceCall = "Voice call";
+    /// "{people} · {time}": the call above the messages of a phone.
+    CallBarDetail = "{people} · {time}";
+    /// Who is in it: the user alone.
+    CallBarPerson = "1 person";
+    /// Who is in it: more.
+    CallBarPeople = "{count} people";
     /// "Accept call".
     CallAcceptLong = "Accept call";
     /// "Decline call".

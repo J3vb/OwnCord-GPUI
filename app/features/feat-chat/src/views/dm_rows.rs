@@ -13,7 +13,7 @@ use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
 use owncord_ui::scroll_bar::{Bar, barred_fitting_list};
-use owncord_ui::{Key, RowFocus, Text, Theme, VirtualRows};
+use owncord_ui::{Key, RowFocus, RowHandle, Text, Theme, VirtualRows};
 use owncord_viewmodel::now_unix;
 
 use super::direct::DirectDock;
@@ -21,7 +21,7 @@ use super::dm_bar::{DmPictures, count_pill, dm_face};
 use super::dm_data::{ChatLine, Pill};
 
 /// The conversations the tab lists.
-struct Chats {
+pub(super) struct Chats {
     /// The pinned ones, oldest pin first.
     pinned: Vec<ChannelId>,
     /// The others, most recent first.
@@ -40,9 +40,20 @@ pub(super) struct ChatRows {
 
 /// A row of the tab. A pinned chat that is no longer pinned is another row.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct ChatRow {
-    pinned: bool,
-    chat: ChannelId,
+pub(super) struct ChatRow {
+    pub(super) pinned: bool,
+    pub(super) chat: ChannelId,
+}
+
+/// Where a conversation's row stands.
+pub(super) struct Place {
+    /// Which conversation it is, from the top.
+    pub(super) n: usize,
+    pub(super) pinned: bool,
+    pub(super) focus: RowHandle,
+    /// In the channel list of a phone: a larger picture, and the marks under
+    /// the time.
+    pub(super) in_list: bool,
 }
 
 /// The tab for tests: the pinned titles and the others.
@@ -50,7 +61,7 @@ pub type ChatsView = (Vec<String>, Vec<String>);
 
 impl DirectDock {
     /// `session`'s conversations that answer to the search field.
-    fn chats(&self, session: SessionId, cx: &App) -> Chats {
+    pub(super) fn chats(&self, session: SessionId, cx: &App) -> Chats {
         let m = self.models.read(cx);
         let entries = m.direct.read(cx).entries(session);
         let query = self.chat_search.value(cx);
@@ -141,7 +152,13 @@ impl DirectDock {
             let row = rows.get(n).and_then(|&row| {
                 let drawn = me.update(cx, |dock, cx| {
                     let line = dock.line(session, row.chat, now, cx)?;
-                    Some(dock.chat_row((n, row.pinned), &line, cx))
+                    let place = Place {
+                        n,
+                        pinned: row.pinned,
+                        focus: dock.chat_rows.keys.drawn_row(n, row_key(row.chat), cx),
+                        in_list: false,
+                    };
+                    Some(dock.chat_row(place, &line, cx))
                 });
                 drawn.ok().flatten()
             });
@@ -164,20 +181,27 @@ impl DirectDock {
     }
 
     /// The conversation in row `ix` of the list.
-    fn chat_row(
+    pub(super) fn chat_row(
         &self,
-        (ix, pinned): (usize, bool),
+        place: Place,
         line: &ChatLine,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (ix, in_list) = (place.n, place.in_list);
         let t = *Theme::of(cx);
         let c = t.colors;
         let id = line.id;
         let pictures = DmPictures::of(line, ["dm-row", "dm-row-2"]);
-        let pill = match line.pill() {
-            Pill::Muted => Pill::Muted,
-            Pill::Mention | Pill::Unread => Pill::Mention,
-        };
+        let (face, above) = if in_list { (42., 10.) } else { (32., 6.) };
+        let time = line.time.clone().map(|time| {
+            div()
+                .flex_none()
+                .self_start()
+                .text_size(t.text.xxs)
+                .text_color(c.text_faint)
+                .child(time)
+        });
+        let marks = row_marks(&place, line, cx);
         let row = play_on_hover(div().id(row_key(id)), pictures.all())
             .debug_selector(move || format!("direct-row-{ix}"))
             .relative()
@@ -185,7 +209,7 @@ impl DirectDock {
             .mx(px(8.))
             .my(px(1.))
             .px(px(8.))
-            .py(px(6.))
+            .py(px(above))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -204,39 +228,27 @@ impl DirectDock {
                     .child(mark("direct-row-tab", ix))
             })
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.pick_chat(id, Self::narrow(window), cx);
+                this.pick_chat(id, Self::narrow(window, cx), cx);
+                if in_list {
+                    this.close_list(cx);
+                }
             }))
-            .child(dm_face(line, pictures, px(32.), c.bg_secondary))
+            .child(dm_face(line, pictures, px(face), c.bg_secondary))
             .child(row_text(ix, line, cx))
-            .children(line.time.clone().map(|time| {
-                div()
-                    .flex_none()
-                    .self_start()
-                    .text_size(t.text.xxs)
-                    .text_color(c.text_faint)
-                    .child(time)
-            }))
-            .children(line.call.map(|_| {
-                div()
-                    .debug_selector(move || format!("dm-call-mark-{id}"))
-                    .flex_none()
-                    .text_color(c.text_positive)
-                    .child(icon(IconName::Phone).size(px(14.)))
-            }))
-            .when(pinned, |d| {
+            .map(|d| {
+                if !in_list {
+                    return d.children(time).children(marks);
+                }
+                let marks = div().flex().items_center().gap(px(6.)).children(marks);
                 d.child(
-                    div()
-                        .debug_selector(move || format!("direct-row-pinned-{ix}"))
-                        .flex_none()
-                        .text_color(c.text_muted)
-                        .child(icon(IconName::Pin).size(px(12.))),
+                    (div().flex_none().self_stretch().flex().flex_col())
+                        .items_end()
+                        .justify_between()
+                        .children(time)
+                        .child(marks),
                 )
-            })
-            .when(line.count > 0, |d| {
-                d.child(count_pill(line.count, pill, cx))
             });
-        let place = self.chat_rows.keys.drawn_row(ix, row_key(id), cx);
-        let row = place.on(row, cx);
+        let row = place.focus.on(row, cx);
         // A right click on a row: its DM's menu (D-133).
         let (models, shell) = (self.models.clone(), self.shell.clone());
         owncord_ui::kit::context_menu(row, move |cx| {
@@ -244,6 +256,33 @@ impl DirectDock {
         })
         .into_any_element()
     }
+}
+
+/// The call, the pin and the number at the end of a conversation's row.
+fn row_marks(place: &Place, line: &ChatLine, cx: &App) -> Vec<AnyElement> {
+    let (c, id, ix) = (Theme::of(cx).colors, line.id, place.n);
+    let pill = match line.pill() {
+        Pill::Muted => Pill::Muted,
+        Pill::Mention | Pill::Unread => Pill::Mention,
+    };
+    let call = line.call.map(|_| {
+        div()
+            .debug_selector(move || format!("dm-call-mark-{id}"))
+            .flex_none()
+            .text_color(c.text_positive)
+            .child(icon(IconName::Phone).size(px(14.)))
+            .into_any_element()
+    });
+    let pin = place.pinned.then(|| {
+        div()
+            .debug_selector(move || format!("direct-row-pinned-{ix}"))
+            .flex_none()
+            .text_color(c.text_muted)
+            .child(icon(IconName::Pin).size(px(12.)))
+            .into_any_element()
+    });
+    let count = (line.count > 0).then(|| count_pill(line.count, pill, cx).into_any_element());
+    [call, pin, count].into_iter().flatten().collect()
 }
 
 /// Says in the tests which row carries a mark.
@@ -284,7 +323,7 @@ fn row_text(ix: usize, line: &ChatLine, cx: &App) -> gpui::Div {
 
 impl Chats {
     /// The rows from the top, the pinned ones first.
-    fn rows(&self) -> Vec<ChatRow> {
+    pub(super) fn rows(&self) -> Vec<ChatRow> {
         let pinned = self.pinned.iter().map(|&chat| (true, chat));
         let recent = self.recent.iter().map(|&chat| (false, chat));
         pinned
@@ -295,7 +334,7 @@ impl Chats {
 }
 
 /// Names a chat among the rows the keyboard goes through.
-fn row_key(chat: ChannelId) -> ElementId {
+pub(super) fn row_key(chat: ChannelId) -> ElementId {
     ("direct-row", chat.get().unsigned_abs()).into()
 }
 

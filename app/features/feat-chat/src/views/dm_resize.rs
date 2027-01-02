@@ -195,7 +195,7 @@ impl DirectDock {
     /// The room the popup has at `right` px from the dock's right edge.
     pub(super) fn popup_room(&self, right: f32, window: &Window, cx: &gpui::App) -> PopupSize {
         let t = Theme::of(cx);
-        let view = window.viewport_size();
+        let view = owncord_ui::room(window);
         max_size(
             PopupSize {
                 w: f32::from(view.width),

@@ -824,7 +824,7 @@ impl Render for MediaWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let view = window.viewport_size();
+        let view = owncord_ui::room(window);
         let (width, height) = size_in((view.width.into(), view.height.into()));
         let (columns, tile_width, tile_height) = grid_in(width);
         self.tile = (tile_width, tile_height);

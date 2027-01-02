@@ -27,7 +27,7 @@ use crate::message_row::RowLook;
 use crate::theme::{Theme, ThemeTokens};
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render, Size,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, list, point,
     px,
 };
@@ -173,6 +173,8 @@ pub struct MessageList {
     main: bool,
     /// The list's width as last laid out.
     width: Pixels,
+    /// The window's size then.
+    room: Size<Pixels>,
     /// The way the scroll bar moved the list since the last layout.
     bar_moved: Rc<Cell<Option<Page>>>,
     /// Times drawn (tests).
@@ -251,6 +253,7 @@ impl MessageList {
             to_end: false,
             main: false,
             width: px(0.),
+            room: Size::default(),
             bar_moved: Rc::default(),
             draws: 0,
             _changes: changes,
@@ -282,16 +285,16 @@ impl MessageList {
 
     /// Works out the look again; whether it changed.
     fn settle_look(&mut self, cx: &App) -> bool {
-        let density = Theme::of(cx).adjust.density;
+        let density = Theme::of(cx).density(self.room);
         let now = self.look.get().settle(density, self.main, self.width);
         self.look.replace(now) != now
     }
 
-    /// The list was laid out `width` wide. Runs before the rows are placed,
+    /// The list was laid out `width` wide in a window of `room`. Runs before the rows are placed,
     /// so another look shows in this same frame.
-    fn laid_out(&mut self, width: Pixels, cx: &App) {
-        if width != self.width {
-            self.width = width;
+    fn laid_out(&mut self, width: Pixels, room: Size<Pixels>, cx: &App) {
+        if (width, room) != (self.width, self.room) {
+            (self.width, self.room) = (width, room);
             if self.settle_look(cx) {
                 self.list.remeasure_items(0..self.list.item_count());
             }
@@ -835,8 +838,9 @@ impl Render for MessageList {
         let source = self.window.clone();
         let this = cx.entity().downgrade();
         let width = canvas(
-            move |bounds, _, cx| {
-                this.update(cx, |l, cx| l.laid_out(bounds.size.width, cx))
+            move |bounds, window, cx| {
+                let room = window.viewport_size();
+                this.update(cx, |l, cx| l.laid_out(bounds.size.width, room, cx))
                     .ok();
             },
             |_, (), _, _| {},

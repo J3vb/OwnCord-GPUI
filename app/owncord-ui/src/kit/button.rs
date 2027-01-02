@@ -9,7 +9,8 @@ use crate::theme::Theme;
 
 impl Button {
     /// A quiet square button `side` px wide with an icon of `glyph` px, both
-    /// smaller or larger than the kit's own steps; `label` names it.
+    /// smaller or larger than the kit's own steps; `label` names it. A finger
+    /// gets more to press.
     pub fn tool(
         id: impl Into<ElementId>,
         glyph: IconName,
@@ -20,7 +21,7 @@ impl Button {
         let inner = KitButton::new(id)
             .tooltip(label.resolve())
             .flex_none()
-            .size(px(side))
+            .size(Theme::of(cx).layout.row(px(side)))
             .p_0()
             .text_color(Theme::of(cx).colors.text_muted)
             .child(icon(glyph).size(px(size)));

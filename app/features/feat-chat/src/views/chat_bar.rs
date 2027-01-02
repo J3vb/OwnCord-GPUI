@@ -177,12 +177,12 @@ impl UploadTray {
     /// Sends as Enter does; orange under the main chat, unless a call is
     /// beside it. A press leaves the focus in the message box.
     pub(super) fn send_button(&self, main: bool, cx: &Context<Self>) -> AnyElement {
-        let c = Theme::of(cx).colors;
+        let (c, layout) = (Theme::of(cx).colors, Theme::of(cx).layout);
         let name = self.name("send-button");
         let button = pressable(div().id(SharedString::from(name.clone())), cx)
             .debug_selector(move || name)
             .flex_none()
-            .size(px(TOOL.0))
+            .size(layout.row(px(TOOL.0)))
             .flex()
             .items_center()
             .justify_center()
@@ -206,9 +206,10 @@ impl UploadTray {
 }
 
 /// The keys that send and start a new line, in the room under the main
-/// chat's message box. Low windows go without, as in the current client.
+/// chat's message box. Low windows and touch screens go without, as in the
+/// current client.
 pub(super) fn key_hints(window: &Window, cx: &App) -> Option<AnyElement> {
-    if window.viewport_size().height <= px(HINTS_FROM) {
+    if Theme::of(cx).layout.touch || window.viewport_size().height <= px(HINTS_FROM) {
         return None;
     }
     let t = *Theme::of(cx);
@@ -274,7 +275,7 @@ fn gif_button(
     div()
         .id(id)
         .debug_selector(move || selector)
-        .size(px(TOOL.0))
+        .size(t.layout.row(px(TOOL.0)))
         .flex()
         .items_center()
         .justify_center()

@@ -58,35 +58,87 @@ fn search_box(shell: &ServerShell, cx: &Context<ServerShell>) -> AnyElement {
         .into_any_element()
 }
 
-/// A direct message's button for the column beside it: the other person's
-/// profile, or a group's members.
-fn dm_button(
+/// Something the end of the header does: a button, or on a phone a row of its
+/// menu.
+pub(super) struct Tool {
+    pub id: &'static str,
+    pub icon: IconName,
+    pub label: Key,
+    pub on: bool,
+    pub press: fn(&mut ServerShell, &mut Window, &mut Context<ServerShell>),
+}
+
+impl Tool {
+    fn button(self, cx: &Context<ServerShell>) -> Div {
+        let me = cx.entity().downgrade();
+        let Self { id, press, .. } = self;
+        let button = Button::tool(id, self.icon, Text::new(self.label), TOOL, cx)
+            .lit(self.on, cx)
+            .on_click(move |window, cx| {
+                me.update(cx, |s, cx| press(s, window, cx)).ok();
+            });
+        div().debug_selector(move || id.into()).child(button)
+    }
+}
+
+/// What opens beside or over the chat of the open channel. Threads is there
+/// only where the channel has them; `group` is `Some` in a direct message:
+/// whether it is a group's.
+pub(super) fn tools(
     shell: &ServerShell,
     group: Option<bool>,
     window: &Window,
     cx: &Context<ServerShell>,
-) -> Option<Div> {
-    let (id, label) = match group? {
-        true => ("dm-members", Key::DmShowMembers),
-        false => {
-            shell.dm_partner(cx)?;
-            ("dm-profile", Key::DmShowProfile)
-        }
-    };
-    let me = cx.entity().downgrade();
-    let on = shell.right_column_shown(ServerShell::fold(window), cx);
-    let button = Button::tool(id, IconName::User, Text::new(label), TOOL, cx)
-        .lit(on, cx)
-        .on_click(move |window, cx| {
-            me.update(cx, |s, cx| s.toggle_members(&ToggleMembers, window, cx))
-                .ok();
-        });
-    Some(div().debug_selector(move || id.into()).child(button))
+) -> Vec<Tool> {
+    let nav = shell.models.read(cx).navigator.read(cx);
+    // The other person's profile, or a group's members.
+    let people = group.and_then(|group| {
+        let (id, label) = match group {
+            true => ("dm-members", Key::DmShowMembers),
+            false => {
+                shell.dm_partner(cx)?;
+                ("dm-profile", Key::DmShowProfile)
+            }
+        };
+        Some(Tool {
+            id,
+            icon: IconName::User,
+            label,
+            on: shell.right_column_shown(ServerShell::fold(window, cx), cx),
+            press: |s, window, cx| s.toggle_members(&ToggleMembers, window, cx),
+        })
+    });
+    let asks_age = shell.asks_age();
+    let pins = (!asks_age).then(|| Tool {
+        id: "toggle-pins",
+        icon: IconName::MapPin,
+        label: Key::PinsToggle,
+        on: nav.popout_channel(Popout::Pins).is_some(),
+        press: |s, window, cx| s.toggle_popout(Popout::Pins, window, cx),
+    });
+    let threads = shell.offers_threads(cx).then(|| Tool {
+        id: "toggle-threads",
+        icon: IconName::MessageSquare,
+        label: Key::ThreadsTitle,
+        on: nav.popout_channel(Popout::Threads).is_some(),
+        press: |s, window, cx| s.toggle_popout(Popout::Threads, window, cx),
+    });
+    let media = (!asks_age && group.is_none()).then(|| Tool {
+        id: "toggle-media",
+        icon: IconName::Image,
+        label: Key::MediaLabel,
+        on: shell.open_media().is_some(),
+        press: ServerShell::toggle_media,
+    });
+    [people, pins, threads, media]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Shows or hides the chat beside the call, while the pane shows a call whose
 /// channel has a chat.
-fn call_chat_button(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<Div> {
+pub(super) fn call_chat_button(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<Div> {
     let m = shell.models.read(cx);
     let (session, channel) = m.voice.read(cx).place()?;
     if !(m.call_open(cx) && m.voice_chat_on(session, channel, cx)) {
@@ -117,40 +169,31 @@ fn call_chat_button(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<Di
     )
 }
 
-/// The end of the header; `call` is the button that calls the other person
-/// of a direct message. Threads is there only where the channel has them.
+/// Whether the open channel is a direct message, and then whether it is a
+/// group's.
+pub(super) fn open_group(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<bool> {
+    let open = shell.open.as_ref()?;
+    let direct = shell.models.read(cx).direct.read(cx);
+    Some(direct.entry(open.session, open.channel)?.row.is_group)
+}
+
+/// The end of the header: the search, in a direct message the buttons that
+/// call, and the [`tools`].
 pub(super) fn channel_tools(
     shell: &ServerShell,
     window: &Window,
     cx: &Context<ServerShell>,
 ) -> Div {
-    let m = shell.models.read(cx);
-    let nav = m.navigator.read(cx);
-    let open = shell.open.is_some();
-    // `Some` in a direct message: whether it is a group's.
-    let group = shell.open.as_ref().and_then(|o| {
-        let entry = m.direct.read(cx).entry(o.session, o.channel)?;
-        Some(entry.row.is_group)
-    });
+    if ServerShell::on_phone(window, cx) {
+        return super::phone::header::tools(shell, window, cx);
+    }
+    let group = open_group(shell, cx);
     let calls = group.and(shell.open.as_ref()).map(|o| {
         [HeaderCall::Main, HeaderCall::Video].map(|which| {
             let dm = (o.session, o.channel);
             call_header_button(which, &shell.models, &shell.chat, dm, cx)
         })
     });
-    let tool = |id: &'static str, glyph: IconName, label: Key, on: bool| {
-        Button::tool(id, glyph, Text::new(label), TOOL, cx).lit(on, cx)
-    };
-    let popout = |popout: Popout, id: &'static str, glyph: IconName, label: Key| {
-        let me = cx.entity().downgrade();
-        let on = nav.popout_channel(popout).is_some();
-        let button = tool(id, glyph, label, on).on_click(move |window, cx| {
-            me.update(cx, |s, cx| s.toggle_popout(popout, window, cx))
-                .ok();
-        });
-        div().debug_selector(move || id.into()).child(button)
-    };
-    let me = cx.entity().downgrade();
     let buttons = div()
         .relative()
         .flex_none()
@@ -159,23 +202,7 @@ pub(super) fn channel_tools(
         .gap(px(4.))
         .child(probe(Rc::clone(&shell.popout_buttons)))
         .children(call_chat_button(shell, cx))
-        .children(dm_button(shell, group, window, cx))
-        .when(!shell.asks_age(), |d| {
-            let (id, label) = ("toggle-pins", Key::PinsToggle);
-            d.child(popout(Popout::Pins, id, IconName::MapPin, label))
-        })
-        .when(shell.offers_threads(cx), |d| {
-            let (id, label) = ("toggle-threads", Key::ThreadsTitle);
-            d.child(popout(Popout::Threads, id, IconName::MessageSquare, label))
-        })
-        .when(!shell.asks_age() && group.is_none(), |d| {
-            let (id, on) = ("toggle-media", shell.open_media().is_some());
-            let button = tool(id, IconName::Image, Key::MediaLabel, on);
-            let button = button.on_click(move |window, cx| {
-                me.update(cx, |s, cx| s.toggle_media(window, cx)).ok();
-            });
-            d.child(div().debug_selector(move || id.into()).child(button))
-        });
+        .children((tools(shell, group, window, cx).into_iter()).map(|tool| tool.button(cx)));
     div()
         .min_w_0()
         // Short of room, the box narrows before the name is cut.
@@ -185,5 +212,5 @@ pub(super) fn channel_tools(
         .gap(px(4.))
         .child(search_box(shell, cx))
         .children(calls.into_iter().flatten())
-        .when(open, |d| d.child(buttons))
+        .when(shell.open.is_some(), |d| d.child(buttons))
 }

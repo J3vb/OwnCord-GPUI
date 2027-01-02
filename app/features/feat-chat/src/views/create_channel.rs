@@ -492,7 +492,7 @@ impl Render for CreateChannel {
             .child(
                 div()
                     .id("create-channel-body")
-                    .max_h(window.viewport_size().height - px(170.))
+                    .max_h(owncord_ui::room(window).height - px(170.))
                     .overflow_y_scroll()
                     // The row is what scrolls: as the scroller itself it
                     // would be cut to the window.

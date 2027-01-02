@@ -6,11 +6,11 @@
 
 use gpui::{
     App, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_ui::chrome::{TopBar, TopBarControl as _};
-use owncord_ui::kit::IconName;
-use owncord_ui::theme::Layout;
+use owncord_ui::kit::{IconName, tooltip};
 use owncord_ui::{AppIcon, Button, Key, ServerIcon, ServerPictures, Text, Theme, streamer};
 use owncord_viewmodel::{ConnectionBadge, MainContent, ServerEntry};
 
@@ -24,6 +24,8 @@ const LEFT: f32 = 6.;
 pub(super) const RIGHT: f32 = 14.;
 /// Up to this width search is an icon and the Servers button has no text.
 const SMALL: f32 = 640.;
+/// The space between the buttons of a phone's bar.
+const PHONE_GAP: f32 = 8.;
 
 fn badge_text(badge: ConnectionBadge) -> Key {
     match badge {
@@ -56,6 +58,11 @@ pub(in crate::views) fn sidebar_menu(cx: &Context<ServerShell>) -> impl IntoElem
         }))
 }
 
+/// The name of `server`, as streamer mode has it.
+fn shown_name(server: &ServerEntry, cx: &App) -> SharedString {
+    streamer::server_text(&server.key, &server.name, cx)
+}
+
 /// The icon and the name of the server on screen; the app's own icon while
 /// the server has none.
 fn server_name(active: Option<&ServerEntry>, cx: &App) -> Div {
@@ -77,11 +84,7 @@ fn server_name(active: Option<&ServerEntry>, cx: &App) -> Div {
             .text_size(t.text.lg)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.colors.header_primary)
-            .child(streamer::server_name(
-                &e.key,
-                SharedString::from(e.name.to_string()),
-                cx,
-            ))
+            .child(shown_name(e, cx))
     }))
 }
 
@@ -96,8 +99,8 @@ pub(in crate::views) fn lamp(badge: ConnectionBadge, cx: &App) -> Div {
     div().flex_none().size(px(8.)).rounded_full().bg(color)
 }
 
-/// The connection's lamp and word.
-fn connection(badge: ConnectionBadge, cx: &App) -> impl IntoElement + use<> {
+/// The connection's lamp and, unless it is `small`, its word.
+fn connection(badge: ConnectionBadge, small: bool, cx: &App) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
     div()
@@ -110,12 +113,14 @@ fn connection(badge: ConnectionBadge, cx: &App) -> impl IntoElement + use<> {
         .text_size(t.text.xs)
         .text_color(c.text_muted)
         .child(lamp(badge, cx))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(Text::new(badge_text(badge)).resolve()),
-        )
+        .map(|d| {
+            let word = Text::new(badge_text(badge)).resolve();
+            if small {
+                d.tooltip(tooltip(word))
+            } else {
+                d.child(div().min_w_0().truncate().child(word))
+            }
+        })
 }
 
 /// The button of the member list, or of the profile beside a 1:1 direct
@@ -156,31 +161,43 @@ pub(in crate::views) fn top_bar(
     let active = shell.models.read(cx).servers.read(cx).active().cloned();
     let ended = active.as_ref().is_some_and(|e| e.ended.is_some());
     let badge = (active.as_ref()).map_or(ConnectionBadge::Offline, |e| e.badge);
-    let fold = ServerShell::fold(window);
-    let folded = Layout::folds_tabs(window.viewport_size());
+    let fold = ServerShell::fold(window, cx);
+    let folded = t.layout.folds_tabs(window.viewport_size());
+    let phone = ServerShell::on_phone(window, cx);
     let tabs = (!folded).then(|| server_tabs(shell, window, cx).into_any_element());
-    let servers = folded.then(|| servers_button(shell, small(window), window, cx));
+    let words = if phone {
+        active.as_ref().map(|e| shown_name(e, cx))
+    } else {
+        (!small(window)).then(|| Text::new(Key::ServersHeading).resolve())
+    };
+    let servers = folded.then(|| servers_button(shell, words, window, cx));
     // Every other page has it in its own header.
     let page = shell.content(cx) == Some(MainContent::Moderation);
     let menu = (fold == Fold::Narrow && page).then(|| sidebar_menu(cx).into_any_element());
     let search = super::super::search_window::search_button(shell, window, cx);
     // Both sides are as wide as each other, so search stands in the middle.
     let side = || div().flex_1().w_0().min_w_0().flex().items_center();
+    let gap = px(if phone { PHONE_GAP } else { 6. });
     let start = side()
-        .gap(px(6.))
+        .gap(gap)
         .children(servers)
         .children(menu)
-        .child(server_name(active.as_ref(), cx).pl(px(6.)));
+        // A phone has it in the Servers button.
+        .when(!phone, |d| {
+            d.child(server_name(active.as_ref(), cx).pl(px(6.)))
+        });
     let end = side()
+        .when(phone, |d| d.flex_none().w_auto())
         .justify_end()
-        .gap(px(6.))
+        .gap(gap)
         .children(owncord_ui::chrome::in_top_bar(cx))
         // Only while the chat is connected, as the current client.
         .when(badge == ConnectionBadge::Connected && !folded, |d| {
             d.child(shell.ping.clone())
         })
-        .child(connection(badge, cx))
-        .when(!ended, |d| d.child(members_button(shell, fold, cx)));
+        .child(connection(badge, phone, cx))
+        .when(!ended, |d| d.child(members_button(shell, fold, cx)))
+        .children(phone.then(|| shell.dock().update(cx, |d, cx| d.in_top_bar(cx))));
     let bar = TopBar::new()
         .h(t.layout.top_bar_height)
         // Instead of the kit's own.
@@ -195,10 +212,10 @@ pub(in crate::views) fn top_bar(
                 .min_w_0()
                 .h_full()
                 .pl(px(LEFT))
-                .pr(px(RIGHT))
+                .pr(px(if phone { LEFT } else { RIGHT }))
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(gap)
                 .child(start)
                 .child(search)
                 .child(end),

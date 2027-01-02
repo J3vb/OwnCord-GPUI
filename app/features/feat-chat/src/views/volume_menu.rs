@@ -218,7 +218,7 @@ impl Render for VolumeMenu {
             .w(px(260.))
             // A moderator's lines and shared sounds can need more than a
             // low window has.
-            .max_h(window.viewport_size().height - px(16.))
+            .max_h(owncord_ui::room(window).height - px(16.))
             .p(t.space.s2)
             .text_size(t.text.sm)
             .text_color(c.text_normal)

@@ -83,7 +83,7 @@ impl CallView {
     ) -> impl IntoElement + use<> {
         let size = window.viewport_size();
         let key = TileKey::Video(on);
-        let low = bottom(size.width.into());
+        let low = bottom(size.width.into()) + f32::from(window.insets().effective().bottom);
         let room = Room {
             seat: Seat::Full,
             width: size.width.into(),

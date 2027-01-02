@@ -96,8 +96,8 @@ fn labelled(label: SharedString, cx: &App) -> Div {
         .justify_center()
         .gap(px(6.))
         .text_color(c.text_muted)
-        .child(label)
-        .child(icon(IconName::ChevronDown).size(px(10.)))
+        .child(div().min_w_0().truncate().child(label))
+        .child(icon(IconName::ChevronDown).size(px(10.)).flex_none())
 }
 
 /// The `+N` button; `overflow` is the places in `slots` that do not show.
@@ -123,11 +123,11 @@ pub(super) fn more_tabs(
     })
 }
 
-/// The Servers button of the first row, `small` without its text: every
+/// The Servers button of the first row, with `words` or only its icon: every
 /// tab, then what the + button offers.
 pub(super) fn servers_button(
     shell: &ServerShell,
-    small: bool,
+    words: Option<SharedString>,
     window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> Div {
@@ -140,27 +140,28 @@ pub(super) fn servers_button(
     let items = std::mem::take(&mut marks.items);
     let id = "servers-button";
     let title = Text::new(Key::ServersHeading).resolve();
-    let words = f32::from(name_width(
-        &title,
-        t.text.xs,
-        window.text_style().font_weight,
-        window,
-    ));
+    let size = if t.layout.touch { t.text.md } else { t.text.xs };
+    let weight = window.text_style().font_weight;
+    let width = (words.as_ref()).map_or(px(28.), |words| {
+        name_width(words, size, weight, window).ceil() + px(54.)
+    });
+    let height = t.layout.row(px(28.));
     let content = div()
         .flex()
         .items_center()
         .justify_center()
         .gap(px(6.))
-        .text_size(t.text.xs)
+        .text_size(size)
         .child(
             icon(IconName::Server)
                 .size(px(14.))
+                .flex_none()
                 .text_color(c.text_muted),
         )
-        .when(!small, |d| d.child(labelled(title.clone(), cx)));
+        .children(words.clone().map(|words| labelled(words, cx).min_w_0()));
     let keys = &shell.server_tabs;
     keys.begin();
-    let button = Button::filled_by(id, px(26.), t.radius.sm, content);
+    let button = Button::filled_by(id, height - px(2.), t.radius.sm, content);
     let button = keys.row(id, cx).on_button(button);
     keys.end(None);
     let (models, chat) = (shell.models.clone(), Rc::clone(&shell.chat));
@@ -175,12 +176,15 @@ pub(super) fn servers_button(
     });
     let button = div()
         .id("servers-button-box")
-        .w(px(if small { 28. } else { words.ceil() + 54. }))
-        .h(px(28.))
+        .w(width.max(t.layout.row(px(28.))))
+        .max_w_full()
+        .h(height)
         .rounded(t.radius.sm)
         .border_1()
         .border_color(c.border_control)
-        .when(small, |d| d.tooltip(tooltip(title)))
+        .when(words.is_none(), |d| d.tooltip(tooltip(title)))
         .child(button);
     marked(button.into_any_element(), id, &marks, cx)
+        .flex_shrink(1.)
+        .min_w_0()
 }

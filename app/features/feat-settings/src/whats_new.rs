@@ -293,7 +293,7 @@ impl Render for WhatsNew {
                 window.focus(&self.focus, cx);
             }
             saw(&release.version, &self.store);
-            return self.dialog(release, window.viewport_size().height, cx);
+            return self.dialog(release, owncord_ui::room(window).height, cx);
         }
         if let Some(back) = self.back.take()
             && navigator.settings().is_none()

@@ -49,7 +49,7 @@ impl DirectDock {
         let target = nav
             .session()
             .zip(nav.open_dm())
-            .filter(|_| !Self::narrow(window));
+            .filter(|_| !Self::narrow(window, cx));
         if target != self.popup.as_ref().map(|p| (p.session, p.channel)) {
             self.show_popup(target, window, cx);
         } else if let Some(p) = &self.popup {

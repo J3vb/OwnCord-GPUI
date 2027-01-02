@@ -641,7 +641,7 @@ impl Render for Toasts {
                         return None;
                     }
                     let mut viewport = window.viewport_size();
-                    viewport.height -= this.floor;
+                    viewport.height -= this.floor + window.insets().effective().bottom;
                     let (width, at) = place(marks, viewport);
                     let cards: Vec<_> = this
                         .entries

@@ -25,7 +25,7 @@ fn button(id: &'static str, glyph: IconName, label: Key, cx: &App) -> Stateful<g
     owncord_ui::pressable(div().id(id), cx)
         .debug_selector(move || id.into())
         .flex_1()
-        .h(px(32.))
+        .h(t.layout.row(px(32.)))
         .rounded(t.radius.sm)
         .flex()
         .items_center()

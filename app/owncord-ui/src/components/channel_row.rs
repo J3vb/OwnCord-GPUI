@@ -70,7 +70,7 @@ impl RenderOnce for CategoryHeader {
             IconName::ChevronDown
         };
         div()
-            .min_h(px(24.))
+            .min_h(t.layout.row(px(24.)))
             .px(px(6.))
             .py(px(2.))
             .flex()
@@ -91,10 +91,13 @@ impl RenderOnce for CategoryHeader {
             .when(self.action.is_some(), |d| d.group("category-header"))
             .children(self.action.map(|a| {
                 let shown = |s: gpui::StyleRefinement| s.visible();
+                // Nothing hovers under a finger.
+                let hides = !t.layout.touch;
                 div()
                     .flex_none()
-                    .invisible()
-                    .group_hover("category-header", shown)
+                    .when(hides, |d| {
+                        d.invisible().group_hover("category-header", shown)
+                    })
                     .child(a)
             }))
     }
@@ -361,7 +364,7 @@ impl RenderOnce for ChannelRowView {
             .pl(px(if hangs { 14. } else { 6. }))
             .pr(px(6.))
             .py(px(2.))
-            .min_h(px(24.))
+            .min_h(t.layout.row(px(24.)))
             .flex()
             .items_center()
             .gap(px(6.))

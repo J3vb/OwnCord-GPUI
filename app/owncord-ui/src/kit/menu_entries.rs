@@ -1,15 +1,26 @@
 //! How the kinds of menu entries are drawn.
 
 use gpui::{
-    App, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    App, InteractiveElement as _, ParentElement as _, Pixels, SharedString, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 
 use super::{IconName, MenuItem, MenuKey, ServerRow, icon, mention_pill};
 use crate::components::key_chip;
 use crate::server_marks::{Ground, ServerFace};
-use crate::theme::Theme;
+use crate::theme::{FINGER, Theme};
+
+/// The room a menu keeps to the top and the bottom of the window.
+const MENU_EDGE: Pixels = px(8.);
+
+/// A menu higher than the window scrolls; one that fits stays as it is. A
+/// finger gets higher rows.
+pub(super) fn sized(menu: PopupMenu, window: &Window, cx: &App) -> PopupMenu {
+    menu.max_h(crate::room(window).height - MENU_EDGE * 2.)
+        .when(Theme::of(cx).layout.touch, |m| m.row_height(FINGER))
+        .scrollable(true)
+}
 
 /// An entry with its key at the end; the kit draws only keys that are
 /// bound everywhere, and these work in the open menu alone.

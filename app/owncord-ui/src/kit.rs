@@ -21,8 +21,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    SharedString, Styled as _, Subscription, Task, Window, WindowOptions, div, px,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, Task, Window, WindowOptions, div, px,
 };
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
@@ -41,7 +41,7 @@ mod popover;
 pub use calling::calling;
 #[cfg(not(target_os = "ios"))]
 use gpui_kit::application as platform_application;
-use menu_entries::{browser_entry, detailed_row, keyed_entry, red_entry, server_entry};
+use menu_entries::{browser_entry, detailed_row, keyed_entry, red_entry, server_entry, sized};
 pub use menu_head::{MenuTile, TileInk};
 pub use menu_mark::MenuMark;
 pub(crate) use popover::swatch_popover;
@@ -193,7 +193,8 @@ gpui_kit::assets::icon_assets!(
         QrCode,
         Smartphone,
         SquareUser,
-        SquareArrowDownLeft
+        SquareArrowDownLeft,
+        Inbox
     ]
 );
 
@@ -1555,19 +1556,13 @@ pub fn mention_pill(count: u32, cx: &App) -> gpui::Div {
         })
 }
 
-/// The room a menu keeps to the top and the bottom of the window.
-const MENU_EDGE: Pixels = px(8.);
-
 fn fill_menu(
     mut menu: PopupMenu,
     items: &[MenuItem],
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    // A menu higher than the window scrolls; one that fits stays as it is.
-    menu = menu
-        .max_h(window.viewport_size().height - MENU_EDGE * 2.)
-        .scrollable(true);
+    menu = sized(menu, window, cx);
     let icons = items.iter().any(|i| i.icon.is_some() || i.picked.is_some());
     for item in items {
         let icon = item.kit_icon(cx);

@@ -222,7 +222,7 @@ impl UpdateButton {
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down_out(cx.listener(Self::press_outside))
             .w(CARD_WIDTH)
-            .max_h(window.viewport_size().height - EDGE * 2.)
+            .max_h(owncord_ui::room(window).height - EDGE * 2.)
             .p(px(14.))
             .flex()
             .flex_col()

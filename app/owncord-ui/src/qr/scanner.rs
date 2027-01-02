@@ -137,15 +137,15 @@ impl Scanner {
         if self.picture.is_unseen(now) {
             self.view.show(None);
         }
-        let state = self.view.state();
-        let mut changed = std::mem::replace(&mut self.state, state) != state;
+        let before = std::mem::replace(&mut self.state, self.view.state());
+        let mut changed = before != self.state;
         if let Some(picture) = self.view.take()
             && self.picture.show(picture, now, window)
         {
             self.started = true;
             changed = true;
             self.read(cx);
-        } else if state != VideoState::Showing {
+        } else if self.state != VideoState::Showing {
             changed |= self.picture.clear(window);
         }
         if changed {
@@ -227,9 +227,7 @@ impl Scanner {
 
 impl Render for Scanner {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (window_size, insets) = (window.viewport_size(), window.insets().effective());
-        let width = window_size.width - insets.left - insets.right;
-        let height = window_size.height - insets.top - insets.bottom;
+        let gpui::Size { width, height } = crate::room(window);
         let me = cx.entity();
         let close = Button::icon(
             "qr-scan-close",
@@ -288,7 +286,7 @@ impl Render for Scanner {
                     .child(
                         div()
                             .relative()
-                            .size((width * 0.7).min(window_size.height * 0.5))
+                            .size((width * 0.7).min(height * 0.5))
                             .max_h(relative(1.))
                             .border(px(3.))
                             .border_color(c.accent)

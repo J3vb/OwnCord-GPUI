@@ -672,7 +672,7 @@ impl Render for ThreadPanel {
                 }),
         );
         // Beside a forum's list it fills the room (UI-92).
-        let reading = ServerShell::fold(window) != super::shell::Fold::Narrow
+        let reading = ServerShell::fold(window, cx) != super::shell::Fold::Narrow
             && self.models.read(cx).reads_beside(cx);
         div()
             .id("thread-panel")

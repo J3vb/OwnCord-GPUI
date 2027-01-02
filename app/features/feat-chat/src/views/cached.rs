@@ -9,9 +9,11 @@ use gpui::{
     Pixels, Render, StyleRefinement, Styled as _, Subscription, ViewElement, WeakEntity, Window,
     div,
 };
+use owncord_ui::Theme;
 use owncord_viewmodel::{Audience, ViewModels};
 
 use super::buddies;
+use super::direct::DirectDock;
 use super::message_box::MessageBox;
 use super::panels;
 use super::shell::ServerShell;
@@ -95,11 +97,22 @@ impl CachedColumn {
     /// The left sidebar.
     pub(crate) fn sidebar(
         models: &Entity<ViewModels>,
+        dock: &Entity<DirectDock>,
         cx: &mut Context<ServerShell>,
     ) -> Entity<Self> {
-        let draw: Draw = |shell, _, cx| panels::sidebar(shell, cx).into_any_element();
+        let draw: Draw = |shell, window, cx| panels::sidebar(shell, window, cx).into_any_element();
         let shows = ServerShell::sidebar_shows;
-        Self::new((models, Audience::Sidebar), shows, draw, cx)
+        if !Theme::of(cx).layout.touch {
+            return Self::new((models, Audience::Sidebar), shows, draw, cx);
+        }
+        // A phone has the direct messages in it too, and draws it only while
+        // it is open.
+        let pane = Self::new((models, Audience::Everything), shows, draw, cx);
+        pane.update(cx, |this, cx| {
+            let sub = cx.observe(dock, |_, _, cx| cx.notify());
+            this._subscriptions.push(sub);
+        });
+        pane
     }
 
     /// The right member list.

@@ -209,7 +209,7 @@ impl PostedBy {
         let t = *Theme::of(cx);
         let c = t.colors;
         let count = self.rows.len();
-        let room = (f32::from(window.viewport_size().height) - AROUND) / ROW_H;
+        let room = (f32::from(owncord_ui::room(window).height) - AROUND) / ROW_H;
         let most = room.floor().clamp(ROWS.0, ROWS.1);
         #[expect(clippy::cast_precision_loss, reason = "a member count")]
         let height = ROW_H * (count as f32).min(most);

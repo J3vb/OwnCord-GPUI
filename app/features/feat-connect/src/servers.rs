@@ -33,7 +33,7 @@ pub(crate) fn frame(
 ) -> AnyElement {
     let t = Theme::of(cx);
     card(t)
-        .max_h(window.viewport_size().height - px(48.))
+        .max_h(owncord_ui::room(window).height - px(48.))
         .flex()
         .flex_col()
         .child(title(t, Text::new(heading)))

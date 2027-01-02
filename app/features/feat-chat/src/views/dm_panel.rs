@@ -117,7 +117,7 @@ impl DirectDock {
             .absolute()
             .bottom(bottom)
             .right_0()
-            .w(px(PANEL_W))
+            .w(px(PANEL_W).min(window.viewport_size().width - t.layout.frame_gap * 2.))
             .max_h(room)
             .line_height(relative(1.2))
             .flex()
