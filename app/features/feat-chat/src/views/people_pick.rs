@@ -434,7 +434,7 @@ impl Render for PeoplePick {
         #[expect(clippy::cast_precision_loss, reason = "a member count")]
         let height = count as f32 * ROW_H;
         // In a low window the list gives way, not the buttons under it.
-        let room = f32::from(window.viewport_size().height) - 440.;
+        let room = f32::from(owncord_ui::room(window).height) - 440.;
         div()
             .child(
                 div()

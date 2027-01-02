@@ -43,6 +43,8 @@ use crate::actions::SHELL_CONTEXT;
 mod ended_screen;
 mod over_chat;
 mod swipe;
+
+pub(super) use swipe::Edge;
 pub(super) use swipe::pulls_to_reply;
 
 /// The open conversation of the main pane.
@@ -165,7 +167,7 @@ pub struct ServerShell {
     pub(crate) reactors: super::reactors::ReactorCache,
     pub(super) member_rows: super::member_rows::MemberRows,
     /// The channel sidebar and the member list, drawn only on change.
-    sidebar_pane: Entity<CachedColumn>,
+    pub(super) sidebar_pane: Entity<CachedColumn>,
     pub(super) member_pane: Entity<CachedColumn>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
@@ -204,6 +206,7 @@ pub struct ServerShell {
     pub(crate) room_info: Entity<super::room_info::RoomInfoView>,
     /// The held call in the bottom bar of the narrow layout.
     pub(crate) voice_strip: Entity<super::voice::VoicePanelView>,
+    pub(super) call_bar: Entity<super::voice::CallBar>,
     /// The user's picture in the user bar.
     pub(crate) own_face: Entity<super::own_face::OwnFace>,
     /// The top bar's ping.
@@ -503,6 +506,7 @@ impl ServerShell {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             cx.new(|cx| super::voice::VoicePanelView::new(look, models, chat, cx))
         });
+        let call_bar = Self::new_call_bar(&models, cx);
         let own_face = super::own_face::OwnFace::of(&models, cx);
         let ping = {
             let models = models.clone();
@@ -557,7 +561,7 @@ impl ServerShell {
             cx.notify();
         }));
 
-        let sidebar_pane = CachedColumn::sidebar(&models, cx);
+        let sidebar_pane = CachedColumn::sidebar(&models, &dock, cx);
         let member_pane = CachedColumn::members(&models, cx);
         let (focus, popout_focus) = (cx.focus_handle(), cx.focus_handle());
         subs.push(super::floating::watch(&focus, window, cx));
@@ -631,6 +635,7 @@ impl ServerShell {
             voice_panel,
             room_info,
             voice_strip,
+            call_bar,
             own_face,
             ping,
             rooms: super::voice_rooms::Rooms::default(),
@@ -1142,9 +1147,18 @@ impl ServerShell {
         self.members_overlay || Self::members_docked(fold, open)
     }
 
-    /// The fold for `window`'s width now.
-    pub fn fold(window: &Window) -> Fold {
-        Fold::for_width(f32::from(window.viewport_size().width))
+    /// The fold for `window` as it is now.
+    pub fn fold(window: &Window, cx: &App) -> Fold {
+        if Self::on_phone(window, cx) {
+            Fold::Narrow
+        } else {
+            Fold::for_width(f32::from(window.viewport_size().width))
+        }
+    }
+
+    /// Whether `window` has the layout of a phone (UI-270).
+    pub(super) fn on_phone(window: &Window, cx: &App) -> bool {
+        Theme::of(cx).layout.phone(window.viewport_size())
     }
 }
 
@@ -1152,7 +1166,7 @@ impl Render for ServerShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.settle_pick(window, cx);
         let t = *Theme::of(cx);
-        let fold = Self::fold(window);
+        let fold = Self::fold(window, cx);
         if fold == Fold::Wide && self.members_overlay {
             // Widened with the list open: it docks instead of vanishing.
             self.members_overlay = false;
@@ -1272,7 +1286,8 @@ impl Render for ServerShell {
                     .children(popout)
                     .children(self.narrow_preview(fold, &t)),
             )
-            .child(super::chrome::bottom_bar(self, fold, window, cx))
+            .child(super::phone::bottom(self, fold, window, cx))
+            .children(self.drawer(window, cx))
             .children(self.mini_player())
             .children(self.picker_view())
             .children(self.volume_menu.clone())

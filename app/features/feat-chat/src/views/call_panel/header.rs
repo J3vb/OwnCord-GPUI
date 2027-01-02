@@ -6,15 +6,18 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Entity, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, px,
+    Styled as _, Window, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, MenuItem, icon};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{DmCallView, ViewModels};
 
 use super::button::{Look, Size, call_face};
 use crate::ChatActions;
+
+/// A direct message of a server.
+type Place = (SessionId, ChannelId);
 
 /// Which button of a header this is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +61,67 @@ impl HeaderCall {
     }
 }
 
+/// What a button says and how it looks now.
+struct Ready {
+    label: Text,
+    look: Look,
+    /// A press starts a call.
+    start: bool,
+}
+
+fn ready(which: HeaderCall, m: &ViewModels, (session, dm): Place, cx: &App) -> Ready {
+    let (label, look, start) = which.face(&m.dm_call(session, dm, cx));
+    let may = super::super::call_card::may_join(m, session, dm, cx);
+    let label = Text::new(label);
+    let label = match super::super::dm_waiting::waits_for(m, session, dm, cx).filter(|_| start) {
+        Some(name) => Text::new(Key::DmWaitingCall)
+            .arg("action", label.resolve())
+            .arg("name", name),
+        None => label,
+    };
+    let look = if may || look == Look::Running {
+        look
+    } else {
+        Look::Off
+    };
+    Ready { label, look, start }
+}
+
+/// What a press does.
+fn pressed(
+    which: HeaderCall,
+    start: bool,
+    models: &Entity<ViewModels>,
+    chat: &Rc<dyn ChatActions>,
+    (session, dm): Place,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let (models, chat) = (models.clone(), Rc::clone(chat));
+    move |_, cx| {
+        if !super::super::call_card::may_join(models.read(cx), session, dm, cx) {
+            return;
+        }
+        match (which == HeaderCall::Video, start) {
+            (true, true) => chat.start_video_call(session, dm, cx),
+            (true, false) => chat.answer_call_with_video(session, dm, cx),
+            (false, true) => chat.start_call(session, dm, cx),
+            (false, false) => chat.answer_call(session, dm, cx),
+        }
+    }
+}
+
+/// The video button as a row of a menu, while a press of it does something.
+pub(in crate::views) fn video_call_item(
+    models: &Entity<ViewModels>,
+    chat: &Rc<dyn ChatActions>,
+    dm: Place,
+    cx: &App,
+) -> Option<MenuItem> {
+    let which = HeaderCall::Video;
+    let now = ready(which, models.read(cx), dm, cx);
+    let press = pressed(which, now.start, models, chat, dm);
+    (now.look == Look::Bare).then(|| MenuItem::new(now.label, press).icon(which.button().1))
+}
+
 pub(in crate::views) fn call_header_button(
     which: HeaderCall,
     models: &Entity<ViewModels>,
@@ -65,39 +129,15 @@ pub(in crate::views) fn call_header_button(
     (session, dm): (SessionId, ChannelId),
     cx: &App,
 ) -> AnyElement {
-    let m = models.read(cx);
-    let (label, look, start) = which.face(&m.dm_call(session, dm, cx));
-    let ready = super::super::call_card::may_join(m, session, dm, cx);
-    let label = Text::new(label).resolve();
-    let label = match super::super::dm_waiting::waits_for(m, session, dm, cx).filter(|_| start) {
-        Some(name) => Text::new(Key::DmWaitingCall)
-            .arg("action", label)
-            .arg("name", name)
-            .resolve(),
-        None => label,
-    };
-    let look = if ready || look == Look::Running {
-        look
-    } else {
-        Look::Off
-    };
+    let Ready { label, look, start } = ready(which, models.read(cx), (session, dm), cx);
     let (id, glyph, size) = which.button();
-    let (models, chat) = (models.clone(), Rc::clone(chat));
+    let press = pressed(which, start, models, chat, (session, dm));
     let muted = Theme::of(cx).colors.text_muted;
-    call_face(id, label, look, Size::Header, cx)
+    call_face(id, label.resolve(), look, Size::Header, cx)
         .child(icon(glyph).size(px(size)))
         .when(look == Look::Bare, |d| {
-            d.text_color(muted).on_click(move |_, _, cx| {
-                if !super::super::call_card::may_join(models.read(cx), session, dm, cx) {
-                    return;
-                }
-                match (which == HeaderCall::Video, start) {
-                    (true, true) => chat.start_video_call(session, dm, cx),
-                    (true, false) => chat.answer_call_with_video(session, dm, cx),
-                    (false, true) => chat.start_call(session, dm, cx),
-                    (false, false) => chat.answer_call(session, dm, cx),
-                }
-            })
+            d.text_color(muted)
+                .on_click(move |_, window, cx| press(window, cx))
         })
         .into_any_element()
 }

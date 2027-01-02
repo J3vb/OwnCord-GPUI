@@ -324,7 +324,7 @@ impl Render for MusicPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let room = window.viewport_size();
+        let room = owncord_ui::room(window);
         let rows: Vec<_> = (self.all().iter().enumerate())
             .map(|(at, app)| self.row(at, app, cx))
             .collect();

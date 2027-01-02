@@ -49,6 +49,7 @@ pub mod qr;
 pub mod rebind;
 mod reveal;
 pub mod rich_text;
+mod room;
 mod row_focus;
 pub mod scroll_bar;
 mod selectable;
@@ -102,6 +103,7 @@ pub use rich_text::{
     OnAction, Resolve, RichAction, RichTextView, invite_text, is_jumbo, link_to_open, one_line,
     selected_in,
 };
+pub use room::room;
 pub use row_focus::{
     RowFocus, RowHandle, focus_ring, focus_ring_in, pressable, pressable_on, stops, with_stops,
 };

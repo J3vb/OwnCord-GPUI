@@ -44,7 +44,7 @@ impl Screen {
 
 impl Render for Screen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = window.viewport_size();
+        let size = owncord_ui::room(window);
         let clip = Clips::full_screen(cx).map(|(session, a)| VideoPlayer::full(session, a));
         div()
             .debug_selector(|| "video-full-screen".into())

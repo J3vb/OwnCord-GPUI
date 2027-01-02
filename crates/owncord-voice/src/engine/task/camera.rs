@@ -99,7 +99,7 @@ impl LocalCamera {
         }
         let next_due = self.next.as_ref().map(|(_, due)| *due);
         let (scan, scan_due) = match &mut self.scan.capture {
-            Some((capture, due)) => (Some(capture), Some(*due)),
+            Some((capture, due)) => (Some(capture), *due),
             None => (None, None),
         };
         let due = [self.due, next_due, scan_due].into_iter().flatten().min();

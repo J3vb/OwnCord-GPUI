@@ -8,7 +8,7 @@ use super::*;
 use owncord_client::types::DeltaKind;
 
 /// As wide as an iPhone 16.
-const PHONE: Size<Pixels> = Size {
+pub(super) const PHONE: Size<Pixels> = Size {
     width: px(393.),
     height: px(760.),
 };
@@ -39,14 +39,14 @@ fn drag(vcx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixels>) -> 
     at
 }
 
-fn settle(vcx: &mut VisualTestContext) {
+pub(super) fn settle(vcx: &mut VisualTestContext) {
     vcx.executor().advance_clock(Duration::from_secs(3));
     vcx.run_until_parked();
     vcx.update(|w, _| w.refresh());
     vcx.run_until_parked();
 }
 
-fn swipe(vcx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixels>) {
+pub(super) fn swipe(vcx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixels>) {
     let at = drag(vcx, from, by);
     touch(vcx, 1, TouchPhase::Ended, at);
     settle(vcx);
@@ -69,11 +69,11 @@ const COMMITTED: &[(BackGesturePhase, f32)] = &[
     (BackGesturePhase::Committed, 1.),
 ];
 
-fn drawn(vcx: &mut VisualTestContext, name: &'static str) -> bool {
+pub(super) fn drawn(vcx: &mut VisualTestContext, name: &'static str) -> bool {
     vcx.debug_bounds(name).is_some()
 }
 
-fn right(by: f32) -> Point<Pixels> {
+pub(super) fn right(by: f32) -> Point<Pixels> {
     point(px(by), px(0.))
 }
 

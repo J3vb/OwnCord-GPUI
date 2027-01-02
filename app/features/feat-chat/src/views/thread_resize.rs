@@ -56,7 +56,7 @@ pub(super) struct Drag {
 
 impl ThreadPanel {
     fn widest(&self, window: &Window, cx: &App) -> f32 {
-        let fold = ServerShell::fold(window);
+        let fold = ServerShell::fold(window, cx);
         let members = self.models.read(cx).navigator.read(cx).members_open();
         let reserve = if fold == Fold::Narrow {
             OVER_RESERVE

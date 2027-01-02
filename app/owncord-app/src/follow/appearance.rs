@@ -76,7 +76,8 @@ fn apply(cx: &mut App) {
             || ThemeTokens::for_setting(&value, os_dark),
             |theme| themes::tokens(&theme),
         )
-        .adjusted(adjust);
+        .adjusted(adjust)
+        .for_screen(cx);
     if *Theme::of(cx) == tokens {
         return;
     }

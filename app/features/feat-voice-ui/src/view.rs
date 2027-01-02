@@ -31,6 +31,6 @@ mod zoom;
 fn dm_tiles_shown(m: &ViewModels, window: &Window, cx: &App) -> bool {
     m.dm_tiles(cx).is_some_and(|pane| {
         let layout = Theme::of(cx).layout;
-        layout.fits_dm_tiles(pane == DmPane::Popup, window.viewport_size())
+        layout.fits_dm_tiles(pane == DmPane::Popup, owncord_ui::room(window))
     })
 }

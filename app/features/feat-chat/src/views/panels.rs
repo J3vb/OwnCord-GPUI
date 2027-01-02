@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _,
 };
 use owncord_client::types::{ChannelKind, ChannelRow};
@@ -15,8 +15,9 @@ use owncord_viewmodel::{ChannelGroup, GroupKey, ModeratorAct, Silence};
 
 use super::channel_list::Plan;
 use super::channel_moves;
+use super::phone::direct_rows::DirectRows;
 use super::server_tree;
-use super::shell::ServerShell;
+use super::shell::{Edge, ServerShell};
 
 pub(super) fn glyph(row: &ChannelRow) -> ChannelIcon {
     let glyph = match row.kind {
@@ -32,8 +33,13 @@ pub(super) fn glyph(row: &ChannelRow) -> ChannelIcon {
 }
 
 /// The left sidebar card.
-pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
+pub fn sidebar(
+    shell: &ServerShell,
+    window: &Window,
+    cx: &mut Context<ServerShell>,
+) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
+    let phone = ServerShell::on_phone(window, cx);
     let c = t.colors;
     let m = shell.models.read(cx);
     let server = m.servers.read(cx).active();
@@ -45,7 +51,10 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     // Unknown until the member list came.
     let online =
         (members.session() == session && !members.members().is_empty()).then(|| members.online());
-    let plan = Plan::new(shell, open, cx);
+    let mut plan = Plan::new(shell, open, cx);
+    if phone {
+        plan.direct = session.map(|s| DirectRows::new(shell, s, cx));
+    }
     let manages = plan.manages;
     let empty = session.filter(|_| plan.is_empty()).map(|s| {
         let source = manages.then(|| shell.menu_source(s));
@@ -58,19 +67,21 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         server_tree::root(e.badge, e.key.as_ref(), name, online, cx)
     });
     let list = shell.channel_rows.element(shell, plan, cx);
+    let find = phone.then(|| super::phone::find_button(cx));
     div()
         .debug_selector(|| "sidebar".into())
-        .w(t.layout.sidebar_width)
+        .w(shell.list_width(Edge::Left, window, cx))
         .flex_none()
         .flex()
         .flex_col()
-        .rounded(t.radius.panel)
         .bg(c.bg_secondary)
-        .border_1()
-        .border_color(c.border)
+        .when(!phone, |d| {
+            d.rounded(t.radius.panel).border_1().border_color(c.border)
+        })
         .overflow_hidden()
         .children(strip)
         .children(root)
+        .children(find)
         .child(
             div()
                 .id("channel-tree")
@@ -89,11 +100,14 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         )
         // The voice panel, above the user bar while a call is held or
         // joining (section 10.1, UI-11).
-        .children((shell.call_preview(&t)).map(|p| {
-            // Above the panel, over the channels.
-            div().relative().flex_none().child(p)
-        }))
-        .child(shell.voice_panel.clone())
+        // A phone has it over its bottom bar.
+        .when(!phone, |d| {
+            d.children((shell.call_preview(&t)).map(|p| {
+                // Above the panel, over the channels.
+                div().relative().flex_none().child(p)
+            }))
+            .child(shell.voice_panel.clone())
+        })
 }
 
 /// Names the header of `group` among the rows the keyboard goes through;

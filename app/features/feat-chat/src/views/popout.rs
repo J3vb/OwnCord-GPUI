@@ -76,7 +76,7 @@ pub(super) fn spaced(ix: usize, last: bool, edge: Pixels, gap: Pixels, row: AnyE
 
 /// The most a pop-out takes in `window`.
 pub(super) fn most_height(window: &Window, cx: &App) -> Pixels {
-    let (size, l) = (window.viewport_size(), Theme::of(cx).layout);
+    let (size, l) = (owncord_ui::room(window), Theme::of(cx).layout);
     let between_bars = size.height - l.above_panels(size) - l.below_panels();
     (size.height * SHARE)
         .min(px(HEIGHT))

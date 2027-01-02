@@ -334,7 +334,7 @@ impl Render for EditChannel {
             .child(
                 div()
                     .id("edit-channel-body")
-                    .max_h(window.viewport_size().height - px(220.))
+                    .max_h(owncord_ui::room(window).height - px(220.))
                     .overflow_y_scroll()
                     .px(t.space.s6)
                     .pb(t.space.s4)

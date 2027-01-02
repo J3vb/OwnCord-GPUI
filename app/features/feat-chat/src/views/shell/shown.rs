@@ -67,7 +67,7 @@ impl ServerShell {
             thread_pins: _, threads: _, media: _, popout_focus: _, popout_buttons: _,
             popout_rows: _, reaction_picker: _, picker_shut_at: _, confirm: _,
             confirm_about: _, consent: _, viewer: _, full_video: _, typing: _, offline: _,
-            call_panel: _, waiting_notice: _, voice_strip: _, ping: _, voice_buttons: _,
+            call_panel: _, waiting_notice: _, voice_strip: _, call_bar: _, ping: _, voice_buttons: _,
             voice_password: _, volume_menu: _, server_tabs: _, halted: _, own_face: _,
             identity_ask: _,
             // Not drawn.

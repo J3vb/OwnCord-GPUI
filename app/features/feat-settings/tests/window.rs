@@ -146,6 +146,21 @@ fn a_theme_tile_saves_the_theme(cx: &mut TestAppContext) {
     assert_eq!(vcx.update(|_, cx| view.read(cx).theme_choice()), "system");
 }
 
+/// A phone has no Log: it is no choice there, and who chose it on a desktop
+/// reads Cosy.
+#[gpui::test]
+fn a_phone_has_two_densities(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    vcx.update(|_, cx| owncord_ui::Theme::set_touch(true, cx));
+    vcx.simulate_resize(size(px(600.), px(1600.)));
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    bounds(&mut vcx, "settings-density-cosy");
+    assert!(vcx.debug_bounds("settings-density-log").is_none());
+    vcx.simulate_resize(size(px(1600.), px(1300.)));
+    vcx.run_until_parked();
+    bounds(&mut vcx, "settings-density-log");
+}
+
 /// Accent, text size and density save at once; a hex colour counts once it
 /// is whole, and one typed wrong changes nothing.
 #[gpui::test]

@@ -23,7 +23,7 @@ use owncord_ui::theme::DM_TILES_H;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::{DmCallView, ViewModels, format_call_timer, now_unix_ms};
 
-pub(super) use self::header::{HeaderCall, call_header_button};
+pub(super) use self::header::{HeaderCall, call_header_button, video_call_item};
 use self::height::Edge;
 use super::shell::ServerShell;
 use super::voice::secured_chip;
@@ -138,7 +138,7 @@ pub(super) fn panel_shows(
     if nav.session() != Some(session) || covered {
         return false;
     }
-    let popup = nav.open_dm() == Some(channel) && !super::direct::DirectDock::narrow(window);
+    let popup = nav.open_dm() == Some(channel) && !super::direct::DirectDock::narrow(window, cx);
     (popup || nav.main_channel_shown() == Some(channel))
         && m.direct.read(cx).is_dm(session, channel)
 }
@@ -338,7 +338,7 @@ impl Render for CallPanel {
         } else {
             LEAST_H + if caption.is_some() { CAPTION_H } else { 0. }
         };
-        let size = window.viewport_size();
+        let size = owncord_ui::room(window);
         let bars = t.layout.above_panels(size) + t.layout.below_panels();
         let pane = f32::from(size.height - bars);
         let room = f32::from(t.layout.dm_call_room(size));

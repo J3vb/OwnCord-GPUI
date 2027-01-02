@@ -32,7 +32,7 @@ pub(super) const EDGE: Pixels = px(8.);
 
 /// How wide the card is in `window`.
 pub(super) fn card_width(window: &Window) -> Pixels {
-    px(360.).min(window.viewport_size().width - EDGE * 2.)
+    px(360.).min(owncord_ui::room(window).width - EDGE * 2.)
 }
 
 /// The open card.
@@ -330,7 +330,7 @@ impl Render for ConnectionCard {
             .debug_selector(|| "connection-card".into())
             .occlude()
             .w(card_width(window))
-            .max_h(window.viewport_size().height - EDGE * 2.)
+            .max_h(owncord_ui::room(window).height - EDGE * 2.)
             .p(px(14.))
             .flex()
             .flex_col()

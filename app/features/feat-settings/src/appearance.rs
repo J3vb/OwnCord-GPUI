@@ -108,7 +108,8 @@ fn preview(models: &ViewModels, window: &Window, cx: &App) -> AnyElement {
     // About what is left of the window beside the settings' own columns.
     let beside = if narrow(cx) { BESIDE_ROWS } else { 520. };
     let width = window.viewport_size().width - px(beside);
-    let look = RowLook::default().settle(t.adjust.density, true, width.max(px(1.)));
+    let look =
+        RowLook::default().settle(t.density(window.viewport_size()), true, width.max(px(1.)));
     let rows = SAMPLE
         .iter()
         .map(|&(name, color, days, minute, text, head)| {
@@ -154,7 +155,13 @@ pub(crate) fn page(
     let size = view.slider(FONT_SIZE.key, Key::SettingPixels, drawn, cx);
     let size = FONT_SIZE.row(size, cx);
     let zoom = ZOOM.row(view.zoom_control(cx), cx);
-    let density = view.choice(DENSITY.key, DENSITIES, window, cx);
+    let phone = Theme::of(cx).layout.phone(window.viewport_size());
+    // Log is the last, and a phone has none.
+    let densities = match DENSITIES.split_last() {
+        Some((_, rest)) if phone => rest,
+        _ => DENSITIES,
+    };
+    let density = view.choice(DENSITY.key, densities, window, cx);
     let density = DENSITY.row(density, cx);
     let clock = view.choice(CLOCK.key, CLOCKS, window, cx);
     let clock = CLOCK.row(clock, cx);

@@ -5,11 +5,12 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use owncord_client::types::{ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::voice::{phase_line, tone_color};
+use owncord_ui::voice::{PhaseTone, phase_line, tone_color};
 use owncord_ui::{Key, Text, Theme, pressable};
 use owncord_viewmodel::{VoicePanel, format_call_timer};
 
@@ -54,16 +55,22 @@ fn button((id, glyph, label): (&'static str, IconName, Key), press: Press, cx: &
 }
 
 impl VoicePanelView {
-    /// The strip: what the panel says in words is the dot's colour and the
-    /// tooltip.
-    pub(super) fn strip(&self, panel: &VoicePanel, cx: &App) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
+    /// What one line says of the call, with the server it is on.
+    pub(super) fn said(&self, panel: &VoicePanel, cx: &App) -> (SharedString, PhaseTone) {
         let (state, tone) = phase_line(panel.phase, panel.session, self.models.read(cx), cx);
         let state = match self.server(cx) {
             Some(server) => server.after(state, cx),
             None => state,
         };
+        (state, tone)
+    }
+
+    /// The strip: what the panel says in words is the dot's colour and the
+    /// tooltip.
+    pub(super) fn strip(&self, panel: &VoicePanel, cx: &App) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let (state, tone) = self.said(panel, cx);
         let (chat, session) = (Rc::clone(&self.chat), panel.session);
         div()
             .id("voice-strip")

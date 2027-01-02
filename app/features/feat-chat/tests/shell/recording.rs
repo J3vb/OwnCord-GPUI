@@ -11,7 +11,7 @@ use super::*;
 
 /// A microphone whose sound and state the test sets.
 #[derive(Default)]
-struct Mic(Mutex<Wire>);
+pub(super) struct Mic(Mutex<Wire>);
 
 #[derive(Default)]
 struct Wire {
@@ -69,7 +69,7 @@ impl Mic {
     }
 }
 
-fn with_mic(cx: &mut TestAppContext) -> (Rig, Arc<Mic>) {
+pub(super) fn with_mic(cx: &mut TestAppContext) -> (Rig, Arc<Mic>) {
     let mic = Arc::new(Mic::default());
     let input = Arc::new(Input(Arc::clone(&mic)));
     cx.update(|cx| owncord_services::init_recording(input, cx));

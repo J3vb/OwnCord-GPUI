@@ -398,7 +398,7 @@ impl DirectDock {
                         // opened nothing else.
                         cx.defer(move |cx| {
                             drop(window.update(cx, |_, window, cx| {
-                                let narrow = DirectDock::narrow(window);
+                                let narrow = DirectDock::narrow(window, cx);
                                 drop(dock.update(cx, |d, cx| {
                                     d.show_asked(session, channel, asked_at, narrow, cx);
                                 }));

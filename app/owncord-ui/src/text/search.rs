@@ -3,6 +3,8 @@
 keys! {
     /// The placeholder of the box of Ctrl+K.
     SearchJumpPlaceholder = "Where do you want to go?";
+    /// The button over the channels of a phone.
+    SidebarSearch = "Find or start a conversation";
     /// No result matched in it.
     SearchNoResults = "No results";
     /// The search button in the top bar.
@@ -11,6 +13,8 @@ keys! {
     SearchMessagesPlaceholder = "Search messages...";
     /// The box in the channel's header that opens it.
     HeaderSearch = "Search...";
+    /// The button of a phone's channel header that opens what has no room.
+    HeaderMore = "More options";
     /// Beside the words in the row of Ctrl+K that searches messages.
     SearchInServer = "in this server";
     /// Fewer characters than a search takes.

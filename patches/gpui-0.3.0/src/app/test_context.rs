@@ -1,4 +1,4 @@
-// Modified for OwnCord-GPUI (see patches/README.md): `TestAppContext::offer_image`.
+// Modified for OwnCord-GPUI (see patches/README.md): `TestAppContext::offer_image` and `simulate_window_insets_change`.
 use crate::{
     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
     BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, Decorations, DisplayId,
@@ -500,6 +500,17 @@ impl TestAppContext {
     ) {
         self.test_window(window_handle)
             .simulate_visibility_change(visibility);
+    }
+
+    /// Simulates the system taking other room along the edges, such as a
+    /// keyboard that comes in.
+    pub fn simulate_window_insets_change(
+        &self,
+        window_handle: AnyWindowHandle,
+        insets: crate::WindowInsets,
+    ) {
+        self.test_window(window_handle)
+            .simulate_insets_change(insets);
     }
 
     /// Simulates the platform changing how the window is decorated.

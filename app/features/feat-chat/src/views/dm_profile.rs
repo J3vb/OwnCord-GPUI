@@ -60,7 +60,7 @@ impl ServerShell {
     /// Hides the column and lets the user write on.
     fn hide_right_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.models.read(cx).navigator.read(cx).members_open();
-        if self.members_overlay || (Self::fold(window) == Fold::Wide && open) {
+        if self.members_overlay || (Self::fold(window, cx) == Fold::Wide && open) {
             self.toggle_members(&ToggleMembers, window, cx);
         }
         self.focus_composer(window, cx);

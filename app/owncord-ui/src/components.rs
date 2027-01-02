@@ -44,7 +44,7 @@ pub use reaction_chips::{ChipTooltip, OnChip, ReactionChips};
 pub use segments::Segments;
 pub use setting::{section_card, setting_row};
 pub use tree::{in_group, tree_line, under_channel};
-pub use voice_row::{ParticipantMark, VoiceParticipantRow, live_badge};
+pub use voice_row::{ParticipantMark, VoiceParticipantRow, live_badge, small_row};
 
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).

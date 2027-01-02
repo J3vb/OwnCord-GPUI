@@ -239,7 +239,7 @@ impl ProfileCard {
             .rounded(t.radius.sm)
             .border_color(t.colors.border_strong)
             .w(WIDTH)
-            .max_h(window_size.height - EDGE * 2.)
+            .max_h(owncord_ui::room(window).height - EDGE * 2.)
             .overflow_y_scroll()
             .text_size(t.text.sm)
             .text_color(t.colors.text_normal)

@@ -16,13 +16,14 @@ use gpui::{
 use owncord_client::types::{MessageKey, MessageRow};
 use owncord_ui::Theme;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::theme::Layout;
 use owncord_viewmodel::Popout;
 
 use super::{Fold, ServerShell};
 
 mod motion;
 
-pub(super) use motion::Side;
+pub(in crate::views) use motion::Edge;
 use motion::{Held, Lets, Live, REPLIES};
 
 /// The finger that swipes, over the whole of a narrow window.
@@ -61,10 +62,15 @@ impl ServerShell {
 
     /// How many pixels of the list at `side` are still off its edge, `None`
     /// where it does not show at all.
-    pub(super) fn list_off(&self, side: Side, window: &Window, cx: &App) -> Option<Pixels> {
+    pub(in crate::views) fn list_off(
+        &self,
+        side: Edge,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Pixels> {
         let open = match side {
-            Side::Left => self.sidebar_overlay,
-            Side::Right => self.members_overlay,
+            Edge::Left => self.sidebar_overlay,
+            Edge::Right => self.members_overlay,
         };
         let now = cx.background_executor().now();
         let moving = self.swipe.live.as_ref().and_then(|live| match live.held {
@@ -80,42 +86,58 @@ impl ServerShell {
         moving.or_else(|| open.then_some(px(0.)))
     }
 
-    fn list(&self, side: Side, opening: bool, cx: &App) -> Held {
-        let layout = Theme::of(cx).layout;
-        let width = match side {
-            Side::Left => layout.sidebar_width,
-            Side::Right => self.right_width(cx),
+    /// How wide the list at `side` is over the chat.
+    pub(in crate::views) fn list_width(&self, side: Edge, window: &Window, cx: &App) -> Pixels {
+        match side {
+            Edge::Right => self.right_width(cx),
+            Edge::Left if Self::on_phone(window, cx) => {
+                Layout::drawer(window.viewport_size().width)
+            }
+            Edge::Left => Theme::of(cx).layout.sidebar_width,
+        }
+    }
+
+    fn list(&self, side: Edge, opening: bool, window: &Window, cx: &App) -> Held {
+        let kept = window.insets().effective();
+        let edge = match side {
+            Edge::Left => kept.left,
+            Edge::Right => kept.right,
         };
         Held::List {
             side,
             opening,
-            way: (width + layout.frame_gap).into(),
+            way: (self.list_width(side, window, cx) + edge + Theme::of(cx).layout.frame_gap).into(),
             still: cx.reduce_motion(),
         }
     }
 
     /// A pan over the chat or over an open list.
-    pub(super) fn on_pan(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if Self::fold(window) != Fold::Narrow {
+    pub(in crate::views) fn on_pan(
+        &mut self,
+        ev: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if Self::fold(window, cx) != Fold::Narrow {
             return;
         }
         let Some(dx) = self.swipe.judge(ev) else {
             return;
         };
         let (side, opening) = if self.sidebar_overlay {
-            (Side::Left, false)
+            (Edge::Left, false)
         } else if self.members_overlay {
-            (Side::Right, false)
+            (Edge::Right, false)
         } else if dx > 0. {
-            (Side::Left, true)
+            (Edge::Left, true)
         } else {
-            (Side::Right, true)
+            (Edge::Right, true)
         };
         // An open list has nowhere further to go.
-        if (dx > 0.) != ((side == Side::Left) == opening) {
+        if (dx > 0.) != ((side == Edge::Left) == opening) {
             return;
         }
-        let held = self.list(side, opening, cx);
+        let held = self.list(side, opening, window, cx);
         self.swipe.take(held, dx, cx.background_executor().now());
         cx.stop_propagation();
         cx.notify();
@@ -205,15 +227,15 @@ impl ServerShell {
         }
     }
 
-    fn show_list(&mut self, side: Side, shows: bool, window: &Window, cx: &mut Context<Self>) {
+    fn show_list(&mut self, side: Edge, shows: bool, window: &Window, cx: &mut Context<Self>) {
         self.close_lists();
         if shows {
             self.close_popout(cx);
             match side {
-                Side::Left => self.sidebar_overlay = true,
-                Side::Right => {
+                Edge::Left => self.sidebar_overlay = true,
+                Edge::Right => {
                     self.members_overlay = true;
-                    if Self::fold(window) == Fold::Narrow {
+                    if Self::fold(window, cx) == Fold::Narrow {
                         self.close_thread(cx);
                     }
                 }
@@ -246,7 +268,7 @@ impl ServerShell {
 
     /// The swipe from the left edge of the screen: closes what lies over the
     /// chat, and with nothing there brings in the channel list.
-    pub(super) fn on_back(
+    pub(in crate::views) fn on_back(
         &mut self,
         ev: &BackGestureEvent,
         window: &mut Window,
@@ -257,7 +279,7 @@ impl ServerShell {
             BackGesturePhase::Started => {
                 self.swipe.live = None;
                 if !self.over_chat(cx) {
-                    self.swipe.live = Some(Live::new(self.list(Side::Left, true, cx)));
+                    self.swipe.live = Some(Live::new(self.list(Edge::Left, true, window, cx)));
                 }
             }
             BackGesturePhase::Progressed => {
@@ -269,7 +291,7 @@ impl ServerShell {
             BackGesturePhase::Committed => {
                 if let Some(live) = self.swipe.live.as_mut() {
                     live.settle(1., now);
-                    self.show_list(Side::Left, true, window, cx);
+                    self.show_list(Edge::Left, true, window, cx);
                 } else {
                     self.close_over_chat(window, cx);
                 }
@@ -294,7 +316,7 @@ pub(in super::super) fn pulls_to_reply(
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    let Some(row) = row.filter(|_| ServerShell::fold(window) == Fold::Narrow) else {
+    let Some(row) = row.filter(|_| ServerShell::fold(window, cx) == Fold::Narrow) else {
         return el.child(content);
     };
     let off = (shell.upgrade()).and_then(|s| s.read(cx).pulled(row.key, window, cx));

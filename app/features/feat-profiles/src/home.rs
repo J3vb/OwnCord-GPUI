@@ -60,7 +60,7 @@ pub(crate) fn open(
 }
 
 fn middle(window: &Window) -> Bounds<Pixels> {
-    let room = window.viewport_size();
+    let room = owncord_ui::room(window);
     let at = point(room.width / 2. - WIDTH / 2. - GAP, room.height / 5.);
     Bounds::new(at, gpui::Size::default())
 }

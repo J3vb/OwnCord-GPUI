@@ -210,6 +210,8 @@ pub struct UploadTray {
     /// The box's own placeholder, or why it is locked; with files an open box
     /// says what Enter does.
     pub(super) placeholder: Text,
+    /// Whether the box held something to send at the last change of its text.
+    held: bool,
     /// How many files there were.
     had_files: usize,
     /// Where the tiles are: what is added comes into view.
@@ -251,6 +253,12 @@ impl UploadTray {
                 if ev != ComposerEvent::Changed {
                     return;
                 }
+                // Where a finger points, text takes the microphone's room.
+                let holds = this.has_something(cx);
+                if this.held != holds {
+                    this.held = holds;
+                    cx.notify();
+                }
                 if let (Some(at), Some(desk)) = (this.at, UploadDesk::get(cx)) {
                     desk.clear_notice(at, cx);
                 }
@@ -283,6 +291,7 @@ impl UploadTray {
             ring,
             shell,
             pane,
+            held: false,
             at: None,
             buttons: Place::default(),
             emoji_at: Place::default(),

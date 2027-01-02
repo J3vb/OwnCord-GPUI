@@ -241,7 +241,7 @@ impl NewMessageDialog {
                     // come from inside a window update (G-413).
                     cx.defer(move |cx| {
                         drop(window.update(cx, |_, window, cx| {
-                            let narrow = DirectDock::narrow(window);
+                            let narrow = DirectDock::narrow(window, cx);
                             drop(dock.update(cx, |d, cx| {
                                 d.show_asked(session, channel, asked_at, narrow, cx);
                             }));

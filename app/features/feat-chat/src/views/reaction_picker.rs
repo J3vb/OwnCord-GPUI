@@ -765,7 +765,7 @@ pub(super) fn picker_frame(
     cx: &App,
 ) -> impl IntoElement {
     let shell = shell.clone();
-    let room = window.viewport_size().height - px(2. * MARGIN);
+    let room = owncord_ui::room(window).height - px(2. * MARGIN);
     let t = Theme::of(cx);
     deferred(
         anchored()

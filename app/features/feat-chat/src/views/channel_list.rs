@@ -8,23 +8,23 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, WeakEntity, div, px,
+    ParentElement as _, Styled as _, WeakEntity, div, px,
 };
 use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, SessionId, UserId};
-use owncord_services::{Person, Spot, member_picture, opens_profile};
-use owncord_ui::components::{ChannelRowView, ParticipantMark, VoiceParticipantRow, in_group};
-use owncord_ui::kit::IconName;
+use owncord_ui::components::{ChannelRowView, in_group};
 use owncord_ui::scroll_bar::{Bar, barred_list};
-use owncord_ui::{Key, RowFocus, Text, Theme, UserText, VirtualRows};
-use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, Right, VoiceParticipant};
+use owncord_ui::{RowFocus, Theme, UserText, VirtualRows};
+use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, Right};
 
-use super::identity::{not_decrypted_mark, shield_mark};
-use super::panels::{category_key, category_row, glyph, silence_mark};
+use super::panels::{category_key, category_row, glyph};
+use super::phone::direct_rows::{DirectRow, DirectRows};
 use super::shell::ServerShell;
 use super::{channel_moves, followed_threads, voice_gate, voice_person, voice_rooms};
+use person::person_row;
 use row_menu::with_menu;
 
 mod bar_room;
+mod person;
 mod places;
 mod row_menu;
 
@@ -43,10 +43,13 @@ pub(crate) struct ChannelList {
 /// What makes a row the same one: a group's header, or a channel in it with
 /// its threads or people. A pinned channel stands in one group only.
 #[derive(PartialEq, Eq, Hash)]
-struct RowId {
-    session: Option<SessionId>,
-    group: GroupKey,
-    channel: Option<ChannelId>,
+enum RowId {
+    Tree {
+        session: Option<SessionId>,
+        group: GroupKey,
+        channel: Option<ChannelId>,
+    },
+    Direct(SessionId, DirectRow),
 }
 
 /// What a draw of the list shows, worked out once for all its rows.
@@ -54,6 +57,8 @@ pub(super) struct Plan {
     session: Option<SessionId>,
     groups: Vec<ChannelGroup>,
     rows: Vec<PlannedRow>,
+    /// The direct messages under the channels, on a phone.
+    pub(super) direct: Option<DirectRows>,
     open: Option<ChannelId>,
     viewer: Option<UserId>,
     may_pin: bool,
@@ -93,6 +98,7 @@ impl Plan {
             session,
             groups: session.map_or_else(Vec::new, |s| m.sidebar_groups(s, cx)),
             rows: Vec::new(),
+            direct: None,
             open,
             viewer: shell.own_presence(cx).user,
             may_pin: session.is_some_and(|s| pins.supported(s)),
@@ -120,9 +126,9 @@ impl Plan {
         plan
     }
 
-    /// Whether the server has no channel to show.
+    /// Whether there is nothing to show.
     pub(super) fn is_empty(&self) -> bool {
-        self.groups.is_empty()
+        self.groups.is_empty() && self.direct.is_none()
     }
 
     /// The row of channel `row`; `None` while it is left out.
@@ -178,12 +184,14 @@ impl ChannelList {
         cx: &mut Context<ServerShell>,
     ) -> Vec<AnyElement> {
         let ids = plan.rows.iter().filter_map(|row| {
-            Some(RowId {
+            Some(RowId::Tree {
                 session: plan.session,
                 group: plan.groups.get(row.group)?.key.clone(),
                 channel: row.channel.as_ref().map(|c| c.row.id),
             })
         });
+        let direct = (plan.direct.iter()).flat_map(DirectRows::ids);
+        let ids = ids.chain(direct.map(|(session, row)| RowId::Direct(session, row)));
         let (list, servers) = (self.rows.list(), shell.models.read(cx).servers.read(cx));
         (self.places).show(plan.session, &list, |s| servers.entry(s).is_some());
         self.rows.sync_focusable(ids.collect(), cx);
@@ -234,6 +242,12 @@ impl ChannelList {
             lines.push((names.len(), status, doing));
             for name in names {
                 self.keys.row_in(ix, name, cx);
+            }
+        }
+        for (at, name) in (plan.direct.iter()).flat_map(DirectRows::keys) {
+            lines.push((usize::from(name.is_some()), 0, 0));
+            if let Some(name) = name {
+                self.keys.row_in(plan.rows.len() + at, name, cx);
             }
         }
         self.keys.end(plan.open.map(row_key).as_ref());
@@ -304,6 +318,9 @@ fn row(
     ix: usize,
     cx: &mut Context<ServerShell>,
 ) -> Option<AnyElement> {
+    if let Some(at) = ix.checked_sub(plan.rows.len()) {
+        return plan.direct.as_ref()?.draw(shell, at, ix, cx);
+    }
     let planned = plan.rows.get(ix)?;
     let group = plan.groups.get(planned.group)?;
     let me = cx.weak_entity();
@@ -408,83 +425,4 @@ fn channel_row(
         .debug_selector(move || format!("channel-{id}"))
         .child(row);
     with_menu(shell, plan, id, is_text, el, cx)
-}
-
-/// Somebody in voice channel `id`.
-fn person_row(
-    shell: &ServerShell,
-    plan: &Plan,
-    ix: usize,
-    id: ChannelId,
-    p: &VoiceParticipant,
-    me: &WeakEntity<ServerShell>,
-    cx: &App,
-) -> AnyElement {
-    let session = plan.session;
-    let name = if p.name.is_empty() {
-        Text::new(Key::VoiceUnknownMember).resolve()
-    } else {
-        SharedString::from(p.name.to_string())
-    };
-    let mut row =
-        VoiceParticipantRow::new(person_key(p.user), UserText::new(name.clone()), p.speaking)
-            .video(p.camera, p.live)
-            .own(plan.viewer == Some(p.user))
-            .picture(session.and_then(|s| {
-                let spot = Spot("participant", p.user.get());
-                member_picture(shell.models.read(cx), s, p.user, spot, cx)
-            }));
-    if session.is_some() {
-        let keys = &shell.channel_rows.keys;
-        row = row.focus(keys.drawn_row(ix, person_key(p.user), cx));
-    }
-    if shell.click_shows(id, p, cx) {
-        let (me, user) = (me.clone(), p.user);
-        row = row.on_click(move |_, cx| {
-            me.update(cx, |s, cx| s.click_participant(id, user, cx))
-                .ok();
-        });
-    } else if let Some(session) = session {
-        row = row.on_person(opens_profile(Person {
-            session,
-            user: p.user,
-        }));
-    }
-    let own = plan.viewer == Some(p.user);
-    row = voice_person::doing_and_music(row, (shell, ix), p, own, &name, cx);
-    if let Some(silence) = p.silence {
-        row = row.mark(silence_mark(silence));
-    }
-    if let Some(session) = session.filter(|_| !own) {
-        if shell.chat.peer_sound(session, p.user, cx).heard().percent() == 0 {
-            row = row.mark(ParticipantMark {
-                icon: IconName::VolumeX,
-                danger: false,
-                tooltip: Some(Key::ParticipantMutedForYou),
-            });
-        }
-        let (shell, user) = (me.clone(), p.user);
-        row = row.on_menu(move |at, window, cx| {
-            drop(shell.update(cx, |s, cx| {
-                s.open_volume_menu(session, user, at, window, cx);
-            }));
-        });
-    }
-    if let (Some(session), Some(shield)) = (session, &p.shield) {
-        let (size, shell) = (14., me);
-        let key = shield
-            .not_decrypted
-            .then(|| not_decrypted_mark(p.user, size, cx));
-        row = row.end(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .children(key)
-                .child(shield_mark(shell, session, p.user, shield, size, cx))
-                .into_any_element(),
-        );
-    }
-    let row = row.into_any_element();
-    voice_rooms::draggable(shell, session, id, p.user, name, row, cx)
 }

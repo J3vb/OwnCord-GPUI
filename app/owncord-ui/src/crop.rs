@@ -327,7 +327,7 @@ impl CropView {
 
 impl Render for CropView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let area = window.viewport_size();
+        let area = crate::room(window);
         self.stage = stage_in((f32::from(area.width), f32::from(area.height)));
         let t = *Theme::of(cx);
         let muted = t.colors.text_muted;

@@ -230,7 +230,8 @@ fn place(under: gpui::Bounds<Pixels>, window: &Window) -> (Pixels, Pixels, Pixel
     let centre = under.origin.x + under.size.width / 2.;
     let left = (centre - width / 2.).min(room.width - width - edge);
     let top = under.bottom() + px(GAP);
-    let height = (room.height - top - edge).max(px(0.));
+    let under_it = window.insets().effective().bottom + edge;
+    let height = (room.height - top - under_it).max(px(0.));
     (left.max(edge), top, width, height)
 }
 
@@ -251,12 +252,15 @@ pub(super) fn search_button(
         .relative()
         .map(|d| {
             if folded {
-                d.tooltip(tooltip(label.clone())).w(px(28.)).flex_none()
+                d.tooltip(tooltip(label.clone()))
+                    .w(t.layout.row(px(28.)))
+                    .flex_none()
+                    .justify_center()
             } else {
                 d.w(px(420.)).flex_shrink(1.).min_w(px(160.))
             }
         })
-        .h(px(28.))
+        .h(t.layout.row(px(28.)))
         .px(px(6.))
         .flex()
         .items_center()

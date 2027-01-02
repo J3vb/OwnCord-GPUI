@@ -1,4 +1,4 @@
-// Modified for OwnCord-GPUI (see patches/README.md): an entry with an icon shows its check too.
+// Modified for OwnCord-GPUI (see patches/README.md): an entry with an icon shows its check too, and the rows can have a least height.
 use crate::ThemeStyled as _;
 use crate::actions::{Cancel, Confirm, SelectDown, SelectUp};
 use crate::actions::{SelectLeft, SelectRight};
@@ -8,9 +8,9 @@ use crate::scroll::ScrollableElement;
 use crate::{ActiveTheme, ElementExt, Icon, IconName, Sizable as _, h_flex, v_flex};
 use crate::{Side, Size, kbd::Kbd};
 use gpui::{
-    Action, Anchor, AnyElement, App, AppContext, AvailableSpace, Bounds, Context, DismissEvent,
-    Edges, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
+    AbsoluteLength, Action, Anchor, AnyElement, App, AppContext, AvailableSpace, Bounds, Context,
+    DismissEvent, Edges, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyBinding, ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas, deferred, div,
     prelude::FluentBuilder, px, rems,
 };
@@ -362,6 +362,7 @@ pub struct PopupMenu {
     min_width: Option<Pixels>,
     max_width: Option<Pixels>,
     max_height: Option<Pixels>,
+    row_height: Option<Pixels>,
     bounds: Bounds<Pixels>,
     size: Size,
     check_side: Side,
@@ -420,6 +421,7 @@ impl PopupMenu {
             min_width: None,
             max_width: None,
             max_height: None,
+            row_height: None,
             check_side: Side::Left,
             checkable: HashSet::new(),
             bounds: Bounds::default(),
@@ -532,6 +534,12 @@ impl PopupMenu {
     /// at most 28.125rem (450px at the default 16px rem)
     pub fn max_h(mut self, height: impl Into<Pixels>) -> Self {
         self.max_height = Some(height.into());
+        self
+    }
+
+    /// The least height of a row a finger needs, more than a mouse.
+    pub fn row_height(mut self, height: impl Into<Pixels>) -> Self {
+        self.row_height = Some(height.into());
         self
     }
 
@@ -1372,8 +1380,7 @@ impl PopupMenu {
             PopupMenuItem::Item { icon: Some(_), .. }
                 | PopupMenuItem::ElementItem { icon: Some(_), .. }
         );
-        let right_check_icon = (item.is_checked()
-            && (options.check_side.is_right() || own_icon))
+        let right_check_icon = (item.is_checked() && (options.check_side.is_right() || own_icon))
             .then(|| {
                 div()
                     .flex_none()
@@ -1391,6 +1398,10 @@ impl PopupMenu {
         let (item_height, radius) = match self.size {
             Size::Small => (rems(1.25), options.radius.half()),
             _ => (rems(1.625), options.radius),
+        };
+        let item_height = match self.row_height {
+            Some(height) => AbsoluteLength::Pixels(height),
+            None => AbsoluteLength::Rems(item_height),
         };
 
         let this = MenuItemElement::new(ix)

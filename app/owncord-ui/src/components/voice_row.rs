@@ -32,6 +32,18 @@ pub struct ParticipantMark {
     pub tooltip: Option<Key>,
 }
 
+/// Gives `row` the box and the text of the small rows between the channels.
+pub fn small_row(row: Div, t: &ThemeTokens) -> Div {
+    row.min_h(t.layout.row(px(24.)))
+        .pl(px(14.))
+        .pr(px(6.))
+        .py(px(2.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(t.text.md)
+}
+
 /// A voice participant under its channel.
 #[derive(IntoElement)]
 pub struct VoiceParticipantRow {
@@ -251,17 +263,9 @@ impl RenderOnce for VoiceParticipantRow {
             })
             .children(marks)
             .children(self.end);
-        let row = play_on_hover(div().id(self.id), self.picture.as_ref())
+        let row = play_on_hover(small_row(div(), t).id(self.id), self.picture.as_ref())
             .debug_selector(move || selector)
             .relative()
-            .min_h(px(24.))
-            .pl(px(14.))
-            .pr(px(6.))
-            .py(px(2.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .text_size(t.text.md)
             .line_height(px(20.))
             .text_color(c.text_normal)
             .when(pressed, |d| d.hover(move |s| s.bg(c.bg_hover)))

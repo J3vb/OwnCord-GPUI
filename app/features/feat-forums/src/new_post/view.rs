@@ -138,7 +138,7 @@ impl Render for NewPostDialog {
         let titled = count(self.title.value(cx));
         let written = count(self.message.value(cx));
         let me = cx.entity().downgrade();
-        let room = window.viewport_size().height - px(AROUND);
+        let room = owncord_ui::room(window).height - px(AROUND);
         let body = div()
             .id("new-post-body")
             .max_h(room.max(px(160.)))
@@ -189,7 +189,7 @@ impl Render for NewPostDialog {
         div()
             .debug_selector(|| "new-post".into())
             .w(px(WIDTH))
-            .max_w(window.viewport_size().width - px(24.))
+            .max_w(owncord_ui::room(window).width - px(24.))
             .flex()
             .flex_col()
             .rounded(t.radius.md)

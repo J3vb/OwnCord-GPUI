@@ -16,6 +16,7 @@
 //!   in Lounge that started 12:41 ago (voice panel screenshots).
 //! - `MEASURE_ROOMS=1`: in fixture mode, voice channels with people, timers
 //!   and status lines.
+//! - `MEASURE_TOUCH=1`: the sizes and the layout of a touch screen.
 //! - `MEASURE_MANAGER=1`: in fixture mode, the user manages the channels.
 //! - `MEASURE_RING=1`: in fixture mode, a DM call rings; `call` shows the DM
 //!   with the call running, `out` with it ringing at the other person, and
@@ -526,6 +527,9 @@ fn main() {
         window_size: window_size(),
         on_started: Some(Box::new(move |started, cx| {
             set_prefs(&started.client.settings());
+            if std::env::var("MEASURE_TOUCH").is_ok() {
+                owncord_ui::Theme::set_touch(true, cx);
+            }
             if std::env::var("MEASURE_KEYS").is_ok() {
                 owncord_app::voice::shortcuts::system::start_global(cx).detach();
             }

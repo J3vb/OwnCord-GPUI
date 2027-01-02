@@ -120,7 +120,7 @@ pub(super) fn rows(
         let row = (keys.drawn_row(ix, more, cx).on(div().id(more), cx))
             .debug_selector(move || format!("more-threads-{parent}"))
             .relative()
-            .min_h(px(24.))
+            .min_h(t.layout.row(px(24.)))
             .pl(px(36.))
             .pr(px(6.))
             .py(px(2.))

@@ -309,7 +309,7 @@ impl Render for Notices {
             .flex_none()
             .w_full()
             // Many warnings scroll: the app below stays in reach.
-            .max_h(window.viewport_size().height * 0.4)
+            .max_h(owncord_ui::room(window).height * 0.4)
             .overflow_y_scroll()
             .bg(background)
             .children(rows)

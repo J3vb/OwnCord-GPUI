@@ -90,6 +90,7 @@ mod pane_box;
 pub mod panels;
 mod people;
 mod people_pick;
+mod phone;
 mod picker_grid;
 pub(crate) mod picture_menu;
 pub(crate) mod pictures;

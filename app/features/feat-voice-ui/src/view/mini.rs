@@ -185,13 +185,15 @@ impl MiniPlayer {
     }
 
     fn size(window: &Window) -> Size<Pixels> {
-        let width = SIZE.0.min(f32::from(window.viewport_size().width) - SIDES);
+        let width = SIZE
+            .0
+            .min(f32::from(owncord_ui::room(window).width) - SIDES);
         size(px(width), px(width * SIZE.1 / SIZE.0))
     }
 
     /// Where it is now.
     fn place(&self, window: &Window) -> Point<Pixels> {
-        let (of, room) = (Self::size(window), window.viewport_size());
+        let (of, room) = (Self::size(window), owncord_ui::room(window));
         let first = || {
             point(
                 room.width - of.width - px(FIRST.0),
@@ -202,7 +204,7 @@ impl MiniPlayer {
     }
 
     fn move_to(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        let at = inside(at, Self::size(window), window.viewport_size());
+        let at = inside(at, Self::size(window), owncord_ui::room(window));
         if self.at.replace(at) != Some(at) {
             cx.notify();
         }

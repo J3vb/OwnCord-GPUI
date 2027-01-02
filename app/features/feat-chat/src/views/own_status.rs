@@ -473,7 +473,7 @@ pub(super) fn status_menu(
     ]
     .map(|entry| status_entry(shell, &own, entry, cx));
     let divider = || div().my(t.space.s2).h(px(1.)).bg(t.colors.border);
-    let room = window.viewport_size().height - t.layout.bottom_bar_height - px(16.);
+    let room = owncord_ui::room(window).height - t.layout.bottom_bar_height - px(16.);
     deferred(
         anchored()
             .position_mode(AnchoredPositionMode::Local)

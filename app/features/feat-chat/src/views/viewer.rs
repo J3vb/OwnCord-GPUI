@@ -805,7 +805,7 @@ impl Render for ImageViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let vp = window.viewport_size();
+        let vp = owncord_ui::room(window);
         let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
         self.large = large_box((vw, vh), window.scale_factor());
         let root = div()

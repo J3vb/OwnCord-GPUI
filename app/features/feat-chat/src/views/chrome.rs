@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyView, App, Bounds, Context, FontWeight, InteractiveElement as _, ParentElement as _, Pixels,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
 use owncord_ui::kit::{IconName, tooltip};
@@ -173,9 +173,10 @@ pub fn bottom_bar(
     fold: Fold,
     window: &Window,
     cx: &mut Context<ServerShell>,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
     let t = *Theme::of(cx);
     let c = t.colors;
+    let phone = ServerShell::on_phone(window, cx);
     let models = shell.models.read(cx);
     let (user, picture) = (own_name(models, cx), own_picture(models, cx));
     // How wide the name is and where it is drawn, for the tooltip.
@@ -187,6 +188,7 @@ pub fn bottom_bar(
         .child(
             user_card()
                 .relative()
+                .when(phone, |d| d.flex_1())
                 .child(
                     play_on_hover(
                         owncord_ui::pressable(div().id("user-identity"), cx),
@@ -228,7 +230,9 @@ pub fn bottom_bar(
                 .children(own_buttons(shell, cx)),
         )
         // The sidebar's voice panel is hidden here (UI-10).
-        .when(fold == Fold::Narrow, |d| d.child(shell.voice_strip.clone()))
+        .when(fold == Fold::Narrow && !phone, |d| {
+            d.child(shell.voice_strip.clone())
+        })
         // The DM tabs and the Direct button fill the rest of the bar
         // (UI-12); the popup and panels open upward from it.
         .child(shell.dock().clone())
