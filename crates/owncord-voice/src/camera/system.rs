@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use owncord_voice_api::{DeviceId, DeviceInfo, DeviceKind};
+use owncord_voice_api::{DeviceId, DeviceInfo, DeviceKind, Facing};
 
 use super::{CameraError, CameraFrame, CameraReader, CameraRequest, Cameras};
 
@@ -73,6 +73,10 @@ impl Cameras for SystemCameras {
         held.clone()
     }
 
+    fn asking(&self) -> bool {
+        owncord_platform::camera::asking()
+    }
+
     fn open(&self, request: &CameraRequest) -> Result<Box<dyn CameraReader>, CameraError> {
         let camera = owncord_platform::camera::Camera::open(request)?;
         Ok(Box::new(SystemReader(camera)))
@@ -102,6 +106,10 @@ pub(super) fn infos(mut found: Vec<owncord_platform::camera::CameraDevice>) -> V
             name,
             kind: DeviceKind::Camera,
             is_default: i == 0,
+            facing: c.facing.map(|facing| match facing {
+                owncord_platform::camera::Facing::Front => Facing::Front,
+                owncord_platform::camera::Facing::Back => Facing::Back,
+            }),
         }
     };
     found.into_iter().enumerate().map(device).collect()

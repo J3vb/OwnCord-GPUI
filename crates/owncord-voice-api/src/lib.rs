@@ -51,7 +51,7 @@ pub use camera::{
 };
 pub use devices::{
     AudioProcessing, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    MicLevel, MicPreview, Sensitivity, TalkGate,
+    Facing, MicLevel, MicPreview, Sensitivity, TalkGate,
 };
 pub use directive::{VoiceDirective, VoiceInboundEvent};
 pub use engine::{

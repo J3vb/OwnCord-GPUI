@@ -124,6 +124,43 @@ async fn a_camera_that_cannot_be_used_or_goes_away_says_why() {
     assert_eq!(state, CaptureState::Ended(CameraProblem::Stopped));
 }
 
+/// No camera opens before the user's answer, and it opens by itself after it.
+#[tokio::test]
+async fn a_capture_waits_while_the_user_is_asked() {
+    let cameras = FakeCameras::default();
+    cameras.ask(true);
+    let start = || Capture::start(Arc::new(cameras.clone()), request(CameraQuality::Low), None);
+    let mut answered = start();
+    reaches(&mut answered, |s| s == CaptureState::Asking).await;
+    let mut stopped = start();
+    reaches(&mut stopped, |s| s == CaptureState::Asking).await;
+    join(stopped.end()).await;
+    assert_eq!(cameras.opened(), []);
+    cameras.ask(false);
+    reaches(&mut answered, |s| matches!(s, CaptureState::Running(_))).await;
+    join(answered.end()).await;
+    assert_eq!(cameras.opened().len(), 1);
+}
+
+#[test]
+fn no_answer_counts_as_a_no() {
+    let cameras = FakeCameras::default();
+    cameras.ask(true);
+    let (told, state) = watch::channel(CaptureState::Opening);
+    let job = Job {
+        cameras: Arc::new(cameras.clone()),
+        request: request(CameraQuality::Low),
+        outlets: Arc::default(),
+        stop: Arc::default(),
+        told,
+    };
+    let answer = job.allowed(Duration::from_millis(1));
+    assert_eq!(answer, Err(CaptureState::Ended(CameraProblem::Denied)));
+    assert_eq!(*state.borrow(), CaptureState::Asking);
+    cameras.ask(false);
+    assert_eq!(job.allowed(Duration::ZERO), Ok(true));
+}
+
 #[test]
 fn a_faster_camera_is_thinned_out_evenly() {
     let start = Instant::now();
@@ -156,6 +193,9 @@ fn a_picture_keeps_its_shape_in_even_numbers() {
         (size(1600, 1200), size(960, 720)),
         (size(641, 481), size(640, 480)),
         (size(4000, 3), size(1280, 2)),
+        (size(720, 1280), size(720, 1280)),
+        (size(1080, 1920), size(720, 1280)),
+        (size(1200, 1600), size(720, 960)),
     ] {
         assert_eq!(fitted(sent, box720), want, "{sent:?}");
     }
@@ -203,6 +243,7 @@ fn the_list_tells_cameras_apart_and_leaves_infrared_sensors_out() {
         id: id.into(),
         name: name.into(),
         infrared,
+        facing: None,
     };
     let listed = |found| -> Vec<(String, String, bool)> {
         let list: Vec<DeviceInfo> = infos(found);
@@ -230,6 +271,21 @@ fn the_list_tells_cameras_apart_and_leaves_infrared_sensors_out() {
         listed(vec![device("d", laptop, true)]),
         [is("d", laptop, true)]
     );
+}
+
+#[test]
+fn a_phone_s_cameras_say_which_way_they_look() {
+    use owncord_platform::camera::{CameraDevice, Facing as Side};
+    use owncord_voice_api::Facing;
+    let sides = [Some(Side::Front), Some(Side::Back), None];
+    let found = sides.map(|facing| CameraDevice {
+        id: "id".into(),
+        name: "Camera".into(),
+        infrared: false,
+        facing,
+    });
+    let said: Vec<_> = infos(found.into()).iter().map(|d| d.facing).collect();
+    assert_eq!(said, [Some(Facing::Front), Some(Facing::Back), None]);
 }
 
 /// Black and white of a JPEG camera are those of video for the others, and

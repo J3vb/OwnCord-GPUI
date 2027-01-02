@@ -20,6 +20,15 @@ pub enum DeviceKind {
     Camera,
 }
 
+/// Which way a camera of a phone looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Facing {
+    /// At the user.
+    Front,
+    /// Away from the user.
+    Back,
+}
+
 /// One device the engine can use.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DeviceInfo {
@@ -31,6 +40,8 @@ pub struct DeviceInfo {
     pub kind: DeviceKind,
     /// The OS default for its class.
     pub is_default: bool,
+    /// Which way a camera looks, where the OS says so: on a phone.
+    pub facing: Option<Facing>,
 }
 
 /// Which devices to use; `None` follows the OS default.

@@ -128,6 +128,7 @@ fn the_device_pages_reach_the_engine(cx: &mut TestAppContext) {
         name: "Speaker".into(),
         kind: DeviceKind::AudioOutput,
         is_default: true,
+        facing: None,
     };
     rig.engine.set_devices(vec![speaker.clone()]);
     assert_eq!(rig.answer(|cx| settings.audio_devices(cx)), [speaker]);

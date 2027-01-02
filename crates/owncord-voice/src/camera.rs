@@ -34,6 +34,10 @@ const STALLED_AFTER: Duration = Duration::from_secs(2);
 /// How often a waiting capture looks whether it should stop.
 const LOOK_EVERY: Duration = Duration::from_millis(200);
 
+/// How long the user has to answer the system's question for the camera. It
+/// counts as a no from then on, until the camera is turned on again.
+const ANSWER_WITHIN: Duration = Duration::from_secs(60);
+
 /// Pictures below this size are not taken: nothing a camera gives.
 const SMALLEST_SIDE: u32 = 2;
 
@@ -43,6 +47,11 @@ pub trait Cameras: Send + Sync + 'static {
     /// The cameras connected now; the last known ones when the system does
     /// not answer in time. Off the UI thread.
     fn list(&self) -> Vec<DeviceInfo>;
+    /// Whether the user still has to say if the app may use a camera. The
+    /// first call makes a system that asks do so.
+    fn asking(&self) -> bool {
+        false
+    }
     /// Opens one.
     ///
     /// # Errors
@@ -101,6 +110,8 @@ pub(crate) struct CaptureRequest {
 pub(crate) enum CaptureState {
     /// The camera opens; no picture yet.
     Opening,
+    /// The system asks the user whether the app may use the camera.
+    Asking,
     /// Pictures of this size come.
     Running(PictureSize),
     /// It opened, gave no picture in time and ended.
@@ -164,7 +175,7 @@ impl Capture {
     pub(crate) fn state(&self) -> CaptureState {
         let state = *self.state.borrow();
         // The thread ends without a word only when it never ran or failed.
-        let running = matches!(state, CaptureState::Opening | CaptureState::Running(_));
+        let running = !matches!(state, CaptureState::Silent | CaptureState::Ended(_));
         if running && self.state.has_changed().is_err() {
             return CaptureState::Ended(CameraProblem::Failed);
         }
@@ -240,12 +251,39 @@ impl Job {
         }
     }
 
+    /// Waits for the user's answer where the system asks for the camera,
+    /// `within` this time. `false` when it was stopped meanwhile.
+    fn allowed(&self, within: Duration) -> Result<bool, CaptureState> {
+        let since = Instant::now();
+        let mut waited = false;
+        while self.cameras.asking() {
+            if self.stopped() {
+                return Ok(false);
+            }
+            if since.elapsed() >= within {
+                return Err(CaptureState::Ended(CameraProblem::Denied));
+            }
+            if !waited {
+                waited = true;
+                self.told.send_replace(CaptureState::Asking);
+            }
+            std::thread::park_timeout(LOOK_EVERY);
+        }
+        if waited {
+            self.told.send_replace(CaptureState::Opening);
+        }
+        Ok(true)
+    }
+
     /// Captures until it is stopped, or the state it ends in by itself.
     fn capture(&self) -> Result<(), CaptureState> {
         let ended = |error: CameraError| {
             tracing::info!(target: "owncord_voice", %error, "the camera ended");
             CaptureState::Ended(problem(error))
         };
+        if !self.allowed(ANSWER_WITHIN)? {
+            return Ok(());
+        }
         let (largest, fps) = shape(self.request.quality);
         let request = CameraRequest {
             device: self.request.device.as_ref().map(|d| d.0.to_string()),
@@ -337,10 +375,15 @@ impl Pace {
 }
 
 /// `sent` made to fit in `largest` with its own shape, in even numbers as the
-/// video formats need; never enlarged.
+/// video formats need; never enlarged. An upright picture, as of a phone,
+/// gets as many pixels as one that lies down.
 fn fitted(sent: PictureSize, largest: PictureSize) -> PictureSize {
     let (w, h) = (u64::from(sent.width), u64::from(sent.height));
     let (max_w, max_h) = (u64::from(largest.width), u64::from(largest.height));
+    let (max_w, max_h) = match h > w {
+        true => (max_w.min(max_h), max_w.max(max_h)),
+        false => (max_w, max_h),
+    };
     let (w, h) = if w <= max_w && h <= max_h {
         (w, h)
     } else if w * max_h >= h * max_w {

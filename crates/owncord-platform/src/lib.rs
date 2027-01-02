@@ -21,7 +21,7 @@
     allow(
         dead_code,
         unfulfilled_lint_expectations,
-        reason = "iOS has no global keys, no sound of other apps and no camera list here; what only those need stays unused"
+        reason = "iOS has no global keys and no sound of other apps here, and its cameras have no modes to pick from; what only those need stays unused"
     )
 )]
 

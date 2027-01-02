@@ -309,6 +309,7 @@ mod tests {
                     name: Arc::from(*name),
                     kind: DeviceKind::AudioOutput,
                     is_default: i == 0,
+                    facing: None,
                 })
                 .collect())
         }
