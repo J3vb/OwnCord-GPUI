@@ -48,6 +48,21 @@ fn greets(view: &Entity<ConnectView>, vcx: &mut VisualTestContext) -> Option<boo
     vcx.read_entity(view, |v, _| v.greets())
 }
 
+/// The user went to `elsewhere`: the server gets ready in its tab and leaves
+/// them there.
+fn waits_in_its_tab(
+    view: &Entity<ConnectView>,
+    models: &Entity<ViewModels>,
+    elsewhere: &Route,
+    vcx: &mut VisualTestContext,
+) {
+    assert_eq!(greets(view, vcx), None);
+    server_ready(models, vcx);
+    wait(vcx, 30);
+    assert_eq!(route(models, vcx), *elsewhere);
+    assert_eq!(tabs(models, vcx), ["chat.example:8443"]);
+}
+
 /// The server takes the connection: it says who it is and its `motd`.
 fn take_connection(models: &Entity<ViewModels>, motd: Option<&str>, vcx: &mut VisualTestContext) {
     let mut policies = ServerPolicies::default();
@@ -191,11 +206,7 @@ fn the_screen_has_the_name_of_the_server(cx: &mut TestAppContext) {
 fn a_new_wish_takes_the_screen(cx: &mut TestAppContext) {
     let (view, models, mut vcx) = greeted(cx, &Rc::new(Fake::default()));
     go_to(&models, &mut vcx, OnConnect::AddServer);
-    assert_eq!(greets(&view, &mut vcx), None);
-    server_ready(&models, &mut vcx);
-    wait(&mut vcx, 30);
-    assert_eq!(route(&models, &mut vcx), Route::Connect);
-    assert_eq!(tabs(&models, &mut vcx), ["chat.example:8443"]);
+    waits_in_its_tab(&view, &models, &Route::Connect, &mut vcx);
 }
 
 /// Edge case: a sign-in the user left for another one works after all. It
@@ -241,18 +252,8 @@ fn a_user_who_went_elsewhere_stays_there(cx: &mut TestAppContext) {
         cx.notify();
     });
     vcx.run_until_parked();
-    assert_eq!(greets(&view, &mut vcx), None);
-    server_ready(&models, &mut vcx);
-    wait(&mut vcx, 30);
-    assert_eq!(
-        route(&models, &mut vcx),
-        Route::Server { session: other },
-        "the server waits in its tab"
-    );
-    let held = vcx.read_entity(&models, |m, cx| {
-        m.servers.read(cx).entry(session()).is_some()
-    });
-    assert!(held);
+    let other = Route::Server { session: other };
+    waits_in_its_tab(&view, &models, &other, &mut vcx);
 }
 
 /// A server of the launch that comes up meanwhile does not take the screen,
