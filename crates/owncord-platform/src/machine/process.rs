@@ -7,6 +7,10 @@ use std::path::PathBuf;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as os;
+#[cfg(not(any(windows, target_os = "linux")))]
+mod other;
+#[cfg(not(any(windows, target_os = "linux")))]
+use other as os;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -109,12 +113,13 @@ impl ErrorFile {
     }
 }
 
-/// Whether the system has a program that opens files and folders in the
-/// user's own apps. GPUI starts it and only logs that it is missing.
+/// Whether the system has a program that shows a folder of the app, such as
+/// that of the logs. On Linux GPUI starts it and only logs that it is missing.
+/// The Files app of iOS shows the saved files and nothing else of an app.
 #[must_use]
-pub fn can_open_files() -> bool {
+pub fn can_open_folders() -> bool {
     if !cfg!(target_os = "linux") {
-        return true;
+        return !cfg!(target_os = "ios");
     }
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("xdg-open").is_file()))

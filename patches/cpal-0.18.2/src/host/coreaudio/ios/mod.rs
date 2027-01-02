@@ -1,3 +1,5 @@
+// Modified for OwnCord-GPUI: an output takes 48 kHz whatever the hardware runs at, and a unit
+// takes the largest slices the system hands out.
 //! CoreAudio implementation for iOS using AVAudioSession and RemoteIO Audio Units.
 
 use std::{
@@ -14,7 +16,10 @@ use coreaudio::audio_unit::{
     render_callback::{self, data},
     AudioUnit, Element, Scope,
 };
-use objc2_audio_toolbox::{kAudioOutputUnitProperty_EnableIO, kAudioUnitProperty_StreamFormat};
+use objc2_audio_toolbox::{
+    kAudioOutputUnitProperty_EnableIO, kAudioUnitProperty_MaximumFramesPerSlice,
+    kAudioUnitProperty_StreamFormat,
+};
 use objc2_avf_audio::AVAudioSession;
 use objc2_core_audio_types::AudioBuffer;
 
@@ -162,13 +167,16 @@ impl StreamInner {
         self.state = PlaybackState::Interrupted;
     }
 
-    fn resume_after_interruption(&mut self) {
+    /// Whether the stream is as it was before the interruption.
+    fn resume_after_interruption(&mut self) -> bool {
         if self.state != PlaybackState::Interrupted {
-            return;
+            return true;
         }
-        if self.audio_unit.start().is_ok() {
+        let started = self.audio_unit.start().is_ok();
+        if started {
             self.state = PlaybackState::Playing;
         }
+        started
     }
 }
 
@@ -468,6 +476,7 @@ pub(super) fn output_latency_frames() -> usize {
 // Typical iOS hardware buffer frame limits according to Apple Technical Q&A QA1631.
 const BUFFER_SIZE_MIN: FrameCount = 256;
 const BUFFER_SIZE_MAX: FrameCount = 4096;
+const VOICE_RATE: SampleRate = 48_000;
 
 /// Get supported stream config ranges for input (is_input=true) or output (is_input=false).
 fn get_supported_stream_configs(is_input: bool) -> std::vec::IntoIter<SupportedStreamConfigRange> {
@@ -492,11 +501,19 @@ fn get_supported_stream_configs(is_input: bool) -> std::vec::IntoIter<SupportedS
     // For output, support flexible channel counts up to the hardware maximum
     let min_channels = if is_input { max_channels } else { 1 };
 
+    // OWNCORD-PATCH: not in upstream. The unit converts what it plays to the rate of the hardware,
+    // which is 16 or 24 kHz with a wireless headset that records too.
+    let (min_sample_rate, max_sample_rate) = if is_input || sample_rate == 0 {
+        (sample_rate, sample_rate)
+    } else {
+        (sample_rate.min(VOICE_RATE), sample_rate.max(VOICE_RATE))
+    };
+
     let configs: Vec<_> = (min_channels..=max_channels)
         .map(|channels| SupportedStreamConfigRange {
             channels,
-            min_sample_rate: sample_rate,
-            max_sample_rate: sample_rate,
+            min_sample_rate,
+            max_sample_rate,
             buffer_size,
             sample_format: SUPPORTED_SAMPLE_FORMAT,
         })
@@ -541,6 +558,16 @@ fn setup_stream_audio_unit(
 
     let asbd = asbd_from_config(config, sample_format);
     audio_unit.set_property(kAudioUnitProperty_StreamFormat, scope, element, Some(&asbd))?;
+
+    // OWNCORD-PATCH: not in upstream. The system asks for up to 4096 frames at once while the
+    // screen is locked, and a unit that takes fewer goes silent then.
+    let slice: u32 = BUFFER_SIZE_MAX;
+    audio_unit.set_property(
+        kAudioUnitProperty_MaximumFramesPerSlice,
+        Scope::Global,
+        Element::Output,
+        Some(&slice),
+    )?;
 
     audio_unit.initialize()?;
 

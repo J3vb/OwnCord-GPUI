@@ -21,7 +21,7 @@ use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::images::ImageState;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
-use owncord_client::platform::{System, can_open_files, memory_mib};
+use owncord_client::platform::{System, can_open_folders, memory_mib};
 use owncord_client::sounds::AppSound;
 use owncord_client::standing::StandingApi;
 use owncord_client::support::{ReportParts, changed_settings};
@@ -257,7 +257,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn open_log_folder(&self, cx: &mut App) -> bool {
-        let Some(dir) = self.logs.dir.as_deref().filter(|_| can_open_files()) else {
+        let Some(dir) = self.logs.dir.as_deref().filter(|_| can_open_folders()) else {
             return false;
         };
         cx.open_with_system(dir);

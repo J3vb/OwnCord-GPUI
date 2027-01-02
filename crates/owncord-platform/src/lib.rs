@@ -16,6 +16,14 @@
 //! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+#![cfg_attr(
+    target_os = "ios",
+    allow(
+        dead_code,
+        unfulfilled_lint_expectations,
+        reason = "iOS has no global keys, no sound of other apps and no camera list here; what only those need stays unused"
+    )
+)]
 
 mod capture;
 pub mod install;
@@ -30,8 +38,8 @@ mod windows;
 pub use capture::{app_sound, camera, screen};
 pub use install::{autostart, instance, scheme};
 pub use machine::{
-    crash, graphics, idle, launchers, network, players, process, programs, realtime, region, stack,
-    system, system_record,
+    crash, graphics, idle, launchers, network, players, process, programs, realtime, region,
+    sound_session, stack, system, system_record,
 };
 pub use secrets::{keychain, perms, web_mark};
 pub use shell::{display_on, global_keys, notify, player, taskbar, tray, window};

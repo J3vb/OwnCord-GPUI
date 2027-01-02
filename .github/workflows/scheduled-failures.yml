@@ -5,7 +5,7 @@ name: Scheduled failures
 
 on:
   workflow_run:
-    workflows: [Build cache, CI, Fuzz, Nightly, Packages, Perf, Probes, Test build, Voice interop]
+    workflows: [Build cache, CI, Fuzz, iPhone build, Nightly, Packages, Perf, Probes, Test build, Voice interop]
     types: [completed]
 
 permissions: {}

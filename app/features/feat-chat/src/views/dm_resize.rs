@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, DispatchPhase, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px,
 };
+use owncord_ui::finger::finger_drags;
 use owncord_ui::{Key, Text, Theme};
 
 use super::direct::DirectDock;
@@ -351,6 +352,7 @@ impl DirectDock {
                         .cursor_ew_resize(),
                     Handle::Corner => base.top_0().left_0().size(px(CORNER)).cursor_nwse_resize(),
                 };
+                let base = base.child(finger_drags());
                 if focused {
                     base.bg(c.accent).into_any_element()
                 } else {

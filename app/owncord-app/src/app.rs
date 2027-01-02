@@ -135,7 +135,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     if hidden {
         card.wait_for_window();
     }
-    owncord_ui::kit::application().run(move |cx| {
+    let app = owncord_ui::kit::application();
+    app.on_open_urls(crate::desktop::links::given_by_the_system(
+        events_tx.clone(),
+    ));
+    app.run(move |cx| {
         let mut keep = Keep::default();
         start::settings(&base, card, &mut keep, cx);
         Tokio::init(cx, slot);

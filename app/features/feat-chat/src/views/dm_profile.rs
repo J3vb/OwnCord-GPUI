@@ -31,6 +31,14 @@ impl ServerShell {
         })
     }
 
+    /// How wide the column on the right is.
+    pub(super) fn right_width(&self, cx: &App) -> Pixels {
+        match self.dm_partner(cx) {
+            Some(_) => WIDTH,
+            None => self.member_width(cx),
+        }
+    }
+
     /// The column on the right: the profile beside a 1:1 direct message,
     /// else the member list.
     pub(super) fn right_column(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

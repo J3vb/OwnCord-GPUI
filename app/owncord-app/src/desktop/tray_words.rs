@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gpui::{App, Global, WeakEntity};
 use owncord_client::ClientHandle;
-use owncord_client::platform::{TrayCommand, TrayText, can_open_files};
+use owncord_client::platform::{TrayCommand, TrayText, can_open_folders};
 use owncord_client::types::{SessionId, UserStatus};
 use owncord_ui::components::status_label;
 use owncord_ui::{Key, Text};
@@ -84,7 +84,7 @@ fn set_status(status: UserStatus, cx: &App) {
 
 fn open_log_folder(cx: &App) {
     let folder = cx.try_global::<TrayItems>().and_then(|i| i.logs.as_deref());
-    match folder.filter(|_| can_open_files()) {
+    match folder.filter(|_| can_open_folders()) {
         Some(folder) => cx.open_with_system(folder),
         None => tracing::warn!("the log folder cannot be opened"),
     }

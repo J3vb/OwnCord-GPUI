@@ -4,9 +4,10 @@
 //! close; arrows and a thumbnail strip step through the message's pictures
 //! (its picture attachments, then the image links the user let load).
 //! Wheel or +/- zoom, a click zooms to 300% there and back, a drag pans, the
-//! arrow keys step. Escape and a click beside the picture close it and the
-//! focus goes back where it was. A right click has the picture's menu. A picture marked as a spoiler is not
-//! among the others: once revealed it opens on its own.
+//! arrow keys step; fingers swipe, pinch and drag. Escape and a click beside
+//! the picture close it and the focus goes back where it was. A right click
+//! has the picture's menu. A picture marked as a spoiler is not among the
+//! others: once revealed it opens on its own.
 //!
 //! The picture is the message-size decode at first, then a decode for the
 //! window through the same image store. A message that goes away, or the
@@ -21,7 +22,7 @@ use gpui::{
     App, AppContext as _, Bounds, Context, Div, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render,
-    RenderImage, ScrollDelta, ScrollEvent, ScrollHandle, SharedString,
+    RenderImage, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, WeakEntity,
     Window, canvas, div, img, px,
 };
@@ -48,6 +49,7 @@ use owncord_services::{ExternalContent, Pictures};
 use owncord_ui::dialog::present;
 
 mod top_bar;
+mod touch;
 
 /// The top bar's height.
 const TOP: f32 = 64.;
@@ -434,6 +436,7 @@ pub(crate) struct ImageViewer {
     view: ZoomPan,
     /// The pointer at the last step of a drag in progress.
     drag: Option<Point<Pixels>>,
+    swipe: touch::Swipe,
     /// Where the press under way began, while it may still be a click.
     press: Option<Point<Pixels>>,
     /// The window-size decode's box at the last frame.
@@ -493,6 +496,7 @@ impl ImageViewer {
             at,
             view: ZoomPan::new(),
             drag: None,
+            swipe: touch::Swipe::default(),
             press: None,
             large: (1, 1),
             held: Vec::new(),
@@ -651,7 +655,10 @@ impl ImageViewer {
         (f32::from(d.x), f32::from(d.y))
     }
 
-    fn on_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.source == ScrollSource::Touch {
+            return self.on_swipe(ev, window, cx);
+        }
         let notches = match ev.delta {
             ScrollDelta::Lines(p) => p.y,
             ScrollDelta::Pixels(p) => f32::from(p.y) / PIXELS_PER_NOTCH,
@@ -914,8 +921,8 @@ impl Render for ImageViewer {
                     .size_full(),
             )
             .child(picture);
-        let on_menu = item.clone();
-        let session = self.session;
+        let stage_el = self.fingers(stage_el, cx);
+        let (session, on_menu) = (self.session, item.clone());
         let stage_el = context_menu(stage_el, move |_| picture_menu::items(session, &on_menu));
 
         let top = self.top_bar(&item, dims, shown.is_some(), &large, cx);

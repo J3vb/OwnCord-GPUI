@@ -35,6 +35,7 @@ mod processing;
 mod reopen;
 mod resample;
 mod start;
+mod stream_format;
 mod system;
 mod talk;
 #[cfg(test)]

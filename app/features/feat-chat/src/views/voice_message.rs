@@ -25,6 +25,7 @@ use owncord_viewmodel::media_layout::MAX_WIDTH;
 
 use super::files::download_button;
 use super::press_bar::press_bar;
+use owncord_ui::finger::finger_drags;
 
 const WAVE_H: f32 = 32.;
 
@@ -238,6 +239,7 @@ fn wave(
         .cursor_pointer()
         .child(bars.absolute().size_full())
         // A drag here moves through the message.
+        .child(finger_drags())
         .child(press_bar(move |at, cx| {
             Clips::seek_voice(session, &id, at, cx);
         }))

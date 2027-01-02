@@ -42,6 +42,8 @@ use crate::actions::SHELL_CONTEXT;
 
 mod ended_screen;
 mod over_chat;
+mod swipe;
+pub(super) use swipe::pulls_to_reply;
 
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
@@ -114,6 +116,7 @@ pub struct ServerShell {
     pub(crate) members_overlay: bool,
     /// The sidebar open over the chat (narrow layout).
     pub(crate) sidebar_overlay: bool,
+    swipe: swipe::Swipe,
     /// What the main pane showed when the lists were last looked at.
     shows: (Route, bool),
     /// Channels whose followed threads all show, past the first few.
@@ -605,6 +608,7 @@ impl ServerShell {
             search_header: Rc::default(),
             members_overlay: false,
             sidebar_overlay: false,
+            swipe: Default::default(),
             shows: Default::default(),
             all_threads: std::collections::HashSet::new(),
             status_menu: false,
@@ -1163,6 +1167,7 @@ impl Render for ServerShell {
         }
         if fold != Fold::Narrow {
             self.sidebar_overlay = false;
+            self.end_swipe();
         }
         let members = self.models.read(cx).navigator.read(cx).members_open();
         // The open post of a forum's reader gets the room.
@@ -1191,15 +1196,7 @@ impl Render for ServerShell {
             p => (None, p),
         };
         let gap = t.layout.frame_gap;
-        let overlay = |d: gpui::Div| {
-            d.absolute()
-                .occlude()
-                .top(gap)
-                .bottom(gap)
-                .flex()
-                .shadow_lg()
-                .rounded(t.radius.panel)
-        };
+        let [members_over, sidebar_over] = self.lists_over(window, cx);
         if let Some(ended) = self.ended_screen(window, cx) {
             return ended;
         }
@@ -1210,6 +1207,9 @@ impl Render for ServerShell {
             .map(|el| super::shortcuts::on_actions(el, cx))
             .on_action(cx.listener(Self::toggle_members))
             .on_key_down(cx.listener(Self::on_key))
+            .when(fold == Fold::Narrow, |d| {
+                d.on_back_gesture(cx.listener(Self::on_back))
+            })
             .relative()
             .size_full()
             .flex()
@@ -1225,6 +1225,8 @@ impl Render for ServerShell {
                     .flex()
                     .gap(gap)
                     .p(gap)
+                    .on_scroll(cx.listener(Self::on_pan))
+                    .child(Self::finger(cx))
                     // A press beside an open list closes it, and does what it
                     // does there too. The lists and their menus are over this.
                     .when(self.members_overlay || self.sidebar_overlay, |d| {
@@ -1258,31 +1260,15 @@ impl Render for ServerShell {
                     })
                     .when_some(thread_over, |d, p| {
                         d.child(
-                            overlay(div())
+                            over_chat::over(&t)
                                 .debug_selector(|| "thread-overlay".into())
                                 .right(gap)
+                                .on_back_gesture(cx.listener(Self::on_back))
                                 .child(p),
                         )
                     })
-                    .when(self.members_overlay, |d| {
-                        d.child(
-                            overlay(div())
-                                .debug_selector(|| "member-overlay".into())
-                                .right(gap)
-                                .child(self.right_column(window, cx)),
-                        )
-                    })
-                    .when(self.sidebar_overlay, |d| {
-                        d.child(
-                            overlay(div())
-                                .debug_selector(|| "sidebar-overlay".into())
-                                .left(gap)
-                                .child(CachedColumn::column(
-                                    &self.sidebar_pane,
-                                    t.layout.sidebar_width,
-                                )),
-                        )
-                    })
+                    .children(members_over)
+                    .children(sidebar_over)
                     .children(popout)
                     .children(self.narrow_preview(fold, &t)),
             )

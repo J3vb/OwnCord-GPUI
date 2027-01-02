@@ -13,7 +13,8 @@
   and at OwnCord's `dev` head, advisories against an unlocked lockfile, fuzzing
   and the measurements. Voice
   interop is its own workflow (`interop.yml`); packaging and the update
-  rehearsal are `packages.yml` (weekly and on PRs that touch them). A red run on
+  rehearsal are `packages.yml` (weekly and on PRs that touch them), and the file
+  for the iPhone is `ios.yml` (the same, D-716). A red run on
   main or on a schedule opens an issue.
 - **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools through
   `taiki-e/install-action`, `go install` and `cargo install`; Dependabot weekly
@@ -43,5 +44,6 @@
     (`offer-update.yml`).
 - **Signing.** Build and sign are separate jobs; the build job has no secrets;
   secrets only in a `release` environment restricted to `v*` tags with a
-  required reviewer. Authenticode per O-11; minisign on every asset; signed
+  required reviewer. Authenticode per O-11; minisign on every package the app
+  installs by itself; signed
   tags.

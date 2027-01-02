@@ -20,6 +20,8 @@ use owncord_ui::{Key, Text, Theme};
 use super::fit::fitted;
 use super::surface::{Shape, Surface};
 
+mod touch;
+
 /// The closest a picture comes.
 const MAX: f32 = 8.;
 /// One notch of the wheel.
@@ -143,6 +145,8 @@ pub(crate) struct Zooming {
     drag: Option<Drag>,
     /// The last press moved the picture.
     dragged: bool,
+    /// The press is a tap of a finger that means no click.
+    no_click: bool,
     /// Where the surface and its map were drawn last.
     pub(crate) bounds: Rc<Cell<Bounds<Pixels>>>,
     map_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -158,6 +162,7 @@ impl Zooming {
             map,
             drag: None,
             dragged: false,
+            no_click: false,
             bounds: Rc::default(),
             map_bounds: Rc::default(),
             focus: cx.focus_handle().tab_stop(true),
@@ -199,9 +204,12 @@ impl Surface {
         self.zooming.as_ref().is_some_and(|z| z.zoom.is_in())
     }
 
-    /// Whether the last press moved the picture: then it was no click.
+    /// Whether the last press is no click: it moved the picture, or was a tap
+    /// on one that is zoomed in.
     pub fn dragged(&self) -> bool {
-        self.zooming.as_ref().is_some_and(|z| z.dragged)
+        self.zooming
+            .as_ref()
+            .is_some_and(|z| z.dragged || z.no_click)
     }
 
     fn set_zoom(&mut self, zoom: Zoom, window: &mut Window, cx: &mut Context<Self>) {
@@ -250,7 +258,15 @@ impl Surface {
         self.set_zoom(zoom, window, cx);
     }
 
-    pub(crate) fn press(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+    pub(crate) fn press(
+        &mut self,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tapped_twice(ev, window, cx) {
+            return;
+        }
         let Some(z) = self.zooming.as_mut() else {
             return;
         };
@@ -374,13 +390,8 @@ impl Surface {
         let (from, by) = z.zoom.part(z.bounds.get(), shape);
         let bounds = Rc::clone(&z.map_bounds);
         let frame = t.colors.accent;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "between 100 and 800"
-        )]
-        let percent = (z.zoom.scale * 100.).round() as u32;
-        let percent = Text::new(Key::Percent).arg("percent", percent.to_string());
+        let percent = format!("{:.0}", z.zoom.scale * 100.);
+        let percent = Text::new(Key::Percent).arg("percent", percent);
         let map = canvas(
             move |at, _, _| bounds.set(at),
             move |at, (), window, _| {
@@ -408,6 +419,7 @@ impl Surface {
             .id("zoom-map")
             .debug_selector(|| "zoom-map".into())
             .track_focus(&z.focus)
+            .relative()
             .size_full()
             .cursor(match z.drag {
                 Some(_) => CursorStyle::ClosedHand,
@@ -418,7 +430,8 @@ impl Surface {
             ))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_map))
             .on_key_down(cx.listener(Self::map_key))
-            .child(map.size_full());
+            .child(map.size_full())
+            .child(owncord_ui::finger::finger_drags());
         let reset = owncord_ui::pressable(div().id("zoom-reset"), cx)
             .debug_selector(|| "zoom-reset".into())
             .px(px(4.))

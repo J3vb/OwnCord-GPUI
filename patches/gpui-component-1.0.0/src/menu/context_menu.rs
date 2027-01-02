@@ -1,4 +1,5 @@
-// Modified for OwnCord-GPUI (see patches/README.md): an open menu stays when its row moves.
+// Modified for OwnCord-GPUI (see patches/README.md): an open menu stays when its row moves,
+// and a long press opens one over text too.
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -474,8 +475,9 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
 
         // A finger has no right button, so a long press opens the menu. This
         // listener goes in before the children paint, so an input inside the
-        // trigger claims its long press first. Rich-text selection is handled
-        // by the window layer, which runs later; yield over its text geometry.
+        // trigger claims its long press first.
+        // OWNCORD-PATCH: upstream leaves a long press on selectable text to
+        // the selection; here the menu opens over text too.
         window.on_mouse_event({
             let trigger = trigger.clone();
             move |event: &LongPressEvent, phase, window, cx| {
@@ -483,7 +485,6 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                     && event.phase == TouchPhase::Started
                     && !window.default_prevented()
                     && trigger.hitbox.is_hovered(window)
-                    && !gpui_base::TextSelection::is_selectable_at(event.start_position, window, cx)
                 {
                     window.prevent_default();
                     open_menu(&trigger, event.start_position, window, cx);
