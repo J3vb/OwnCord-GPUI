@@ -94,6 +94,30 @@ async fn a_camera_that_opens_only_alone_takes_over() {
     h.engine.close().await;
 }
 
+/// Flip twice on a phone, which runs one camera at a time: the first one is
+/// back before the other gave a picture.
+#[tokio::test(start_paused = true)]
+async fn two_quick_flips_end_at_the_first_camera() {
+    let (mut h, a) = on_air().await;
+    h.cameras.one_at_a_time();
+    h.cameras.only(Some("usb"));
+    h.cameras.silence(true);
+    let usb = || Some("usb".into());
+    pick(&h, Some("usb"));
+    wait(&h, "alone", || opened(&h) == [None, usb(), usb()]).await;
+    pick(&h, None);
+    wait(&h, "back", || opened(&h) == [None, usb(), usb(), None]).await;
+    untouched(&mut h, a).await;
+
+    // Both in one moment. The other one gives no pictures, so those that go
+    // on are the first one's.
+    pick(&h, Some("usb"));
+    pick(&h, None);
+    untouched(&mut h, a).await;
+    wait(&h, "one camera", || h.cameras.open_now() == 1).await;
+    h.engine.close().await;
+}
+
 /// The user goes back to the running camera while the other one opens.
 #[tokio::test(start_paused = true)]
 async fn picking_the_running_camera_again_drops_the_other() {

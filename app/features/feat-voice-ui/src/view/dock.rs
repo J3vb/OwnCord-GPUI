@@ -300,6 +300,18 @@ impl CallView {
             Key::CallMusic,
         );
         let arrow = (ARROW_W, room.side().unwrap_or(BUTTON.1));
+        let flip = self.preview.read(cx).can_flip(cx).then(|| {
+            let face = Face {
+                id: "call-camera-flip",
+                glyph: IconName::SwitchCamera,
+                label: Key::CallCameraFlip,
+                hint: Key::CallCameraFlipHint,
+                look: Look::Plain,
+                off: false,
+            };
+            let preview = self.preview.clone();
+            dock_button(face, room, cx).on_click(move |_, _, cx| preview.read(cx).flip())
+        });
         let mut buttons = vec![
             div()
                 .flex_none()
@@ -312,6 +324,7 @@ impl CallView {
                 .child(camera_arrow(&self.preview, arrow, cx))
                 .into_any_element(),
         ];
+        buttons.extend(flip.map(IntoElement::into_any_element));
         if self.actions.can_share_screens() {
             buttons.push(
                 dock_button(screen, room, cx)

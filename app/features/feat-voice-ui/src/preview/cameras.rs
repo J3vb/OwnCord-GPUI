@@ -1,14 +1,18 @@
-//! Which camera: the list above the arrow on a camera button.
+//! Which camera: the list above the arrow on a camera button, and the other
+//! side of a phone.
+//! The rule for the other side is that of
+//! `Client/src/features/voice/cameraFlip.ts` of J3vb/OwnCord (AGPL-3.0).
 
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Window, div,
 };
-use owncord_client::types::{DeviceInfo, DeviceKind};
+use owncord_client::types::{DeviceInfo, DeviceKind, Facing};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, MenuItem, MenuSide, Text, Theme, UserText};
 
 use super::CameraPreview;
+use crate::follow::camera_on;
 
 impl CameraPreview {
     /// Reads the list of cameras again.
@@ -51,6 +55,35 @@ impl CameraPreview {
                 entry(Some(&name), &d.id.0)
             }))
             .collect()
+    }
+
+    /// The camera on the other side of a phone: the first one that faces the
+    /// other way than the one in use. The default one, and one the list does
+    /// not have, count as the front one, which is what a phone opens.
+    fn other_side(&self) -> Option<&DeviceInfo> {
+        let now = self.actions.store().device(DeviceKind::Camera).0;
+        let now = self.cameras.iter().find(|c| *c.id.0 == *now);
+        let to = match now.and_then(|c| c.facing) {
+            Some(Facing::Back) => Facing::Front,
+            _ => Facing::Back,
+        };
+        self.cameras.iter().find(|c| c.facing == Some(to))
+    }
+
+    /// Whether the camera is on and can go to the other side of the phone.
+    pub(crate) fn can_flip(&self, cx: &App) -> bool {
+        let has = |side| self.cameras.iter().any(|c| c.facing == Some(side));
+        camera_on(&self.models, cx) && has(Facing::Front) && has(Facing::Back)
+    }
+
+    /// Goes from the front camera to the back one, or back.
+    pub(crate) fn flip(&self) {
+        if let Some(camera) = self.other_side() {
+            // An id the OS gave is short and plain, so it is taken.
+            (self.actions.store())
+                .pick_device(DeviceKind::Camera, &camera.id.0, &camera.name)
+                .ok();
+        }
     }
 
     pub(super) fn camera_name(&self) -> SharedString {

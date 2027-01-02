@@ -137,6 +137,10 @@ keys! {
     CallCameraStarting = "Turning on your camera…";
     /// The arrow on the camera button.
     CallCameraPick = "Choose camera";
+    /// "Flip" under the button from a phone's front camera to its back one.
+    CallCameraFlip = "Flip";
+    /// What that button does.
+    CallCameraFlipHint = "Flip camera";
     /// The first entry of the camera list.
     CallCameraDefault = "Default";
     /// A camera that gives no name.

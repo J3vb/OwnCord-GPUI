@@ -289,6 +289,57 @@ async fn another_camera_keeps_the_publication() {
     h.engine.close().await;
 }
 
+/// A phone that is turned swaps the sides of the pictures: they go on in the
+/// same publication, and nobody loses them.
+#[tokio::test(start_paused = true)]
+async fn a_phone_that_is_turned_keeps_the_publication() {
+    let (mut h, a) = on_air().await;
+    let upright = VideoSpec {
+        size: PictureSize {
+            width: LARGE.height,
+            height: LARGE.width,
+        },
+        ..SPEC
+    };
+    let change = |spec| Log::ChangeVideo { room: 1, spec };
+    let mut want = vec![publish(1, SPEC)];
+    for (turned, spec) in [(true, upright), (false, SPEC)] {
+        h.cameras.turn(turned);
+        want.push(change(spec));
+        wait(&h, "turned", || camera_log(&h.script).len() == want.len()).await;
+        assert_eq!(camera_log(&h.script), want);
+    }
+    let told = h.outputs(a).await;
+    assert!(!told.iter().any(|o| o.contains("Camera")), "{told:?}");
+    assert_eq!(h.cameras.opened().len(), 1);
+    h.engine.close().await;
+}
+
+/// The system asks the user for the camera: the time to open starts only at
+/// the answer.
+#[tokio::test(start_paused = true)]
+async fn a_camera_waits_for_the_user_s_answer() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    h.cameras.ask(true);
+    switch(&h, a, true);
+    told(&mut h, a, "Camera(Starting)").await;
+    // The capture thread says that it waits within this.
+    for _ in 0..20 {
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(10)))
+            .await
+            .unwrap();
+        h.settle().await;
+    }
+    tokio::time::advance(OPEN_LIMIT * 2).await;
+    h.settle().await;
+    h.cameras.ask(false);
+    assert_eq!(told(&mut h, a, "Camera(On)").await, ["Camera(On)"]);
+    assert_eq!(h.cameras.opened().len(), 1);
+    h.engine.close().await;
+}
+
 /// A call whose camera is on in VP9, the format that was chosen.
 async fn in_vp9(a: VoiceOwner) -> Harness {
     let mut h = Harness::new();

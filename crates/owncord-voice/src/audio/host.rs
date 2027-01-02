@@ -218,6 +218,7 @@ impl CpalHost {
                     name,
                     kind,
                     is_default,
+                    facing: None,
                 };
                 (info, device)
             })

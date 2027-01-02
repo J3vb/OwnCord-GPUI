@@ -9,8 +9,10 @@
 )]
 
 mod awake;
+mod background;
 mod camera_key;
 mod ended;
+mod flip;
 mod full;
 mod keyboard;
 mod mini;
@@ -83,6 +85,7 @@ struct Fake {
     music: music::Apps,
     voices: volumes::Voices,
     display: awake::Display,
+    cameras: flip::List,
     /// The call's window is on the shared screen.
     on_shared: Rc<Cell<bool>>,
 }
@@ -155,12 +158,7 @@ impl CallActions for Fake {
         Arc::clone(&self.store)
     }
     fn cameras(&self, _: &mut App) -> Task<Vec<DeviceInfo>> {
-        Task::ready(vec![DeviceInfo {
-            id: DeviceId("cam-1".into()),
-            name: "Desk camera".into(),
-            kind: DeviceKind::Camera,
-            is_default: false,
-        }])
+        Task::ready(self.cameras.borrow().clone())
     }
     fn set_camera(&self, on: bool, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Camera(on));
@@ -263,6 +261,8 @@ struct Call {
     music: music::Apps,
     voices: volumes::Voices,
     display: awake::Display,
+    cameras: flip::List,
+    actions: Rc<dyn CallActions>,
     on_shared: Rc<Cell<bool>>,
     pictures: FakePictures,
     vcx: VisualTestContext,
@@ -310,6 +310,7 @@ impl Call {
         let (screens, music) = (share::Screens::default(), music::Apps::default());
         let voices = volumes::Voices::default();
         let display = awake::Display::default();
+        let cameras = flip::desk();
         let on_shared = Rc::new(Cell::new(false));
         let fake = Fake {
             views,
@@ -319,9 +320,11 @@ impl Call {
             music: music.clone(),
             voices: voices.clone(),
             display: display.clone(),
+            cameras: Rc::clone(&cameras),
             on_shared: Rc::clone(&on_shared),
         };
-        let ui = cx.update(|cx| feat_voice_ui::init(&models, Rc::new(fake), cx));
+        let actions: Rc<dyn CallActions> = Rc::new(fake);
+        let ui = cx.update(|cx| feat_voice_ui::init(&models, Rc::clone(&actions), cx));
         cx.update(|cx| {
             fixtures::lounge(&models, session(), 5, &[2, 4], &[3], cx);
             fixtures::call_with_camera(&models, session(), Duration::from_secs(5), own, cx);
@@ -357,6 +360,8 @@ impl Call {
             music,
             voices,
             display,
+            cameras,
+            actions,
             on_shared,
             pictures,
             vcx,

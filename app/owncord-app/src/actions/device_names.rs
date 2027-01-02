@@ -43,6 +43,7 @@ mod tests {
             name: name.into(),
             kind,
             is_default: false,
+            facing: None,
         };
         let list = [
             ("a", DeviceKind::AudioInput, "Desk mic"),

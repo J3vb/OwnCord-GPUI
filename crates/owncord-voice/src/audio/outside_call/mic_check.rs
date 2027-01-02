@@ -146,6 +146,7 @@ mod tests {
                     kind: DeviceKind::AudioInput,
                     name: Arc::from(*id),
                     is_default: n == 0,
+                    facing: None,
                 })
                 .collect())
         }

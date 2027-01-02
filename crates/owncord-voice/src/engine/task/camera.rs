@@ -135,7 +135,13 @@ impl LocalCamera {
             Some(CaptureState::Running(_)) => (self.due, self.before) = (None, None),
             Some(CaptureState::Silent) => problem = Some(CameraProblem::Failed),
             Some(CaptureState::Ended(why)) => problem = Some(why),
-            Some(CaptureState::Opening) | None => {}
+            // The user may take a while to answer; the camera's own time
+            // starts after it.
+            Some(CaptureState::Asking) => self.due = None,
+            Some(CaptureState::Opening) => {
+                self.due.get_or_insert_with(|| Instant::now() + OPEN_LIMIT);
+            }
+            None => {}
         }
         if let Some(problem) = problem {
             self.end();
@@ -188,6 +194,7 @@ impl LocalCamera {
         };
         match state_of(&next, Some(due)) {
             CaptureState::Opening => self.next = Some((next, due)),
+            CaptureState::Asking => self.next = Some((next, Instant::now() + OPEN_LIMIT)),
             CaptureState::Running(_) => self.take_over((next, due)),
             // It may be the same camera under another name, or one too many
             // for the USB port: once more, alone.

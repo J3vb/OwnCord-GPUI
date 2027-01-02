@@ -26,10 +26,14 @@ struct State {
     silent: bool,
     /// Opening does not answer.
     stuck: bool,
+    /// The user was not yet asked for the camera, or did not answer.
+    asking: bool,
     /// The only camera all of the above is about.
     about: Option<Option<String>>,
     /// No second one opens beside an open one.
     alone: bool,
+    /// The pictures stand upright, as those of a phone.
+    upright: bool,
     opened: Vec<CameraRequest>,
 }
 
@@ -76,6 +80,12 @@ impl FakeCameras {
         self.state().stuck = stuck;
     }
 
+    /// The system asks the user for the camera from now on, or has its
+    /// answer.
+    pub fn ask(&self, asking: bool) {
+        self.state().asking = asking;
+    }
+
     /// What is set here concerns only this camera from now on; `None` is the
     /// one opened without a choice.
     pub fn only(&self, device: Option<&str>) {
@@ -85,6 +95,11 @@ impl FakeCameras {
     /// Two cameras cannot be open at the same time from now on.
     pub fn one_at_a_time(&self) {
         self.state().alone = true;
+    }
+
+    /// The pictures swap their sides from now on, or lie down again.
+    pub fn turn(&self, upright: bool) {
+        self.state().upright = upright;
     }
 
     /// Every opening asked for so far.
@@ -101,6 +116,10 @@ impl FakeCameras {
 impl Cameras for FakeCameras {
     fn list(&self) -> Vec<DeviceInfo> {
         self.state().devices.clone()
+    }
+
+    fn asking(&self) -> bool {
+        self.state().asking
     }
 
     #[expect(
@@ -147,10 +166,14 @@ impl CameraReader for Reader {
     ) -> Result<bool, CameraError> {
         let every = Duration::from_secs(1) / self.request.fps.max(1);
         std::thread::sleep(every.min(wait));
-        let (end, silent) = {
+        let (end, silent, upright) = {
             let state = self.cameras.state();
             let about = state.is_about(&self.request);
-            (state.end.filter(|_| about), state.silent && about)
+            (
+                state.end.filter(|_| about),
+                state.silent && about,
+                state.upright,
+            )
         };
         if let Some(error) = end {
             return Err(error);
@@ -162,7 +185,10 @@ impl CameraReader for Reader {
         self.count = self.count.wrapping_add(1);
         let [first, other] = COLOURS;
         let [y, u, v] = if second { other } else { first };
-        let (width, height) = (self.request.width, self.request.height);
+        let (width, height) = match (self.request.width, self.request.height) {
+            (width, height) if upright => (height, width),
+            lying => lying,
+        };
         let (half_w, half_h) = (width.div_ceil(2) as usize, height.div_ceil(2) as usize);
         take(CameraFrame {
             width,
