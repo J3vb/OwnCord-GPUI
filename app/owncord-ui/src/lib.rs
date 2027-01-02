@@ -25,6 +25,7 @@ pub mod crop;
 pub mod cut_name;
 pub mod destinations;
 pub mod dialog;
+mod drag;
 mod edge;
 pub mod errors;
 pub mod finger;
@@ -76,6 +77,7 @@ pub use confirm::{ConfirmDialog, OnChoice, Question, Quote, ask_remove_server};
 pub use crop::{CropFrame, CropView};
 pub use cut_name::{name_tooltip, name_width};
 pub use destinations::DestinationRegistry;
+pub use drag::{DragStep, follow_drag};
 pub use edge::edge;
 pub use kept_text::KeptAs;
 pub use kit::{

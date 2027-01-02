@@ -44,6 +44,7 @@ impl Outbox {
             if let Some(id) = ClientMessageId::new(millis, random()) {
                 out.push((e.id, id, e.channel));
                 e.id = id;
+                e.reminted = e.state != EntryState::Pending;
             }
         }
         if !out.is_empty() {

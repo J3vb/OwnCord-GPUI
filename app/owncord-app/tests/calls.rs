@@ -218,6 +218,7 @@ fn the_newest_of_two_calls_shows_first(cx: &mut TestAppContext) {
     assert!(r.shown("call-card"));
     assert!(!r.shown("direct-button-ringing"), "another server's call");
     r.ring(1, DM + 1, 30);
+    assert!(r.shown("call-card-keys"));
     r.key("escape", false);
     r.quiet(1);
     assert!(r.shown("call-card"));
@@ -251,6 +252,7 @@ fn the_card_shows_the_call_that_no_panel_does(cx: &mut TestAppContext) {
     r.ring(2, 500, 10);
     r.ring(1, DM, 30);
     assert!(r.shown("call-panel") && r.shown("call-card"));
+    assert!(!r.shown("call-card-keys"), "they answer the newest call");
     r.click("call-card-decline");
     r.click("call-accept");
     assert_eq!(r.answers(), [(2, 500, false), (1, DM, true)]);

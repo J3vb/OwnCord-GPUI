@@ -66,13 +66,18 @@ impl ServerShell {
                 cx,
             );
         }
-        // After the chat has followed, which takes the keyboard.
+        Self::keep_searching(window, cx);
+        cx.notify();
+    }
+
+    /// Gives the search field the keyboard once the chat has followed, which
+    /// takes it.
+    pub(super) fn keep_searching(window: &Window, cx: &mut Context<Self>) {
         cx.defer_in(window, |this, window, cx| {
             if this.search_window.is_some() {
                 this.search.focus(window, cx);
             }
         });
-        cx.notify();
     }
 
     /// Opens the thread of `hit` at its message; a thread that is not known

@@ -5,7 +5,8 @@ use gpui::Context;
 use owncord_client::moderation::ActionKind;
 use owncord_client::standing::OwnAction;
 use owncord_client::types::SessionId;
-use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
+use owncord_ui::streamer::server_text;
+use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{now_unix_ms, parse_server_time};
 
 use super::Notices;
@@ -51,7 +52,8 @@ impl Notices {
             .flatten();
         let said = match server {
             Some(e) => {
-                Text::new(Key::NoticeTimedOutOn).arg("server", UserText::new(e.name.to_string()).0)
+                let name = server_text(&e.key, &e.name, cx);
+                Text::new(Key::NoticeTimedOutOn).arg("server", name)
             }
             None => Text::new(Key::NoticeTimedOut),
         };

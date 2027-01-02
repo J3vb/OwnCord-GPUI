@@ -224,7 +224,7 @@ fn cell(
     let c = t.colors;
     let side = (PICTURE * window.scale_factor()).ceil().clamp(1., 4096.) as u32;
     let source = ImageSource::sticker(sticker.id);
-    let playable = Pictures::animation(session, source, (side, side), cx);
+    let playable = Pictures::animation(session, source.clone(), (side, side), cx);
     let owner = format!("pick-sticker-{n}");
     let gif = player(playable, &owner, Place::Picker, window, cx);
     let glyph = |name| icon(name).size(px(20.)).text_color(c.text_micro);
@@ -234,7 +234,7 @@ fn cell(
         .flex()
         .items_center()
         .justify_center();
-    let picture = match Pictures::sticker(session, sticker.id, side, cx) {
+    let picture = match Pictures::get(session, source, (side, side), cx) {
         ImageState::Ready(image) => {
             let frame = gif.as_ref().and_then(|g| g.read(cx).frame());
             place

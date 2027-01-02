@@ -151,7 +151,7 @@ impl AvatarImages for Face {
                 let _ = Moving::frame(self.spot, &moving, view, cx);
             }
         }
-        match Pictures::get(Some(still), cx) {
+        match Pictures::of(Some(&still), cx) {
             ImageState::Ready(image) => Some(image),
             // It may still come: after a reconnect in the second case.
             ImageState::Loading | ImageState::Failed(ImageFailure::Unavailable) => {

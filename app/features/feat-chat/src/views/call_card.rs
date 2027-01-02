@@ -273,6 +273,8 @@ impl Render for CallCard {
         let caller = caller(m, session, &ring, cx);
         let server = CallServer::of(m, session, cx).map(CallServer::strong);
         let call = (session, ring.channel);
+        let newest = m.calls.read(cx).incoming();
+        let answered_by_keys = newest.is_some_and(|(s, r)| (s, r.channel) == call);
         let last = self.kept_line(session, &ring, cx);
         let answers = [
             (
@@ -336,7 +338,9 @@ impl Render for CallCard {
                     .gap(px(6.))
                     .children(answers.map(|answer| Self::button(call, answer, cx))),
             )
-            .child(keys(cx));
+            // The keys answer the call that rings last, which its own panel
+            // may show.
+            .children(answered_by_keys.then(|| keys(cx)));
         // Deferred: a video over the whole screen is too, and this comes
         // after it.
         deferred(card).into_any_element()

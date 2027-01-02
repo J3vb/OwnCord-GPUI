@@ -414,18 +414,18 @@ impl FakeServer {
     /// until [`FakeServer::release_group_replies`]: the change and its
     /// frames have happened, the answer is still on its way.
     pub fn hold_group_replies(&self) {
-        self.inner.gate.send_replace(true);
+        self.inner.group_gate.hold(u32::MAX);
     }
 
     /// How many group route replies are waiting on the hold now: a test
     /// waits for this to know its route has run on the server.
     pub fn group_replies_waiting(&self) -> u32 {
-        self.lock().group_waiting
+        self.inner.group_gate.parked()
     }
 
     /// Lets the held group replies through.
     pub fn release_group_replies(&self) {
-        self.inner.gate.send_replace(false);
+        self.inner.group_gate.release();
     }
 
     /// The DM routes as user `viewer` calls them: 1:1 DMs as in
@@ -441,10 +441,8 @@ impl FakeServer {
     /// The reply of a route that answers with a summary: `None` for a
     /// scripted `204`, after the hold (if any) is released.
     pub(super) async fn settle(&self, summary: Value) -> Result<Option<DmSummary>, ApiError> {
-        let mut gate = self.inner.gate.subscribe();
-        self.lock().group_waiting += 1;
-        let _ = gate.wait_for(|held| !*held).await;
-        self.lock().group_waiting -= 1;
+        let parked = self.inner.group_gate.take();
+        self.inner.group_gate.wait(parked).await;
         {
             let mut st = self.lock();
             if st.group_204 > 0 {

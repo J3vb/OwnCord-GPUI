@@ -7,7 +7,7 @@
 //! listing from another device clears the mark. So a mark shows in exactly
 //! one listing. Every listing this app makes, the Account page's too, ends
 //! in [`listed`], which keeps the marked sign-ins until the user went
-//! through the devices list. This view lists when the server connects and
+//! through the devices list. The watch lists when the server connects and
 //! when the window comes back to the front, at most every [`MIN_INTERVAL`],
 //! and never while nobody looks at the window.
 
@@ -15,15 +15,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    App, AppContext as _, Context, Entity, FontWeight, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    px,
-};
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
 use owncord_client::account::SignedInDevice;
 use owncord_client::types::SessionId;
-use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText, device_text, time_text};
+use owncord_ui::kit::IconName;
+use owncord_ui::toast::{self, Toast, ToastId, ToastKind};
+use owncord_ui::{Key, Text, UserText, device_text, streamer, time_text};
 use owncord_viewmodel::{
     ConnectionBadge, SettingsTab, TimeFormats, TimeZone, ViewModels, device_label,
     server_time_label,
@@ -62,7 +59,7 @@ pub(crate) fn reviewed(session: SessionId, cx: &mut App) {
     if let Some(Installed(notice)) = cx.try_global::<Installed>() {
         notice.clone().update(cx, |n, cx| {
             if n.new.remove(&session).is_some() {
-                cx.notify();
+                n.say(cx);
             }
         });
     }
@@ -85,7 +82,7 @@ struct New {
     untold: bool,
 }
 
-/// The notice; draws nothing while there is none.
+/// Watches for new sign-ins and says so in a toast.
 pub struct SignInNotice {
     models: Entity<ViewModels>,
     actions: Rc<dyn SettingsActions>,
@@ -95,9 +92,11 @@ pub struct SignInNotice {
     new: HashMap<SessionId, New>,
     /// The account the notice shows for.
     shown: Option<SessionId>,
+    /// Its toast, and the line it shows.
+    toast: Option<(ToastId, SharedString)>,
     /// Counts notices, so an old one's timer does not close a newer one.
     count: u64,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl SignInNotice {
@@ -117,10 +116,12 @@ impl SignInNotice {
                 asked: HashMap::new(),
                 new: HashMap::new(),
                 shown: None,
+                toast: None,
                 count: 0,
                 _subscriptions: [
                     cx.observe(&navigator, |this: &mut Self, _, cx| this.look(cx)),
                     cx.observe(&servers, |this: &mut Self, _, cx| this.look(cx)),
+                    streamer::observe_anywhere(cx, Self::say),
                 ],
             };
             this.look(cx);
@@ -217,7 +218,7 @@ impl SignInNotice {
             self.new.remove(&session);
         }
         self.tell(cx);
-        cx.notify();
+        self.say(cx);
     }
 
     /// Shows the notice that is due for the server on screen; another
@@ -231,7 +232,7 @@ impl SignInNotice {
         {
             self.shown = Some(session);
             self.close_later(cx);
-            cx.notify();
+            self.say(cx);
         }
     }
 
@@ -254,7 +255,36 @@ impl SignInNotice {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.shown = None;
-        cx.notify();
+        self.say(cx);
+    }
+
+    /// Brings the toast in line with what there is to say. It stays until
+    /// [`Self::close`]: its time runs only while the user is at the window.
+    fn say(&mut self, cx: &mut Context<Self>) {
+        let new = self.shown.and_then(|session| self.new.get(&session));
+        let line = new.and_then(|new| {
+            let m = self.models.read(cx);
+            let times = m.times.read(cx);
+            detail(&new.devices, streamer::on(cx), times, m.tz())
+        });
+        if self.toast.as_ref().map(|(_, said)| said) == line.as_ref() {
+            return;
+        }
+        if let Some((old, _)) = self.toast.take() {
+            toast::dismiss(old, cx);
+        }
+        self.toast = line.map(|line| {
+            let me = cx.weak_entity();
+            let title = Text::new(Key::AccountSignInNoticeTitle);
+            let toast = Toast::new(ToastKind::Info, title)
+                .detail(line.clone())
+                .icon(IconName::ShieldAlert)
+                .action(Text::new(Key::AccountSignInNoticeReview), move |_, cx| {
+                    me.update(cx, Self::review).ok();
+                })
+                .sticky();
+            (toast.show(cx), line)
+        });
     }
 
     fn review(&mut self, cx: &mut Context<Self>) {
@@ -291,99 +321,4 @@ fn detail(
             .arg("count", more.to_string())
             .resolve(),
     })
-}
-
-impl Render for SignInNotice {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let detail = (self.shown)
-            .and_then(|session| self.new.get(&session))
-            .and_then(|new| {
-                let m = self.models.read(cx);
-                detail(
-                    &new.devices,
-                    owncord_ui::streamer::on(cx),
-                    m.times.read(cx),
-                    m.tz(),
-                )
-            });
-        let Some(detail) = detail else {
-            return div();
-        };
-        let (review, close) = (cx.entity().downgrade(), cx.entity().downgrade());
-        div()
-            .absolute()
-            .bottom(px(24.))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .debug_selector(|| "sign-in-notice".into())
-                    .occlude()
-                    .max_w(px(620.))
-                    .mx(px(16.))
-                    .px(px(14.))
-                    .py(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded(t.radius.sm)
-                    .border_1()
-                    .border_color(c.border_strong)
-                    .bg(c.bg_secondary)
-                    .child(
-                        icon(IconName::ShieldAlert)
-                            .size(px(20.))
-                            .text_color(c.text_warning),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(t.text.sm)
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.text_normal)
-                                    .child(Text::new(Key::AccountSignInNoticeTitle).resolve()),
-                            )
-                            .child(div().text_color(c.text_muted).child(detail)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .debug_selector(|| "sign-in-notice-review".into())
-                            .child(
-                                Button::new(
-                                    "sign-in-notice-review",
-                                    ButtonKind::Primary,
-                                    Text::new(Key::AccountSignInNoticeReview),
-                                )
-                                .small()
-                                .on_click(move |_, cx| {
-                                    review.update(cx, |this, cx| this.review(cx)).ok();
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .debug_selector(|| "sign-in-notice-close".into())
-                            .child(
-                                Button::icon(
-                                    "sign-in-notice-close",
-                                    IconName::X,
-                                    Text::new(Key::AccountSecurityClose),
-                                )
-                                .small()
-                                .on_click(move |_, cx| {
-                                    close.update(cx, |this, cx| this.close(cx)).ok();
-                                }),
-                            ),
-                    ),
-            )
-    }
 }

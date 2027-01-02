@@ -21,9 +21,9 @@ use crate::actions::CallActions;
 use crate::key_bindings::ToggleFullScreen;
 use crate::music::Music;
 use crate::people::shared_volumes::Volume;
-use crate::view::call_view::CONTROLS_IDLE;
+use crate::view::call_view::when_idle;
 use crate::view::plate::shown_name;
-use crate::view::surface::{Shape, Surface, open_source};
+use crate::view::surface::{Shape, Surface, open_source, tell_shape};
 use crate::view::watching::{chips, ended_cover, stream, volume_strip};
 use crate::{Own, Pickers};
 
@@ -103,11 +103,7 @@ impl PopOut {
                 }),
                 cx.observe(&surface, |_, _, cx| cx.notify()),
                 cx.subscribe(&surface, move |_, _, shape: &Shape, cx| {
-                    shapes.update(cx, |g, cx| {
-                        if g.set_shape(source, shape.0, shape.1) {
-                            cx.notify();
-                        }
-                    });
+                    tell_shape(&shapes, source, *shape, cx);
                 }),
             ],
             models,
@@ -152,18 +148,9 @@ impl PopOut {
         if !std::mem::replace(&mut self.controls, true) {
             cx.notify();
         }
-        self.idle = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(CONTROLS_IDLE).await;
-            this.update(cx, |this, cx| {
-                // The volume is being moved.
-                if cx.has_active_drag() {
-                    this.pointer_moved(cx);
-                    return;
-                }
-                this.controls = false;
-                cx.notify();
-            })
-            .ok();
+        self.idle = Some(when_idle(cx, |this, cx| {
+            this.controls = false;
+            cx.notify();
         }));
     }
 

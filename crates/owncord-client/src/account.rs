@@ -18,7 +18,7 @@ use owncord_proto::payloads::{
     RecoveryCodesReply, RecoveryKitReply, RestUser, SignOutEverywhereReply, SignedInDevices,
     TotpSetupReply,
 };
-use owncord_transport::{RestCalls, TransportError, read_reply};
+use owncord_transport::{RestCalls, TransportError, read_optional, read_reply};
 use secrecy::SecretString;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -309,9 +309,9 @@ impl Account {
 /// A change's answer: empty when all of it was done.
 fn changed(body: &[u8]) -> Changed {
     // The change is made whatever the body says, so junk is no failure.
-    let partial: PartialChangeReply = read_reply("account change", body).unwrap_or_default();
+    let partial = read_optional::<PartialChangeReply>("account change", body);
     Changed {
-        others_stay: !partial.warning.is_empty(),
+        others_stay: partial.is_ok_and(|p| p.is_some_and(|p| !p.warning.is_empty())),
     }
 }
 

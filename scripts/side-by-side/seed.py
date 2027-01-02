@@ -117,9 +117,14 @@ def roles(owner, users):
 def channels(owner):
     ids = {}
 
-    def add(name, kind, category, **extra):
+    def add(name, kind, category, topic="", **later):
         ids[name] = call("POST", "/api/v1/moderation/channels", owner,
-                         json={"name": name, "type": kind, "category": category, **extra})["id"]
+                         json={"name": name, "type": kind, "category": category,
+                               "topic": topic})["id"]
+        # A new channel takes no more than that: the rest is an edit.
+        if later:
+            call("PATCH", f"/api/v1/moderation/channels/{ids[name]}", owner,
+                 json={"topic": topic, **later})
 
     for channel in call("GET", "/api/v1/channels", owner):
         ids[channel["name"] + ("-voice" if channel["type"] == "voice" else "")] = channel["id"]

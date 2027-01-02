@@ -412,6 +412,16 @@ pub fn open_own(
     surface
 }
 
+/// The pictures of `source` have this shape: the tiles are placed anew where
+/// that matters.
+pub(crate) fn tell_shape(grid: &Entity<CallGrid>, source: VideoSource, shape: Shape, cx: &mut App) {
+    grid.update(cx, |g, cx| {
+        if g.set_shape(source, shape.0, shape.1) {
+            cx.notify();
+        }
+    });
+}
+
 /// Opens a surface over `view` of what somebody sends into the call.
 pub(crate) fn open_in_call(view: VideoView, window: &mut Window, cx: &mut App) -> Entity<Surface> {
     let surface = open(view, window, cx);

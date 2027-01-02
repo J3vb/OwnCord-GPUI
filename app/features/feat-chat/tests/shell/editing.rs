@@ -84,6 +84,7 @@ fn a_refused_edit_opens_again_with_its_text(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(text(&mut vcx), None);
+    assert_eq!(toast_texts(&mut vcx), ["Couldn't edit the message"]);
 
     // Saved, then another edit begun and closed before the answer is read.
     vcx.update(|window, cx| {
@@ -92,6 +93,8 @@ fn a_refused_edit_opens_again_with_its_text(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     vcx.simulate_keystrokes("up");
+    vcx.run_until_parked();
+    assert!(text(&mut vcx).unwrap().ends_with(" again!"), "kept");
     vcx.simulate_input(" once more");
     let row = fixtures::messages(fixtures::GENERAL, 12)[11].clone();
     let sends = sent.actions.borrow().len();

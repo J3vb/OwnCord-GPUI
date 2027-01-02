@@ -229,8 +229,8 @@ fn picture(
 ) -> (AnyElement, bool) {
     let size = decode_box(size, tile, mosaic.cover, scale);
     let thumb = media_layout::takes_preview(a, previews, size);
-    let id = a.id.clone();
-    let state = match Pictures::attachment(session, &a.id, thumb, size, cx) {
+    let source = ImageSource::attachment(&a.id, thumb);
+    let state = match Pictures::get(session, source.clone(), size, cx) {
         // The server has no preview of a type that only it can show.
         ImageState::Failed(ImageFailure::Unavailable) if media_layout::is_converted(a) => {
             ImageState::Failed(ImageFailure::Decode(DecodeFailure::Unsupported))
@@ -238,7 +238,7 @@ fn picture(
         state => state,
     };
     let failed = matches!(state, ImageState::Failed(_));
-    let playable = Pictures::animation(session, ImageSource::attachment(&a.id, thumb), size, cx);
+    let playable = Pictures::animation(session, source.clone(), size, cx);
     let gif = player(playable, &opener.owner(), Place::Message, window, cx);
     let fit = if mosaic.cover {
         ObjectFit::Cover
@@ -250,7 +250,7 @@ fn picture(
         state,
         fit,
         ElementId::NamedInteger(format!("retry-image-{block}-{ix}").into(), row as u64),
-        move |cx| Pictures::retry(session, &id, thumb, size, cx),
+        move |cx| Pictures::retry(session, source.clone(), size, cx),
         Press {
             id: ElementId::NamedInteger(format!("open-image-{block}-{ix}").into(), row as u64),
             selector: format!("picture-{row}-{}", block * media_layout::MAX_TILES + ix),

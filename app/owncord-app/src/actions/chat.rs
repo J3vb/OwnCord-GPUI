@@ -49,6 +49,27 @@ pub struct ClientChat {
     pub models: WeakEntity<ViewModels>,
 }
 
+impl ClientChat {
+    /// Runs a direct message `call` and gives its answer to who asked. The
+    /// log gets `refused` when it did not work. A runtime that is gone
+    /// answers `Failed`.
+    fn ask_dm<T: Send + 'static>(
+        &self,
+        refused: &'static str,
+        call: impl Future<Output = Result<T, DmError>> + Send + 'static,
+        done: impl FnOnce(Result<T, DmError>, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        crate::desktop::idle::note_activity(&self.client, cx);
+        cx.spawn(async move |cx| {
+            let answer = cx.update(|cx| ask(cx, DmError::Failed, call));
+            let result = (answer.await).inspect_err(|e| tracing::warn!(error = %e, "{refused}"));
+            cx.update(|cx| done(result, cx));
+        })
+        .detach();
+    }
+}
+
 /// The tab of `session`, which ends now, goes at once.
 pub(crate) fn leave(models: &WeakEntity<ViewModels>, session: SessionId, cx: &mut App) {
     if let Some(models) = models.upgrade() {
@@ -777,35 +798,25 @@ impl ChatActions for ClientChat {
     }
 
     fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, cx: &mut App) {
-        crate::desktop::idle::note_activity(&self.client, cx);
         let client = self.client.clone();
-        cx.spawn(async move |cx| {
-            let answer = cx.update(|cx| {
-                ask(cx, DmError::Failed, async move {
-                    match action {
-                        DmAction::Rename { channel, name } => {
-                            client.rename_group_dm(session, channel, name).await
-                        }
-                        DmAction::AddMembers { channel, users } => {
-                            client.add_group_members(session, channel, users).await
-                        }
-                        DmAction::RemoveMember { channel, user } => {
-                            client.remove_group_member(session, channel, user).await
-                        }
-                        DmAction::TransferOwner { channel, user } => {
-                            client.transfer_group_owner(session, channel, user).await
-                        }
-                        DmAction::Close { channel } => client.close_dm(session, channel).await,
-                    }
-                })
-            });
-            // A runtime that is gone cancelled the call: the dialog that
-            // asked shows its generic failure.
-            let result = (answer.await)
-                .inspect_err(|e| tracing::warn!(error = %e, "direct message change refused"));
-            cx.update(|cx| done(result, cx));
-        })
-        .detach();
+        let change = async move {
+            match action {
+                DmAction::Rename { channel, name } => {
+                    client.rename_group_dm(session, channel, name).await
+                }
+                DmAction::AddMembers { channel, users } => {
+                    client.add_group_members(session, channel, users).await
+                }
+                DmAction::RemoveMember { channel, user } => {
+                    client.remove_group_member(session, channel, user).await
+                }
+                DmAction::TransferOwner { channel, user } => {
+                    client.transfer_group_owner(session, channel, user).await
+                }
+                DmAction::Close { channel } => client.close_dm(session, channel).await,
+            }
+        };
+        self.ask_dm("direct message change refused", change, done, cx);
     }
 
     fn create_group_dm(
@@ -816,22 +827,11 @@ impl ChatActions for ClientChat {
         done: GroupCreated,
         cx: &mut App,
     ) {
-        crate::desktop::idle::note_activity(&self.client, cx);
         let client = self.client.clone();
-        cx.spawn(async move |cx| {
-            let answer = cx.update(|cx| {
-                ask(cx, DmError::Failed, async move {
-                    client.create_group_dm(session, recipients, name).await
-                })
-            });
-            // A runtime that is gone cancelled the call: the picker that
-            // asked shows its generic failure. The group is shown by the
-            // picker, which knows whether the viewer is still on `session`.
-            let result = (answer.await)
-                .inspect_err(|e| tracing::warn!(error = %e, "group direct message not created"));
-            cx.update(|cx| done(result, cx));
-        })
-        .detach();
+        // The group is shown by the picker, which knows whether the viewer
+        // is still on `session`.
+        let make = async move { client.create_group_dm(session, recipients, name).await };
+        self.ask_dm("group direct message not created", make, done, cx);
     }
 
     fn accept_request(
@@ -841,22 +841,11 @@ impl ChatActions for ClientChat {
         done: RequestAccepted,
         cx: &mut App,
     ) {
-        crate::desktop::idle::note_activity(&self.client, cx);
         let client = self.client.clone();
-        cx.spawn(async move |cx| {
-            let answer = cx.update(|cx| {
-                ask(cx, DmError::Failed, async move {
-                    client.accept_dm_request(session, request).await
-                })
-            });
-            // A runtime that is gone cancelled the call: the row shows its
-            // generic failure. The DM is shown by the Direct panel, which
-            // knows whether the viewer is still on `session`.
-            let result = (answer.await)
-                .inspect_err(|e| tracing::warn!(error = %e, "message request not accepted"));
-            cx.update(|cx| done(result, cx));
-        })
-        .detach();
+        // The DM is shown by the Direct panel, which knows whether the
+        // viewer is still on `session`.
+        let accept = async move { client.accept_dm_request(session, request).await };
+        self.ask_dm("message request not accepted", accept, done, cx);
     }
 
     fn dismiss_request(
@@ -867,23 +856,15 @@ impl ChatActions for ClientChat {
         done: DmDone,
         cx: &mut App,
     ) {
-        crate::desktop::idle::note_activity(&self.client, cx);
         let client = self.client.clone();
-        cx.spawn(async move |cx| {
-            let answer = cx.update(|cx| {
-                ask(cx, DmError::Failed, async move {
-                    match how {
-                        Dismissal::Ignore => client.ignore_dm_request(session, request).await,
-                        Dismissal::Delete => client.delete_dm_request(session, request).await,
-                        Dismissal::Block => client.block_dm_request(session, request).await,
-                    }
-                })
-            });
-            let result = (answer.await)
-                .inspect_err(|e| tracing::warn!(error = %e, "message request not decided"));
-            cx.update(|cx| done(result, cx));
-        })
-        .detach();
+        let dismiss = async move {
+            match how {
+                Dismissal::Ignore => client.ignore_dm_request(session, request).await,
+                Dismissal::Delete => client.delete_dm_request(session, request).await,
+                Dismissal::Block => client.block_dm_request(session, request).await,
+            }
+        };
+        self.ask_dm("message request not decided", dismiss, done, cx);
     }
 }
 

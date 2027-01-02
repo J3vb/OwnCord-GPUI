@@ -270,7 +270,7 @@ async fn another_microphone_in_a_call_is_no_jitter() {
         )]),
         ..RoomCounters::default()
     };
-    let looks = [(100, 2), (200, 125), (300, 60), (400, 30)];
+    let looks = [(300, 2), (400, 125), (500, 60), (600, 30)];
     h.script.counters.lock().unwrap().extend(looks.map(sent));
     let a = owner(1);
     h.start(a, KeyRole::Holder);

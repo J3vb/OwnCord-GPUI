@@ -85,6 +85,7 @@ impl ThreadPages {
             return false;
         };
         let archived = query.archived;
+        let asked = query.before.clone();
         let Some(page) = page else {
             self.read = Read::Failed;
             return false;
@@ -101,7 +102,9 @@ impl ThreadPages {
                 .filter(|t| self.seen.insert(t.id))
                 .map(|t| Arc::new(ThreadRow::from_wire(t, None))),
         );
-        self.next = if page.has_more && !page.next_before.is_empty() {
+        // A cursor that stands still would ask for ever.
+        let stands = asked.as_ref() == Some(&page.next_before);
+        self.next = if page.has_more && !page.next_before.is_empty() && !stands {
             Some(ThreadQuery {
                 archived,
                 before: Some(page.next_before),
@@ -213,5 +216,19 @@ mod tests {
         p.start();
         p.land(page(&[2, 1], ""));
         assert_eq!((ids(p.open()), ids(p.archived())), (vec![3, 2], vec![1]));
+    }
+    /// Edge case: a server that names the same page as the next one is not
+    /// asked for ever; what it gave stays.
+    #[test]
+    fn a_cursor_that_stands_still_ends_its_group() {
+        let mut p = ThreadPages::new();
+        for archived in [false, true] {
+            assert_eq!(p.start(), query(archived, None));
+            p.land(page(&[3 + i64::from(archived)], "c1"));
+            assert_eq!(p.start(), query(archived, Some("c1")));
+            p.land(page(&[1 + i64::from(archived)], "c1"));
+        }
+        assert_eq!((p.foot(), p.start()), (PagesFoot::End, None));
+        assert_eq!((ids(p.open()), ids(p.archived())), (vec![3, 1], vec![4, 2]));
     }
 }

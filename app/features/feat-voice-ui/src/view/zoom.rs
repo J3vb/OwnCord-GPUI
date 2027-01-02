@@ -9,13 +9,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Corners, CursorStyle, DispatchPhase, FocusHandle,
+    AnyElement, App, Bounds, ClickEvent, Context, Corners, CursorStyle, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, ScrollDelta, ScrollEvent,
-    Size, StatefulInteractiveElement as _, Styled as _, Window, black, canvas, div, fill, outline,
-    point, px, size,
+    ParentElement as _, Pixels, Point, ScrollDelta, ScrollEvent, Size,
+    StatefulInteractiveElement as _, Styled as _, Window, black, canvas, div, fill, outline, point,
+    px, size,
 };
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{DragStep, Key, Text, Theme, follow_drag};
 
 use super::fit::fitted;
 use super::surface::{Shape, Surface};
@@ -324,24 +324,9 @@ impl Surface {
         if self.zooming.as_ref().is_none_or(|z| z.drag.is_none()) {
             return;
         }
-        let me = cx.entity().downgrade();
-        let over = me.clone();
-        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture {
-                me.update(cx, |s, cx| {
-                    if ev.pressed_button == Some(MouseButton::Left) {
-                        s.dragged_to(ev.position, window, cx);
-                    } else {
-                        s.let_go(cx);
-                    }
-                })
-                .ok();
-            }
-        });
-        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-            if phase == DispatchPhase::Capture {
-                over.update(cx, |s, cx| s.let_go(cx)).ok();
-            }
+        follow_drag(window, cx, |s: &mut Self, step, window, cx| match step {
+            DragStep::To(at) => s.dragged_to(at, window, cx),
+            DragStep::Released | DragStep::Lost => s.let_go(cx),
         });
     }
 

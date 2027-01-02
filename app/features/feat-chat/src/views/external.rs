@@ -159,14 +159,15 @@ fn picture(
     cx: &mut App,
 ) -> AnyElement {
     let scale = window.scale_factor();
-    let (w, h) = decode_box(scale);
-    let state = Pictures::external(session, url, w, h, cx);
-    let playable = Pictures::animation(session, ImageSource::external(url), (w, h), cx);
+    let fit = decode_box(scale);
+    let source = ImageSource::external(url);
+    let state = Pictures::get(session, source.clone(), fit, cx);
+    let playable = Pictures::animation(session, source.clone(), fit, cx);
     let gif = player(playable, &opener.owner(), Place::Message, window, cx);
     let shown = match &state {
         ImageState::Ready(image) => {
             let size = image.size(0);
-            Some(logical_size((size.width.0, size.height.0), (w, h), scale))
+            Some(logical_size((size.width.0, size.height.0), fit, scale))
         }
         _ => None,
     };
@@ -178,8 +179,6 @@ fn picture(
     let block = media_layout::layout(&[shown], MAX_WIDTH);
     let (bw, bh) = block.first().map_or((1.0, 1.0), |m| (m.width, m.height));
     let place = div().absolute().top_0().left_0().size_full();
-    let target = Arc::clone(url);
-    let url = Arc::clone(url);
     div()
         .debug_selector(move || format!("external-image-{row}-{ix}"))
         .group(gif_star::group((row, ix)))
@@ -196,12 +195,12 @@ fn picture(
             state,
             ObjectFit::Contain,
             ElementId::NamedInteger(format!("external-retry-{ix}").into(), row as u64),
-            move |cx| Pictures::retry_external(session, &url, w, h, cx),
+            move |cx| Pictures::retry(session, source.clone(), fit, cx),
             Press {
                 id: ElementId::NamedInteger(format!("external-open-{ix}").into(), row as u64),
                 selector: format!("external-open-{row}-{ix}"),
                 opener,
-                target: Target::External(Arc::clone(&target)),
+                target: Target::External(Arc::clone(url)),
                 scale,
                 gif,
                 name: None,

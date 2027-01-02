@@ -6,20 +6,19 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, black, canvas, div, point,
-    prelude::FluentBuilder as _, px, size,
+    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Point, Render, Size, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, black, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use owncord_client::types::{SessionId, VideoKind, VideoSource};
 use owncord_ui::kit::IconName;
-use owncord_ui::{Button, Key, Text, Theme};
+use owncord_ui::{Button, DragStep, Key, Text, Theme, follow_drag};
 use owncord_viewmodel::{StreamEnded, ViewModels};
 
 use super::dm_tiles_shown;
 use super::plate::{dark, screen_plate, shown_name};
-use super::surface::{Shape, Surface, open_in_call};
+use super::surface::{Shape, Surface, open_in_call, tell_shape};
 use super::watching::{ended_cover, say_ended};
 use crate::actions::CallActions;
 
@@ -165,11 +164,7 @@ impl MiniPlayer {
                     cx.observe(&surface, |_, _, cx| cx.notify()),
                     cx.subscribe(&surface, move |this, _, shape: &Shape, cx| {
                         let grid = this.models.read(cx).call_grid.clone();
-                        grid.update(cx, |g, cx| {
-                            if g.set_shape(source, shape.0, shape.1) {
-                                cx.notify();
-                            }
-                        });
+                        tell_shape(&grid, source, *shape, cx);
                     }),
                 ],
                 surface,
@@ -273,24 +268,13 @@ impl MiniPlayer {
         if self.drag.is_none() {
             return;
         }
-        let me = cx.entity().downgrade();
-        let over = me.clone();
-        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture {
-                me.update(cx, |this, cx| {
-                    if ev.pressed_button == Some(MouseButton::Left) {
-                        this.dragged(ev.position, window, cx);
-                    } else if this.drag.take().is_some() {
-                        // It went up outside the window.
-                        cx.notify();
-                    }
-                })
-                .ok();
-            }
-        });
-        window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
-            if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
-                over.update(cx, |this, cx| this.release(cx)).ok();
+        follow_drag(window, cx, |this: &mut Self, step, window, cx| match step {
+            DragStep::To(at) => this.dragged(at, window, cx),
+            DragStep::Released => this.release(cx),
+            DragStep::Lost => {
+                if this.drag.take().is_some() {
+                    cx.notify();
+                }
             }
         });
     }

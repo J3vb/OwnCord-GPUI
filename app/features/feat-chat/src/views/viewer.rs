@@ -229,12 +229,7 @@ pub(super) struct Item {
 impl Item {
     /// The picture decoded for its box in the message.
     pub(super) fn small_state(&self, session: SessionId, cx: &App) -> ImageState<Arc<RenderImage>> {
-        match &self.target {
-            Target::Attachment(id) => {
-                Pictures::attachment(session, id, self.preview, self.small, cx)
-            }
-            Target::External(_) => self.state(session, self.small, cx),
-        }
+        Pictures::get(session, self.source_in_row(), self.small, cx)
     }
 
     /// Whether only the server's preview shows it.
@@ -242,24 +237,28 @@ impl Item {
         (self.attachment.as_ref()).is_some_and(media_layout::is_converted)
     }
 
-    /// The whole picture decoded for a box of `w` x `h` physical pixels.
+    /// The whole picture decoded for a box of `size` physical pixels.
     pub(super) fn state(
         &self,
         session: SessionId,
-        (w, h): (u32, u32),
+        size: (u32, u32),
         cx: &App,
     ) -> ImageState<Arc<RenderImage>> {
-        match &self.target {
-            Target::Attachment(id) => {
-                Pictures::attachment(session, id, self.converted(), (w, h), cx)
-            }
-            Target::External(url) => Pictures::external(session, url, w, h, cx),
-        }
+        Pictures::get(session, self.source(), size, cx)
     }
 
     fn source(&self) -> Option<ImageSource> {
+        self.source_as(self.converted())
+    }
+
+    /// What the message row decodes.
+    fn source_in_row(&self) -> Option<ImageSource> {
+        self.source_as(self.preview)
+    }
+
+    fn source_as(&self, preview: bool) -> Option<ImageSource> {
         match &self.target {
-            Target::Attachment(id) => ImageSource::attachment(id, self.converted()),
+            Target::Attachment(id) => ImageSource::attachment(id, preview),
             Target::External(url) => ImageSource::external(url),
         }
     }
@@ -277,17 +276,8 @@ impl Item {
 
     /// Tries both decodes again, the row's and the one for `large`.
     fn retry(&self, session: SessionId, large: (u32, u32), cx: &App) {
-        match &self.target {
-            Target::Attachment(id) => {
-                Pictures::retry(session, id, self.preview, self.small, cx);
-                Pictures::retry(session, id, self.converted(), large, cx);
-            }
-            Target::External(url) => {
-                for (w, h) in [self.small, large] {
-                    Pictures::retry_external(session, url, w, h, cx);
-                }
-            }
-        }
+        Pictures::retry(session, self.source_in_row(), self.small, cx);
+        Pictures::retry(session, self.source(), large, cx);
     }
 
     /// What its download goes by.

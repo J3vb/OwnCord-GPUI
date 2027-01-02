@@ -369,7 +369,7 @@ impl ServerShell {
         }
     }
 
-    /// Moves the selection by `step` hits.
+    /// Moves the selection by `step` hits, around at the ends.
     pub(crate) fn step_pick(&mut self, step: isize, cx: &mut Context<Self>) {
         let Some(p) = self.search_window.as_mut() else {
             return;
@@ -378,7 +378,8 @@ impl ServerShell {
         if count == 0 {
             return;
         }
-        let next = p.pick.saturating_add_signed(step).min(count - 1);
+        let around = step.rem_euclid(count.cast_signed()).cast_unsigned();
+        let next = (p.pick.min(count - 1) + around) % count;
         p.pick = next;
         let line = lines(&p.results).iter().position(|l| *l == Line::Hit(next));
         if let Some(line) = line {

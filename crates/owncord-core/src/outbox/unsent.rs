@@ -78,6 +78,7 @@ impl Outbox {
                 request: None,
                 written_at: None,
                 resends: 0,
+                reminted: false,
                 // The last run may have written it: its id stays.
                 sent: true,
                 owed: false,
