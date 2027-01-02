@@ -308,8 +308,9 @@ attention (G-261).
   - iPhone (`notify/ios.rs`, D-723): `UNUserNotificationCenter`, whose calls
     return at once, so without a worker. The notice tag is the identifier, so
     a new notice replaces the old one; the target's link is kept in
-    `userInfo`. The delegate is set while the app starts, on the main thread:
-    later it misses the tap that started the app. Leave to notify is asked
+    `userInfo`. The delegate is set on the main thread before GPUI runs:
+    GPUI starts the app with its first scene, when the tap that started the
+    app is already told. Leave to notify is asked
     once, after the first sign-in (`alerts/permission.rs`), and by the Allow
     button of the Notifications page.
 - **Click-through**: Linux maps the clicked id to its `NoticeTarget` and

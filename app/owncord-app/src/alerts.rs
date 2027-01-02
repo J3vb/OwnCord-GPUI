@@ -324,12 +324,12 @@ impl Alerts {
     }
 }
 
-/// Swaps the iPhone's notifier in for the silent one. At once and on the main
-/// thread: a tap that started the app is only told to who listens before the
-/// launch is over.
+/// The iPhone's notifier. Made before GPUI runs: a tap that started the app is
+/// only told to who listens before the launch is over, and GPUI starts the app
+/// after that, with its first scene.
 #[cfg(target_os = "ios")]
-pub(crate) fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
-    set_notifier(Arc::new(os::SystemNotifier::at_once(events)), cx);
+pub(crate) fn listening_notifier(events: os::PlatformEventSender) -> Arc<dyn Notifier> {
+    Arc::new(os::SystemNotifier::at_once(events))
 }
 
 /// Connects to the OS notification service and swaps it in for the silent

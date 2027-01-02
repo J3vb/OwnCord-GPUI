@@ -18,6 +18,7 @@ use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, Platfo
 use owncord_client::{Client, ClientHandle, PersistRoot, Persistence};
 use owncord_viewmodel::ViewModels;
 
+#[cfg(not(target_os = "ios"))]
 use crate::alerts::start_notifier;
 use crate::app::start::{Base, Keep};
 use crate::desktop::thread_links::set_jumps;
@@ -139,6 +140,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     app.on_open_urls(crate::desktop::links::given_by_the_system(
         events_tx.clone(),
     ));
+    #[cfg(target_os = "ios")]
+    let notifier = with_tray.then(|| crate::alerts::listening_notifier(events_tx.clone()));
     app.run(move |cx| {
         let mut keep = Keep::default();
         start::settings(&base, card, &mut keep, cx);
@@ -171,7 +174,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         }
         if with_tray {
             start_tray(events_tx.clone(), cx);
+            #[cfg(not(target_os = "ios"))]
             start_notifier(events_tx.clone(), cx);
+        }
+        #[cfg(target_os = "ios")]
+        if let Some(notifier) = notifier {
+            crate::alerts::set_notifier(notifier, cx);
         }
     });
     // Keep the client (and its output router) alive for the whole run.
