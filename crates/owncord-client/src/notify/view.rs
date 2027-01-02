@@ -104,6 +104,11 @@ pub trait AlertView {
     fn dnd(&self) -> bool;
     /// The app window has focus.
     fn window_focused(&self) -> bool;
+    /// The app runs on a phone. That has no taskbar to flash, so its popups
+    /// also show while the app is in front.
+    fn on_a_phone(&self) -> bool {
+        false
+    }
     /// The channel the main pane shows.
     fn main_channel(&self) -> Option<ChannelId>;
     /// The main pane's rows go up to the newest message, wherever it is

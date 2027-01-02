@@ -348,6 +348,8 @@ keys! {
     SettingsLevelReset = "Reset";
     /// Desktop notifications switch.
     SettingsDesktopNotifications = "Desktop notifications";
+    /// Its description on a phone.
+    SettingsPhoneNotificationsDesc = "Show notifications for messages";
     /// Its description.
     SettingsDesktopNotificationsDesc =
         "Show desktop notifications for messages";

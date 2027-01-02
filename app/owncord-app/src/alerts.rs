@@ -13,6 +13,7 @@
 //! user's roles and the authors of activity entries are unknown.
 
 mod call_notices;
+pub mod permission;
 pub mod sounds;
 mod tokens;
 mod view;
@@ -22,6 +23,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Task};
+#[cfg(not(target_os = "ios"))]
 use owncord_bridge::spawn_tokio;
 use owncord_client::AlertQueue;
 use owncord_client::notify::{ActivityEntry, Alert, AlertPolicy, Chime};
@@ -322,8 +324,17 @@ impl Alerts {
     }
 }
 
+/// Swaps the iPhone's notifier in for the silent one. At once and on the main
+/// thread: a tap that started the app is only told to who listens before the
+/// launch is over.
+#[cfg(target_os = "ios")]
+pub(crate) fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
+    set_notifier(Arc::new(os::SystemNotifier::at_once(events)), cx);
+}
+
 /// Connects to the OS notification service and swaps it in for the silent
 /// notifier. The app keeps running without one.
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
     let options = os::NotifyOptions {
         app_name: os::DISPLAY_NAME.to_owned(),

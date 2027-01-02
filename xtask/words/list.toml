@@ -794,6 +794,12 @@ keys = [
 ]
 
 [[own]]
+why = "On a phone: letter by letter from the current client on Android, whose texts are not in the copy."
+keys = [
+    "SettingsPhoneNotificationsDesc",
+]
+
+[[own]]
 why = "`share.rs`: the current client has no text for this."
 keys = [
     "ShareGone",

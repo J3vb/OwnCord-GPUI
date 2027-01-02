@@ -517,6 +517,23 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
     );
 }
 
+/// A phone has no taskbar, so no switches for one.
+#[gpui::test]
+fn a_phone_has_no_taskbar_switches(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    vcx.update(|_, cx| owncord_ui::Theme::set_touch(true, cx));
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    for gone in ["settings-flash_taskbar-off", "settings-unread_badge-off"] {
+        assert!(vcx.debug_bounds(gone).is_none(), "{gone}");
+    }
+    bounds(&mut vcx, "settings-suppress_everyone-on");
+    click(&mut vcx, "settings-desktop-off");
+    assert_eq!(
+        fake.store.get(registry::DESKTOP_NOTIFICATIONS),
+        Some(SettingValue::Bool(false))
+    );
+}
+
 #[gpui::test]
 fn the_permission_row_follows_what_the_system_says(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);

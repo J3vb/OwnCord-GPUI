@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, MessageId, SessionId};
-use owncord_text::deep_link::DeepLink;
+use owncord_text::deep_link::{self, DeepLink};
 use tokio::sync::mpsc;
 
 /// Capacity of the platform event queue.
@@ -31,7 +31,8 @@ pub enum PlatformEvent {
     Tray(TrayCommand),
     /// The user clicked a notification.
     NotificationActivated(NoticeTarget),
-    /// A link that carries a notice token (Windows: a toast launches it).
+    /// A link that carries a notice token (Windows launches it, an
+    /// iPhone gives it back).
     /// A click on a live notice of this run, else an ordinary link.
     NoticeLink {
         /// The token the link carries.
@@ -43,6 +44,27 @@ pub enum PlatformEvent {
     /// tray went away, so a closed window can no longer be reopened from
     /// it).
     TrayShown(bool),
+}
+
+impl PlatformEvent {
+    /// What the link `raw` asks for. One that does not parse still brings the
+    /// window forward; its text is never logged.
+    #[must_use]
+    pub fn from_link(raw: &str) -> Self {
+        match deep_link::parse(raw) {
+            Ok(link) => match deep_link::notice_token(raw) {
+                Some(token) => Self::NoticeLink {
+                    token: token.to_owned(),
+                    link,
+                },
+                None => Self::OpenLink(link),
+            },
+            Err(e) => {
+                tracing::info!(error = %e, "ignoring a link");
+                Self::Activate
+            }
+        }
+    }
 }
 
 /// A tray click or menu item.

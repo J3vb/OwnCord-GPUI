@@ -107,12 +107,27 @@ pub fn set_process_app_id() {
 pub fn notifications_allowed() -> Option<bool> {
     #[cfg(windows)]
     return owncord_platform::notify::allowed(APP_ID);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "ios")]
+    return owncord_platform::notify::allowed();
+    #[cfg(not(any(windows, target_os = "ios")))]
     None
 }
 
+/// Has the system ask the user to allow them, where it does that and did not
+/// before: an iPhone. Returns whether it asks. Call it off the UI thread.
+pub fn ask_for_notifications() -> bool {
+    #[cfg(target_os = "ios")]
+    return owncord_platform::notify::ask();
+    #[cfg(not(target_os = "ios"))]
+    false
+}
+
 /// The system page where the user allows them.
-pub const NOTIFICATION_SETTINGS_URL: &str = "ms-settings:notifications";
+pub const NOTIFICATION_SETTINGS_URL: &str = if cfg!(target_os = "ios") {
+    "app-settings:"
+} else {
+    "ms-settings:notifications"
+};
 
 /// Where a launch looks for the running app: in its usual place, and at the
 /// lock on the files both would write.
@@ -146,24 +161,11 @@ pub fn launch_request() -> InstanceRequest {
     }
 }
 
-/// The event a launch asks for. A link that does not parse still brings the
-/// window forward; its text is never logged.
+/// The event a launch asks for.
 pub fn event_for(launch: &Launch) -> PlatformEvent {
     match launch {
         Launch::Activate => PlatformEvent::Activate,
-        Launch::OpenLink(raw) => match deep_link::parse(raw) {
-            Ok(link) => match deep_link::notice_token(raw) {
-                Some(token) => PlatformEvent::NoticeLink {
-                    token: token.to_owned(),
-                    link,
-                },
-                None => PlatformEvent::OpenLink(link),
-            },
-            Err(e) => {
-                tracing::info!(error = %e, "ignoring a launch link");
-                PlatformEvent::Activate
-            }
-        },
+        Launch::OpenLink(raw) => PlatformEvent::from_link(raw),
     }
 }
 

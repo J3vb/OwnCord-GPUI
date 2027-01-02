@@ -197,8 +197,8 @@ fn channel_allows(
     level_ok && (mentioned || !view.muted(authority))
 }
 
-/// Do Not Disturb silences all three; focused elsewhere leaves the chime;
-/// then each preference gates its own signal.
+/// Do Not Disturb silences all three; focused elsewhere leaves the chime, and
+/// on a phone the popup; then each preference gates its own signal.
 fn plan_alert(view: &dyn AlertView, elsewhere: bool, mentioned: bool) -> Plan {
     if view.dnd() {
         return Plan {
@@ -214,7 +214,7 @@ fn plan_alert(view: &dyn AlertView, elsewhere: bool, mentioned: bool) -> Plan {
         prefs.message_sound
     };
     Plan {
-        popup: !elsewhere && prefs.desktop_notifications,
+        popup: (!elsewhere || view.on_a_phone()) && prefs.desktop_notifications,
         flash: !elsewhere && prefs.flash_taskbar,
         chime: sound.then_some(if mentioned {
             Chime::Mention
@@ -630,6 +630,7 @@ mod tests {
         prefs: AlertPrefs,
         dnd: bool,
         focused: bool,
+        phone: bool,
         main: Option<ChannelId>,
         tail: bool,
         popup: Option<(ChannelId, bool)>,
@@ -656,6 +657,7 @@ mod tests {
                 prefs: AlertPrefs::default(),
                 dnd: false,
                 focused: false,
+                phone: false,
                 main: Some(ch(OTHER)),
                 tail: true,
                 popup: None,
@@ -717,6 +719,9 @@ mod tests {
         }
         fn window_focused(&self) -> bool {
             self.focused
+        }
+        fn on_a_phone(&self) -> bool {
+            self.phone
         }
         fn main_channel(&self) -> Option<ChannelId> {
             self.main
@@ -916,6 +921,19 @@ mod tests {
                 .popup
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_phone_shows_what_comes_elsewhere_while_it_is_in_front() {
+        let mut r = Rig::new();
+        (r.view.focused, r.view.phone) = (true, true);
+        r.view.main = Some(ch(GENERAL));
+        assert!(r.msg(&message(GENERAL, 5, ANA, "seen"), 0).is_none());
+        let a = r.msg(&message(OTHER, 6, ANA, "elsewhere"), 1).unwrap();
+        assert!(a.popup.is_some() && !a.flash);
+        r.view.prefs.desktop_notifications = false;
+        let a = r.msg(&message(OTHER, 7, ANA, "off"), 20).unwrap();
+        assert!(a.popup.is_none() && a.chime.is_some());
     }
 
     #[test]
