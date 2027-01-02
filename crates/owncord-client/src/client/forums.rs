@@ -45,13 +45,10 @@ impl ClientHandle {
         forum: ChannelId,
         settings: ForumSettings,
     ) -> impl Future<Output = Result<(), ForumSettingsError>> + Send + use<> {
-        let reg = lock(&self.inner.registry);
-        let way = (reg.sessions.get(&session))
-            .and_then(|e| Some((Arc::clone(e.media.as_ref()?), e.token.clone())));
-        drop(reg);
+        let calls = self.inner.rest_of(session);
         async move {
-            let (transport, token) = way.ok_or(ForumSettingsError::Failed)?;
-            save_settings(&transport, &token, forum, &settings).await
+            let calls = calls.ok_or(ForumSettingsError::Failed)?;
+            save_settings(&calls, forum, &settings).await
         }
     }
 }

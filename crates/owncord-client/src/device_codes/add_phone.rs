@@ -2,14 +2,12 @@
 //! shows a code, the phone that scans it shows a number, and the server
 //! signs the phone in once that number was typed here.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_proto::decode_json;
 use owncord_proto::payloads::{
     DeviceCodeAdded, DeviceCodeApproval, DeviceCodeRequest, DeviceCodeStatus, PasswordRequest,
 };
-use owncord_transport::{Transport, TransportError};
+use owncord_transport::{RestCalls, TransportError, read_reply};
 use secrecy::SecretString;
 use tokio::time::Instant;
 
@@ -138,19 +136,13 @@ pub trait AddPhoneApi: Send + Sync + 'static {
 }
 
 /// The calls over the transport and token of a session.
+#[derive(Debug)]
 pub struct AddPhone {
-    transport: Arc<Transport>,
-    token: SecretString,
+    calls: RestCalls,
 }
 
-impl std::fmt::Debug for AddPhone {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("AddPhone { token: [redacted] }")
-    }
-}
-
-fn decoded<T: serde::de::DeserializeOwned>(body: &[u8]) -> Option<T> {
-    decode_json("device code", std::str::from_utf8(body).ok()?).ok()
+fn decoded<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, AddPhoneError> {
+    read_reply("device code", body).map_err(|_| AddPhoneError::Failed)
 }
 
 fn is_rate_limit(e: &TransportError) -> bool {
@@ -188,10 +180,10 @@ fn news_of(request: DeviceCodeRequest) -> Result<Option<PhoneNews>, AddPhoneErro
 }
 
 impl AddPhone {
-    /// The calls of the account `token` signs in.
+    /// The calls of the account `calls` are signed in to.
     #[must_use]
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 
     async fn wait_for_news(
@@ -207,10 +199,10 @@ impl AddPhone {
             if Instant::now() >= until {
                 return Err(AddPhoneError::Over);
             }
-            let answer = self.transport.get(&path, Some(&self.token), None).await;
+            let answer = self.calls.get(&path, None).await;
             let e = match answer {
                 Ok(body) => {
-                    let request = decoded(&body).ok_or(AddPhoneError::Failed)?;
+                    let request = decoded(&body)?;
                     match news_of(request)? {
                         Some(news) if !since.as_ref().is_some_and(|s| news.is_like(s)) => {
                             return Ok(news);
@@ -239,7 +231,7 @@ impl AddPhone {
 
 impl AddPhoneApi for AddPhone {
     fn only_here(&self) -> Option<String> {
-        let addr = self.transport.addr();
+        let addr = self.calls.transport().addr();
         let host = addr.host();
         let loopback = host.eq_ignore_ascii_case("localhost")
             || (host.parse::<std::net::IpAddr>()).is_ok_and(|ip| ip.is_loopback());
@@ -248,28 +240,21 @@ impl AddPhoneApi for AddPhone {
 
     fn supported(&self) -> BoxFuture<'_, Result<bool, AddPhoneError>> {
         Box::pin(async move {
-            let info = self.transport.server_info().await;
+            let info = self.calls.transport().server_info().await;
             Ok(info.map_err(|_| AddPhoneError::Failed)?.qr_sign_in)
         })
     }
 
     fn open(&self, password: SecretString) -> BoxFuture<'_, Result<PhoneCode, AddPhoneError>> {
         Box::pin(async move {
-            let body = self
-                .transport
-                .post_json(
-                    CODES,
-                    &PasswordRequest { password },
-                    Some(&self.token),
-                    None,
-                )
-                .await
-                .map_err(|e| not_opened(&e))?;
-            let added: DeviceCodeAdded = decoded(&body).ok_or(AddPhoneError::Failed)?;
+            let asked = PasswordRequest { password };
+            let body = self.calls.post(CODES, asked, None).await;
+            let body = body.map_err(|e| not_opened(&e))?;
+            let added: DeviceCodeAdded = decoded(&body)?;
             let id = PhoneRequestId::new(&added.id).ok_or(AddPhoneError::Failed)?;
-            let cert = self.transport.trusted_cert();
+            let cert = self.calls.transport().trusted_cert();
             let cert = cert.as_deref().and_then(cert_in_code);
-            let host = host_of(self.transport.addr());
+            let host = host_of(self.calls.transport().addr());
             Ok(PhoneCode {
                 id,
                 text: QrText::to_add(&host, &added.code, cert.as_deref()),
@@ -293,27 +278,16 @@ impl AddPhoneApi for AddPhone {
     ) -> BoxFuture<'_, Result<(), AddPhoneError>> {
         Box::pin(async move {
             let path = format!("{}/approve", id.path());
-            self.transport
-                .post_json(
-                    &path,
-                    &DeviceCodeApproval { number },
-                    Some(&self.token),
-                    None,
-                )
-                .await
-                .map(drop)
-                .map_err(|e| not_approved(&e))
+            let approval = DeviceCodeApproval { number };
+            let done = self.calls.post(path, approval, None).await;
+            done.map(drop).map_err(|e| not_approved(&e))
         })
     }
 
     fn cancel(&self, id: PhoneRequestId) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             // It runs out by itself when this does not arrive.
-            let gone = self
-                .transport
-                .delete(&id.path(), Some(&self.token), None)
-                .await;
-            if let Err(e) = gone {
+            if let Err(e) = self.calls.delete(id.path(), None).await {
                 tracing::debug!(error = %e, "a phone's code was not cancelled");
             }
         })

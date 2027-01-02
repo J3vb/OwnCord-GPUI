@@ -20,6 +20,7 @@ use common::{connected, params, uid, until};
 use std::sync::Arc;
 use std::time::Duration;
 
+use owncord_client::types::PicturePlace;
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams, DmError};
 use owncord_core::{DeltaView, DmRow, MessageRow, VisiblePanes, WindowKey};
 use owncord_proto::payloads::MessageKind;
@@ -52,6 +53,7 @@ impl User {
             .connect(ConnectParams {
                 history: server.history_for(id),
                 dms: server.dms_for(id),
+                uploads: server.uploads_for(id),
                 ..params(server, &token)
             })
             .await
@@ -90,6 +92,13 @@ impl User {
     fn dm_ids(&mut self) -> Vec<i64> {
         self.pump();
         self.view.dms.iter().map(|r| r.id.get()).collect()
+    }
+
+    /// Removes the group's icon, as its menu does.
+    async fn remove_icon(&self, channel: ChannelId) {
+        let place = PicturePlace::GroupIcon(channel.get());
+        let up = self.h.uploads();
+        up.set_picture(self.sid, place, None).await.unwrap();
     }
 
     /// Shows `channel` in the main pane, so its rows load and stay live.
@@ -423,8 +432,9 @@ async fn transferring_the_group_sends_opens_only_and_removing_an_icon_writes_a_r
     assert_eq!(a.dm(channel).unwrap().owner, Some(uid(8)));
 
     // Any member removes the icon.
-    b.h.remove_group_icon(b.sid, channel).await.unwrap();
-    assert_eq!(&*b.dm(channel).unwrap().icon, "");
+    b.remove_icon(channel).await;
+    b.until("no icon", |v| v.dms.iter().all(|r| r.icon.is_empty()))
+        .await;
     a.until("icon row", |v| {
         v.windows
             .get(&WindowKey(channel))
@@ -438,7 +448,7 @@ async fn transferring_the_group_sends_opens_only_and_removing_an_icon_writes_a_r
         Some(true)
     );
     // No icon left: the same call changes nothing and writes no row.
-    b.h.remove_group_icon(b.sid, channel).await.unwrap();
+    b.remove_icon(channel).await;
     settle().await;
     assert_eq!(a.group_rows(channel).len(), 1);
 }

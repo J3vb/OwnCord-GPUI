@@ -2,12 +2,9 @@
 //! [`HistorySource`] for pages; production reads them over REST through the
 //! pinned transport, tests serve them from the fake server's store.
 
-use std::sync::Arc;
-
 use owncord_proto::payloads::{AroundPage, MessagePage, ReactionUsers, ThreadInfo, ThreadPage};
 use owncord_proto::{ChannelId, MessageId, TagId};
-use owncord_transport::Transport;
-use secrecy::SecretString;
+use owncord_transport::RestCalls;
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
@@ -18,10 +15,10 @@ use crate::rows::ForumSort;
 pub const PAGE_LIMIT: u32 = 100;
 
 /// Cap for one history reply body (per-route cap, NET-3).
-const HISTORY_BODY_CAP: u64 = 4 * 1024 * 1024;
+const HISTORY_BODY_CAP: Option<u64> = Some(4 * 1024 * 1024);
 
 /// Cap for a pin or unpin reply body.
-const PIN_BODY_CAP: u64 = 64 * 1024;
+const PIN_BODY_CAP: Option<u64> = Some(64 * 1024);
 
 /// Size of a window read around one message (half before it, the rest
 /// after; the server's largest).
@@ -167,22 +164,15 @@ fn reaction_users_path(channel: ChannelId, message: MessageId, emoji: &str) -> S
 }
 
 /// REST history over the pinned transport (`GET /api/v1/channels/{id}/messages`).
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct RestHistory {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for RestHistory {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestHistory").finish_non_exhaustive()
-    }
+    calls: RestCalls,
 }
 
 impl RestHistory {
-    /// History for the server of `transport`, authorised by `token`.
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    /// The history routes, called with `calls`.
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 }
 
@@ -192,29 +182,17 @@ impl HistorySource for RestHistory {
         channel: ChannelId,
         query: HistoryQuery,
     ) -> BoxFuture<'static, Result<MessagePage, ApiError>> {
-        let transport = Arc::clone(&self.transport);
-        let token = self.token.clone();
-        let path = match query {
-            HistoryQuery::Latest => {
-                format!("/api/v1/channels/{channel}/messages?limit={PAGE_LIMIT}")
-            }
-            HistoryQuery::After(id) => {
-                format!("/api/v1/channels/{channel}/messages?after={id}&limit={PAGE_LIMIT}")
-            }
-            HistoryQuery::Before(id) => {
-                format!("/api/v1/channels/{channel}/messages?before={id}&limit={PAGE_LIMIT}")
-            }
+        let page = match query {
+            HistoryQuery::Latest => format!("limit={PAGE_LIMIT}"),
+            HistoryQuery::After(id) => format!("after={id}&limit={PAGE_LIMIT}"),
+            HistoryQuery::Before(id) => format!("before={id}&limit={PAGE_LIMIT}"),
             HistoryQuery::Message(id) => {
-                let after = id.get().saturating_add(1);
-                format!("/api/v1/channels/{channel}/messages?before={after}&limit=1")
+                format!("before={}&limit=1", id.get().saturating_add(1))
             }
         };
-        Box::pin(async move {
-            let body = transport
-                .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
-                .await?;
-            reply::read("message page", &body)
-        })
+        let path = format!("/api/v1/channels/{channel}/messages?{page}");
+        let sent = self.calls.get(path, HISTORY_BODY_CAP);
+        reply::answer(sent, |body| reply::read("message page", body))
     }
 
     fn set_pinned(
@@ -223,38 +201,18 @@ impl HistorySource for RestHistory {
         message: MessageId,
         pinned: bool,
     ) -> BoxFuture<'static, Result<(), ApiError>> {
-        let transport = Arc::clone(&self.transport);
-        let token = self.token.clone();
         let path = format!("/api/v1/channels/{channel}/pins/{message}");
-        Box::pin(async move {
-            if pinned {
-                transport
-                    .post_json(
-                        &path,
-                        &serde_json::Map::new(),
-                        Some(&token),
-                        Some(PIN_BODY_CAP),
-                    )
-                    .await?;
-            } else {
-                transport
-                    .delete(&path, Some(&token), Some(PIN_BODY_CAP))
-                    .await?;
-            }
-            Ok(())
-        })
+        if pinned {
+            reply::done((self.calls).post(path, serde_json::Map::new(), PIN_BODY_CAP))
+        } else {
+            reply::done(self.calls.delete(path, PIN_BODY_CAP))
+        }
     }
 
     fn pins(&self, channel: ChannelId) -> BoxFuture<'static, Result<MessagePage, ApiError>> {
-        let transport = Arc::clone(&self.transport);
-        let token = self.token.clone();
         let path = format!("/api/v1/channels/{channel}/pins");
-        Box::pin(async move {
-            let body = transport
-                .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
-                .await?;
-            reply::read("pins", &body)
-        })
+        let sent = self.calls.get(path, HISTORY_BODY_CAP);
+        reply::answer(sent, |body| reply::read("pins", body))
     }
 
     fn around(
@@ -262,16 +220,10 @@ impl HistorySource for RestHistory {
         channel: ChannelId,
         message: MessageId,
     ) -> BoxFuture<'static, Result<AroundPage, ApiError>> {
-        let transport = Arc::clone(&self.transport);
-        let token = self.token.clone();
         let path =
             format!("/api/v1/channels/{channel}/messages/around/{message}?limit={AROUND_LIMIT}");
-        Box::pin(async move {
-            let body = transport
-                .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
-                .await?;
-            reply::read("around page", &body)
-        })
+        let sent = self.calls.get(path, HISTORY_BODY_CAP);
+        reply::answer(sent, |body| reply::read("around page", body))
     }
 
     fn reaction_users(
@@ -280,15 +232,9 @@ impl HistorySource for RestHistory {
         message: MessageId,
         emoji: &str,
     ) -> BoxFuture<'static, Result<ReactionUsers, ApiError>> {
-        let transport = Arc::clone(&self.transport);
-        let token = self.token.clone();
         let path = reaction_users_path(channel, message, emoji);
-        Box::pin(async move {
-            let body = transport
-                .get(&path, Some(&token), Some(PIN_BODY_CAP))
-                .await?;
-            reply::read("reaction_users", &body)
-        })
+        let sent = self.calls.get(path, PIN_BODY_CAP);
+        reply::answer(sent, |body| reply::read("reaction_users", body))
     }
 
     fn threads(
@@ -296,27 +242,14 @@ impl HistorySource for RestHistory {
         channel: ChannelId,
         query: ThreadQuery,
     ) -> BoxFuture<'static, Result<ThreadPage, ApiError>> {
-        let transport = Arc::clone(&self.transport);
-        let token = self.token.clone();
         let path = format!("/api/v1/channels/{channel}/threads?{}", query.to_query());
-        Box::pin(async move {
-            let body = transport
-                .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
-                .await?;
-            reply::read("threads", &body)
-        })
+        let sent = self.calls.get(path, HISTORY_BODY_CAP);
+        reply::answer(sent, |body| reply::read("threads", body))
     }
 
     fn thread(&self, id: ChannelId) -> BoxFuture<'static, Result<ThreadInfo, ApiError>> {
-        let transport = Arc::clone(&self.transport);
-        let token = self.token.clone();
-        let path = format!("/api/v1/threads/{id}");
-        Box::pin(async move {
-            let body = transport
-                .get(&path, Some(&token), Some(PIN_BODY_CAP))
-                .await?;
-            reply::read("thread", &body)
-        })
+        let sent = (self.calls).get(format!("/api/v1/threads/{id}"), PIN_BODY_CAP);
+        reply::answer(sent, |body| reply::read("thread", body))
     }
 }
 

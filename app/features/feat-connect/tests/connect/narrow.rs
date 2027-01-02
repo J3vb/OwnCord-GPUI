@@ -152,16 +152,16 @@ fn the_list_opens_and_picks_a_server_from_the_keyboard(cx: &mut TestAppContext) 
         while part(&view, &mut vcx).is_none_or(|(name, _)| name != "server-fold") {
             press(&mut vcx, "shift-tab");
         }
-        press_enter(&mut vcx);
+        testing::press(&mut vcx, "enter");
         assert!(list_open(&view, &mut vcx));
         for row in ["server-home", "server-club", "server-lab", "add-server"] {
             assert!(vcx.debug_bounds(row).is_some(), "{row}");
         }
-        press_enter(&mut vcx);
+        testing::press(&mut vcx, "enter");
         assert!(!list_open(&view, &mut vcx), "folded again");
-        press_enter(&mut vcx);
+        testing::press(&mut vcx, "enter");
         press(&mut vcx, "tab");
-        press_enter(&mut vcx);
+        testing::press(&mut vcx, "enter");
         assert!(!list_open(&view, &mut vcx));
         let (host, user) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
         assert_eq!((&*host, &*user), ("home:8443", "alice"));

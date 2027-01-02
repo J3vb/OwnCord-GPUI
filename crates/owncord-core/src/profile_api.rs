@@ -4,18 +4,15 @@
 //! with the updated user and broadcasts `user_update`, which the session
 //! applies to the member row, so the reply body is not read.
 
-use std::sync::Arc;
-
 use owncord_proto::UserId;
-use owncord_transport::Transport;
-use secrecy::SecretString;
+use owncord_transport::RestCalls;
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
 use crate::reply;
 
 /// Cap for the reply body (the updated user object).
-const PROFILE_BODY_CAP: u64 = 64 * 1024;
+const PROFILE_BODY_CAP: Option<u64> = Some(64 * 1024);
 
 /// The profile fields a save changes. `None` leaves a field as it is; an
 /// empty string clears it. Text here is already checked and normalised
@@ -68,7 +65,7 @@ impl ProfileEdit {
 }
 
 /// Cap for a note's reply body.
-const NOTE_BODY_CAP: u64 = 16 * 1024;
+const NOTE_BODY_CAP: Option<u64> = Some(16 * 1024);
 
 /// The most characters of a note ([`ProfileSource::set_note`]).
 pub const MAX_NOTE_CHARS: usize = 256;
@@ -120,65 +117,33 @@ impl ProfileSource for NoProfile {
 }
 
 /// The profile route over the pinned transport.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct RestProfile {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for RestProfile {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestProfile").finish_non_exhaustive()
-    }
+    calls: RestCalls,
 }
 
 impl RestProfile {
-    /// The profile route of the server of `transport`, authorised by
-    /// `token`.
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    /// The profile routes, called with `calls`.
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 }
 
 impl ProfileSource for RestProfile {
     fn update_profile(&self, edit: ProfileEdit) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            this.transport
-                .patch_json(
-                    "/api/v1/users/me",
-                    &edit.body(),
-                    Some(&this.token),
-                    Some(PROFILE_BODY_CAP),
-                )
-                .await?;
-            Ok(())
-        })
+        let path = "/api/v1/users/me";
+        reply::done(self.calls.patch(path, edit.body(), PROFILE_BODY_CAP))
     }
 
     fn note(&self, user: UserId) -> BoxFuture<'static, Result<String, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let path = format!("/api/v1/users/me/notes/{user}");
-            let body = this
-                .transport
-                .get(&path, Some(&this.token), Some(NOTE_BODY_CAP))
-                .await?;
-            note_from_body(&body)
-        })
+        let path = format!("/api/v1/users/me/notes/{user}");
+        reply::answer(self.calls.get(path, NOTE_BODY_CAP), note_from_body)
     }
 
     fn set_note(&self, user: UserId, text: String) -> BoxFuture<'static, Result<String, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let path = format!("/api/v1/users/me/notes/{user}");
-            let body = serde_json::json!({ "note": text });
-            let body = this
-                .transport
-                .put_json(&path, &body, Some(&this.token), Some(NOTE_BODY_CAP))
-                .await?;
-            note_from_body(&body)
-        })
+        let path = format!("/api/v1/users/me/notes/{user}");
+        let body = serde_json::json!({ "note": text });
+        reply::answer(self.calls.put(path, body, NOTE_BODY_CAP), note_from_body)
     }
 }
 

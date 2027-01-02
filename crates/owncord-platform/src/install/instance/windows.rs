@@ -10,28 +10,20 @@ use std::ptr::{null, null_mut};
 use tokio::net::windows::named_pipe::{
     ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
 };
-use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LocalFree,
-};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
-use windows_sys::Win32::Security::{
-    EqualSid, GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
-};
+use windows_sys::Win32::Security::{EqualSid, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    CreateMutexW, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use super::{InstanceError, InstanceOptions};
-
-/// Largest `TOKEN_USER` buffer accepted, in bytes.
-const MAX_TOKEN_USER_BYTES: u32 = 1024;
+use crate::user::{LocalBox, TokenUser};
 
 /// Closes a kernel handle on drop.
 #[derive(Debug)]
@@ -52,71 +44,8 @@ impl Drop for Owned {
     }
 }
 
-/// Frees memory the security APIs allocated with `LocalAlloc`.
-struct LocalBox(*mut c_void);
-
-impl Drop for LocalBox {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: self.0 was allocated by a security API with
-            // LocalAlloc and is freed only here.
-            unsafe { LocalFree(self.0) };
-        }
-    }
-}
-
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-/// The `TOKEN_USER` of a process token, in an owned buffer.
-fn token_user(token: &Owned) -> io::Result<Vec<u64>> {
-    let mut needed = 0_u32;
-    // SAFETY: a null buffer of length 0 asks for the size; `needed` is a
-    // valid out pointer.
-    unsafe { GetTokenInformation(token.0, TokenUser, null_mut(), 0, &mut needed) };
-    if needed == 0 || needed > MAX_TOKEN_USER_BYTES {
-        return Err(io::Error::last_os_error());
-    }
-    // u64 elements keep the buffer aligned for TOKEN_USER.
-    let mut buf = vec![0_u64; (needed as usize).div_ceil(8)];
-    // SAFETY: `buf` holds at least `needed` bytes and lives across the call.
-    let ok = unsafe {
-        GetTokenInformation(
-            token.0,
-            TokenUser,
-            buf.as_mut_ptr().cast(),
-            needed,
-            &mut needed,
-        )
-    };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(buf)
-}
-
-fn sid_of(buf: &[u64]) -> *mut c_void {
-    // SAFETY: `buf` was filled by GetTokenInformation(TokenUser), so it
-    // starts with an aligned TOKEN_USER whose SID points into `buf`.
-    unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid }
-}
-
-fn process_token(process: HANDLE) -> io::Result<Owned> {
-    let mut token: HANDLE = null_mut();
-    // SAFETY: `process` is a valid process handle; `token` is a valid out
-    // pointer.
-    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(Owned(token))
-}
-
-fn current_user() -> io::Result<Vec<u64>> {
-    // SAFETY: GetCurrentProcess has no preconditions and returns a pseudo
-    // handle that needs no closing.
-    let me = unsafe { GetCurrentProcess() };
-    token_user(&process_token(me)?)
 }
 
 fn current_session() -> io::Result<u32> {
@@ -130,11 +59,11 @@ fn current_session() -> io::Result<u32> {
     Ok(session)
 }
 
-fn sid_string(user: &[u64]) -> io::Result<String> {
+fn sid_string(user: &TokenUser) -> io::Result<String> {
     let mut text: *mut u16 = null_mut();
     // SAFETY: the SID points into `user`, which is alive; `text` receives a
     // LocalAlloc'd string freed by LocalBox.
-    if unsafe { ConvertSidToStringSidW(sid_of(user), &mut text) } == 0 {
+    if unsafe { ConvertSidToStringSidW(user.sid(), &mut text) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let guard = LocalBox(text.cast());
@@ -164,7 +93,7 @@ pub(super) struct Paths {
 
 impl Paths {
     pub(super) fn new(options: &InstanceOptions) -> Result<Self, InstanceError> {
-        let sid = sid_string(&current_user()?)?;
+        let sid = sid_string(&TokenUser::current()?)?;
         let name = format!("{}.{sid}", options.name);
         // The mutex is per logon session (`Local\`) but pipe names are
         // machine-wide, so the pipe also names the session: a second
@@ -325,11 +254,10 @@ fn same_user(pid: u32) -> Result<bool, InstanceError> {
         return Ok(false);
     }
     let process = Owned(process);
-    let Ok(token) = process_token(process.0) else {
+    let Ok(theirs) = TokenUser::of(process.0) else {
         return Ok(false);
     };
-    let theirs = token_user(&token)?;
-    let mine = current_user()?;
+    let mine = TokenUser::current()?;
     // SAFETY: both SIDs point into buffers alive for the call.
-    Ok(unsafe { EqualSid(sid_of(&theirs), sid_of(&mine)) } != 0)
+    Ok(unsafe { EqualSid(theirs.sid(), mine.sid()) } != 0)
 }

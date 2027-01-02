@@ -18,6 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::calls::read_reply;
 use crate::error::{Phase, TransportError, retry_after};
 use crate::transport::Transport;
 use crate::transport::rest::{MAX_ERROR_BODY_BYTES, bearer_value, read_capped};
@@ -331,9 +332,7 @@ impl Transport {
         let (status, reply) = self
             .post_file("/api/v1/uploads", name, body, bearer, sent)
             .await?;
-        std::str::from_utf8(&reply)
-            .ok()
-            .and_then(|t| decode_json::<UploadReply>("upload reply", t).ok())
+        (read_reply::<UploadReply>("upload reply", &reply).ok())
             .filter(|r| is_upload_id(&r.id))
             .ok_or(UploadError::Refused(status))
     }

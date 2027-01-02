@@ -113,7 +113,7 @@ fn removing_a_server_asks_as_its_tab_does(cx: &mut TestAppContext) {
     };
     ask(&mut vcx, "work");
     assert!(vcx.debug_bounds("remove-server-line-1").is_none());
-    press_enter(&mut vcx);
+    testing::press(&mut vcx, "enter");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("remove-server-confirm").is_none());
     assert_eq!(fake.servers.borrow().len(), 2);

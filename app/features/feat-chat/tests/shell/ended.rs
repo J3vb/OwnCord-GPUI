@@ -6,6 +6,7 @@ use owncord_client::types::{
     AttemptId, ConnectionState, DeltaGroup, DeltaKind, Rev, TerminalReason, UserId,
 };
 use owncord_testserver::pending_cert;
+use owncord_ui::testing;
 use owncord_viewmodel::{ComeBack, OnConnect};
 
 use super::*;
@@ -24,18 +25,6 @@ fn set(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, state: &Connect
 
 fn end(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, reason: TerminalReason) {
     set(models, vcx, &ConnectionState::Terminal(reason));
-}
-
-/// Enter down and up, which presses a focused button.
-fn press_enter(vcx: &mut VisualTestContext) {
-    let keystroke = gpui::Keystroke::parse("enter").unwrap();
-    vcx.simulate_event(gpui::KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
-    vcx.run_until_parked();
 }
 
 fn come_back(models: &Entity<ViewModels>, vcx: &mut VisualTestContext) -> Option<ComeBack> {
@@ -89,7 +78,7 @@ fn an_ended_session_shows_its_page_and_comes_back(cx: &mut TestAppContext) {
             "nothing of the server"
         );
         assert!(vcx.debug_bounds("toggle-members").is_none());
-        press_enter(&mut vcx);
+        testing::press(&mut vcx, "enter");
         assert_eq!(
             sent.server_calls.borrow_mut().pop().as_deref(),
             Some("close 3")
@@ -171,7 +160,7 @@ fn what_stands_still_waits_until_it_is_uncovered(cx: &mut TestAppContext) {
     end(&models, &mut vcx, TerminalReason::AuthFailed);
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    press_enter(&mut vcx);
+    testing::press(&mut vcx, "enter");
     assert_eq!(
         sent.server_calls.borrow().as_slice(),
         ["close 3"],
@@ -222,7 +211,7 @@ fn a_changed_certificate_waits_for_an_answer(cx: &mut TestAppContext) {
     let card = |vcx: &mut VisualTestContext| vcx.read_entity(&shell, |s, _| s.certificate_card());
     set(&models, &mut vcx, &paused("BB"));
     let shown = card(&mut vcx).unwrap();
-    press_enter(&mut vcx);
+    testing::press(&mut vcx, "enter");
     vcx.simulate_keystrokes("space escape");
     vcx.run_until_parked();
     assert!(card(&mut vcx).is_some(), "no key answers it");

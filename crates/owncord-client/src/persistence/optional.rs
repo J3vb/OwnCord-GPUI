@@ -1,23 +1,22 @@
 //! The saved files the app runs without: levels, layout, volumes, sites,
 //! themes and games.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use owncord_persist::{
-    Access, AppPaths, DocFile, Document, GamesFile, NotifyChoicesFile, PeerVolumeFile,
-    PersistError, PlayersFile, ThemePictureDir, ThemesFile, TrustedSitesFile,
+    Access, AppPaths, DocFile, Document, GamesFile, PersistError, PlayersFile, ThemePictureDir,
 };
 
-use super::{DebouncedSaver, DocSink, LoadIssue, LoadProblem, Outbox, SavedDoc, problem};
+use super::{DebouncedSaver, DocSink, Finish, LoadIssue, LoadProblem, Outbox, SavedDoc, problem};
 use crate::games::GameStore;
-use crate::layout::LayoutFile;
-use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
-use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
+use crate::layout::{LayoutFile, LayoutSink};
+use crate::notify_choices::NotifyChoices;
+use crate::peer_volumes::PeerVolumeStore;
 use crate::players::PlayerStore;
 use crate::saved_choices::ChoicesSink;
 use crate::themes::{ThemePictures, ThemeStore};
-use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
+use crate::trusted_sites::TrustedSites;
 
 /// A document the app runs without. One that does not load, and one from a
 /// newer version, is left as it is: changes last for this run only, which
@@ -25,10 +24,9 @@ use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 fn load_or_go_without<T: Document>(
     doc: SavedDoc,
     path: PathBuf,
-    load: impl FnOnce(&Path) -> Result<DocFile<T>, PersistError>,
     problems: &mut Vec<LoadProblem>,
 ) -> Option<DocFile<T>> {
-    match load(&path) {
+    match DocFile::<T>::load(&path) {
         Ok(file) => {
             if file.access() != Access::ReadWrite {
                 tracing::warn!(
@@ -57,90 +55,74 @@ pub(super) fn load_notify_choices(
     outbox: &Arc<Outbox>,
     problems: &mut Vec<LoadProblem>,
 ) -> NotifyChoices {
-    let kind = SavedDoc::NotifyChoices;
-    let Some(doc) = load_or_go_without(kind, path, NotifyChoicesFile::load, problems) else {
-        return NotifyChoices::default();
-    };
-    let file = doc.value.clone();
-    let sink = (doc.access() == Access::ReadWrite).then(|| {
-        Arc::new(DocSink {
-            doc: Mutex::new(doc),
-            outbox: Arc::clone(outbox),
-        }) as Arc<dyn NotifyChoicesSink>
-    });
-    NotifyChoices::new(file, sink)
+    load_or_go_without(SavedDoc::NotifyChoices, path, problems)
+        .map(|doc| choices(doc, outbox))
+        .map_or_else(NotifyChoices::default, |(file, sink)| {
+            NotifyChoices::new(file, sink)
+        })
 }
 
-/// The saved window layout.
+/// The saved window layout, and where its changes are saved.
 pub(super) fn load_layout(
     path: PathBuf,
     outbox: &Arc<Outbox>,
+    savers: &mut Vec<Arc<dyn Finish>>,
     problems: &mut Vec<LoadProblem>,
-) -> (LayoutFile, Option<Arc<DebouncedSaver<LayoutFile>>>) {
-    let Some(doc) = load_or_go_without(SavedDoc::Layout, path, LayoutFile::load, problems) else {
+) -> (LayoutFile, Option<Arc<dyn LayoutSink>>) {
+    let Some(doc) = load_or_go_without::<LayoutFile>(SavedDoc::Layout, path, problems) else {
         return (LayoutFile::default(), None);
     };
     let file = doc.value.clone();
-    let saver = (doc.access() == Access::ReadWrite).then(|| DebouncedSaver::spawn(doc, outbox));
-    (file, saver)
+    let saver = debounced(doc, outbox, savers);
+    (file, saver.map(|s| s as Arc<dyn LayoutSink>))
 }
 
 /// The saved call volumes.
 pub(super) fn load_peer_volumes(
     path: PathBuf,
     outbox: &Arc<Outbox>,
+    savers: &mut Vec<Arc<dyn Finish>>,
     problems: &mut Vec<LoadProblem>,
-) -> (PeerVolumeStore, Option<Arc<DebouncedSaver<PeerVolumeFile>>>) {
-    let Some(doc) = load_or_go_without(SavedDoc::Volumes, path, PeerVolumeFile::load, problems)
-    else {
-        return (PeerVolumeStore::default(), None);
-    };
-    let file = doc.value.clone();
-    let saver = (doc.access() == Access::ReadWrite).then(|| DebouncedSaver::spawn(doc, outbox));
-    let sink = saver
-        .as_ref()
-        .map(|s| Arc::clone(s) as Arc<dyn PeerVolumeSink>);
-    (PeerVolumeStore::new(file, sink), saver)
+) -> PeerVolumeStore {
+    load_or_go_without(SavedDoc::Volumes, path, problems)
+        .map(|doc| debounced_choices(doc, outbox, savers))
+        .map_or_else(PeerVolumeStore::default, |(file, sink)| {
+            PeerVolumeStore::new(file, sink)
+        })
 }
 
 /// The trusted sites.
 pub(super) fn load_trusted_sites(
     path: PathBuf,
     outbox: &Arc<Outbox>,
+    savers: &mut Vec<Arc<dyn Finish>>,
     problems: &mut Vec<LoadProblem>,
-) -> (TrustedSites, Option<Arc<DebouncedSaver<TrustedSitesFile>>>) {
-    let kind = SavedDoc::TrustedSites;
-    let Some(doc) = load_or_go_without(kind, path, TrustedSitesFile::load, problems) else {
-        return (TrustedSites::default(), None);
-    };
-    let file = doc.value.clone();
-    let saver = (doc.access() == Access::ReadWrite).then(|| DebouncedSaver::spawn(doc, outbox));
-    let sink = saver
-        .as_ref()
-        .map(|s| Arc::clone(s) as Arc<dyn TrustedSitesSink>);
-    (TrustedSites::new(file, sink), saver)
+) -> TrustedSites {
+    load_or_go_without(SavedDoc::TrustedSites, path, problems)
+        .map(|doc| debounced_choices(doc, outbox, savers))
+        .map_or_else(TrustedSites::default, |(file, sink)| {
+            TrustedSites::new(file, sink)
+        })
 }
 
-/// The user's own themes.
+/// The user's own themes; without their pictures when nothing is saved.
 pub(super) fn load_themes(
     paths: &AppPaths,
     outbox: &Arc<Outbox>,
     problems: &mut Vec<LoadProblem>,
 ) -> ThemeStore {
-    let path = paths.themes_file();
-    let Some(doc) = load_or_go_without(SavedDoc::Themes, path, ThemesFile::load, problems) else {
+    let Some(doc) = load_or_go_without(SavedDoc::Themes, paths.themes_file(), problems) else {
         return ThemeStore::default();
     };
-    let file = doc.value.clone();
-    if doc.access() != Access::ReadWrite {
-        return ThemeStore::new(file, None);
+    let (file, sink) = choices(doc, outbox);
+    let saved = sink.is_some();
+    let themes = ThemeStore::new(file, sink);
+    if saved {
+        let pictures = ThemePictureDir::new(paths.theme_pictures_dir());
+        themes.with_pictures(ThemePictures::new(pictures))
+    } else {
+        themes
     }
-    let sink = Arc::new(DocSink {
-        doc: Mutex::new(doc),
-        outbox: Arc::clone(outbox),
-    });
-    let pictures = ThemePictureDir::new(paths.theme_pictures_dir());
-    ThemeStore::new(file, Some(sink)).with_pictures(ThemePictures::new(pictures))
 }
 
 /// What the user decided about their games. Which ones are hidden is not
@@ -151,7 +133,7 @@ pub(super) fn load_games(
     problems: &mut Vec<LoadProblem>,
 ) -> GameStore {
     let path = paths.games_file();
-    load_or_go_without(SavedDoc::Games, path, GamesFile::load, problems)
+    load_or_go_without::<GamesFile>(SavedDoc::Games, path, problems)
         .map(|doc| choices(doc, outbox))
         .map_or_else(GameStore::unread, |(file, sink)| GameStore::new(file, sink))
 }
@@ -164,7 +146,7 @@ pub(super) fn load_players(
     problems: &mut Vec<LoadProblem>,
 ) -> PlayerStore {
     let path = paths.players_file();
-    load_or_go_without(SavedDoc::Players, path, PlayersFile::load, problems)
+    load_or_go_without::<PlayersFile>(SavedDoc::Players, path, problems)
         .map(|doc| choices(doc, outbox))
         .map_or_else(PlayerStore::unread, |(file, sink)| {
             PlayerStore::new(file, sink)
@@ -188,4 +170,30 @@ fn choices<T: Document + Clone + Send + 'static>(
         }) as Sink<T>
     });
     (file, sink)
+}
+
+/// As [`choices`], for changes that come many at a time.
+fn debounced_choices<T: Document + Clone + Send + 'static>(
+    doc: DocFile<T>,
+    outbox: &Arc<Outbox>,
+    savers: &mut Vec<Arc<dyn Finish>>,
+) -> (T, Option<Sink<T>>) {
+    let file = doc.value.clone();
+    let saver = debounced(doc, outbox, savers);
+    (file, saver.map(|s| s as Sink<T>))
+}
+
+/// The saver of a loaded file, which the quit step finishes; `None` for one
+/// from a newer version.
+pub(super) fn debounced<T: Document + Send + 'static>(
+    doc: DocFile<T>,
+    outbox: &Arc<Outbox>,
+    savers: &mut Vec<Arc<dyn Finish>>,
+) -> Option<Arc<DebouncedSaver<T>>> {
+    if doc.access() != Access::ReadWrite {
+        return None;
+    }
+    let saver = DebouncedSaver::spawn(doc, outbox);
+    savers.push(Arc::clone(&saver) as Arc<dyn Finish>);
+    Some(saver)
 }

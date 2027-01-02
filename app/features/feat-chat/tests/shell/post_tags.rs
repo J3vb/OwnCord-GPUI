@@ -108,4 +108,18 @@ fn a_posts_tags_show_and_change(cx: &mut TestAppContext) {
     click(&mut vcx, "post-tags-confirm");
     assert!(vcx.debug_bounds("post-tags").is_none());
     assert_eq!(sent.thread_actions.borrow().len(), before);
+
+    // Edge case: the window is closed before the refusal comes.
+    sent.action_wait.set(Duration::from_secs(1));
+    let refusal = ActionOutcome::Refused(Some(WsErrorCode::BadRequest));
+    sent.thread_outcome.set(Some(refusal));
+    open(&mut vcx);
+    click(&mut vcx, "post-tags-2");
+    click(&mut vcx, "post-tags-confirm");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("post-tags").is_none());
+    assert!(toast_texts(&mut vcx).is_empty());
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert_eq!(toast_texts(&mut vcx).len(), 1);
 }

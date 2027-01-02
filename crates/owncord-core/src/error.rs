@@ -1,6 +1,6 @@
 //! Core error types (section 6.1).
 
-use owncord_transport::{PendingCert, TransportError};
+use owncord_transport::TransportError;
 
 /// Why a session ended for good. Only an outcome on the current attempt
 /// counts (section 4.5); the client shows a dedicated screen for each.
@@ -30,22 +30,6 @@ pub enum TerminalReason {
     Failed,
 }
 
-/// A session-level error (section 6.1).
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum SessionError {
-    /// The session ended for good.
-    #[error("the session ended: {0:?}")]
-    Terminal(TerminalReason),
-    /// Waiting for the user to confirm a certificate.
-    #[error("waiting for a certificate decision")]
-    Paused(PendingCert),
-    /// The request could not reach the server; it was not sent (direct
-    /// replies are never replayed).
-    #[error("offline")]
-    Offline,
-}
-
 /// A command queue is full: the UI shows a busy state (section 3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("busy")]
@@ -57,7 +41,7 @@ pub struct Busy;
 pub enum ApiError {
     /// Transport or HTTP failure.
     #[error("request failed: {0}")]
-    Transport(#[from] TransportError),
+    Transport(#[source] TransportError),
     /// The reply did not decode.
     #[error("bad reply")]
     BadReply,
@@ -65,6 +49,15 @@ pub enum ApiError {
     /// session without REST).
     #[error("not available")]
     Unavailable,
+}
+
+impl From<TransportError> for ApiError {
+    fn from(e: TransportError) -> Self {
+        match e {
+            TransportError::Decode(_) => Self::BadReply,
+            e => Self::Transport(e),
+        }
+    }
 }
 
 impl ApiError {

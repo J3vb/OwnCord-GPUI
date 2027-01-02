@@ -103,6 +103,8 @@ fn group_id(theirs: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use owncord_persist::Document;
+
     use super::*;
 
     fn found(entries: &[(&str, &str)]) -> FoundLayout {

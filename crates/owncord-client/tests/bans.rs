@@ -17,7 +17,7 @@ use std::time::Duration;
 use owncord_client::member_actions::{Ban, MemberApi, Purge};
 use owncord_client::moderation::{Moderation, ModerationError};
 use owncord_proto::UserId;
-use owncord_transport::{AddrPolicy, PinStore, ServerAddr, Transport, TransportOptions};
+use owncord_transport::{AddrPolicy, PinStore, RestCalls, ServerAddr, Transport, TransportOptions};
 use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -55,10 +55,8 @@ async fn slow_server() -> Moderation {
         ..TransportOptions::default()
     };
     let transport = Transport::new(addr, Arc::new(PinStore::new(None)), options).unwrap();
-    Moderation::new(
-        Arc::new(transport),
-        SecretString::from("token-1".to_owned()),
-    )
+    let token = SecretString::from("token-1".to_owned());
+    Moderation::new(RestCalls::new(Arc::new(transport), token))
 }
 
 /// The server answers a ban that deletes messages once they are gone, which

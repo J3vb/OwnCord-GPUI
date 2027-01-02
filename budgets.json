@@ -10,7 +10,7 @@
     "windows-arm64": 109100000,
     "linux-x64": 132350000
   },
-  "copied-code-lines": { "production": 3200, "tests": 5800 },
+  "copied-code-lines": { "production": 2100, "tests": 5600 },
   "new-copied-lines": { "production": 100, "tests": 300 },
   "code-size": {
     "file-lines": 500,

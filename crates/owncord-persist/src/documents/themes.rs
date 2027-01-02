@@ -5,12 +5,10 @@
 //! means.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{DocFile, Document, Migration};
-use crate::error::PersistError;
+use crate::document::{Document, Migration};
 
 /// Most themes kept.
 pub const MAX_THEMES: usize = 20;
@@ -78,23 +76,10 @@ impl Document for ThemesFile {
     fn migrations() -> &'static [Migration] {
         &[]
     }
-}
 
-/// Whether `id` may name a theme or a picture's file: lowercase letters,
-/// digits and dashes.
-#[must_use]
-pub fn valid_theme_id(id: &str) -> bool {
-    (1..=64).contains(&id.len())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-')
-}
-
-impl ThemesFile {
     /// Whether every list and field is within the caps and every id is
     /// usable and there once.
-    #[must_use]
-    pub fn within_bounds(&self) -> bool {
+    fn within_bounds(&self) -> bool {
         let ids: BTreeSet<&str> = self.themes.iter().map(|t| t.id.as_str()).collect();
         ids.len() == self.themes.len()
             && self.themes.len() <= MAX_THEMES
@@ -109,21 +94,23 @@ impl ThemesFile {
                     })
             })
     }
+}
 
-    /// Loads the file, treating an out-of-bounds file as corrupt.
-    ///
-    /// # Errors
-    ///
-    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
-    /// exceeded.
-    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
-        DocFile::load_within(path, Self::within_bounds)
-    }
+/// Whether `id` may name a theme or a picture's file: lowercase letters,
+/// digits and dashes.
+#[must_use]
+pub fn valid_theme_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocFile;
+    use crate::error::PersistError;
 
     fn theme(id: &str) -> SavedTheme {
         SavedTheme {
@@ -143,18 +130,18 @@ mod tests {
     fn round_trips_and_refuses_an_id_that_is_no_file_name() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("themes.json");
-        let mut doc = ThemesFile::load(&file).unwrap();
+        let mut doc = DocFile::<ThemesFile>::load(&file).unwrap();
         assert_eq!(doc.value, ThemesFile::default());
         doc.value.themes = vec![theme("a-1")];
         doc.value.active = Some("a-1".into());
         doc.value.trial = Some(ThemeTrial { previous: None });
         doc.save().unwrap();
-        let mut back = ThemesFile::load(&file).unwrap();
+        let mut back = DocFile::<ThemesFile>::load(&file).unwrap();
         assert_eq!(back.value, doc.value);
         for bad in ["../a", "", "A", "a.b"] {
             back.value.themes = vec![theme(bad)];
             back.save().unwrap();
-            let read = ThemesFile::load(&file);
+            let read = DocFile::<ThemesFile>::load(&file);
             assert!(matches!(read, Err(PersistError::Corrupt { .. })), "{bad}");
         }
         back.value.themes = vec![theme("a"), theme("a")];

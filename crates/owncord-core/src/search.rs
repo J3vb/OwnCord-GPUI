@@ -3,12 +3,9 @@
 //! and sends no deltas. Production reads over the pinned transport; tests
 //! serve the fake server's store.
 
-use std::sync::Arc;
-
 use owncord_proto::payloads::SearchPage;
 use owncord_proto::{ChannelId, MessageId};
-use owncord_transport::{Transport, TransportError};
-use secrecy::SecretString;
+use owncord_transport::{RestCalls, TransportError};
 use url::form_urlencoded::byte_serialize;
 
 use crate::api::BoxFuture;
@@ -19,7 +16,7 @@ use crate::reply;
 pub const SEARCH_PAGE: u32 = 50;
 
 /// Cap for one search reply body (per-route cap, NET-3).
-const SEARCH_BODY_CAP: u64 = 2 * 1024 * 1024;
+const SEARCH_BODY_CAP: Option<u64> = Some(2 * 1024 * 1024);
 
 /// Result order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -152,35 +149,22 @@ pub trait SearchSource: Send + Sync + 'static {
 }
 
 /// REST search over the pinned transport.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct RestSearch {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for RestSearch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestSearch").finish_non_exhaustive()
-    }
+    calls: RestCalls,
 }
 
 impl RestSearch {
-    /// Search on the server of `transport`, authorised by `token`.
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    /// Search, called with `calls`.
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 }
 
 impl SearchSource for RestSearch {
     fn search(&self, request: SearchRequest) -> BoxFuture<'static, Result<SearchPage, ApiError>> {
-        let transport = Arc::clone(&self.transport);
-        let token = self.token.clone();
-        Box::pin(async move {
-            let body = transport
-                .get(&request.path(), Some(&token), Some(SEARCH_BODY_CAP))
-                .await?;
-            reply::read("search page", &body)
-        })
+        let sent = self.calls.get(request.path(), SEARCH_BODY_CAP);
+        reply::answer(sent, |body| reply::read("search page", body))
     }
 }
 

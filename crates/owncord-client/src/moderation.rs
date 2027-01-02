@@ -5,14 +5,12 @@
 //! session had when they were made. The server checks every right again; a
 //! refusal is a [`ModerationError`], never a silent success.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_core::history::path_encode;
 use owncord_proto::payloads::Entries;
-use owncord_proto::{ChannelId, RestErrorCode, UserId, decode_json};
-use owncord_transport::{Transport, TransportError};
-use secrecy::SecretString;
+use owncord_proto::{ChannelId, RestErrorCode, UserId};
+use owncord_transport::{RestCalls, TransportError, read_reply};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -274,44 +272,31 @@ pub trait ModerationApi: Send + Sync + 'static {
 }
 
 /// The calls over a session's transport and token.
+#[derive(Debug)]
 pub struct Moderation {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for Moderation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Moderation { token: [redacted] }")
-    }
-}
-
-pub(crate) fn decode<T: DeserializeOwned>(what: &str, body: &[u8]) -> Option<T> {
-    decode_json(what, std::str::from_utf8(body).ok()?).ok()
+    calls: RestCalls,
 }
 
 impl Moderation {
-    /// The calls of the account `token` signs in.
+    /// The calls of the account `calls` are signed in to.
     #[must_use]
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 
     pub(crate) async fn read<T: DeserializeOwned>(
         &self,
-        what: &str,
+        what: &'static str,
         path: &str,
     ) -> Result<T, ModerationError> {
-        let body = (self.transport)
-            .get(path, Some(&self.token), None)
-            .await
-            .map_err(|e| refused(false, &e))?;
-        decode(what, &body).ok_or(ModerationError::Failed)
+        let reply = self.calls.read(what, path, None).await;
+        reply.map_err(|e| refused(false, &e))
     }
 
     /// A list; a row this build cannot read is left out.
     pub(crate) async fn list<T: DeserializeOwned + Clone>(
         &self,
-        what: &str,
+        what: &'static str,
         path: &str,
     ) -> Result<Vec<T>, ModerationError> {
         let rows: Entries<T> = self.read(what, path).await?;
@@ -321,60 +306,48 @@ impl Moderation {
         Ok(rows.to_vec())
     }
 
-    pub(crate) async fn post<B: Serialize>(
+    pub(crate) async fn post<B: Serialize + Sync>(
         &self,
         path: &str,
         body: &B,
     ) -> Result<Vec<u8>, ModerationError> {
-        (self.transport)
-            .post_json(path, body, Some(&self.token), None)
-            .await
-            .map_err(|e| refused(true, &e))
+        let answer = self.calls.post(path, body, None).await;
+        answer.map_err(|e| refused(true, &e))
     }
 
-    pub(crate) async fn put<B: Serialize>(
+    pub(crate) async fn put<B: Serialize + Sync>(
         &self,
         path: &str,
         body: &B,
     ) -> Result<(), ModerationError> {
-        (self.transport)
-            .put_json(path, body, Some(&self.token), None)
-            .await
-            .map(drop)
-            .map_err(|e| refused(true, &e))
+        let answer = self.calls.put(path, body, None).await;
+        answer.map(drop).map_err(|e| refused(true, &e))
     }
 
-    pub(crate) async fn patch<B: Serialize>(
+    pub(crate) async fn patch<B: Serialize + Sync>(
         &self,
         path: &str,
         body: &B,
     ) -> Result<Vec<u8>, ModerationError> {
-        (self.transport)
-            .patch_json(path, body, Some(&self.token), None)
-            .await
-            .map_err(|e| refused(true, &e))
+        let answer = self.calls.patch(path, body, None).await;
+        answer.map_err(|e| refused(true, &e))
     }
 
     /// [`Self::patch`] with its own time limit, for a change the server takes
     /// long over.
-    pub(crate) async fn patch_within<B: Serialize>(
+    pub(crate) async fn patch_within<B: Serialize + Sync>(
         &self,
         path: &str,
         body: &B,
         timeout: Duration,
     ) -> Result<Vec<u8>, ModerationError> {
-        (self.transport)
-            .patch_json_within(path, body, Some(&self.token), timeout)
-            .await
-            .map_err(|e| refused(true, &e))
+        let answer = self.calls.patch_within(path, body, timeout).await;
+        answer.map_err(|e| refused(true, &e))
     }
 
     pub(crate) async fn delete(&self, path: &str) -> Result<(), ModerationError> {
-        (self.transport)
-            .delete(path, Some(&self.token), None)
-            .await
-            .map(drop)
-            .map_err(|e| refused(true, &e))
+        let answer = self.calls.delete(path, None).await;
+        answer.map(drop).map_err(|e| refused(true, &e))
     }
 }
 
@@ -479,8 +452,8 @@ pub(crate) fn voice_half(answer: &[u8]) -> VoiceHalf {
         #[serde(default)]
         voice: String,
     }
-    match decode::<Reply>("timeout", answer) {
-        Some(r) if r.voice == "applied" => VoiceHalf::Muted,
+    match read_reply::<Reply>("timeout", answer) {
+        Ok(r) if r.voice == "applied" => VoiceHalf::Muted,
         _ => VoiceHalf::NotMuted,
     }
 }

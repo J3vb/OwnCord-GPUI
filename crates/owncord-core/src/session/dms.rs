@@ -1,6 +1,7 @@
 //! The DM routes: opening, group changes, reading the list again, and their results.
 
-use crate::session::{FETCH_RETRY_DELAYS, Task, age_gate, blocks, dm_requests};
+use crate::session::retry::with_retries;
+use crate::session::{Task, age_gate, blocks, dm_requests};
 use owncord_proto::{ChannelId, UserId};
 use std::sync::Arc;
 use tokio::sync::oneshot;
@@ -42,11 +43,6 @@ pub enum GroupDmOp {
         channel: ChannelId,
         /// The new owner, a member.
         user: UserId,
-    },
-    /// `DELETE /dms/{id}/icon`.
-    RemoveIcon {
-        /// The group.
-        channel: ChannelId,
     },
 }
 
@@ -98,14 +94,7 @@ impl Task {
         let tx = self.dm_tx.clone();
         let closes = self.domain.dm_closes();
         self.aux.spawn(async move {
-            let mut list = dms.list().await;
-            for delay in FETCH_RETRY_DELAYS {
-                if !list.as_ref().is_err_and(|e| e.is_retryable()) {
-                    break;
-                }
-                tokio::time::sleep(delay).await;
-                list = dms.list().await;
-            }
+            let list = with_retries(|| dms.list()).await;
             let _ = tx.send(DmDone::Reread(list, closes)).await;
         });
     }
@@ -130,14 +119,7 @@ impl Task {
             // sends the caller no frame (G-400), so a read that still fails
             // after the retries answers with its error: the DM would
             // otherwise stay missing until the next `ready`.
-            let mut list = dms.list().await;
-            for delay in FETCH_RETRY_DELAYS {
-                if !list.as_ref().is_err_and(|e| e.is_retryable()) {
-                    break;
-                }
-                tokio::time::sleep(delay).await;
-                list = dms.list().await;
-            }
+            let list = with_retries(|| dms.list()).await;
             // A separate task may wait for room; the session never does.
             let _ = tx
                 .send(DmDone::Opened(DmOpened {
@@ -178,9 +160,6 @@ impl Task {
                     .transfer_owner(channel, user)
                     .await
                     .map(|s| (channel, s)),
-                GroupDmOp::RemoveIcon { channel } => {
-                    dms.remove_icon(channel).await.map(|s| (channel, s))
-                }
             };
             match done {
                 Ok((channel, summary)) => {

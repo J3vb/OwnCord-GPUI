@@ -23,6 +23,7 @@ use owncord_client::platform::server_key_of;
 use owncord_client::types::{ChannelId, SecretString, SessionId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
+use owncord_ui::dialog::field_label;
 use owncord_ui::fonts::mono_font;
 use owncord_ui::import_card::{self, ImportCard};
 use owncord_ui::kit::{IconName, icon};
@@ -1400,14 +1401,7 @@ impl ConnectView {
     fn field<F: IntoElement>(&self, label: Key, field: F, cx: &App) -> gpui::Div {
         let t = Theme::of(cx);
         div()
-            .child(
-                div()
-                    .mb(px(6.))
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(label).resolve().to_uppercase()),
-            )
+            .child(field_label(t, label, None).mb(px(6.)))
             .child(field)
     }
 
@@ -1415,14 +1409,7 @@ impl ConnectView {
         let t = Theme::of(cx);
         let code = div()
             .mb(t.space.s4)
-            .child(
-                div()
-                    .mb(px(6.))
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::TotpLabel).resolve().to_uppercase()),
-            )
+            .child(field_label(t, Key::TotpLabel, None).mb(px(6.)))
             .child(
                 div()
                     .font_family(mono_font())

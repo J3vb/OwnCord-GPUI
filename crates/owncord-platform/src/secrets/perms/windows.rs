@@ -7,112 +7,24 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, LocalFree,
-};
+use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SET_ACCESS,
     SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
-    GetSecurityDescriptorControl, GetTokenInformation, INHERIT_ONLY_ACE, NO_INHERITANCE,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
-    SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    GetSecurityDescriptorControl, INHERIT_ONLY_ACE, NO_INHERITANCE,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
+    SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
 use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+use crate::user::{LocalBox, TokenUser};
 
 /// Most DACL entries inspected; an owner-only DACL has one or two.
 const MAX_ACES: u16 = 8;
-
-/// Largest `TOKEN_USER` buffer accepted, in bytes.
-const MAX_TOKEN_USER_BYTES: u32 = 1024;
-
-/// Closes a process token on drop.
-struct TokenHandle(HANDLE);
-
-impl Drop for TokenHandle {
-    fn drop(&mut self) {
-        // SAFETY: self.0 is a token handle opened by OpenProcessToken and
-        // closed only here.
-        unsafe { CloseHandle(self.0) };
-    }
-}
-
-/// Frees memory the security APIs allocated with `LocalAlloc`.
-struct LocalBox(*mut c_void);
-
-impl Drop for LocalBox {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: self.0 was returned by SetEntriesInAclW or
-            // GetNamedSecurityInfoW, which allocate with LocalAlloc, and is
-            // freed only here.
-            unsafe { LocalFree(self.0) };
-        }
-    }
-}
-
-/// The current user's `TOKEN_USER`, in an 8-byte aligned buffer that owns
-/// the SID it points into.
-struct CurrentUser {
-    buf: Vec<u64>,
-}
-
-impl CurrentUser {
-    fn query() -> io::Result<Self> {
-        // SAFETY: GetCurrentProcess has no preconditions and returns a
-        // pseudo-handle that needs no closing.
-        let process = unsafe { GetCurrentProcess() };
-        let mut token: HANDLE = null_mut();
-        // SAFETY: `token` is a valid out pointer for the handle.
-        let ok = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let token = TokenHandle(token);
-
-        let mut needed: u32 = 0;
-        // SAFETY: a null buffer of length 0 asks for the size only; `needed`
-        // is a valid out pointer.
-        let ok = unsafe { GetTokenInformation(token.0, TokenUser, null_mut(), 0, &mut needed) };
-        if ok == 0 {
-            let err = io::Error::last_os_error();
-            if err.raw_os_error() != i32::try_from(ERROR_INSUFFICIENT_BUFFER).ok() {
-                return Err(err);
-            }
-        }
-        if needed == 0 || needed > MAX_TOKEN_USER_BYTES {
-            return Err(io::Error::other("unexpected TOKEN_USER size"));
-        }
-        let words = usize::try_from(needed.div_ceil(8)).map_err(io::Error::other)?;
-        let mut buf = vec![0u64; words];
-        // SAFETY: `buf` is writable for at least `needed` bytes and 8-byte
-        // aligned, which satisfies TOKEN_USER's alignment.
-        let ok = unsafe {
-            GetTokenInformation(
-                token.0,
-                TokenUser,
-                buf.as_mut_ptr().cast(),
-                needed,
-                &mut needed,
-            )
-        };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self { buf })
-    }
-
-    fn sid(&self) -> PSID {
-        let user: *const TOKEN_USER = self.buf.as_ptr().cast();
-        // SAFETY: GetTokenInformation(TokenUser) filled `buf` with a
-        // TOKEN_USER whose SID points inside `buf`, which `self` keeps alive.
-        unsafe { (*user).User.Sid }
-    }
-}
 
 fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str()
@@ -139,7 +51,7 @@ pub(super) fn restrict_to_owner(path: &Path) -> io::Result<()> {
             "refusing to change permissions through a symbolic link",
         ));
     }
-    let user = CurrentUser::query()?;
+    let user = TokenUser::current()?;
     let access = EXPLICIT_ACCESS_W {
         // Specific rights, not GENERIC_ALL: an inheritable generic ACE on a
         // directory is split by Windows into a mapped effective ACE plus an
@@ -217,7 +129,7 @@ pub(super) fn is_restricted(path: &Path) -> io::Result<bool> {
 /// The entries of `path`'s DACL when it is protected and every one of them
 /// allows the current user and nobody else; none otherwise.
 fn owner_entries(path: &Path) -> io::Result<Vec<Entry>> {
-    let user = CurrentUser::query()?;
+    let user = TokenUser::current()?;
     let name = wide(path);
     let mut dacl: *mut ACL = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();

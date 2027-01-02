@@ -25,16 +25,13 @@ impl PartFetch for SessionMedia {
         range: Range<u64>,
         whole: u64,
     ) -> crate::images::store::BoxFuture<'static, Result<MediaPart, TransportError>> {
-        let found = self.inner.upgrade().and_then(|inner| {
-            let reg = lock(&inner.registry);
-            let entry = reg.sessions.get(&session)?;
-            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
-        });
+        let calls = self.calls_of(session);
         Box::pin(async move {
             let path = crate::downloads::file_path(&id).map_err(|_| TransportError::Closed)?;
-            let (transport, token) = found.ok_or(TransportError::Closed)?;
+            let calls = calls.ok_or(TransportError::Closed)?;
             let kind = Some(MediaKind::Video);
-            (transport.get_media_part(&path, Some(&token), kind, range, whole)).await
+            let (transport, token) = (calls.transport(), Some(calls.token()));
+            (transport.get_media_part(&path, token, kind, range, whole)).await
         })
     }
 }

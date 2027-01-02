@@ -188,6 +188,25 @@ pub fn help(t: &ThemeTokens, text: Text) -> gpui::Div {
         .child(text.resolve())
 }
 
+/// The label over a field, in capitals, with how much of the most it holds.
+pub fn field_label(t: &ThemeTokens, text: Key, count: Option<(usize, usize)>) -> gpui::Div {
+    let c = t.colors;
+    div()
+        .mb(t.space.s2)
+        .flex()
+        .justify_between()
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(c.text_muted)
+        .child(Text::new(text).resolve().to_uppercase())
+        .children(count.map(|(now, most)| {
+            div()
+                .font_weight(FontWeight::NORMAL)
+                .when(now > most, |d| d.text_color(c.text_danger))
+                .child(format!("{now}/{most}"))
+        }))
+}
+
 /// The refusal line, under the field.
 pub fn error_line(t: &ThemeTokens, id: &'static str, text: Text) -> gpui::Div {
     div()

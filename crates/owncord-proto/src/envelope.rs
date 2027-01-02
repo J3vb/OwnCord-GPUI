@@ -5,10 +5,10 @@
 //! with [`Envelope::decode`]. Outbound frames are built from typed payloads
 //! only, as [`ClientFrame`].
 
+use crate::ServerMsgType;
 use crate::error::{DecodeError, DecodeErrorKind};
 use crate::ids::RequestId;
 use crate::payloads::{ClientPayload, ServerPayload};
-use crate::{ClientMsgType, ServerMsgType};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -146,11 +146,6 @@ impl<'a, T: ClientPayload> ClientFrame<'a, T> {
             id,
             payload,
         }
-    }
-
-    /// The frame's message type.
-    pub fn msg_type(&self) -> ClientMsgType {
-        T::TYPE
     }
 
     /// Serialises the frame to the text sent on the socket.

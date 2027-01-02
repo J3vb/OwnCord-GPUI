@@ -7,7 +7,7 @@ use owncord_proto::payloads::{
 use owncord_proto::{CategoryId, ChannelId};
 use serde_json::json;
 
-use super::{DEFAULT_MAX_UPLOAD_BYTES, MAX_PINS, ServerState, emoji_by_shortcode};
+use super::{DEFAULT_MAX_UPLOAD_BYTES, MAX_PINS, ServerState};
 use crate::delta::DeltaKind;
 
 fn ch(id: i64) -> ChannelId {
@@ -237,8 +237,6 @@ fn emoji_and_stickers_replace_wholesale_and_look_up_by_shortcode() {
         set.iter().map(|r| &*r.shortcode).collect::<Vec<_>>(),
         ["blob", "party_blob", "wave"]
     );
-    assert_eq!(emoji_by_shortcode(&set, "wave").map(|r| r.id), Some(3));
-    assert!(emoji_by_shortcode(&set, "nope").is_none());
     assert_eq!(s.apply_emoji(&[]).len(), 1);
     assert!(s.emoji().is_empty());
 

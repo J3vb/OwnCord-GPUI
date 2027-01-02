@@ -1,17 +1,14 @@
-//! The files posted in a channel: the media window's pages, how many each
-//! month holds, and what the user's own files take.
+//! The files posted in a channel: the media window's pages, and how many
+//! each month holds.
 //!
 //! As [`crate::account`], the calls hold the transport and token their
 //! session had when they were made.
 
-use std::sync::Arc;
-
 use owncord_core::search::query_encode;
 use owncord_proto::{ChannelId, UserId};
-use owncord_transport::Transport;
-use secrecy::SecretString;
+use owncord_transport::RestCalls;
 
-use crate::my_uploads::{MAX_NAME_SEARCH_CHARS, StorageUsage};
+use crate::my_uploads::MAX_NAME_SEARCH_CHARS;
 
 pub use owncord_proto::payloads::{
     ChannelMediaItem, ChannelMediaMonth, ChannelMediaMonths, ChannelMediaPage, ChannelMediaUser,
@@ -107,37 +104,25 @@ impl MediaQuery {
 pub struct MediaError;
 
 /// The calls over a session's transport and token.
+#[derive(Debug)]
 pub struct ChannelMedia {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for ChannelMedia {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ChannelMedia { token: [redacted] }")
-    }
+    calls: RestCalls,
 }
 
 impl ChannelMedia {
-    /// The files the account `token` signs in may see.
+    /// The files the account may see that `calls` are signed in to.
     #[must_use]
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 
     async fn read<T: serde::de::DeserializeOwned>(
         &self,
-        what: &str,
+        what: &'static str,
         path: &str,
     ) -> Result<T, MediaError> {
-        let body = (self.transport)
-            .get(path, Some(&self.token), None)
-            .await
-            .map_err(|_| MediaError)?;
-        std::str::from_utf8(&body)
-            .ok()
-            .and_then(|text| owncord_proto::decode_json(what, text).ok())
-            .ok_or(MediaError)
+        let reply = self.calls.read(what, path, None).await;
+        reply.map_err(|_| MediaError)
     }
 
     /// One page of the files in `channel`.
@@ -165,15 +150,6 @@ impl ChannelMedia {
     ) -> Result<ChannelMediaMonths, MediaError> {
         self.read("channel media months", &query.months_path(channel))
             .await
-    }
-
-    /// What the user's own files take, and may take.
-    ///
-    /// # Errors
-    ///
-    /// [`MediaError`].
-    pub async fn usage(&self) -> Result<StorageUsage, MediaError> {
-        self.read("storage usage", "/api/v1/users/me/storage").await
     }
 }
 

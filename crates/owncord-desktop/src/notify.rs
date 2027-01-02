@@ -125,22 +125,6 @@ impl NoticeTarget {
 
 pub use owncord_platform::notify::escape_body_markup;
 
-/// Escapes the five XML metacharacters (Windows toast XML). `&` first.
-pub fn escape_xml(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for c in value.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use owncord_proto::{MessageId, SessionId};
@@ -311,12 +295,11 @@ mod tests {
     }
 
     #[test]
-    fn markup_and_xml_escapes_do_not_double_escape() {
+    fn markup_is_not_escaped_twice() {
         assert_eq!(
             escape_body_markup("<b>&amp;</b>"),
             "&lt;b&gt;&amp;amp;&lt;/b&gt;"
         );
-        assert_eq!(escape_xml("a\"'<&>"), "a&quot;&apos;&lt;&amp;&gt;");
     }
 
     #[test]

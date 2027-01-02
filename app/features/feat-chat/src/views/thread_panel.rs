@@ -11,9 +11,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
     ChannelId, MessageId, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
@@ -22,8 +22,7 @@ use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
 use owncord_ui::streamer;
 use owncord_ui::{
-    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, OverlayHost, Text,
-    Theme,
+    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme,
 };
 use owncord_viewmodel::{Date, ShownAgain, ViewModels};
 
@@ -32,8 +31,7 @@ use super::keys::pane_has_keyboard;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::Names;
-use super::own_typing::OwnTyping;
-use super::posting::PostingGate;
+use super::pane_box::{BoxParts, PaneBox};
 use super::revealed::Opened;
 use super::rich::SeenNames;
 use super::shell::ServerShell;
@@ -59,8 +57,8 @@ struct OpenThread {
     /// Whether the starter of somebody blocked shows all the same.
     shown_again: ShownAgain,
     _reading: Subscription,
-    _events: Subscription,
-    _media: Vec<Subscription>,
+    _reply: Subscription,
+    _starter: Option<Subscription>,
 }
 
 type StarterOpen = Rc<RefCell<Opened>>;
@@ -70,14 +68,8 @@ pub struct ThreadPanel {
     pub(super) models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     shell: WeakEntity<ServerShell>,
-    /// The window's dialogs.
-    overlay: Entity<OverlayHost>,
-    composer: ComposerEditor,
-    message_box: Entity<MessageBox>,
-    own_typing: OwnTyping,
-    /// Its box with its files (UI-23).
-    tray: Entity<UploadTray>,
-    posting: PostingGate,
+    /// Its message box.
+    input: PaneBox,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
@@ -130,11 +122,17 @@ impl ThreadPanel {
             today,
             overlay,
         } = shared;
-        let composer = ComposerEditor::new(Text::new(Key::ThreadPlaceholder), window, cx);
-        let message_box = {
-            let (models, chat) = (models.clone(), Rc::clone(&chat));
-            let (names, composer) = (Rc::clone(&names), composer.clone());
-            cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
+        let input = {
+            let parts = BoxParts {
+                models: models.clone(),
+                chat: Rc::clone(&chat),
+                names: Rc::clone(&names),
+                overlay,
+                shell: shell.clone(),
+                pane: Pane::Thread,
+                placeholder: Text::new(Key::ThreadPlaceholder),
+            };
+            PaneBox::new(parts, window, cx)
         };
         let m = models.read(cx);
         let direct = m.direct.clone();
@@ -160,10 +158,12 @@ impl ThreadPanel {
                 this.read_starter(cx);
                 this.update_placeholder(window, cx);
             }),
-            composer.subscribe(window, cx, |this, ev, window, cx| match ev {
-                ComposerEvent::Submit => this.send(window, cx),
-                ComposerEvent::Changed => this.composer_changed(cx),
-            }),
+            input
+                .composer
+                .subscribe(window, cx, |this, ev, window, cx| match ev {
+                    ComposerEvent::Submit => this.send(window, cx),
+                    ComposerEvent::Changed => this.input.changed(cx),
+                }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),
@@ -174,7 +174,7 @@ impl ThreadPanel {
                 this.names_moved(cx);
             }),
             cx.observe(&direct, |this, _, cx| this.places_moved(cx)),
-            cx.observe(&message_box, |_, _, cx| cx.notify()),
+            cx.observe(&input.message_box, |_, _, cx| cx.notify()),
             cx.observe(&blocks, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.names_moved(cx);
@@ -189,24 +189,14 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
             }),
         ];
-        let tray = {
-            let (models, message_box) = (models.clone(), message_box.clone());
-            let shell = shell.clone();
-            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Thread, window, cx))
-        };
         // A new window can open with a thread already shown (back from the
         // tray): no change would tell the panel.
         cx.defer_in(window, Self::sync);
         Self {
             models,
-            tray,
+            input,
             chat,
             shell,
-            overlay,
-            composer,
-            message_box,
-            own_typing: OwnTyping::default(),
-            posting: PostingGate::default(),
             open: None,
             today,
             names,
@@ -226,18 +216,19 @@ impl ThreadPanel {
 
     /// The composer (tests).
     pub fn composer(&self) -> &ComposerEditor {
-        &self.composer
+        &self.input.composer
     }
 
     /// The message box (list, reply).
     pub fn message_box(&self) -> &Entity<MessageBox> {
-        &self.message_box
+        &self.input.message_box
     }
 
     /// The box a letter typed with the panel focused goes to.
     pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
-        let writes = self.open.is_some() && !self.posting.locked() && self.may_write(cx);
-        (pane_has_keyboard(&self.focus, window, cx) && writes).then(|| self.message_box.clone())
+        let writes = self.open.is_some() && !self.input.posting.locked() && self.may_write(cx);
+        (pane_has_keyboard(&self.focus, window, cx) && writes)
+            .then(|| self.input.message_box.clone())
     }
 
     /// Whether the panel itself or a video in it has the focus.
@@ -254,7 +245,7 @@ impl ThreadPanel {
     pub(super) fn shown(&self, channel: ChannelId) -> Option<Shown> {
         let open = self.open.as_ref().filter(|o| o.thread == channel)?;
         Some(Shown {
-            message_box: self.message_box.clone(),
+            message_box: self.input.message_box.clone(),
             list: open.list.clone(),
         })
     }
@@ -277,7 +268,7 @@ impl ThreadPanel {
 
     /// The thread's files (tests).
     pub fn tray(&self) -> &Entity<UploadTray> {
-        &self.tray
+        &self.input.tray
     }
 
     fn row(&self, cx: &App) -> Option<Arc<ThreadRow>> {
@@ -350,39 +341,6 @@ impl ThreadPanel {
         }
     }
 
-    /// Leaves the thread: its text becomes its draft, and an edit in it is
-    /// dropped.
-    fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.message_box.update(cx, |b, cx| b.park(window, cx));
-        self.own_typing.put("");
-        if let Some(open) = self.open.take() {
-            open.pane.update(cx, |c, cx| c.leave(cx));
-            let shell = self.shell.clone();
-            cx.defer(move |cx| {
-                drop(shell.update(cx, |s, cx| s.drop_edit_in(open.thread, cx)));
-            });
-        }
-        self.tray.update(cx, |t, cx| t.show(None, window, cx));
-    }
-
-    /// The composer's text changed. An edit by the viewer is kept as the
-    /// draft and tells the others the viewer types.
-    fn composer_changed(&mut self, cx: &mut Context<Self>) {
-        let text = self.composer.value(cx);
-        if self.message_box.read(cx).restored(&text) {
-            self.own_typing.put(&text);
-        }
-        if self.own_typing.edited(&text)
-            && let Some(open) = &self.open
-        {
-            let (session, channel) = (open.session, open.thread);
-            if !text.is_empty() {
-                self.chat.typing(session, channel, cx);
-            }
-            self.message_box.update(cx, |b, cx| b.keep_draft(cx));
-        }
-    }
-
     /// Whether the panel shows the newest replies: they are read then.
     fn set_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
         let navigator = self.models.read(cx).navigator.clone();
@@ -395,27 +353,8 @@ impl ThreadPanel {
 
     /// "Reply in thread", or why nobody can write here now.
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.open.as_ref().map(|o| (o.session, o.thread));
-        let was_locked = self.posting.locked();
-        let moved = self.posting.moved(&self.models, target, cx);
-        let reason = self.posting.refresh(
-            &self.models,
-            target,
-            &self.composer,
-            Self::update_placeholder,
-            window,
-            cx,
-        );
-        // What the messages take, such as a reaction, changes with it.
-        if let Some(open) = self.open.as_ref().filter(|_| moved) {
-            open.list.update(cx, |_, cx| cx.notify());
-        }
-        if let Some(reason) = reason {
-            if !was_locked {
-                self.message_box.update(cx, MessageBox::close_list);
-            }
-            self.tray
-                .update(cx, |t, cx| t.set_placeholder(reason, window, cx));
+        let pane = self.open.as_ref().map(|o| &o.pane);
+        if (self.input).lock(pane, Self::update_placeholder, window, cx) {
             return;
         }
         if self.row(cx).is_none() {
@@ -426,22 +365,15 @@ impl ThreadPanel {
         } else {
             Text::new(Key::ThreadPlaceholder)
         };
-        self.tray
-            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
+        self.input.set_placeholder(text, window, cx);
     }
 
     /// Sends the composer's text to the thread (Enter), where the viewer
     /// may write in it.
     pub(crate) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.posting.locked() || !self.may_write(cx) {
-            return;
-        }
-        let tray = self.tray.clone();
-        if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
-            self.own_typing.put("");
-            if let Some(open) = &self.open {
-                open.pane.clone().update(cx, Conversation::show_sent);
-            }
+        if self.may_write(cx) {
+            let pane = self.open.as_ref().map(|o| &o.pane);
+            self.input.send(pane, window, cx);
         }
     }
 
@@ -827,10 +759,10 @@ impl Render for ThreadPanel {
                                 .child(Text::new(Key::ThreadComposerArchived).resolve()),
                         )
                     })
-                    .child(self.message_box.clone())
-                    .children(self.posting.line(&self.composer, cx))
-                    .child(self.tray.clone())
-                    .children(super::message_pick::hint(&self.message_box, cx))
+                    .child(self.input.message_box.clone())
+                    .children(self.input.posting.line(&self.input.composer, cx))
+                    .child(self.input.tray.clone())
+                    .children(super::message_pick::hint(&self.input.message_box, cx))
                 } else {
                     d.child(
                         div()
@@ -844,7 +776,7 @@ impl Render for ThreadPanel {
                     )
                 }
             }))
-            .when(writable, |d| d.child(self.tray.read(cx).zone()))
+            .when(writable, |d| d.child(self.input.tray.read(cx).zone()))
             // Last, so it lies over the rest.
             .children((!reading).then(|| self.resize_handle(window, cx)))
             .into_any_element()

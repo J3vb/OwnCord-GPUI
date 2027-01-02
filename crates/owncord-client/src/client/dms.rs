@@ -121,21 +121,6 @@ impl ClientHandle {
             .map(drop)
     }
 
-    /// Removes a group's icon. Any member may.
-    ///
-    /// # Errors
-    ///
-    /// As [`ClientHandle::create_group_dm`].
-    pub async fn remove_group_icon(
-        &self,
-        session: SessionId,
-        channel: ChannelId,
-    ) -> Result<(), DmError> {
-        self.group_dm(session, GroupDmOp::RemoveIcon { channel })
-            .await
-            .map(drop)
-    }
-
     /// Accepts a waiting message request in `session`: the sender is
     /// trusted and the conversation opens. Answers the DM once the
     /// session's DM list holds it (the request left the list first, in the

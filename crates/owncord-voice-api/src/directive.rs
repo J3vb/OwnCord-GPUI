@@ -1,7 +1,7 @@
 //! What goes towards the engine: the signalling core reads from the server
 //! and what the client tells the engine to do.
 
-use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
+use owncord_proto::{ChannelId, RequestId, UserId};
 use std::sync::Arc;
 
 use crate::call::{DisconnectReason, KeyRole, VoiceOwner, VoiceParticipant, VoiceToken};
@@ -81,15 +81,6 @@ pub enum VoiceInboundEvent {
         /// Lit, dark or no verdict.
         speaking: Option<bool>,
     },
-}
-
-/// A [`VoiceInboundEvent`] tagged with the session it came from.
-#[derive(Debug, Clone)]
-pub struct VoiceInbound {
-    /// The sign-in that produced it.
-    pub session_id: SessionId,
-    /// The event.
-    pub event: VoiceInboundEvent,
 }
 
 /// What the client tells the engine. Each names the owner it is for; the

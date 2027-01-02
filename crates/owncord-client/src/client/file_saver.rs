@@ -12,17 +12,12 @@ impl crate::downloads::FileSaver for SessionMedia {
         progress: Arc<crate::downloads::Progress>,
     ) -> crate::images::store::BoxFuture<'static, Result<u64, crate::downloads::SaveError>> {
         use crate::downloads::{MAX_DOWNLOAD_BYTES, SaveError, file_path, write_pieces};
-        let found = self.inner.upgrade().and_then(|inner| {
-            let reg = lock(&inner.registry);
-            let entry = reg.sessions.get(&session)?;
-            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
-        });
+        let calls = self.calls_of(session);
         Box::pin(async move {
             let path = file_path(&id)?;
-            let (transport, token) = found.ok_or(SaveError::NoSession)?;
-            let mut body = transport
-                .download_media(&path, Some(&token), MAX_DOWNLOAD_BYTES)
-                .await?;
+            let calls = calls.ok_or(SaveError::NoSession)?;
+            let (transport, token) = (calls.transport(), Some(calls.token()));
+            let mut body = (transport.download_media(&path, token, MAX_DOWNLOAD_BYTES)).await?;
             write_pieces(&mut body, &dest, &progress).await
         })
     }

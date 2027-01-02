@@ -3,6 +3,7 @@
 //! Owns: `ServerAddr`; the rustls `CryptoProvider` install; the TOFU
 //! `PinVerifier` and in-memory pin map; `PendingCert`; the connection factory
 //! (`Transport`): REST client with byte caps and the split WS reader/writer;
+//! the calls of a session and the reading of their replies ([`RestCalls`]);
 //! the process-global LiveKit signalling clients (section 9.3); the
 //! external-content [`Broker`] (EXT-2..EXT-4, D-159); media fetches and
 //! downloads (D-152, D-155), uploads (D-213) and the update feed (D-362).
@@ -17,6 +18,7 @@
 
 mod addr;
 mod broker;
+mod calls;
 mod error;
 mod kept;
 mod livekit;
@@ -36,6 +38,7 @@ pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey, typed_address};
 #[cfg(fuzzing)]
 pub use broker::fuzz_page;
 pub use broker::{Broker, ExternalPreview, Failure, ImageHandle, ImageRef};
+pub use calls::{RestCalls, read_optional, read_reply};
 pub use error::{Phase, Refusal, SignInError, TransportError, Unreached};
 pub use livekit::{
     LIVEKIT_MAX_HTTP_BODY_BYTES, LIVEKIT_MAX_WS_MESSAGE_BYTES, LiveKitClients,

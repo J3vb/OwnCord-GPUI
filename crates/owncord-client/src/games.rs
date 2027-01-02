@@ -199,7 +199,7 @@ impl GameStore {
         if new.is_none() && !shown.trim().is_empty() {
             return false;
         }
-        self.choices.change(true, |f| {
+        let kept = self.choices.change(true, |f| {
             f.renamed.remove(&game_key(game));
             if let Some(new) = new.filter(|s| s != game.trim())
                 && f.renamed.len() < MAX_GAME_CHOICES
@@ -207,7 +207,7 @@ impl GameStore {
                 f.renamed.insert(game_key(game), new);
             }
         });
-        true
+        kept.is_some()
     }
 
     /// Whether the program at `path` is one the user added.
@@ -233,7 +233,7 @@ impl GameStore {
         if key.is_empty() || path.chars().count() > MAX_GAME_PATH_CHARS {
             return false;
         }
-        self.choices.change(true, |f| {
+        let added = self.choices.change(true, |f| {
             let others = f.added.iter().filter(|g| path_key(&g.path) != key).count();
             if others >= MAX_ADDED_GAMES {
                 return false;
@@ -244,7 +244,8 @@ impl GameStore {
                 name,
             });
             true
-        })
+        });
+        added.unwrap_or_default()
     }
 
     /// Takes a program the user added away again, with what they chose for
@@ -267,7 +268,7 @@ impl GameStore {
     /// Takes over the choices of the current client where the user made none
     /// here. Returns how many.
     pub fn import(&self, from: &GamesFile) -> usize {
-        self.choices.change(true, |f| {
+        let taken = self.choices.change(true, |f| {
             let mut taken = 0;
             for game in &from.added {
                 let key = path_key(&game.path);
@@ -296,7 +297,8 @@ impl GameStore {
                 }
             }
             taken
-        })
+        });
+        taken.unwrap_or_default()
     }
 }
 

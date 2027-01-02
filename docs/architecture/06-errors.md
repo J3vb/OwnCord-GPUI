@@ -14,7 +14,7 @@ them into text. No `String` errors across crate boundaries; no `anyhow` outside
 | transport | `TransportError` | `crates/owncord-transport/src/error.rs` |
 | persist | `PersistError` | `crates/owncord-persist/src/error.rs` |
 | platform | `PlatformError` (the keychain's) | `crates/owncord-platform/src/secrets/keychain.rs` |
-| core | `SessionError`, `ApiError` | `crates/owncord-core/src/error.rs` |
+| core | `ApiError` | `crates/owncord-core/src/error.rs` |
 | voice-api | `VoiceError` | `crates/owncord-voice-api/src/output.rs` |
 | client | `ClientError`, `DmError`, `PrivacyError`, `ProfileEditError`, ... | `crates/owncord-client/src/error.rs` |
 

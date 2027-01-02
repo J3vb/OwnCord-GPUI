@@ -188,7 +188,7 @@ impl PeerPinStore {
     /// As [`Self::open`]; `behind: false` starts no write-behind task, so
     /// only [`Self::flush`] writes (tests of the quit order).
     pub(crate) fn open_with(path: PathBuf, writer: WriterHandle, behind: bool) -> Arc<Self> {
-        let store = match IdentityPinFile::load(&path) {
+        let store = match DocFile::<IdentityPinFile>::load(&path) {
             Ok(doc) => {
                 let peers = doc
                     .value
@@ -476,7 +476,7 @@ mod tests {
         let mut on_disk = None;
         for _ in 0..200 {
             writer.flush().await.unwrap();
-            let doc = IdentityPinFile::load(&path).unwrap();
+            let doc = DocFile::<IdentityPinFile>::load(&path).unwrap();
             if !doc.value.peers.is_empty() {
                 on_disk = Some(doc.value.peers);
                 break;
@@ -509,7 +509,7 @@ mod tests {
         store.flush().await.unwrap();
         writer.stop().await.unwrap();
         task.await.unwrap();
-        let doc = IdentityPinFile::load(&path).unwrap();
+        let doc = DocFile::<IdentityPinFile>::load(&path).unwrap();
         assert_eq!(
             doc.value
                 .peers

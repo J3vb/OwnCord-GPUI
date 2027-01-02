@@ -4,18 +4,15 @@
 //! [`AssetSource`]; production calls the server over the pinned transport,
 //! tests use the fake server's lists.
 
-use std::sync::Arc;
-
 use owncord_proto::payloads::{WireEmoji, WireSticker};
-use owncord_transport::Transport;
-use secrecy::SecretString;
+use owncord_transport::RestCalls;
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
 use crate::reply;
 
 /// Cap for one list reply: a few thousand short entries.
-const LIST_BODY_CAP: u64 = 2 * 1024 * 1024;
+const LIST_BODY_CAP: Option<u64> = Some(2 * 1024 * 1024);
 
 /// The emoji and sticker list routes.
 pub trait AssetSource: Send + Sync + 'static {
@@ -42,43 +39,26 @@ impl AssetSource for NoAssets {
 }
 
 /// The list routes over the pinned transport.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct RestAssets {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for RestAssets {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestAssets").finish_non_exhaustive()
-    }
+    calls: RestCalls,
 }
 
 impl RestAssets {
-    /// List routes for the server of `transport`, authorised by `token`.
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
-    }
-
-    /// The body of `GET path`.
-    fn get(&self, path: &'static str) -> BoxFuture<'static, Result<Vec<u8>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            Ok((this.transport)
-                .get(path, Some(&this.token), Some(LIST_BODY_CAP))
-                .await?)
-        })
+    /// The list routes, called with `calls`.
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 }
 
 impl AssetSource for RestAssets {
     fn emoji(&self) -> BoxFuture<'static, Result<Vec<WireEmoji>, ApiError>> {
-        let body = self.get("/api/v1/emoji/");
-        Box::pin(async move { reply::read("emoji list", &body.await?) })
+        let sent = self.calls.get("/api/v1/emoji/", LIST_BODY_CAP);
+        reply::answer(sent, |body| reply::read("emoji list", body))
     }
 
     fn stickers(&self) -> BoxFuture<'static, Result<Vec<WireSticker>, ApiError>> {
-        let body = self.get("/api/v1/stickers/");
-        Box::pin(async move { reply::read("sticker list", &body.await?) })
+        let sent = self.calls.get("/api/v1/stickers/", LIST_BODY_CAP);
+        reply::answer(sent, |body| reply::read("sticker list", body))
     }
 }

@@ -29,7 +29,7 @@ use owncord_client::types::{
     RegistrationMode, Rev, SavedDraft, SecretString, SessionId, Unreached, UnreadRow, UserId,
 };
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
-use owncord_ui::{DestinationRegistry, Key};
+use owncord_ui::{DestinationRegistry, Key, testing};
 use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, ViewModels, fixtures};
 
 #[path = "connect/kept.rs"]
@@ -390,7 +390,7 @@ fn connected() -> BackendStep {
 
 /// The app without a window: the launch signs in to its servers.
 fn launch(cx: &mut TestAppContext, fake: Rc<Fake>) -> (Entity<ViewModels>, Rc<dyn ConnectBackend>) {
-    owncord_ui::testing::init(cx);
+    testing::init(cx);
     let models = cx.update(fixtures::models);
     let backend: Rc<dyn ConnectBackend> = Rc::new(Shared(fake));
     cx.update(|cx| {
@@ -406,10 +406,9 @@ fn open(
 ) -> (Entity<ConnectView>, Entity<ViewModels>, VisualTestContext) {
     let (models, backend) = launch(cx, fake);
     let m = models.clone();
-    let (view, _, vcx) =
-        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
-            cx.new(|cx| ConnectView::new(backend, m, w, cx))
-        });
+    let (view, _, vcx) = testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
+        cx.new(|cx| ConnectView::new(backend, m, w, cx))
+    });
     (view, models, vcx)
 }
 
@@ -583,18 +582,6 @@ fn sign_in_by_keyboard(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
-/// Enter as a key press and release: the kit's buttons activate on the
-/// release.
-fn press_enter(vcx: &mut VisualTestContext) {
-    let keystroke = gpui::Keystroke::parse("enter").unwrap();
-    vcx.simulate_event(gpui::KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
-}
-
 fn totp_calls(fake: &Fake) -> usize {
     fake.calls
         .borrow()
@@ -673,7 +660,7 @@ fn a_changed_certificate_needs_the_tick_box(cx: &mut TestAppContext) {
         .read_entity(&view, |v, _| v.certificate_card())
         .expect("prompt shown");
     assert!(vcx.update(|w, cx| card.read(cx).safe_button_focused(w)));
-    press_enter(&mut vcx);
+    testing::press(&mut vcx, "enter");
     vcx.run_until_parked();
     assert_eq!(stage(&view, &mut vcx), Stage::Form);
     assert_eq!(

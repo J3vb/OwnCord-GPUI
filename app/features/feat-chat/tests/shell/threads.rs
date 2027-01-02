@@ -619,3 +619,34 @@ fn a_thread_shows_what_is_new_in_it(cx: &mut TestAppContext) {
     thread_delta(&models, &mut vcx, 5, vec![map_vote(false)]);
     assert!(!marks(&mut vcx));
 }
+
+/// Edge case: the window that renames is closed before the answer comes.
+#[gpui::test]
+fn a_closed_rename_still_tells_what_went_wrong(cx: &mut TestAppContext) {
+    use feat_chat::ThreadPanel;
+    use owncord_client::types::{ActionOutcome, WsErrorCode};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    moderate(&models, &mut vcx, 2, true);
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    let panel = vcx.read_entity(&shell, |s, _| s.thread_panel().clone());
+    sent.action_wait.set(Duration::from_secs(1));
+    for (outcome, told) in [
+        (None, &[][..]),
+        (
+            Some(ActionOutcome::Refused(Some(WsErrorCode::BadRequest))),
+            &["Check the thread name, then try again"],
+        ),
+    ] {
+        sent.thread_outcome.set(outcome);
+        let items = vcx.update(|_, cx| ThreadPanel::menu(&panel, cx));
+        pick(&mut vcx, &items, "Rename thread");
+        vcx.simulate_input("!");
+        vcx.simulate_keystrokes("enter");
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("rename-thread").is_none());
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+        assert_eq!(toast_texts(&mut vcx), told);
+    }
+}

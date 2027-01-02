@@ -8,7 +8,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ForumTag, MAX_MESSAGE_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS};
-use owncord_ui::dialog::{error_line, footer, title};
+use owncord_ui::dialog::{error_line, field_label, footer, title};
 use owncord_ui::forum_tag::tag_chip;
 use owncord_ui::kit::Pasting;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
@@ -49,27 +49,12 @@ impl NewPostDialog {
     /// The name over a field, in capitals, with a note on the right.
     fn head(name: Key, note: Text, over: bool, cx: &App) -> gpui::Div {
         let t = *Theme::of(cx);
-        div()
-            .mb(px(6.))
-            .flex()
-            .items_end()
-            .justify_between()
-            .text_size(t.text.xs)
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(name).resolve().to_uppercase()),
-            )
-            .child(
-                div()
-                    .text_color(if over {
-                        t.colors.text_danger
-                    } else {
-                        t.colors.text_muted
-                    })
-                    .child(note.resolve()),
-            )
+        field_label(&t, name, None).mb(px(6.)).items_end().child(
+            div()
+                .font_weight(FontWeight::NORMAL)
+                .when(over, |d| d.text_color(t.colors.text_danger))
+                .child(note.resolve()),
+        )
     }
 
     fn counted(name: Key, count: usize, max: usize, cx: &App) -> gpui::Div {

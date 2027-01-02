@@ -45,11 +45,6 @@ impl AwayWatch {
         }
     }
 
-    /// Whether the user counts as away now.
-    pub fn is_away(&self) -> bool {
-        self.away
-    }
-
     /// Input in one of our windows. Returns `Some(false)` when it ends an
     /// away (report it at once); otherwise `None`. Throttled: bookkeeping
     /// runs at most once per [`INPUT_THROTTLE`] while present.
@@ -105,7 +100,6 @@ mod tests {
         assert!(!w.poll(t0 + 20 * MIN, Some(MIN)));
         assert!(w.poll(t0 + 21 * MIN, Some(11 * MIN)));
         assert_eq!(w.input(t0 + 21 * MIN), Some(false));
-        assert!(!w.is_away());
         assert_eq!(w.input(t0 + 21 * MIN), None, "already back");
         // A keystroke here while an OS read was out beats that read.
         assert!(!w.poll(t0 + 21 * MIN, Some(12 * MIN)));

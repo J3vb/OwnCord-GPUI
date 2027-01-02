@@ -14,9 +14,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
-    Subscription, WeakEntity, Window, div, px,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, Styled as _, Subscription, WeakEntity, Window,
+    div, px,
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::theme::DM_POPUP_FROM;
@@ -35,10 +35,11 @@ use super::keys::pane_has_keyboard;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::{Names, TypingLine};
+use super::pane_box::{BoxParts, PaneBox};
 use super::probes::width_probe;
 use super::rich::SeenNames;
 use super::shell::ServerShell;
-use super::upload_tray::UploadTray;
+use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
 use popup_parts::popup_parts;
 
@@ -51,15 +52,8 @@ pub struct DirectDock {
     pub(super) shell: WeakEntity<ServerShell>,
     /// The window's dialogs.
     pub(super) overlay: Entity<OverlayHost>,
-    /// The popup's composer.
-    pub(super) composer: owncord_ui::ComposerEditor,
-    /// Its autocomplete list and reply.
-    pub(super) message_box: Entity<MessageBox>,
-    pub(super) posting: super::posting::PostingGate,
-    pub(super) own_typing: super::own_typing::OwnTyping,
-    /// Where the reader left each conversation, shared with the main pane.
-    /// Its box with its files (UI-23).
-    pub(super) tray: Entity<UploadTray>,
+    /// The popup's message box.
+    pub(super) input: PaneBox,
     /// The line above it naming who types.
     pub(super) typing: Entity<TypingLine>,
     /// Above the composer, while the other person may not have accepted.
@@ -131,16 +125,17 @@ impl DirectDock {
             today,
             overlay,
         } = shared;
-        let composer = owncord_ui::ComposerEditor::new(
-            Text::new(Key::ComposerPlaceholderDm).arg("name", ""),
-            window,
-            cx,
-        );
-        let message_box = {
-            let (models, chat) = (models.clone(), Rc::clone(&chat));
-            let (names, composer) = (Rc::clone(&names), composer.clone());
-            // The popup is short: a few rows, the rest by scrolling.
-            cx.new(|cx| MessageBox::new(models, chat, names, composer, px(180.), window, cx))
+        let input = {
+            let parts = BoxParts {
+                models: models.clone(),
+                chat: Rc::clone(&chat),
+                names: Rc::clone(&names),
+                overlay: overlay.clone(),
+                shell: shell.clone(),
+                pane: Pane::Dm,
+                placeholder: Text::new(Key::ComposerPlaceholderDm).arg("name", ""),
+            };
+            PaneBox::new(parts, window, cx)
         };
         let chat_search = TextField::new(Text::new(Key::DmFind), false, window, cx);
         let people_search = TextField::new(Text::new(Key::DmPeopleSearch), false, window, cx);
@@ -161,10 +156,12 @@ impl DirectDock {
         let (calls, threads) = (m.calls.clone(), m.threads.clone());
         let names_seen = SeenNames::now(m, cx);
         let subs = vec![
-            composer.subscribe(window, cx, |this, ev, window, cx| match ev {
-                owncord_ui::ComposerEvent::Submit => this.send(window, cx),
-                owncord_ui::ComposerEvent::Changed => this.composer_changed(cx),
-            }),
+            input
+                .composer
+                .subscribe(window, cx, |this, ev, window, cx| match ev {
+                    owncord_ui::ComposerEvent::Submit => this.send(window, cx),
+                    owncord_ui::ComposerEvent::Changed => this.input.changed(cx),
+                }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.requests_moved(window, cx);
                 this.clear_searches(window, cx);
@@ -189,7 +186,7 @@ impl DirectDock {
             cx.observe(&threads, |this, _, cx| this.places_moved(cx)),
             cx.observe(&activity, |_, _, cx| cx.notify()),
             cx.observe(&calls, |_, _, cx| cx.notify()),
-            cx.observe(&message_box, |_, _, cx| cx.notify()),
+            cx.observe(&input.message_box, |_, _, cx| cx.notify()),
             cx.observe(&pins, |_, _, cx| cx.notify()),
             // The muted conversations.
             cx.observe(&levels, |_, _, cx| cx.notify()),
@@ -207,18 +204,13 @@ impl DirectDock {
             }),
             people_search.subscribe(window, cx, Self::search_typed),
         ];
-        let (typing, waiting_notice, call, tray) =
-            popup_parts(&models, &chat, &shell, &message_box, window, cx);
+        let (typing, waiting_notice, call) = popup_parts(&models, &chat, &shell, cx);
         let mut dock = Self {
             models,
-            tray,
+            input,
             chat,
             shell,
             overlay,
-            composer,
-            message_box,
-            posting: super::posting::PostingGate::default(),
-            own_typing: super::own_typing::OwnTyping::default(),
             typing,
             waiting_notice,
             popup: None,
@@ -271,26 +263,26 @@ impl DirectDock {
 
     /// The box a letter typed with the popup focused goes to.
     pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
-        let writes = self.popup.is_some() && !self.posting.locked();
+        let writes = self.popup.is_some() && !self.input.posting.locked();
         (pane_has_keyboard(&self.popup_focus, window, cx) && writes)
-            .then(|| self.message_box.clone())
+            .then(|| self.input.message_box.clone())
     }
 
     /// The popup's composer (tests).
     pub fn composer(&self) -> &owncord_ui::ComposerEditor {
-        &self.composer
+        &self.input.composer
     }
 
     /// The popup's message box (list, reply).
     pub fn message_box(&self) -> &Entity<MessageBox> {
-        &self.message_box
+        &self.input.message_box
     }
 
     /// The message box and list, while the popup shows `channel`.
     pub(super) fn shown(&self, channel: ChannelId) -> Option<Shown> {
         let open = self.popup.as_ref().filter(|p| p.channel == channel)?;
         Some(Shown {
-            message_box: self.message_box.clone(),
+            message_box: self.input.message_box.clone(),
             list: open.list.clone(),
         })
     }
@@ -306,7 +298,7 @@ impl DirectDock {
 
     /// The popup's files (tests).
     pub fn tray(&self) -> &Entity<UploadTray> {
-        &self.tray
+        &self.input.tray
     }
 
     /// Focuses the tab row (tests).

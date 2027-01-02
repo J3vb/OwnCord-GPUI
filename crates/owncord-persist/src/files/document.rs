@@ -43,6 +43,12 @@ pub trait Document: Serialize + DeserializeOwned + Default {
     /// `migrations()[i]` upgrades version `i + 1` to `i + 2`; the slice has
     /// `VERSION - 1` entries.
     fn migrations() -> &'static [Migration];
+
+    /// Whether every list and field is within the type's caps.
+    /// [`DocFile::load`] takes a file over them as corrupt; who changes a
+    /// document asks it before saving.
+    #[must_use]
+    fn within_bounds(&self) -> bool;
 }
 
 /// Whether a loaded document may be saved.
@@ -74,35 +80,27 @@ impl<T: Document> DocFile<T> {
     /// # Errors
     ///
     /// [`PersistError::Corrupt`] for invalid JSON, a missing or bad
-    /// `version`, a failed migration or a shape error;
+    /// `version`, a failed migration, a shape error or a document over its
+    /// caps ([`Document::within_bounds`]);
     /// [`PersistError::NewerVersion`] for a newer document this build cannot
     /// read; [`PersistError::TooLarge`] and [`PersistError::Io`].
     pub fn load(path: &Path) -> Result<Self, PersistError> {
-        match read_capped(path, MAX_DOCUMENT_BYTES)? {
-            None => Ok(Self {
+        let Some(bytes) = read_capped(path, MAX_DOCUMENT_BYTES)? else {
+            return Ok(Self {
                 path: path.to_path_buf(),
                 raw: Map::new(),
                 access: Access::ReadWrite,
                 value: T::default(),
-            }),
-            Some(bytes) => Self::decode(path, &bytes),
+            });
+        };
+        let doc = Self::decode(path, &bytes)?;
+        if doc.value.within_bounds() {
+            Ok(doc)
+        } else {
+            Err(PersistError::Corrupt {
+                file: file_name(path),
+            })
         }
-    }
-
-    /// Loads `path` as [`Self::load`] does, treating a document that is not
-    /// `within` its caps as corrupt.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::load`].
-    pub fn load_within(path: &Path, within: fn(&T) -> bool) -> Result<Self, PersistError> {
-        let doc = Self::load(path)?;
-        if within(&doc.value) {
-            return Ok(doc);
-        }
-        Err(PersistError::Corrupt {
-            file: file_name(path),
-        })
     }
 
     /// Decodes `bytes` as the content of `path`.
@@ -243,6 +241,9 @@ mod tests {
         fn migrations() -> &'static [Migration] {
             &[v1_to_v2, v2_to_v3]
         }
+        fn within_bounds(&self) -> bool {
+            self.count <= 100
+        }
     }
 
     fn path() -> &'static Path {
@@ -360,6 +361,21 @@ mod tests {
             Err(PersistError::Corrupt { .. })
         ));
         assert_eq!(std::fs::read(&file).unwrap(), b"{truncated");
+    }
+
+    #[test]
+    fn a_file_over_its_caps_is_corrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        for (count, loads) in [(100, true), (101, false)] {
+            let text = format!(r#"{{"version":3,"name":"a","count":{count}}}"#);
+            std::fs::write(&file, text).unwrap();
+            match DocFile::<Settings>::load(&file) {
+                Ok(_) => assert!(loads, "{count}"),
+                Err(PersistError::Corrupt { .. }) => assert!(!loads, "{count}"),
+                Err(e) => panic!("{e}"),
+            }
+        }
     }
 
     #[test]

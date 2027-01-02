@@ -4,13 +4,10 @@
 //! As [`crate::account`], the calls hold the transport and token their
 //! session had when they were made.
 
-use std::sync::Arc;
-
 use owncord_core::history::path_encode;
 use owncord_core::search::query_encode;
 use owncord_proto::RestErrorCode;
-use owncord_transport::{Transport, TransportError};
-use secrecy::SecretString;
+use owncord_transport::{RestCalls, TransportError};
 
 use crate::account::BoxFuture;
 
@@ -88,37 +85,25 @@ pub trait UploadsApi: Send + Sync + 'static {
 }
 
 /// The calls over a session's transport and token.
+#[derive(Debug)]
 pub struct MyUploads {
-    transport: Arc<Transport>,
-    token: SecretString,
-}
-
-impl std::fmt::Debug for MyUploads {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("MyUploads { token: [redacted] }")
-    }
+    calls: RestCalls,
 }
 
 impl MyUploads {
-    /// The files of the account `token` signs in.
+    /// The files of the account `calls` are signed in to.
     #[must_use]
-    pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
-        Self { transport, token }
+    pub fn new(calls: RestCalls) -> Self {
+        Self { calls }
     }
 
     async fn read<T: serde::de::DeserializeOwned>(
         &self,
-        what: &str,
+        what: &'static str,
         path: &str,
     ) -> Result<T, UploadsError> {
-        let body = (self.transport)
-            .get(path, Some(&self.token), None)
-            .await
-            .map_err(|e| refused(&e))?;
-        std::str::from_utf8(&body)
-            .ok()
-            .and_then(|text| owncord_proto::decode_json(what, text).ok())
-            .ok_or(UploadsError::Failed)
+        let reply = self.calls.read(what, path, None).await;
+        reply.map_err(|e| refused(&e))
     }
 }
 
@@ -146,11 +131,8 @@ impl UploadsApi for MyUploads {
     fn remove(&self, id: String) -> BoxFuture<'_, Result<(), UploadsError>> {
         Box::pin(async move {
             let path = format!("/api/v1/users/me/uploads/{}", path_encode(&id));
-            (self.transport)
-                .delete(&path, Some(&self.token), None)
-                .await
-                .map(drop)
-                .map_err(|e| refused(&e))
+            let gone = self.calls.delete(path, None).await;
+            gone.map(drop).map_err(|e| refused(&e))
         })
     }
 }
