@@ -219,10 +219,18 @@ async fn a_camera_that_fails_goes_off_with_its_reason_and_can_be_tried_again() {
     );
     h.cameras.end(None);
     h.cameras.refuse(Some(CameraError::Busy));
+    // The refusal waits until the start is told: one that comes before that
+    // is told as an error alone (G-938).
+    h.cameras.stick(true);
     switch(&h, a, true);
     assert_eq!(
+        told(&mut h, a, "Camera(Starting)").await,
+        ["Camera(Starting)"]
+    );
+    h.cameras.stick(false);
+    assert_eq!(
         told(&mut h, a, "Camera(Off)").await,
-        ["Camera(Starting)", "error:Camera(Busy)", "Camera(Off)"]
+        ["error:Camera(Busy)", "Camera(Off)"]
     );
     h.cameras.refuse(None);
     switch(&h, a, true);
